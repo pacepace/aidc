@@ -121,13 +121,15 @@ STATE_MOUNTS="/home/u/.local/state/aidc-mcp|/var/log/aidc-mcp,/home/u/aidc-audit
 HOME_MOUNTS="${STATE_MOUNTS},/home/u|/home/u"
 
 local_path() {
-    # $1 = host path, $2 = AIDC_MCP_MOUNTS ("" for a host run)
+    # $1 = host path, $2 = AIDC_MCP_MOUNTS ("" for a host run), $3 = AIDC_HOST_HOME (set
+    # only inside aidc-mcp), $4 = AIDC_MCP_STATE_HOST
     # shellcheck disable=SC2016  # $1/$AIDC_ROOT expand in the inner shell, on purpose
     env -i PATH="$TEST_PATH" AIDC_NO_YQ="$AIDC_NO_YQ" AIDC_ROOT="$AIDC_ROOT" HOME="$SCRATCH/container" \
-        AIDC_HOST_HOME="${3:-}" AIDC_MCP_MOUNTS="${2:-}" \
+        AIDC_HOST_HOME="${3:-}" AIDC_MCP_MOUNTS="${2:-}" AIDC_MCP_STATE_HOST="${4:-}" \
         bash -c '
             . "$AIDC_ROOT/scripts/lib/config.sh"
             [ -z "$AIDC_HOST_HOME" ] && unset AIDC_HOST_HOME
+            [ -z "$AIDC_MCP_STATE_HOST" ] && unset AIDC_MCP_STATE_HOST
             if aidc_resolve_local "$1"; then printf "%s" "$AIDC_LOCAL_PATH"; else printf "unreachable"; fi' _ "$1"
 }
 
@@ -144,6 +146,16 @@ eq "with the home mount, the memory dir is reachable at its own path" \
     "$(local_path /home/u/.claude/projects/x "$HOME_MOUNTS" /home/u)"
 eq "and without it, it is not" "unreachable" \
     "$(local_path /home/u/.claude/projects/x "$STATE_MOUNTS" /home/u)"
+# AIDC_MCP_STATE_HOST alone is the fallback for an aidc-mcp started before AIDC_MCP_MOUNTS
+# existed. On the host it is only an override of where the state dir lives (cmd-create.sh,
+# docker/lib.sh), and a host run once mapped its paths onto /var/log/aidc-mcp, a folder only
+# the container has (live 2026-11-28).
+eq "on the host, the state-dir override alone maps nothing" \
+    "/home/u/.local/state/aidc-mcp/transcripts/x" \
+    "$(local_path /home/u/.local/state/aidc-mcp/transcripts/x "" "" /home/u/.local/state/aidc-mcp)"
+eq "inside an older aidc-mcp it still maps onto the state mount" \
+    "/var/log/aidc-mcp/transcripts/x" \
+    "$(local_path /home/u/.local/state/aidc-mcp/transcripts/x "" /home/u /home/u/.local/state/aidc-mcp)"
 
 # mcp.session_create: off by default, and what it adds to `docker run` when on.
 create_args() {

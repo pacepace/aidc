@@ -258,11 +258,13 @@ aidc_host_home() {
 aidc_resolve_local() {
     local p="${1:-}" pair host mount mounts
     mounts="${AIDC_MCP_MOUNTS:-}"
-    if [ -z "$mounts" ] && [ -n "${AIDC_MCP_STATE_HOST:-}" ]; then
+    if [ -z "$mounts" ] && [ -n "${AIDC_MCP_STATE_HOST:-}" ] && [ -n "${AIDC_HOST_HOME:-}" ]; then
         # A container started before this list existed: /aidc is a read-only mount, so a
         # CLI update lands inside a RUNNING aidc-mcp whose env predates it. Fall back to
         # the two mounts that server was given, rather than declaring every host path
-        # unreachable and failing a create with a message naming the wrong cause.
+        # unreachable and failing a create with a message naming the wrong cause. Only
+        # inside aidc-mcp (AIDC_HOST_HOME set): on the host AIDC_MCP_STATE_HOST just moves
+        # the state dir, and /var/log/aidc-mcp exists only in the container.
         mounts="${AIDC_MCP_STATE_HOST}|/var/log/aidc-mcp"
         [ -n "${AIDC_AUDIT_HOST:-}" ] && mounts="${mounts},${AIDC_AUDIT_HOST}|/var/aidc-audit"
     fi

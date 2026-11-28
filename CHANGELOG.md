@@ -267,6 +267,14 @@ and the envelope are unchanged; what an MCP caller sees differently:
 - **`session_status` and `session_list` give `claude_account`** for a cluster session whose
   login is your broker's: `{account, notice, at}`, the notice saying what needs you (a switch
   waiting, a failing renewal, no account that can be used); null otherwise.
+- **A prompt refused at an account's usage limit is sent again on the next account.** Claude
+  Code's limit menu ("What do you want to do?") used to stay up after the broker had moved the
+  session to another account, holding every queued prompt, and the refused prompt was never
+  run. Once the session's account has changed since the limit, aidc closes the menu and puts
+  the refused prompt back at the head of the session's queue, on both backends, with no one at
+  the keyboard. Where it has not (`claude_account_switch: wait`, or every account spent) the
+  menu stays for you, and `session_status` and `session_list` name it (`dialog:
+  "limit_menu"`).
 - **A cluster session's status line** runs through aidc (it reports the weekly usage to the
   broker), and still shows your own (`settings.json` statusLine) with the account's name.
 

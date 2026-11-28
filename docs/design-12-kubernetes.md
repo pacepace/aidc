@@ -1232,6 +1232,36 @@ its mirror folder (`claude-account.json`), which the user's MCP server gives as
 The git agent's Claude reports its rate limits the same way (its managed settings' StopFailure
 hook).
 
+**The refused prompt, after a switch (as built, owner ruling 2026-11-28).** A prompt that hits
+the limit leaves Claude Code's limit menu up ("What do you want to do?": stop and wait, wait and
+continue at the reset, switch to usage credits). It holds every queued orchestrator prompt, and
+the refused prompt is never run, even after the broker has moved the session on. The user's MCP
+server recognises the menu by its own rows (`screen.LIMIT_MENU`, measured on Claude Code
+2.1.332; `session_status`'s and `session_list`'s `dialog: "limit_menu"`) and watches it, one
+task per session started by the send queue's free check or by the transcript watcher when a turn
+ends on a limit refusal, every 10 s for at most 10 minutes (the broker passes once a minute).
+Whether the session switched is read from the session itself, in one exec as `vscode` from its
+Claude config dir (`${CLAUDE_CONFIG_DIR:-$HOME/.claude}`, `/home/vscode/.claude` on both
+backends): the first line of `.aidc-account`, the account the broker gave it now, and the
+`account` of `.aidc-limit.json`, the account the limit was hit on. It counts as switched only
+when both are read, both accounts are non-empty, they differ, and the limit record is this
+refusal's (its `at_s` no more than 30 s before the transcript's error line, the same container's
+clock): an earlier limit's record says nothing about the account refused now. Then, under the
+session's send lock, the server presses Esc, waits for the empty input box, and puts the refused
+prompt (the last prompt line before the transcript's limit error, as it was sent, provenance
+header included) back at the head of the session's queue, so the drainer sends it on the new
+account with every paste guard (the conversation lease, unsent text, taint). At most once per
+refusal, keyed by the error line's uuid; once the prompt is sent again a prompt line follows the
+error, so the refusal is no longer the transcript's tail and is not found again after a restart
+either. A session refused again on the new account gets a new error line and a fresh recovery.
+Anything that cannot be read (the screen, the transcript, the files, the exec) leaves the menu
+up; so does an account that has not changed (`claude_account_switch: wait`, or every account
+spent), which waits for a person and is logged (`session_limit_menu_left`) when the watch ends.
+The audit log names each step: `session_limit_menu_closed`, `session_limit_prompt_resent`, and
+`session_limit_prompt_not_resent` when Esc left text or another dialog in place of the empty box.
+The resent prompt's reply is delivered as a reply to an aidc paste (the transcript does not say
+who sent the refused one).
+
 The broker writes into the session's Claude config **directory**, which the session pod mounts as
 a whole directory (on the user's volume). Never a single-file mount (a `subPath` naming a file included), or a Secret
 volume: Claude replaces `.credentials.json` by rename, so a single-file mount goes stale on one

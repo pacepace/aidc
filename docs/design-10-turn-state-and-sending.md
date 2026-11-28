@@ -535,6 +535,18 @@ in another window writes nothing, since its Stop is not the session's.
   trusted there for one run only). A hook that says a turn is running outranks it: the screen
   never ends a turn. Any other menu without the input box (a permission or question menu, inside
   a turn) has no `dialog` and leaves the turn as the hooks say.
+- **The usage-limit menu** (`dialog: "limit_menu"`, measured on 2.1.332, live 2026-11-28) is
+  what Claude Code shows after a prompt hits the account's usage limit: the refused prompt with
+  Claude's error under it, a full-width row of `▔`, then the title `What do you want to do?`,
+  numbered options starting with `Stop and wait for limit to reset`, and the hint `Enter to
+  confirm · Esc to cancel` as the last row. It is recognised by those rows alone (from the last
+  `▔` row to the hint, with no `─` rule between), never by its words elsewhere on screen. Prompts
+  wait behind it as `claude_not_at_prompt`. The drainer's free check, and the watcher when it
+  delivers a turn that ended on a limit refusal, start one task per session that looks at it
+  every 10 s for up to 10 minutes: once the session's account has changed since the limit
+  (design-12, "Switching accounts mid-work"), it presses Esc, sees the empty input box, and puts
+  the refused prompt back at the head of the queue, so the drainer sends it with every paste
+  guard; otherwise it leaves the menu for a person.
 - **A session created again** starts with no events: `aidc create` empties its `hook-events/`
   (on Kubernetes the dev pod's mirror step, at every pod start), and the git container's main
   process empties the git agent's as it starts.

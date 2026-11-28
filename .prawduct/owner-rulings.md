@@ -514,3 +514,9 @@ Owner ruling (confirmed): the account broker renews an account's token by runnin
 
 ## 2026-11-28 Account switching on Docker too
 Owner ruling: the Claude account broker and account switching work the same way on Docker as on Kubernetes ("that is an important part about 2.0 and we want everything to work the same way"). `aidc claude account add|remove|list|use` and `aidc claude broker start|stop|status|logs` work on the Docker backend; Docker sessions and the Docker git agent get the active account's credentials from the broker and switch with it, and renewal runs the same way. Accounts stay per person (one broker per user). This is in 2.0.
+
+## 2026-11-28 Remove the stray Docker broker test artifacts
+Owner ruling: yes. The broker container, network, the two volumes and the aidc/broker:v1.9.10 image a stray test left on the owner's Docker host may be removed, so the Docker account-switch live check can run from the separate gittest checkout.
+
+## 2026-11-28 After a switch, close the limit menu and resend the refused prompt
+Owner ruling: yes. When a prompt hits an account's limit and the broker has already moved the session to another account, aidc closes Claude Code's limit menu and resends that prompt on the new account, so a switch mid-conversation needs no one at the keyboard. Queued orchestrator sends then proceed.

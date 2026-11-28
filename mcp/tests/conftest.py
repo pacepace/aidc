@@ -55,6 +55,18 @@ def _sessions_run_aidcs_hooks(request, monkeypatch):
     monkeypatch.setattr(tmux, "hooks_installed", installed)
 
 
+@pytest.fixture(autouse=True)
+def _no_limit_menu_recovery(request, monkeypatch):
+    """The usage-limit menu's recovery runs in the background and reads the session's screen
+    and account files through the backend: no test starts it by accident (a drainer that
+    meets the menu, a watcher that delivers a limit refusal). A test of the recovery itself is
+    marked `real_limit_recovery` and stubs every exec it makes."""
+    from aidc_mcp.service import sending
+    if request.node.get_closest_marker("real_limit_recovery"):
+        return
+    monkeypatch.setattr(sending, "start_limit_recovery", lambda container, name: None)
+
+
 @pytest.fixture
 def idle_session(monkeypatch):
     """A session whose coding agent is not running: _session_state without docker."""
@@ -131,12 +143,15 @@ async def clean_session_watchers():
         ss.drainer_failures.clear()
         ss.queue_loaded.clear()
         ss.session_instances.clear()
+        ss.limit_recoveries.clear()
+        ss.limit_refusals_handled.clear()
         ts._parsed.clear()
         ts._newest_ts.clear()
 
     _reset()
     yield
-    for task in [*ss.session_watchers.values(), *ss.pending_drainers.values()]:
+    for task in [*ss.session_watchers.values(), *ss.pending_drainers.values(),
+                 *ss.limit_recoveries.values()]:
         task.cancel()
         try:
             await asyncio.gather(task, return_exceptions=True)

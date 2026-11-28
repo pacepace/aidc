@@ -149,6 +149,8 @@ async def _check_free(container: str, name: str) -> str:
     row) is on record."""
     state = await tn.session_state(container, name)
     reason = tn.paste_reason(state)
+    if state.screen is not None and state.screen.dialog == scr.LIMIT_MENU:
+        start_limit_recovery(container, name)
     if reason == "input_has_text" and _own_unsent_text(name, state.screen):
         reason = ""
     if not reason and held_elsewhere(name) is not None:
@@ -631,6 +633,191 @@ async def enqueue_send(name: str, container: str, prompt: ts.QueuedPrompt,
     return len(queue)
 
 
+# --- Claude's usage-limit menu (K8S-17, owner ruling 2026-11-28) -------------------------
+#
+# A prompt that hits the account's usage limit leaves Claude Code's limit menu
+# (screen.LIMIT_MENU) on screen, which holds every queued prompt, and the refused prompt is
+# never run. The account broker moves the session to another account within about a minute
+# (claude_account_switch auto). Once it has, the menu is closed (Esc) and the refused prompt
+# goes back at the head of the session's queue, so the drainer sends it on the new account
+# with every guard a paste has (the conversation lease, unsent text, taint). Where the
+# account has not changed (wait mode, or every account spent), the menu stays for a person,
+# and session_status names it (`dialog` "limit_menu").
+
+#: how often the menu is looked at, and for how long at most (the broker passes once a minute)
+LIMIT_POLL_S = 10.0
+LIMIT_WATCH_S = 600.0
+#: after Esc, how many times the screen is read, and how far apart, for the input box
+_LIMIT_ESC_POLLS = 10
+_LIMIT_ESC_POLL_S = 0.3
+#: how much earlier than the refusal's error line the limit record may say it was written and
+#: still be this refusal's: the hook writes it when Claude stops on the error, in the same
+#: container (one clock); an older record is an earlier limit's, and taking its account for
+#: the one refused now could resend into a spent account
+_LIMIT_RECORD_SLACK_S = 30.0
+
+#: what a pass over the menu found
+_LIMIT_GONE = "gone"         # no menu on a screen read: the task ends
+_LIMIT_WAIT = "waiting"      # the menu is up and is left for now: looked at again
+_LIMIT_DONE = "done"         # closed (and the prompt queued, or why not logged): the task ends
+
+
+def start_limit_recovery(container: str, name: str) -> None:
+    """Watch session `name`'s usage-limit menu in the background (one task per session),
+    closing it and sending the refused prompt again once the broker has switched the
+    session's account. Called by the drainer's free check when it finds the menu, and by
+    the transcript watcher when a turn ends on a limit refusal."""
+    task = ss.limit_recoveries.get(name)
+    if task is not None and not task.done():
+        return
+    task = com.background_task(_watch_limit_menu(container, name), session=name,
+                               task="limit_menu_recovery")
+    ss.limit_recoveries[name] = task
+    ss.background_tasks.add(task)
+    task.add_done_callback(ss.background_tasks.discard)
+
+
+async def _watch_limit_menu(container: str, name: str) -> None:
+    """Look at the menu every LIMIT_POLL_S for at most LIMIT_WATCH_S: ends when the menu is
+    gone or was closed; a menu still up at the end is left for a person, and logged (once per
+    watch: a free check that finds it still up starts the next watch)."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + LIMIT_WATCH_S
+    reason, refusal = "", ""
+    try:
+        for _ in range(int(LIMIT_WATCH_S / LIMIT_POLL_S) + 1):
+            outcome, reason, refusal = await limit_menu_pass(container, name)
+            if outcome in (_LIMIT_GONE, _LIMIT_DONE):
+                return
+            if loop.time() + LIMIT_POLL_S > deadline:
+                break
+            await asyncio.sleep(LIMIT_POLL_S)
+        audit.log_event("session_limit_menu_left", session=name, reason=reason,
+                        refusal_uuid=refusal)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # prawduct:allow prawduct/broad-except -- logged; the menu stays
+        audit.log_event("session_limit_menu_error", session=name,
+                        error_type=type(exc).__name__, error=repr(exc))
+    finally:
+        if ss.limit_recoveries.get(name) is asyncio.current_task():
+            ss.limit_recoveries.pop(name, None)
+
+
+async def _read_limit_screen(container: str) -> scr.ScreenState | None:
+    """The session's screen, or None when it could not be read or aidc does not know it."""
+    try:
+        raw = await asyncio.wait_for(tmx.capture_screen(container, tmx.SESSION_WINDOW),
+                                     _MENU_EXEC_TIMEOUT_S)
+    except TimeoutError:
+        return None
+    screen = scr.classify(raw)
+    return None if not raw.strip() or screen.input_box == scr.UNRECOGNIZED else screen
+
+
+async def _account_switched(container: str, refusal: ts.LimitRefusal) -> str:
+    """"" when the broker has moved the session off the account the refusal's limit was hit
+    on, else why it cannot be said that it has: the files could not be read (or the exec
+    failed), or the limit record is not this refusal's, or the account is the same. Only a
+    readable, non-empty account that differs from the limit record's counts."""
+    try:
+        read = await asyncio.wait_for(tmx.limit_accounts(container), _MENU_EXEC_TIMEOUT_S)
+    except TimeoutError:
+        read = None
+    if read is None:
+        return "accounts_unread"
+    now, record = read
+    limited, at_s = record.get("account"), record.get("at_s")
+    if not now or not isinstance(limited, str) or not limited:
+        return "accounts_unread"
+    if (refusal.at is not None and (not isinstance(at_s, (int, float)) or isinstance(at_s, bool)
+                                    or at_s < refusal.at - _LIMIT_RECORD_SLACK_S)):
+        return "limit_record_stale"
+    return "" if now != limited else "not_switched"
+
+
+async def limit_menu_pass(container: str, name: str) -> tuple[str, str, str]:
+    """One look at the limit menu, and its recovery when it is due: (what was found, why it
+    was left, the refusal's uuid). The menu is closed only when the screen shows it, the
+    transcript ends on the refusal, that refusal has not been handled before, and the
+    session's account changed since its limit; anything that cannot be read leaves it."""
+    screen = await _read_limit_screen(container)
+    if screen is None:
+        return _LIMIT_WAIT, "screen_unread", ""
+    if screen.dialog != scr.LIMIT_MENU:
+        return _LIMIT_GONE, "", ""
+    objs, _, status = tn.session_transcript(name)
+    refusal = ts.limit_refusal(objs) if status == "ok" else None
+    if refusal is None:
+        return _LIMIT_WAIT, "refusal_not_found", ""
+    if ss.limit_refusals_handled.get(name) == refusal.error_uuid:
+        return _LIMIT_WAIT, "already_resent", refusal.error_uuid
+    why = await _account_switched(container, refusal)
+    if why:
+        return _LIMIT_WAIT, why, refusal.error_uuid
+    # The instance is read before the queue is touched, as enqueue_send does.
+    _, instance = await tn.session_instance(name)
+    lock = ss.session_send_locks.setdefault(name, asyncio.Lock())
+    async with lock:
+        # Under the send lock: nothing is pasted between Esc and the prompt going back at the
+        # head of the queue, so it is the first thing the new account is sent.
+        if ss.limit_refusals_handled.get(name) == refusal.error_uuid:
+            return _LIMIT_WAIT, "already_resent", refusal.error_uuid
+        screen = await _read_limit_screen(container)
+        if screen is None or screen.dialog != scr.LIMIT_MENU:
+            return (_LIMIT_WAIT, "screen_unread", refusal.error_uuid) if screen is None \
+                else (_LIMIT_GONE, "", refusal.error_uuid)
+        try:
+            sent = await _keys(container, ["send-keys", "-t", f"main:{tmx.SESSION_WINDOW}",
+                                           "Escape"])
+        except TimeoutError:
+            sent = 1
+        if sent != 0:
+            return _LIMIT_WAIT, "keys_not_sent", refusal.error_uuid
+        box = ""
+        for _ in range(_LIMIT_ESC_POLLS):
+            await asyncio.sleep(_LIMIT_ESC_POLL_S)
+            screen = await _read_limit_screen(container)
+            if screen is not None and screen.dialog != scr.LIMIT_MENU:
+                box = screen.input_box
+                break
+        if not box:
+            return _LIMIT_WAIT, "menu_still_open", refusal.error_uuid
+        ss.limit_refusals_handled[name] = refusal.error_uuid
+        audit.log_event("session_limit_menu_closed", session=name,
+                        refusal_uuid=refusal.error_uuid, input_box=box)
+        com.session_changed(name)
+        if box != scr.EMPTY:
+            # Not the empty input box: text in it (a person's, or the prompt put back) or
+            # another dialog. Nothing is pasted on top of either.
+            audit.log_event("session_limit_prompt_not_resent", session=name,
+                            refusal_uuid=refusal.error_uuid, input_box=box)
+            return _LIMIT_DONE, "", refusal.error_uuid
+        _requeue_refused(container, name, refusal, instance)
+    return _LIMIT_DONE, "", refusal.error_uuid
+
+
+def _requeue_refused(container: str, name: str, refusal: ts.LimitRefusal,
+                     instance: str) -> None:
+    """Put the refused prompt back at the head of the session's queue, as it was sent (its
+    provenance header included), and start the drainer. Called under the send lock. Its
+    reply is delivered as a reply to an aidc paste: the transcript does not say who sent
+    the refused prompt."""
+    text = " ".join(refusal.prompt.split("\n")).strip()
+    prompt = ts.QueuedPrompt(text=ts.unframed(text).strip() or text, enqueued_at=ts.now_iso(),
+                             conversation_id=dlv.watched_conversation(name), paste_text=text,
+                             session_instance=instance)
+    queue = ss.pending_sends.setdefault(name, [])
+    queue.insert(0, prompt)
+    for q in queue[1:]:
+        q.waiting_reason = "queued_behind"
+    persist_queue(name)
+    audit.log_event("session_limit_prompt_resent", session=name,
+                    refusal_uuid=refusal.error_uuid, prompt_id=prompt.prompt_id,
+                    prompt_len=len(text), depth=len(queue))
+    _spawn_drainer(container, name)
+
+
 _DROPPED_NOTE = ("[Not delivered: the session '{session}' was removed before this prompt "
                  "could be pasted. It was never seen by the agent.]")
 
@@ -811,7 +998,10 @@ WAITING_EXPLAINED = {
     tn.WHY_NOT_AT_PROMPT: ("Claude is showing a dialog instead of its prompt: a first-launch "
                            "screen (session_status names it in `dialog`) or a permission "
                            "prompt (session_status says why \"waiting_on_permission\"), which "
-                           "a person at the session answers"),
+                           "a person at the session answers, or its usage-limit menu "
+                           "(`dialog` \"limit_menu\"), which aidc closes once the account "
+                           "broker has moved the session to another account, sending the "
+                           "refused prompt again first"),
     tn.WAIT_ON_QUESTION: ("Claude is asking a question (its question menu is open, "
                           "session_status says why \"waiting_on_question\"), and text typed "
                           "now would not answer it; the prompt goes in once the question is "
@@ -1006,7 +1196,8 @@ QUESTION_NOT_ANSWERED = {
 #: (a question menu is never one: open_question reads it as a question, and
 #: answer_question_menu takes the screen for answered then)
 _DIALOG_NAMES = {scr.TRUST_PROMPT: "the folder-trust prompt",
-                 scr.ADD_DIR_PROMPT: "the prompt to add a folder"}
+                 scr.ADD_DIR_PROMPT: "the prompt to add a folder",
+                 scr.LIMIT_MENU: "Claude's usage-limit menu"}
 
 
 def dialog_name(screen: scr.ScreenState) -> str:

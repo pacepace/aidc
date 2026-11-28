@@ -6,6 +6,7 @@ No MCP types here (test_service_boundary): the tools in tearstools/ adapt it.
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Awaitable
 
 from aidc_mcp import backend
@@ -70,6 +71,48 @@ def hooks_answer(output: str) -> bool | None:
     if status in ("1", "2"):   # no match, or no settings file at all
         return False
     return None
+
+
+#: The account files in the session's Claude config dir: the broker writes the account it gave
+#: the session (first line of .aidc-account), and the StopFailure rate_limit hook
+#: (.devcontainer/claude-usage.sh) the account a limit was hit on ({account, at_s, kind}).
+ACCOUNT_FILE = ".aidc-account"
+LIMIT_FILE = ".aidc-limit.json"
+_PROBE_DONE = "aidc-probe:ok"
+_ACCOUNTS_PROBE = (
+    'd="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; '
+    'a=$(head -n1 -- "$d/$1") && l=$(cat -- "$d/$2") && '
+    'printf "%s\\n%s\\n%s\\n" "$a" "$l" "$3"')
+
+
+async def limit_accounts(container: str) -> tuple[str, dict] | None:
+    """The account the broker gave the session now and the session's last limit record, read
+    in one exec as user vscode from its Claude config dir (CLAUDE_CONFIG_DIR on both backends).
+    None when either cannot be read or the exec fails: the probe prints its closing line only
+    when both reads succeeded, so a failed exec (no output) is never taken for an answer. A
+    timeout around the call kills the exec."""
+    proc = await asyncio.create_subprocess_exec(
+        *backend.exec_argv(container, ["sh", "-c", _ACCOUNTS_PROBE, "sh", ACCOUNT_FILE,
+                                       LIMIT_FILE, _PROBE_DONE], user="vscode"),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    out, _ = await _killed_on_cancel(proc, proc.communicate())
+    return limit_accounts_answer(out.decode("utf-8", errors="replace"))
+
+
+def limit_accounts_answer(output: str) -> tuple[str, dict] | None:
+    """limit_accounts' reading of what the probe printed: (account now, limit record)."""
+    lines = output.rstrip("\n").split("\n")
+    if len(lines) < 3 or lines[-1] != _PROBE_DONE:
+        return None
+    try:
+        record = json.loads("\n".join(lines[1:-1]))
+    except ValueError:
+        return None
+    if not isinstance(record, dict):
+        return None
+    return lines[0].strip(), record
 
 
 async def capture_screen(container: str, window: str) -> str:

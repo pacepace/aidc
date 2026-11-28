@@ -95,8 +95,21 @@ EXTENDED_IN_2_0 = {
          "dialog (\"trust_prompt\" while Claude shows its folder-trust screen,\n"
          "\"add_dir_prompt\" while it asks about a folder added with --add-dir; only a person\n"
          "at the session can answer either, with why \"claude_not_at_prompt\"; \"question\" while\n"
-         "its question menu is open; absent\n"
+         "its question menu is open; \"limit_menu\" while Claude Code's usage-limit menu is up\n"
+         "after a prompt hit the account's limit: aidc closes it and sends the refused prompt\n"
+         "again once your account broker has moved the session to another account, and\n"
+         "otherwise (switching waits for you, or every account is spent) it waits for a\n"
+         "person at the session; absent\n"
          "otherwise), claude_running,"),
+        # ... and the usage-limit menu (K8S-17, owner ruling 2026-11-28): an orchestrator
+        # whose prompts wait behind it sees whether aidc will close it or a person must
+    ],
+    # the dialog a session shows, as session_status gives it (the usage-limit menu, owner
+    # ruling 2026-11-28): a list of sessions shows which one waits on a person
+    "session_list": [
+        ("turn right now), the conversation its",
+         "turn right now), dialog (as session_status\n"
+         "gives it, only while Claude shows one instead of its input box), the conversation its"),
     ],
     # The git agent's question about a git request (K8S-05): the answer decides the request
     # and chooses the option in the agent's question menu, which takes no typed text (live

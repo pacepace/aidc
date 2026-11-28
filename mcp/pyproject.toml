@@ -56,7 +56,8 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-markers = ["real_hooks_probe: run the real hooks-installed probe (conftest stubs it otherwise)"]
+markers = ["real_hooks_probe: run the real hooks-installed probe (conftest stubs it otherwise)",
+           "real_limit_recovery: run the usage-limit menu's recovery (conftest stubs it otherwise)"]
 testpaths = ["tests"]
 
 [tool.ruff]

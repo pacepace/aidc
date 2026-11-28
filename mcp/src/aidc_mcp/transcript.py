@@ -1129,6 +1129,66 @@ def unanswered_prompt_turn(objs: list[dict]) -> Turn | None:
     return Turn(terminal_uuid=anchor, text="", prompts=prompts, interrupted=True)
 
 
+#: An API-error line is a usage-limit refusal when Claude Code names its error so
+#: (``"error": "rate_limit"``) or its words name a limit ("You've hit your weekly limit ·
+#: resets …", measured on 2.1.332). Claude Code writes the line itself: it is never Claude's
+#: reply, so its words cannot be a quote.
+_LIMIT_ERRORS = frozenset({"rate_limit"})
+_LIMIT_WORDS_RE = re.compile(r"\blimit\b", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class LimitRefusal:
+    """A prompt the account's usage limit refused: the API-error line's uuid (one per
+    refusal), when it was written (epoch seconds, None when the line does not say), and the
+    prompt as the transcript holds it (what was pasted or typed)."""
+
+    error_uuid: str
+    at: float | None
+    prompt: str
+
+
+def _is_limit_error(obj: dict) -> bool:
+    if not obj.get("isApiErrorMessage"):
+        return False
+    if obj.get("error") in _LIMIT_ERRORS:
+        return True
+    raw = obj.get("message")
+    return bool(_LIMIT_WORDS_RE.search(_text_of(raw if isinstance(raw, dict) else {})))
+
+
+def limit_refusal(objs: list[dict]) -> LimitRefusal | None:
+    """The refusal the transcript ends on, or None: its last message line is an API error
+    that names a usage limit, and the prompt it refused is the last real prompt line before
+    it (typed, pasted, or one Claude Code held and ran). Once that prompt is sent again, a
+    prompt line follows the error and the refusal is no longer at the tail, so it is found
+    only until it is answered. A turn opened by Claude Code itself (a background task's
+    notice) or a local command has no prompt anyone sent: None."""
+    error: dict | None = None
+    for index in range(len(objs) - 1, -1, -1):
+        obj = objs[index]
+        otype = obj.get("type")
+        if not isinstance(otype, str) or _is_skippable(obj) or otype not in _MESSAGE_TYPES:
+            continue
+        if error is None:
+            if otype != "assistant" or not _is_limit_error(obj) or not _uuid_of(obj):
+                return None
+            error = obj
+            continue
+        if otype == "assistant" or _role(obj) != "user" or obj.get("isMeta"):
+            continue
+        if _is_interrupt_marker(obj) or not _is_real_user_prompt(obj):
+            continue
+        if _ends_without_reply(objs, index):
+            return None
+        text = queued_prompt_text(obj) or (
+            "" if _is_system_sourced_prompt(obj) else human_prompt_text(obj))
+        if not text:
+            return None
+        return LimitRefusal(error_uuid=_uuid_of(error), at=wall_time(error), prompt=text)
+    return None
+
+
 @dataclass(frozen=True)
 class OpenTurn:
     """The turn the transcript shows open: the line that opened it (None when that line

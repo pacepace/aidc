@@ -12,6 +12,7 @@ from aidc_mcp.screen import (
     EMPTY,
     FIRST_LAUNCH_DIALOGS,
     HAS_TEXT,
+    LIMIT_MENU,
     NOT_AT_PROMPT,
     QUESTION_MENU,
     TRUST_PROMPT,
@@ -109,6 +110,39 @@ def test_a_reply_quoting_the_question_menu_is_not_one():
 def test_a_permission_menu_is_not_the_question_menu():
     state = classify(RULE + "\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n")
     assert state.dialog == "" and state.question is None
+
+
+LIMIT = SCREENS / "claude-2.1.332-limit-menu.ansi"
+
+
+def test_the_usage_limit_menu_is_named():
+    """Claude Code 2.1.332's menu after a prompt hit the account's weekly limit (live
+    2026-11-28; a plain capture, home path replaced): no input box, a dialog of its own."""
+    state = classify(LIMIT.read_text())
+    assert state.input_box == NOT_AT_PROMPT and state.dialog == LIMIT_MENU
+    assert LIMIT_MENU not in FIRST_LAUNCH_DIALOGS and state.question is None
+
+
+def test_a_reply_quoting_the_limit_menu_is_not_one():
+    """Quoted above the live input box (a reply, a diff), the menu's rows are text."""
+    rule = "─" * 80
+    state = classify(LIMIT.read_text().rstrip("\n") + "\n"
+                     + "\n".join(["", rule, "❯\xa0", rule, "  ? for shortcuts"]))
+    assert state.input_box == EMPTY and state.dialog == ""
+
+
+@pytest.mark.parametrize("text", [
+    # A permission menu below a quoted copy: its own rule comes after the quoted `▔` row.
+    LIMIT.read_text().rstrip("\n").rsplit("\n", 1)[0] + "\n" + "─" * 80
+    + "\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n",
+    # The title without the menu's option is not the menu.
+    "▔" * 80 + "\n  What do you want to do?\n\n  ❯ 1. Yes\n\n  Enter to confirm · Esc to cancel\n",
+    # The option without the title first.
+    "▔" * 80 + "\n  Pick one\n  ❯ 1. Stop and wait for limit to reset\n\n  Esc to cancel\n",
+])
+def test_a_dialog_quoting_the_limit_menu_is_not_that_menu(text):
+    state = classify(text)
+    assert state.input_box == NOT_AT_PROMPT and state.dialog == ""
 
 
 RULE = "─" * 80

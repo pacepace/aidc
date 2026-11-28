@@ -99,7 +99,8 @@ class SessionList(AidcTool):
 
         `sessions` holds, per session: name, container status, profile, started,
         tainted ({at, trigger, domain} or null), repo, branch, claude_running, working
-        (whether its coding agent is working on a turn right now), the conversation its
+        (whether its coding agent is working on a turn right now), dialog (as session_status
+        gives it, only while Claude shows one instead of its input box), the conversation its
         webhook delivers to, and how many sent prompts wait to be pasted. A container
         that is up is not an agent that is working: read `working`. `raw` is the CLI's
         own table.
@@ -121,7 +122,11 @@ class SessionStatus(AidcTool):
         dialog ("trust_prompt" while Claude shows its folder-trust screen,
         "add_dir_prompt" while it asks about a folder added with --add-dir; only a person
         at the session can answer either, with why "claude_not_at_prompt"; "question" while
-        its question menu is open; absent
+        its question menu is open; "limit_menu" while Claude Code's usage-limit menu is up
+        after a prompt hit the account's limit: aidc closes it and sends the refused prompt
+        again once your account broker has moved the session to another account, and
+        otherwise (switching waits for you, or every account is spent) it waits for a
+        person at the session; absent
         otherwise), claude_running, and while working, what the turn is: working_on (the
         prompt it answers, or what else started it, e.g. "background task completed:
         ..."), started_by (what opened the turn: "prompt" a person's or a session_send

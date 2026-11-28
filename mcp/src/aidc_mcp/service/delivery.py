@@ -653,6 +653,13 @@ async def _drain_once_body(session: str, conversation_id: str, callback_base: st
 
     dropped: list[str] = []
     new = ts.extract_completed_turns(suffix, dropped)
+    if any(not t.ok for t in new) and ts.limit_refusal(objs) is not None:
+        # A turn ended on the account's usage limit: Claude Code's limit menu is up. Watched
+        # whether or not anything is queued, so a switch of account resends the refused
+        # prompt with no one at the keyboard (sending.start_limit_recovery). Imported here:
+        # sending imports this module.
+        from aidc_mcp.service import sending
+        sending.start_limit_recovery(backend.target(session), session)
     if detect_interrupts:
         cut_off = _interrupted_before_output(session, conversation_id, suffix, active,
                                              wall_now_fn(), transcripts_base)

@@ -60,8 +60,9 @@ TURN_UNKNOWN = "unknown"
 PREDATES_HOOK_EVENTS = "session_predates_hook_events"
 
 # The `why` and paste reason of a session whose Claude shows a dialog instead of its input
-# box; for a first-launch screen (screen.FIRST_LAUNCH_DIALOGS) the screen's `dialog` names
-# which. Not screen.NOT_AT_PROMPT, which is an input_box value.
+# box; for a first-launch screen (screen.FIRST_LAUNCH_DIALOGS) or the usage-limit menu
+# (screen.LIMIT_MENU) the screen's `dialog` names which. Not screen.NOT_AT_PROMPT, which is
+# an input_box value.
 WHY_NOT_AT_PROMPT = "claude_not_at_prompt"
 #: why a session waits inside a turn: on a permission prompt, or on its question tool's menu
 #: (AskUserQuestion), which raises the same notification (permission_prompt)
@@ -490,8 +491,8 @@ def paste_reason(state: SessionState) -> str:
       claude_not_running    the claude window is at a shell
       claude_asking_question  Claude's question menu (AskUserQuestion) instead of the
                             input box: typed text goes nowhere until it is answered
-      claude_not_at_prompt  another dialog (a first-launch screen, a permission menu)
-                            instead of the input box
+      claude_not_at_prompt  another dialog (a first-launch screen, a permission menu, the
+                            usage-limit menu) instead of the input box
       screen_unrecognized   neither the input box nor a known dialog: a layout aidc
                             does not recognize (a screen excerpt is saved)
       claude_busy           Claude is working on a turn, or a prompt just pasted has

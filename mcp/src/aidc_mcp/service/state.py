@@ -173,6 +173,17 @@ drainer_failures: dict[str, int] = {}
 waiting_notice_shown: set[str] = set()
 
 
+# Claude's usage-limit menu (screen.LIMIT_MENU): the one task per session that watches it
+# and, once the account broker has moved the session to another account, closes it and
+# sends the refused prompt again (sending.start_limit_recovery).
+limit_recoveries: dict[str, asyncio.Task[None]] = {}
+# The refusal (its API-error line's uuid) whose menu was closed and prompt sent again, by
+# session: at most once per refusal. In memory only, deliberately: once the prompt is sent
+# again a prompt line follows the error, so the refusal is no longer at the transcript's
+# tail and is not found again after a restart either (transcript.limit_refusal).
+limit_refusals_handled: dict[str, str] = {}
+
+
 def forget_session_send_state(name: str) -> None:
     """Send-path state lives as long as the session, not as long as a watcher: a
     session_unwatch must not drop a paste's busy hold. Every table whose lifetime is
@@ -333,6 +344,7 @@ LIFETIMES: dict[str, tuple[str, str]] = {
     "session_instances": (SESSION, ""),
     "drainer_failures": (SESSION, ""),
     "taint_reported": (SESSION, ""),
+    "limit_refusals_handled": (SESSION, ""),
     "freeze_trouble": (SESSION, ""),
     "settle_state": (WATCH, ""),
     "logged_withdrawn_drops": (WATCH, ""),
@@ -342,6 +354,7 @@ LIFETIMES: dict[str, tuple[str, str]] = {
     "_drain_locks": (WATCH, ""),
     "background_tasks": (TASK, "each task removes itself when done (common.fire)"),
     "pending_drainers": (TASK, "the drainer removes itself when it ends"),
+    "limit_recoveries": (TASK, "the limit-menu task removes itself when it ends"),
     "session_watchers": (TASK, "the watcher's done callback, or session_unwatch"),
     "git_answers_claimed": (TASK, "the answer that claimed a request id removes it when it "
                                   "ends, and the session's entry once it is empty"),

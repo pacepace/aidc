@@ -130,9 +130,8 @@ async def session_report(name: str) -> dict[str, Any]:
         "working": working,
         "turn": state.turn,
         "why": state.why,
-        # The first-launch screen Claude shows instead of its input box (trust_prompt,
-        # add_dir_prompt), only
-        # while it shows one: it waits for a person, and the bare why does not say which.
+        # The dialog Claude shows instead of its input box (trust_prompt, add_dir_prompt,
+        # question, limit_menu), only while it shows one: the bare why does not say which.
         **({"dialog": state.screen.dialog}
            if state.screen is not None and state.screen.dialog else {}),
         # What the open turn is: what opened it, since when, its newest step. Read
@@ -304,6 +303,7 @@ async def list_sessions() -> dict[str, Any]:
         return {**row, "tainted": report["tainted"], "repo": report["repo"],
                 "branch": report["branch"], "claude_running": report["claude_running"],
                 "working": report["working"],
+                **({"dialog": report["dialog"]} if "dialog" in report else {}),
                 "watched_conversation_id": report["watched_conversation_id"],
                 "claude_account": report["claude_account"],
                 "queue_depth": len(ss.pending_sends.get(name, []))}

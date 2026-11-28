@@ -1263,7 +1263,9 @@ The audit log names each step: `session_limit_esc_sent` when Esc is pressed,
 prompt went in after the refusal before it could be sent again. A menu that Esc closes only
 after the pass that pressed it stopped looking is finished by the next pass (the server
 remembers which refusal it pressed Esc for): `session_limit_menu_closed` with `seen_late`, then
-the prompt queued as above, or why not logged. It never ends without a word.
+the prompt queued as above, or why not logged. It never ends without a word, except across a
+restart of the MCP server in the seconds between the Esc and the next pass: which refusal got
+the Esc is kept in memory only, so there the `session_limit_esc_sent` line is the record.
 The resent prompt's reply is delivered as a reply to an aidc paste (the transcript does not say
 who sent the refused one).
 

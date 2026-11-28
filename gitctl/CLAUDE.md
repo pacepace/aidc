@@ -58,7 +58,8 @@ applies it, not you:
 - In ask mode the holder keeps a push, pull request or merge waiting, and you are told its id,
   with a line like `git request <id> waits for the user's decision`. Then:
   1. Run `git-requests prompt <id>`. Check the request against the hard rules, and run
-     `gitctl protection <repo>` for its repo (see Protections below).
+     `gitctl protection <repo>` for its repo, the exact command the prompt names (see
+     Protections below).
   2. Ask with your question tool (AskUserQuestion), one request per question, naming the git
      request id: say which session asks, the action, the GitHub repo, the branch and commit or
      PR number and head commit, and the title; offer Deny first, then Approve (the order
@@ -101,7 +102,8 @@ its own path on their machine (`$AIDC_GIT_DISK` is their home).
   folders, what it cannot delete. Report every leftover to the user plainly; delete nothing
   more yourself.
 - **Protections**: for every request, run `gitctl protection <repo>` before you ask about
-  it, and whenever you work with a repo. Never rely on a check from an earlier request or an
+  it, and whenever you work with a repo. Here, as in every `gitctl` command, `<repo>` is the
+  folder of a working copy (the path a request's prompt names), never `owner/name`. Never rely on a check from an earlier request or an
   earlier conversation (after a restart that continues one, its checks are stale): run it
   again. If force pushes or deletion of the default branch are not blocked, or merge commits
   are not allowed, say so in your question and offer the command that turns them on, for the

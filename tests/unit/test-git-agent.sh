@@ -72,6 +72,9 @@ assert_not_has "no procedure says to run a command in the working copy (that tak
 assert_has "a merge is a request, tidied after" "a request the same way (always a merge
   commit; the holder tidies after it)" "$md"
 assert_has "protections: checked; the user turns them on" '`aidc git protect <repo>`' "$md"
+assert_has "gitctl's <repo> is a working copy's folder, never owner/name (live 2026-11-28: the agent tried owner/name first)" \
+    '`<repo>` is the
+  folder of a working copy (the path a request'"'"'s prompt names), never `owner/name`.' "$md"
 assert_has "leftovers are reported" "Report every leftover to the user" "$md"
 hook() { jq -n --arg t "$1" --arg k "$2" --arg v "$3" '{tool_name: $t, tool_input: {($k): $v}}' \
     | bash "$G/claude-hook.sh" "$G/managed-settings.json" >/dev/null 2>&1; echo $?; }

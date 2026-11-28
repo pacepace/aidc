@@ -283,6 +283,29 @@ usage s1 b 80 "$(( $(date +%s) + 3600 ))"
 broker pass 2>/dev/null
 assert_eq "b -> a again: after the last comes the first" "a" "$(cat "$BROKER_ACCESS/s1/.aidc-account")"
 
+echo "== any number of accounts: four, one unlisted, a spent one skipped, the cycle wraps"
+fresh 21 '{"accounts":[{"name":"w","switch_at":50},{"name":"x","switch_at":50},{"name":"y","switch_at":50}]}'
+broker login w >/dev/null 2>&1; broker login x >/dev/null 2>&1; broker login y >/dev/null 2>&1
+broker login z >/dev/null 2>&1
+broker session s1 2>/dev/null
+broker pass 2>/dev/null
+assert_eq "the first of the configured order is used first" "w" "$(cat "$BROKER_ACCESS/s1/.aidc-account")"
+assert_eq "the cycle: the configured order, then the unlisted account" "w x y z" \
+    "$(broker list --json | jq -r '[.accounts[].name] | join(" ")')"
+usage s1 w 60 "$(( $(date +%s) + 3600 ))"
+broker pass 2>/dev/null
+assert_eq "w -> x" "x" "$(cat "$BROKER_ACCESS/s1/.aidc-account")"
+# y hit its weekly limit in another session (the broker's record of it)
+jq --argjson t "$(( $(date +%s) + 3600 ))" '.accounts.y.limited_until_s = $t | .accounts.y.limit_kind = "weekly"' \
+    "$BROKER_HOME/state.json" > "$W/s" && mv "$W/s" "$BROKER_HOME/state.json"
+usage s1 x 60 "$(( $(date +%s) + 3600 ))"
+broker pass 2>/dev/null
+assert_eq "x -> z: y, at its weekly limit, is skipped" "z" "$(cat "$BROKER_ACCESS/s1/.aidc-account")"
+jq '.accounts.w.resets_at = 1' "$BROKER_HOME/state.json" > "$W/s" && mv "$W/s" "$BROKER_HOME/state.json"
+usage s1 z 95 "$(( $(date +%s) + 3600 ))"
+broker pass 2>/dev/null
+assert_eq "z -> w: past the fourth comes the first, whose week reset" "w" "$(cat "$BROKER_ACCESS/s1/.aidc-account")"
+
 echo "== wait mode: the switch waits for the user"
 fresh 10 '{"accounts":[{"name":"work","switch_at":90},{"name":"personal","switch_at":90}],"switch":"wait"}'
 broker login work >/dev/null 2>&1; broker login personal >/dev/null 2>&1

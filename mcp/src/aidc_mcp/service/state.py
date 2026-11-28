@@ -182,6 +182,11 @@ limit_recoveries: dict[str, asyncio.Task[None]] = {}
 # again a prompt line follows the error, so the refusal is no longer at the transcript's
 # tail and is not found again after a restart either (transcript.limit_refusal).
 limit_refusals_handled: dict[str, str] = {}
+# The refusal (its error line's uuid) aidc last sent Esc to the limit menu for, by session,
+# until that refusal is handled: a menu that closes only after the pass that sent Esc stopped
+# looking is then known to have been closed by aidc, and its prompt is sent again (or why
+# not is logged) by the next pass, never dropped without a word.
+limit_esc_sent: dict[str, str] = {}
 
 
 def forget_session_send_state(name: str) -> None:
@@ -345,6 +350,7 @@ LIFETIMES: dict[str, tuple[str, str]] = {
     "drainer_failures": (SESSION, ""),
     "taint_reported": (SESSION, ""),
     "limit_refusals_handled": (SESSION, ""),
+    "limit_esc_sent": (SESSION, ""),
     "freeze_trouble": (SESSION, ""),
     "settle_state": (WATCH, ""),
     "logged_withdrawn_drops": (WATCH, ""),

@@ -89,18 +89,34 @@ that ships separately.
 - **Rule**: the frozen mark is written only after every egress rule is cut; a sidecar that cannot
   be read is "unknown", never "not frozen".
 
-### A cluster session ↔ the user's Claude account broker (files in the session's Claude config dir)
+### A session ↔ the user's Claude account broker (files in the session's Claude config dir)
+- **Backends**: both. In a cluster the broker is a pod and the session's folder is on the
+  `claude-config` claim; on Docker the broker is the container `aidc-claude-broker`
+  (`scripts/docker/broker.sh`, the same `broker/claude-broker.sh`) and the folder is on the
+  volume `aidc-claude-config`, mounted at `/home/vscode/.claude` by a session the broker manages
+  (`AIDC_CLAUDE_BROKER=1`, whose managed settings get the same status line and rate-limit hook).
 - **Producer → consumer**: the broker (`broker/claude-broker.sh`) writes `.credentials.json`
-  (access token only), `.aidc-account` and `.aidc-notice` into each session's folder of
-  `claude-config`; the session's Claude and `aidc-claude-usage` read them. `aidc-claude-usage`
+  (access token only), `.aidc-account` and `.aidc-notice` into each session's folder; the
+  session's Claude and `aidc-claude-usage` read them. `aidc-claude-usage`
   (`.devcontainer/claude-usage.sh`, in the session) writes `.aidc-usage.json`
-  (`{account, seven_day, resets_at, at_s}`) and `.aidc-limit.json` (`{account, at_s}`); the
-  broker reads them.
+  (`{account, seven_day, resets_at, at_s}`) and, from its StopFailure rate_limit hook,
+  `.aidc-limit.json` (`{account, at_s, kind}`); the broker reads them. aidc-mcp's limit recovery
+  (`service/sending.py` limit_menu_pass / _account_switched, through `service/tmux.py`
+  limit_accounts, one exec as `vscode` in the session) reads the first line of `.aidc-account`
+  and the `account` and `at_s` of `.aidc-limit.json`, to decide whether the session was moved
+  off the account a usage limit refused a prompt on.
 - **Contract**: every file by temp then rename; the refresh token never in a session's folder;
   a report names the account it measured (the producer's, not the consumer's guess).
-- **Rule**: `at_s` is the session pod's clock and is compared only with the broker's within a
-  freshness window of half an hour; a report naming no account is not counted. The session image
-  and the broker image are built by the same `aidc k8s build`, so their versions match.
+- **Rule**: `at_s` is the session's clock. The broker compares it with its own within a
+  freshness window of half an hour; a report naming no account is not counted. aidc-mcp counts
+  the session as switched only when both files are read, the account now (`.aidc-account`) and
+  the limit record's `account` are both non-empty and differ, and the record's `at_s` is no
+  more than 30 s (`_LIMIT_RECORD_SLACK_S`) before the refusal's error line in the transcript
+  (the hook and Claude Code share the session container's clock); anything else leaves the limit
+  menu for a person. Renaming `account`, dropping `at_s`, writing the record late or not for some
+  limits stops that recovery. The session image and the broker image are built by the same
+  `aidc k8s build` in a cluster, and on Docker are both tagged with the aidc version
+  (`aidc/broker:<version>`, built by `aidc rebuild`), so their versions match.
 
 ### A cluster session ↔ the user's MCP server: the account and the lease (the transcript mirror)
 - **Producer**: in the session, `aidc-claude-usage` writes `claude-account.json`

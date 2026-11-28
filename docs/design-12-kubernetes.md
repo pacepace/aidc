@@ -1257,8 +1257,13 @@ either. A session refused again on the new account gets a new error line and a f
 Anything that cannot be read (the screen, the transcript, the files, the exec) leaves the menu
 up; so does an account that has not changed (`claude_account_switch: wait`, or every account
 spent), which waits for a person and is logged (`session_limit_menu_left`) when the watch ends.
-The audit log names each step: `session_limit_menu_closed`, `session_limit_prompt_resent`, and
-`session_limit_prompt_not_resent` when Esc left text or another dialog in place of the empty box.
+The audit log names each step: `session_limit_esc_sent` when Esc is pressed,
+`session_limit_menu_closed`, `session_limit_prompt_resent`, and `session_limit_prompt_not_resent`
+(with its `reason`) when Esc left text or another dialog in place of the empty box, or when a
+prompt went in after the refusal before it could be sent again. A menu that Esc closes only
+after the pass that pressed it stopped looking is finished by the next pass (the server
+remembers which refusal it pressed Esc for): `session_limit_menu_closed` with `seen_late`, then
+the prompt queued as above, or why not logged. It never ends without a word.
 The resent prompt's reply is delivered as a reply to an aidc paste (the transcript does not say
 who sent the refused one).
 

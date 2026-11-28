@@ -347,6 +347,126 @@ async def test_the_watch_recovers_once_the_broker_switches(monkeypatch):
     assert s.named("session_limit_menu_left") == []
 
 
+@pytest.mark.real_limit_recovery
+async def test_a_saved_queue_not_read_yet_is_read_before_the_prompt_goes_back(monkeypatch):
+    """A startup whose queue load failed leaves the saved queue unread: putting the refused
+    prompt back reads it first, so saving the queue keeps its prompts behind the refused one."""
+    s = Session(monkeypatch)
+    saved = [ts.QueuedPrompt(text="saved one", enqueued_at=ts.now_iso(), paste_text="saved one"),
+             ts.QueuedPrompt(text="saved two", enqueued_at=ts.now_iso(), paste_text="saved two")]
+    ts.save_send_queue(ss.WATCHER_STATE_DIR, "sess", saved)
+    assert "sess" not in ss.queue_loaded and "sess" not in ss.pending_sends
+
+    assert (await snd.limit_menu_pass("c", "sess"))[0] == "done"
+
+    assert [q.paste() for q in ss.pending_sends["sess"]] == [FRAMED, "saved one", "saved two"]
+    queues, _ = ts.load_send_queues(ss.WATCHER_STATE_DIR)
+    assert [q.paste() for q in queues["sess"]] == [FRAMED, "saved one", "saved two"]
+    assert "sess" in ss.queue_loaded and s.keys == [ESCAPE]
+    assert s.named("session_limit_prompt_resent")[0]["depth"] == 3
+
+
+class SlowMenu(Session):
+    """Esc closes the menu only after the pass that sent it has stopped looking."""
+
+    def __init__(self, monkeypatch, **kwargs):
+        super().__init__(monkeypatch, **kwargs)
+        self.esc_seen = False
+
+    async def tmux(self, container, args):
+        self.keys.append(args)
+        if args[-1] == "Escape":
+            self.esc_seen = True
+        return 0
+
+    def redraw(self):
+        """Claude Code finally draws the screen Esc left."""
+        self.menu_up = not self.esc_seen
+
+
+@pytest.mark.real_limit_recovery
+async def test_esc_is_logged_when_it_is_sent(monkeypatch):
+    s = SlowMenu(monkeypatch)
+    outcome, reason, _ = await snd.limit_menu_pass("c", "sess")
+    assert (outcome, reason) == ("waiting", "menu_still_open")
+    assert s.named("session_limit_esc_sent") == [{"session": "sess", "refusal_uuid": "err-1"}]
+    assert ss.limit_esc_sent["sess"] == "err-1"
+
+
+@pytest.mark.real_limit_recovery
+async def test_a_menu_closed_late_by_our_esc_still_sends_the_prompt_again(monkeypatch):
+    s = SlowMenu(monkeypatch)
+    await snd.limit_menu_pass("c", "sess")
+    s.redraw()
+
+    outcome, _, refusal = await snd.limit_menu_pass("c", "sess")
+
+    assert (outcome, refusal) == ("done", "err-1")
+    assert s.keys == [ESCAPE]
+    assert [q.paste() for q in ss.pending_sends["sess"]] == [FRAMED]
+    assert s.spawned == ["sess"]
+    assert ss.limit_refusals_handled["sess"] == "err-1" and "sess" not in ss.limit_esc_sent
+    closed = s.named("session_limit_menu_closed")
+    assert closed == [{"session": "sess", "refusal_uuid": "err-1", "input_box": "empty",
+                       "seen_late": True}]
+    assert s.named("session_limit_prompt_resent")[0]["refusal_uuid"] == "err-1"
+
+
+@pytest.mark.real_limit_recovery
+async def test_a_menu_closed_late_onto_text_logs_why_the_prompt_was_not_sent(monkeypatch):
+    s = SlowMenu(monkeypatch, after_esc=TYPED_SCREEN)
+    await snd.limit_menu_pass("c", "sess")
+    s.redraw()
+    assert (await snd.limit_menu_pass("c", "sess"))[0] == "done"
+    assert "sess" not in ss.pending_sends and s.spawned == []
+    assert s.named("session_limit_prompt_not_resent") == [
+        {"session": "sess", "refusal_uuid": "err-1", "input_box": "has_text",
+         "reason": "input_box_not_empty"}]
+
+
+@pytest.mark.real_limit_recovery
+async def test_a_menu_closed_late_after_the_transcript_moved_on_logs_it(monkeypatch):
+    """A prompt went in after the refusal (a person sent it again, say): ours is not sent
+    again on top of it, and the log says so."""
+    s = SlowMenu(monkeypatch)
+    await snd.limit_menu_pass("c", "sess")
+    s.redraw()
+    s.objs = [*REFUSED, _prompt("u3", "typed by a person")]
+    assert (await snd.limit_menu_pass("c", "sess"))[0] == "done"
+    assert "sess" not in ss.pending_sends and s.spawned == []
+    assert s.named("session_limit_prompt_not_resent") == [
+        {"session": "sess", "refusal_uuid": "err-1", "reason": "refusal_not_at_tail"}]
+    assert "sess" not in ss.limit_esc_sent
+
+
+@pytest.mark.real_limit_recovery
+async def test_the_watch_finishes_a_menu_closed_late(monkeypatch):
+    """The watch's next pass, not a person, finishes what the late close left: the prompt is
+    queued, and the watch ends without leaving a menu."""
+    s = SlowMenu(monkeypatch)
+    monkeypatch.setattr(snd, "LIMIT_POLL_S", 0.001)
+    real_pass = snd.limit_menu_pass
+
+    async def redrawn(container, name):
+        result = await real_pass(container, name)
+        s.redraw()
+        return result
+
+    monkeypatch.setattr(snd, "limit_menu_pass", redrawn)
+    snd.start_limit_recovery("c", "sess")
+    await ss.limit_recoveries["sess"]
+    assert [q.paste() for q in ss.pending_sends["sess"]] == [FRAMED]
+    assert s.named("session_limit_menu_left") == []
+
+
+@pytest.mark.real_limit_recovery
+async def test_a_menu_never_closed_by_aidc_still_ends_as_gone(monkeypatch):
+    s = Session(monkeypatch)
+    s.menu_up = False
+    assert await snd.limit_menu_pass("c", "sess") == ("gone", "", "")
+    assert s.events == [] and "sess" not in ss.pending_sends
+
+
 # --- the triggers ------------------------------------------------------------------------
 
 async def test_the_drainers_free_check_starts_the_recovery(monkeypatch):

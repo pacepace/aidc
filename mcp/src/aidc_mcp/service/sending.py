@@ -11,6 +11,7 @@ import hashlib
 import os
 import time
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -740,16 +741,21 @@ async def limit_menu_pass(container: str, name: str) -> tuple[str, str, str]:
     """One look at the limit menu, and its recovery when it is due: (what was found, why it
     was left, the refusal's uuid). The menu is closed only when the screen shows it, the
     transcript ends on the refusal, that refusal has not been handled before, and the
-    session's account changed since its limit; anything that cannot be read leaves it."""
+    session's account changed since its limit; anything that cannot be read leaves it. A menu
+    found gone after aidc sent it Esc for the refusal at the transcript's tail was closed by
+    aidc, so its prompt is sent again (or why not is logged) as when Esc closed it at once."""
     screen = await _read_limit_screen(container)
     if screen is None:
         return _LIMIT_WAIT, "screen_unread", ""
     if screen.dialog != scr.LIMIT_MENU:
+        if name in ss.limit_esc_sent:
+            return await _closed_after_esc(container, name)
         return _LIMIT_GONE, "", ""
     objs, _, status = tn.session_transcript(name)
     refusal = ts.limit_refusal(objs) if status == "ok" else None
     if refusal is None:
         return _LIMIT_WAIT, "refusal_not_found", ""
+    _forget_moved_on_esc(name, refusal.error_uuid)
     if ss.limit_refusals_handled.get(name) == refusal.error_uuid:
         return _LIMIT_WAIT, "already_resent", refusal.error_uuid
     why = await _account_switched(container, refusal)
@@ -763,10 +769,18 @@ async def limit_menu_pass(container: str, name: str) -> tuple[str, str, str]:
         # head of the queue, so it is the first thing the new account is sent.
         if ss.limit_refusals_handled.get(name) == refusal.error_uuid:
             return _LIMIT_WAIT, "already_resent", refusal.error_uuid
+        # The saved queue is read first, as every writer of it does: saving the queue with
+        # the prompt put back must not save over prompts a failed startup load never read.
+        await load_persisted_queue(container, name)
         screen = await _read_limit_screen(container)
-        if screen is None or screen.dialog != scr.LIMIT_MENU:
-            return (_LIMIT_WAIT, "screen_unread", refusal.error_uuid) if screen is None \
-                else (_LIMIT_GONE, "", refusal.error_uuid)
+        if screen is None:
+            return _LIMIT_WAIT, "screen_unread", refusal.error_uuid
+        if screen.dialog != scr.LIMIT_MENU:
+            if ss.limit_esc_sent.get(name) == refusal.error_uuid:
+                # Closed since the first read, by the Esc an earlier pass sent.
+                return await _menu_closed(container, name, refusal, instance,
+                                          screen.input_box, late=True)
+            return _LIMIT_GONE, "", refusal.error_uuid
         try:
             sent = await _keys(container, ["send-keys", "-t", f"main:{tmx.SESSION_WINDOW}",
                                            "Escape"])
@@ -774,6 +788,9 @@ async def limit_menu_pass(container: str, name: str) -> tuple[str, str, str]:
             sent = 1
         if sent != 0:
             return _LIMIT_WAIT, "keys_not_sent", refusal.error_uuid
+        ss.limit_esc_sent[name] = refusal.error_uuid
+        audit.log_event("session_limit_esc_sent", session=name,
+                        refusal_uuid=refusal.error_uuid)
         box = ""
         for _ in range(_LIMIT_ESC_POLLS):
             await asyncio.sleep(_LIMIT_ESC_POLL_S)
@@ -782,18 +799,76 @@ async def limit_menu_pass(container: str, name: str) -> tuple[str, str, str]:
                 box = screen.input_box
                 break
         if not box:
+            # Looked at again on the next pass: still up, it gets Esc again; gone, it was
+            # closed by this Esc (limit_esc_sent) and is finished then.
             return _LIMIT_WAIT, "menu_still_open", refusal.error_uuid
-        ss.limit_refusals_handled[name] = refusal.error_uuid
-        audit.log_event("session_limit_menu_closed", session=name,
-                        refusal_uuid=refusal.error_uuid, input_box=box)
-        com.session_changed(name)
-        if box != scr.EMPTY:
-            # Not the empty input box: text in it (a person's, or the prompt put back) or
-            # another dialog. Nothing is pasted on top of either.
-            audit.log_event("session_limit_prompt_not_resent", session=name,
-                            refusal_uuid=refusal.error_uuid, input_box=box)
-            return _LIMIT_DONE, "", refusal.error_uuid
-        _requeue_refused(container, name, refusal, instance)
+        return await _menu_closed(container, name, refusal, instance, box)
+
+
+def _forget_moved_on_esc(name: str, refusal_uuid: str) -> None:
+    """aidc sent Esc for a refusal that is no longer the one at the transcript's tail (a
+    prompt went in after it, from a person or elsewhere): its prompt is not sent again,
+    and the log says so."""
+    esc_for = ss.limit_esc_sent.get(name)
+    if esc_for is None or esc_for == refusal_uuid:
+        return
+    ss.limit_esc_sent.pop(name, None)
+    if ss.limit_refusals_handled.get(name) == esc_for:
+        return
+    ss.limit_refusals_handled[name] = esc_for
+    audit.log_event("session_limit_prompt_not_resent", session=name, refusal_uuid=esc_for,
+                    reason="refusal_not_at_tail")
+
+
+async def _closed_after_esc(container: str, name: str) -> tuple[str, str, str]:
+    """The menu is gone and aidc had sent it Esc for a refusal it has not handled yet: the
+    Esc closed it after the pass that sent it stopped looking. The prompt goes back at the
+    head of the queue when the input box is free, under the same guards as when Esc closes
+    the menu at once; otherwise why not is logged. Nothing ends without a word."""
+    esc_for = ss.limit_esc_sent[name]
+    objs, _, status = tn.session_transcript(name)
+    if status != "ok":
+        return _LIMIT_WAIT, "refusal_not_found", esc_for
+    refusal = ts.limit_refusal(objs)
+    if refusal is None or refusal.error_uuid != esc_for:
+        _forget_moved_on_esc(name, refusal.error_uuid if refusal is not None else "")
+        return _LIMIT_DONE, "", esc_for
+    _, instance = await tn.session_instance(name)
+    lock = ss.session_send_locks.setdefault(name, asyncio.Lock())
+    async with lock:
+        if ss.limit_refusals_handled.get(name) == esc_for:
+            ss.limit_esc_sent.pop(name, None)
+            return _LIMIT_GONE, "", esc_for
+        await load_persisted_queue(container, name)
+        screen = await _read_limit_screen(container)
+        if screen is None:
+            return _LIMIT_WAIT, "screen_unread", esc_for
+        if screen.dialog == scr.LIMIT_MENU:
+            return _LIMIT_WAIT, "menu_still_open", esc_for
+        return await _menu_closed(container, name, refusal, instance, screen.input_box,
+                                  late=True)
+
+
+async def _menu_closed(container: str, name: str, refusal: ts.LimitRefusal, instance: str,
+                       box: str, *, late: bool = False) -> tuple[str, str, str]:
+    """aidc's Esc closed the menu, and the screen shows `box`: the refusal is handled, and
+    its prompt goes back at the head of the queue when the input box is empty. `late`: seen
+    closed on a later look than the one right after Esc. Called under the send lock, after
+    the saved queue was read."""
+    ss.limit_refusals_handled[name] = refusal.error_uuid
+    ss.limit_esc_sent.pop(name, None)
+    audit.log_event("session_limit_menu_closed", session=name,
+                    refusal_uuid=refusal.error_uuid, input_box=box,
+                    **({"seen_late": True} if late else {}))
+    com.session_changed(name)
+    if box != scr.EMPTY:
+        # Not the empty input box: text in it (a person's, or the prompt put back) or
+        # another dialog. Nothing is pasted on top of either.
+        audit.log_event("session_limit_prompt_not_resent", session=name,
+                        refusal_uuid=refusal.error_uuid, input_box=box,
+                        reason="input_box_not_empty")
+        return _LIMIT_DONE, "", refusal.error_uuid
+    _requeue_refused(container, name, refusal, instance)
     return _LIMIT_DONE, "", refusal.error_uuid
 
 
@@ -802,7 +877,8 @@ def _requeue_refused(container: str, name: str, refusal: ts.LimitRefusal,
     """Put the refused prompt back at the head of the session's queue, as it was sent (its
     provenance header included), and start the drainer. Called under the send lock. Its
     reply is delivered as a reply to an aidc paste: the transcript does not say who sent
-    the refused prompt."""
+    the refused prompt. The session's saved queue must have been read first
+    (load_persisted_queue), or saving this one would save over it."""
     text = " ".join(refusal.prompt.split("\n")).strip()
     prompt = ts.QueuedPrompt(text=ts.unframed(text).strip() or text, enqueued_at=ts.now_iso(),
                              conversation_id=dlv.watched_conversation(name), paste_text=text,
@@ -1316,6 +1392,147 @@ async def _answer_menu(container: str, name: str, choice: str, must_name: str
     return why_not, dialog
 
 
+@dataclass(frozen=True)
+class _GitAnswerOutcome:
+    """What session_send says about an answer to the git agent's question, for one reason
+    the menu was or was not answered (why_not): the status, whether the question was
+    answered (and so which audit event is logged), whether question_not_answered names the
+    reason, and the delivery text. The texts are templates, formatted once with: status
+    (this record's, so the prose always names the status the result carries), option, verb,
+    request_id, where (the reply goes), dialog, dialog_named (" (dialog)" or ""),
+    holder_said, why (QUESTION_NOT_ANSWERED's words) and settled (the already-decided
+    sentence, or "")."""
+    status: str
+    answered: bool
+    reports_why_not: bool
+    #: the request decided, or not run
+    delivery: str
+    #: the request run and failed: the sentence about the menu, inside _GIT_ANSWER_FAILED
+    failed_menu: str
+    #: decided before this answer, where that reads differently from `delivery`
+    already_delivery: str = ""
+
+    @property
+    def event(self) -> str:
+        return "git_question_answered" if self.answered else "git_question_not_answered"
+
+
+#: the delivery for a request the holder ran and that failed; {menu} is the outcome's
+#: failed_menu, put in before the whole is formatted
+_GIT_ANSWER_FAILED = (
+    "The {{option}} was carried out and FAILED (git_request.code git_request_not_decided, "
+    "git_request.failed): the git container says \"{{holder_said}}\". Git request "
+    "{{request_id}} is failed now. {menu} Nothing was typed into the session. Do NOT re-send "
+    "the answer: it would decide nothing. Tell the user why it failed (the git container's "
+    "words above); once its cause is fixed, the session can ask again.")
+# The question was answered already (by another answer, or at the git agent's terminal), so
+# it is not open, and nothing is left to send (live 2026-11-28: the winner of a race was told
+# it was still open). So is a question about another request in its place: the agent went on
+# to the next one, whose menu is never touched for this answer.
+_GONE_ANOTHER = ("The git agent's question about it was answered already: the question now "
+                 "on its screen is about another git request, and nothing was chosen in it "
+                 "(status {status}).")
+_GONE_NONE = ("The git agent's question about it was answered already: no question menu is "
+              "on its screen (status {status}), so nothing was chosen in it.")
+# Decided before this answer (another answer won the race, or it was decided outside): the
+# question is gone with it, and nothing is left to send.
+_GONE_ALREADY = ("git request {{request_id}} was already decided "
+                 "(git_request.already_decided). {gone} This answer approved or denied "
+                 "nothing, and nothing was sent. Do NOT re-send; git-requests show, or aidc "
+                 "git requests, says how it was decided.")
+# This answer decided it, and by the time the menu was read it had been answered (another
+# answer that lost at the holder chose its option, or a person did).
+_GONE_DONE = ("Decided: the {{option}} was carried out (git_request.done). {gone} The agent "
+              "goes on, and its reply comes {{where}}. Nothing was typed into the session. "
+              "Do NOT re-send.")
+# A dialog where the menu was, before anything was chosen: a person must answer it.
+_DIALOG_INSTEAD = ("The git agent's question is not on its screen: it shows {dialog} instead "
+                   "(status {status}, dialog), waiting for a person, and nothing was chosen.")
+_NOT_ANSWERED_MENU = "The git agent's question was not answered: {why}{dialog_named}."
+
+
+def _gone(said: str) -> _GitAnswerOutcome:
+    return _GitAnswerOutcome(
+        status="decided_no_question", answered=False, reports_why_not=True,
+        delivery=_GONE_DONE.format(gone=said), failed_menu=said,
+        already_delivery=_GONE_ALREADY.format(gone=said))
+
+
+#: the outcome for each why_not answer_question_menu (or the holder) gives; any other reason
+#: the menu was not answered is _GIT_ANSWER_NOT_ANSWERED
+_GIT_ANSWER_OUTCOMES: dict[str, _GitAnswerOutcome] = {
+    "": _GitAnswerOutcome(
+        status="answered_question", answered=True, reports_why_not=False,
+        delivery=("Answered: {option} was chosen in the git agent's question, so its turn "
+                  "goes on; its reply comes {where}.{settled} Nothing else was sent. "
+                  "Do NOT re-send."),
+        failed_menu=("{option} was chosen in the git agent's question, so it goes on and "
+                     "reports the failed request; its reply comes {where}.")),
+    # Another dialog in the question's place: the option was chosen and the question is gone
+    # (no longer open); what waits now is that dialog, named in `dialog`.
+    "another_dialog": _GitAnswerOutcome(
+        status="dialog_open", answered=True, reports_why_not=False,
+        delivery=("The git request's decision stands (git_request). {option} was chosen in "
+                  "the git agent's question, which is no longer open: its screen now shows "
+                  "{dialog} instead (status {status}, dialog), waiting for a person. Nothing "
+                  "was typed into the session. Tell the user to look at the git agent's "
+                  "terminal."),
+        failed_menu=("{option} was chosen in the git agent's question, which is no longer "
+                     "open: its screen now shows {dialog} instead (status {status}, dialog), "
+                     "waiting for a person; tell the user to look at the git agent's "
+                     "terminal.")),
+    "another_question": _gone(_GONE_ANOTHER),
+    "no_question_on_screen": _gone(_GONE_NONE),
+    "dialog_on_screen": _GitAnswerOutcome(
+        status="dialog_open", answered=False, reports_why_not=True,
+        delivery=("The git request's decision stands (git_request).{settled} "
+                  f"{_DIALOG_INSTEAD} Nothing was typed into the session. Do NOT re-send; "
+                  "tell the user to look at the git agent's terminal."),
+        failed_menu=f"{_DIALOG_INSTEAD} Tell the user to look at the git agent's terminal."),
+    "menu_timed_out": _GitAnswerOutcome(
+        status="question_open", answered=False, reports_why_not=True,
+        delivery=("The git request's decision stands (git_request).{settled} Whether "
+                  "{option} was chosen in the git agent's question is NOT KNOWN: {why}. "
+                  "Nothing was pasted into the session. Do NOT re-send; tell the user to look "
+                  "at the git agent's terminal (if the question still waits, {option} there "
+                  "lets it go on)."),
+        failed_menu=_NOT_ANSWERED_MENU),
+    "outcome_unknown": _GitAnswerOutcome(
+        status="question_open", answered=False, reports_why_not=True,
+        delivery=("Whether the {option} was carried out is NOT KNOWN (git_request.code "
+                  "git_request_outcome_unknown): the git container said \"{holder_said}\", "
+                  "and git request {request_id}'s result and the waiting list could not be "
+                  "read after it, so it may have run. The git agent's question is left as it "
+                  "is, and nothing was typed into the session. Do NOT re-send the answer "
+                  "blindly: check the request first (aidc git requests, or ask the user to "
+                  "run aidc git requests); if it still waits, decide with aidc git {verb} "
+                  "{request_id}."),
+        failed_menu=_NOT_ANSWERED_MENU),
+    "request_not_decided": _GitAnswerOutcome(
+        status="question_open", answered=False, reports_why_not=True,
+        delivery=("The {option} was NOT carried out (git_request.code "
+                  "git_request_not_decided): the git container says \"{holder_said}\". Git "
+                  "request {request_id} still waits, and the git agent's question is left "
+                  "open. Nothing was typed into the session. Send the answer again, or decide "
+                  "with aidc git {verb} {request_id}."),
+        failed_menu=_NOT_ANSWERED_MENU),
+    "question_screen_unread": _GitAnswerOutcome(
+        status="question_open", answered=False, reports_why_not=True,
+        delivery=("The git request's decision stands (git_request), but the git agent's "
+                  "question was not answered: {why}. Nothing was typed into the session. "
+                  "Tell the user to look at the git agent's terminal ({option} there lets it "
+                  "go on if the question still waits)."),
+        failed_menu=_NOT_ANSWERED_MENU),
+}
+_GIT_ANSWER_NOT_ANSWERED = _GitAnswerOutcome(
+    status="question_open", answered=False, reports_why_not=True,
+    delivery=("The git request's decision stands (git_request), but the git agent's question "
+              "was not answered: {why}. Nothing was typed into the session. Tell the user the "
+              "question is still open in the git agent's terminal ({option} there lets it go "
+              "on)."),
+    failed_menu=_NOT_ANSWERED_MENU)
+
+
 async def _answer_git_question(name: str, conversation_id: str | None, container: str,
                                decision: gitapprove.Decision, decided: dict[str, Any],
                                no_watch_reason: str) -> dict[str, Any]:
@@ -1339,22 +1556,9 @@ async def _answer_git_question(name: str, conversation_id: str | None, container
         why_not = "outcome_unknown"
     else:
         why_not = "request_not_decided"
-    # Another dialog in the question's place: the option was chosen and the question is gone
-    # (no longer open); what waits now is that dialog, named in `dialog`.
-    replaced = why_not == "another_dialog"
-    answered = not why_not or replaced
-    # No longer waiting at the holder (decided by this answer or before it, or run and
-    # failed) and a screen read with no question on it: the question was answered already
-    # (by another answer, or at the git agent's terminal), so it is not open, and nothing is
-    # left to send (live 2026-11-28: the winner of a race was told it was still open). So
-    # is a question about another request in its place: the agent went on to the next one,
-    # whose menu is never touched for this answer.
-    gone = why_not in ("no_question_on_screen", "another_question")
-    # A dialog where the menu was, before anything was chosen: a person must answer it.
-    dialog_instead = why_not == "dialog_on_screen"
-    audit.log_event("git_question_answered" if answered else "git_question_not_answered",
-                    session=name, request_id=decision.request_id, option=decision.verb,
-                    reason=why_not, dialog=dialog)
+    outcome = _GIT_ANSWER_OUTCOMES.get(why_not, _GIT_ANSWER_NOT_ANSWERED)
+    audit.log_event(outcome.event, session=name, request_id=decision.request_id,
+                    option=decision.verb, reason=why_not, dialog=dialog)
     watching = name in ss.session_watchers
     watched = dlv.watched_conversation(name) if watching else ""
     elsewhere = bool(conversation_id and watched and watched != conversation_id)
@@ -1363,107 +1567,30 @@ async def _answer_git_question(name: str, conversation_id: str | None, container
              else "over the webhook" if watching
              else "nowhere: no webhook is open for this session"
              + (f" ({no_watch_reason})" if no_watch_reason else ""))
-    option = decision.verb.capitalize()
-    failed = bool(decided.get("failed"))
-    holder_said = " ".join(str(decided.get("message", "")).split())[-500:]
-    gone_said = (
-        "The git agent's question about it was answered already: the question now on its "
-        "screen is about another git request, and nothing was chosen in it (status "
-        "decided_no_question)." if why_not == "another_question"
-        else "The git agent's question about it was answered already: no question menu is "
-             "on its screen (status decided_no_question), so nothing was chosen in it.")
-    dialog_said = (f"The git agent's question is not on its screen: it shows {dialog} "
-                   "instead (status dialog_open, dialog), waiting for a person, and nothing "
-                   "was chosen.")
-    settled = (" The request was already decided (git_request.already_decided), so this "
-               "answer approved or denied nothing." if decided.get("already_decided") else "")
-    if failed:
+    already_decided = bool(decided.get("already_decided"))
+    if decided.get("failed"):
         # The holder ran it and it failed: the request is failed now, so sending the same
         # answer again decides nothing.
-        menu = (f"{option} was chosen in the git agent's question, which is no longer open: "
-                f"its screen now shows {dialog} instead (status dialog_open, dialog), "
-                "waiting for a person; tell the user to look at the git agent's terminal."
-                if replaced
-                else f"{option} was chosen in the git agent's question, so it goes on and "
-                     f"reports the failed request; its reply comes {where}." if answered
-                else gone_said if gone
-                else f"{dialog_said} Tell the user to look at the git agent's terminal."
-                if dialog_instead
-                else f"The git agent's question was not answered: "
-                     f"{QUESTION_NOT_ANSWERED[why_not]}"
-                     + (f" ({dialog})" if dialog else "") + ".")
-        delivery = (f"The {option} was carried out and FAILED (git_request.code "
-                    f"git_request_not_decided, git_request.failed): the git container says "
-                    f"\"{holder_said}\". Git request {decision.request_id} is failed now. "
-                    f"{menu} Nothing was typed into the session. Do NOT re-send the answer: it "
-                    "would decide nothing. Tell the user why it failed (the git container's "
-                    "words above); once its cause is fixed, the session can ask again.")
-    elif gone and decided.get("already_decided"):
-        # Decided before this answer (another answer won the race, or it was decided
-        # outside): the question is gone with it, and nothing is left to send.
-        delivery = (f"git request {decision.request_id} was already decided "
-                    f"(git_request.already_decided). {gone_said} This answer approved or "
-                    "denied nothing, and nothing was sent. Do NOT re-send; git-requests show, "
-                    "or aidc git requests, says how it was decided.")
-    elif gone:
-        # This answer decided it, and by the time the menu was read it had been answered
-        # (another answer that lost at the holder chose its option, or a person did).
-        delivery = (f"Decided: the {option} was carried out (git_request.done). {gone_said} "
-                    f"The agent goes on, and its reply comes {where}. Nothing was typed into "
-                    "the session. Do NOT re-send.")
-    elif dialog_instead:
-        delivery = (f"The git request's decision stands (git_request).{settled} "
-                    f"{dialog_said} Nothing was typed into the session. Do NOT re-send; tell "
-                    "the user to look at the git agent's terminal.")
-    elif why_not == "menu_timed_out":
-        delivery = (f"The git request's decision stands (git_request).{settled} Whether "
-                    f"{option} was chosen in the git agent's question is NOT KNOWN: "
-                    f"{QUESTION_NOT_ANSWERED[why_not]}. Nothing was pasted into the session. "
-                    "Do NOT re-send; tell the user to look at the git agent's terminal (if the "
-                    f"question still waits, {option} there lets it go on).")
-    elif answered and not replaced:
-        delivery = (f"Answered: {option} was chosen in the git agent's question, so its turn "
-                    f"goes on; its reply comes {where}.{settled} Nothing else was sent. "
-                    "Do NOT re-send.")
-    elif why_not == "outcome_unknown":
-        delivery = (f"Whether the {option} was carried out is NOT KNOWN (git_request.code "
-                    f"git_request_outcome_unknown): the git container said \"{holder_said}\", "
-                    f"and git request {decision.request_id}'s result and the waiting list could "
-                    "not be read after it, so it may have run. The git agent's question is left "
-                    "as it is, and nothing was typed into the session. Do NOT re-send the "
-                    "answer blindly: check the request first (aidc git requests, or ask the "
-                    f"user to run aidc git requests); if it still waits, decide with aidc git "
-                    f"{decision.verb} {decision.request_id}.")
-    elif why_not == "request_not_decided":
-        delivery = (f"The {option} was NOT carried out (git_request.code "
-                    f"git_request_not_decided): the git container says \"{holder_said}\". "
-                    f"Git request {decision.request_id} still waits, and the git agent's "
-                    "question is left open. Nothing was typed into the session. Send the "
-                    f"answer again, or decide with aidc git {decision.verb} "
-                    f"{decision.request_id}.")
-    elif replaced:
-        delivery = (f"The git request's decision stands (git_request). {option} was chosen "
-                    f"in the git agent's question, which is no longer open: its screen now "
-                    f"shows {dialog} instead (status dialog_open, dialog), waiting for a "
-                    "person. Nothing was typed into the session. Tell the user to look at the "
-                    "git agent's terminal.")
-    elif why_not == "question_screen_unread":
-        delivery = (f"The git request's decision stands (git_request), but the git agent's "
-                    f"question was not answered: {QUESTION_NOT_ANSWERED[why_not]}. Nothing "
-                    "was typed into the session. Tell the user to look at the git agent's "
-                    f"terminal ({option} there lets it go on if the question still waits).")
+        template = _GIT_ANSWER_FAILED.format(menu=outcome.failed_menu)
+    elif already_decided and outcome.already_delivery:
+        template = outcome.already_delivery
     else:
-        delivery = (f"The git request's decision stands (git_request), but the git agent's "
-                    f"question was not answered: {QUESTION_NOT_ANSWERED[why_not]}. Nothing "
-                    "was typed into the session. Tell the user the question is still open in "
-                    f"the git agent's terminal ({option} there lets it go on).")
+        template = outcome.delivery
+    # Formatted once, after the template is whole: the values (the holder's words, a
+    # dialog's name) are never read as a template themselves.
+    delivery = template.format(
+        status=outcome.status, option=decision.verb.capitalize(), verb=decision.verb,
+        request_id=decision.request_id, where=where, dialog=dialog,
+        dialog_named=f" ({dialog})" if dialog else "",
+        holder_said=" ".join(str(decided.get("message", "")).split())[-500:],
+        why=QUESTION_NOT_ANSWERED.get(why_not, ""),
+        settled=(" The request was already decided (git_request.already_decided), so this "
+                 "answer approved or denied nothing." if already_decided else ""))
     return com.envelope_ok({
-        "status": ("dialog_open" if replaced or dialog_instead
-                   else "answered_question" if answered
-                   else "decided_no_question" if gone else "question_open"),
+        "status": outcome.status,
         "session": name, "prompt_id": ts.new_prompt_id(), "reply_goes": reply_goes,
-        "question_answered": answered,
-        **({"question_not_answered": why_not} if why_not and not replaced else {}),
+        "question_answered": outcome.answered,
+        **({"question_not_answered": why_not} if why_not and outcome.reports_why_not else {}),
         **({"dialog": dialog} if dialog else {}),
         "git_request": decided,
         **({"watched_conversation_id": watched} if watched else {}),

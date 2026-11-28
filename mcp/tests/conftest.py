@@ -145,6 +145,7 @@ async def clean_session_watchers():
         ss.session_instances.clear()
         ss.limit_recoveries.clear()
         ss.limit_refusals_handled.clear()
+        ss.limit_esc_sent.clear()
         ts._parsed.clear()
         ts._newest_ts.clear()
 

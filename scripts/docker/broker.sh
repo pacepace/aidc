@@ -246,7 +246,9 @@ dk_git_uses_broker() {
 # The git agent's folder, as the git pod's init steps make it: as root, made and given to the
 # agent (2000) with the session group (1000, the broker's: it writes the credentials as that
 # group, of which the git user is a member), 0770; then, as the agent with no capabilities,
-# filled once (.aidc-seeded) from the Claude config its home had, its own history included.
+# filled once (.aidc-seeded) from the Claude config its home had, its own history included,
+# leaving the folder's own owner and mode as made (--no-overwrite-dir: extracting the home's "."
+# would make it 0755, and the broker could not write the credentials until the next setup).
 # shellcheck disable=SC2016  # run by the steps' shells
 DK_GIT_CLAUDE_DIR_SCRIPT='set -eu
 d=/config/git
@@ -257,7 +259,7 @@ echo made'
 DK_GIT_CLAUDE_SEED_SCRIPT='set -eu
 d=/claude-config-own
 if [ ! -e "$d/.aidc-seeded" ]; then
-    if [ -d /seed/.claude ]; then (cd /seed/.claude && tar -cf - .) | tar -C "$d" -xf -; fi
+    if [ -d /seed/.claude ]; then (cd /seed/.claude && tar -cf - .) | tar -C "$d" --no-overwrite-dir -xf -; fi
     mkdir -p "$d/projects" && : > "$d/.aidc-seeded"
 fi
 echo seeded'

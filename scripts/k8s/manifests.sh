@@ -424,11 +424,13 @@ _k8s_claude_dir_cmd() {
 # home already had (a session or git agent made before its config moved here keeps its login,
 # settings and history), else the image's. A session's projects/ is left out (the user's disk's
 # is mounted over it); with own-projects (the git agent) it comes along. Then, when that left
-# no .claude.json, the state seed session-create wrote, if the pod mounts one.
+# no .claude.json, the state seed session-create wrote, if the pod mounts one. The folder keeps
+# the owner and mode the root step gave it (--no-overwrite-dir: extracting the home's "." would
+# make it 0755, and the broker could not write the git agent's credentials until the next start).
 _k8s_claude_seed_cmd() {
     local exclude="--exclude=./projects "
     [ "${2:-}" = own-projects ] && exclude=""
-    printf '%s' "d=/claude-config-own && if [ ! -e \"\$d/.aidc-seeded\" ]; then src=${1}; if [ -d /seed/.claude ] && [ -n \"\$(ls -A /seed/.claude 2>/dev/null)\" ]; then src=/seed/.claude; fi; (cd \"\$src\" && tar ${exclude}-cf - .) | tar -C \"\$d\" -xf - && mkdir -p \"\$d/projects\" && if [ ! -e \"\$d/.claude.json\" ] && [ -s ${K8S_CLAUDE_STATE_SEED_DIR}/${K8S_CLAUDE_STATE_SEED} ]; then (umask 077 && cp ${K8S_CLAUDE_STATE_SEED_DIR}/${K8S_CLAUDE_STATE_SEED} \"\$d/.claude.json\"); fi && : > \"\$d/.aidc-seeded\"; fi"
+    printf '%s' "d=/claude-config-own && if [ ! -e \"\$d/.aidc-seeded\" ]; then src=${1}; if [ -d /seed/.claude ] && [ -n \"\$(ls -A /seed/.claude 2>/dev/null)\" ]; then src=/seed/.claude; fi; (cd \"\$src\" && tar ${exclude}-cf - .) | tar -C \"\$d\" --no-overwrite-dir -xf - && mkdir -p \"\$d/projects\" && if [ ! -e \"\$d/.claude.json\" ] && [ -s ${K8S_CLAUDE_STATE_SEED_DIR}/${K8S_CLAUDE_STATE_SEED} ]; then (umask 077 && cp ${K8S_CLAUDE_STATE_SEED_DIR}/${K8S_CLAUDE_STATE_SEED} \"\$d/.claude.json\"); fi && : > \"\$d/.aidc-seeded\"; fi"
 }
 
 # _k8s_claude_shared_cmd: the session user's step that links the user's shared Claude files (on

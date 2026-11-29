@@ -288,6 +288,11 @@ and the envelope are unchanged; what an MCP caller sees differently:
   is already in a session's input box.
 
 ### Fixed
+- **The git agent gets the broker's login the first time it moves to the broker.** Filling its
+  new Claude folder from its old one copied the old folder's 0755 over the 0770 aidc gave it, so
+  the broker could not write the agent's credentials ("could not write git's credentials") until
+  the next `aidc git setup` (Docker) or pod start (Kubernetes). The fill now leaves the folder's
+  owner and mode as made.
 - **`aidc mcp start` finds the image build made on this machine when your kubeconfig names
   another address for the cluster.** `aidc k8s build` recorded the digests it pushed under the
   builder kubeconfig's API server URL only, so a user kubeconfig that reaches the same API

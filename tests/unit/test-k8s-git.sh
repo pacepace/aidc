@@ -215,6 +215,15 @@ assert_has "the root step gives that folder to the git user, with group 1000 (th
 assert_eq "it is filled once, as the git user, from the agent's own Claude config, its history included" \
     '[{"runAsUser":2000,"runAsGroup":2000,"runAsNonRoot":true,"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}},[{"name":"home","mountPath":"/seed","readOnly":true},{"name":"claude-config","mountPath":"/claude-config-own","subPath":"git"}],false]' \
     "$(pod '.initContainers[] | select(.name == "claude-seed") | [.securityContext, .volumeMounts, (.command[2] | test("exclude"))]')"
+# Run the fill for real (GNU tar, as the image's) on scratch folders: the folder the root step
+# made 0770 stays 0770, or the broker (group 1000) cannot write the agent's credentials until
+# the pod's next start; a home's .claude is 0755, and extracting its "." would copy that over.
+seed_cmd=$(pod '.initContainers[] | select(.name == "claude-seed") | .command[2]' | yq -p json -o tsv '.')
+sd="$SCRATCH/seedrun"; mkdir -p "$sd/seed/.claude" "$sd/own"; chmod 0755 "$sd/seed/.claude"; chmod 0770 "$sd/own"
+: > "$sd/seed/.claude/history.jsonl"
+( sh -c "$(printf '%s' "$seed_cmd" | sed -e "s#/claude-config-own#$sd/own#g" -e "s#/seed/#$sd/seed/#g")" ) >/dev/null 2>&1
+assert_eq "...and filling it keeps the folder 0770 (the broker's group can still write)" "770 yes" \
+    "$(stat -c %a "$sd/own") $([ -e "$sd/own/history.jsonl" ] && echo yes || echo no)"
 assert_eq "the volumes are the user's disk claim, the git-home, git-cred and git-run claims, the transcript mirror and claude-config claims, and the two read-only lists" \
     '[{"name":"disk","persistentVolumeClaim":{"claimName":"disk"}},{"name":"home","persistentVolumeClaim":{"claimName":"git-home"}},{"name":"cred","persistentVolumeClaim":{"claimName":"git-cred"}},{"name":"run-store","persistentVolumeClaim":{"claimName":"git-run"}},{"name":"transcripts","persistentVolumeClaim":{"claimName":"transcripts"}},{"name":"claude-config","persistentVolumeClaim":{"claimName":"claude-config"}},{"name":"repos","configMap":{"name":"git-repos","defaultMode":292}},{"name":"settings","configMap":{"name":"git-settings","defaultMode":292}}]' \
     "$(pod '.volumes')"

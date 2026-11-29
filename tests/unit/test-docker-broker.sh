@@ -361,6 +361,17 @@ assert_has "its folder is made as root with no network, given to the agent with 
 assert_has "...filled once as the agent, with no capabilities, from its home's Claude config (read-only)" \
     "run --rm --network none --user 2000:2000 --cap-drop ALL --security-opt no-new-privileges -v aidc-git-home:/seed:ro --mount type=volume,src=aidc-claude-config,dst=/claude-config-own,volume-subpath=git" "$(calls)"
 assert_has "...its history included, once" ".aidc-seeded" "$(calls)"
+# Run the fill for real (GNU tar, as the gitctl image's) on scratch folders: the 0770 the root
+# step gave the folder survives, or the broker (group 1000) cannot write the agent's credentials
+# ("mktemp: Permission denied") until the next aidc git setup; a home's .claude is 0755.
+sd="$SCRATCH/seedrun"; mkdir -p "$sd/seed/.claude" "$sd/own"; chmod 0755 "$sd/seed/.claude"; chmod 0770 "$sd/own"
+: > "$sd/seed/.claude/history.jsonl"
+( AIDC_SCRIPTS="$AIDC_ROOT/scripts"
+  # shellcheck source=../../scripts/docker/broker.sh
+  . "$AIDC_SCRIPTS/docker/broker.sh"
+  sh -c "$(printf '%s' "$DK_GIT_CLAUDE_SEED_SCRIPT" | sed -e "s#/claude-config-own#$sd/own#g" -e "s#/seed/#$sd/seed/#g")" ) >/dev/null 2>&1
+assert_eq "...and filling it keeps the folder 0770, its history copied" "770 yes" \
+    "$(stat -c %a "$sd/own") $([ -e "$sd/own/history.jsonl" ] && echo yes || echo no)"
 assert_has "...then the broker writes its credentials" "exec aidc-claude-broker claude-broker session git" "$(calls)"
 lib=$(cat "$AIDC_ROOT/scripts/docker/lib.sh")
 assert_has "the git container mounts that folder as its Claude config dir" \

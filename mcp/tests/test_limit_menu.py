@@ -497,6 +497,54 @@ async def test_a_free_check_without_the_menu_starts_nothing(monkeypatch):
     assert started == []
 
 
+@pytest.mark.real_limit_recovery
+async def test_nothing_queued_goes_in_before_a_late_closed_menus_refused_prompt(monkeypatch):
+    """The Esc closes the menu after its pass stopped looking, with a prompt queued behind the
+    refusal: the drainer's free check finds an empty box but does not paste; the watch's next
+    pass puts the refused prompt back at the head, and then the box is free."""
+    from aidc_mcp import screen as scr
+    s = SlowMenu(monkeypatch)
+    behind = ts.QueuedPrompt(text="later", enqueued_at=ts.now_iso(), paste_text="later")
+    ss.pending_sends["sess"] = [behind]
+    await snd.limit_menu_pass("c", "sess")
+    s.redraw()
+    started = []
+    monkeypatch.setattr(snd, "start_limit_recovery",
+                        lambda container, name: started.append((container, name)))
+
+    async def state(container, name):
+        return tn.SessionState(True, scr.classify(EMPTY_SCREEN), tn.TURN_IDLE, "turn_stopped")
+
+    monkeypatch.setattr(tn, "session_state", state)
+    assert await snd._check_free("c", "sess") == snd.LIMIT_RECOVERY_PENDING
+    assert started == [("c", "sess")]
+    assert snd.LIMIT_RECOVERY_PENDING in snd.WAITING_EXPLAINED
+
+    assert (await snd.limit_menu_pass("c", "sess"))[0] == "done"
+    assert [q.paste() for q in ss.pending_sends["sess"]] == [FRAMED, "later"]
+    assert await snd._check_free("c", "sess") == ""
+
+
+@pytest.mark.real_limit_recovery
+async def test_a_watch_that_gave_up_after_esc_is_started_again_by_the_free_check(monkeypatch):
+    """The watch ended (LIMIT_WATCH_S) with aidc's Esc unhandled, and the menu closed after:
+    the next free check starts a watch whose first pass puts the refused prompt back."""
+    from aidc_mcp import screen as scr
+    s = SlowMenu(monkeypatch)
+    await snd.limit_menu_pass("c", "sess")
+    s.redraw()
+    assert "sess" not in ss.limit_recoveries
+
+    async def state(container, name):
+        return tn.SessionState(True, scr.classify(EMPTY_SCREEN), tn.TURN_IDLE, "turn_stopped")
+
+    monkeypatch.setattr(tn, "session_state", state)
+    assert await snd._check_free("c", "sess") == snd.LIMIT_RECOVERY_PENDING
+    await ss.limit_recoveries["sess"]
+    assert [q.paste() for q in ss.pending_sends["sess"]] == [FRAMED]
+    assert "sess" not in ss.limit_esc_sent
+
+
 def _write(base, objs):
     d = base / "sess"
     d.mkdir(parents=True, exist_ok=True)

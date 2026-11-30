@@ -156,6 +156,13 @@ async def _check_free(container: str, name: str) -> str:
         reason = ""
     if not reason and held_elsewhere(name) is not None:
         reason = HELD_ELSEWHERE
+    if not reason and name in ss.limit_esc_sent:
+        # aidc's Esc closed the limit menu after the pass that sent it stopped looking, and
+        # the refused prompt is not back at the head of the queue yet: nothing goes in before
+        # it. The watch puts it back on its next pass; one that already gave up is started
+        # again, so the queue is never held by a refusal no watch will finish.
+        start_limit_recovery(container, name)
+        reason = LIMIT_RECOVERY_PENDING
     verdict = (reason, state.why)
     if ss.last_free_verdict.get(name) != verdict:
         ss.last_free_verdict[name] = verdict
@@ -352,6 +359,9 @@ async def inject(container: str, text: str, window: str, *, session: str,
 #: UserPromptSubmit there. Both are read in that sequence (the session pod's clock), never
 #: against this server's clock.
 HELD_ELSEWHERE = "conversation_held_elsewhere"
+#: Why nothing is pasted while aidc's Esc for a usage-limit refusal is not yet handled: the
+#: refused prompt goes back at the head of the queue first (limit_menu_pass).
+LIMIT_RECOVERY_PENDING = "limit_recovery_pending"
 #: How long after Enter the prompt's own event is waited for.
 _REFUSAL_WAIT_S = 5.0
 _REFUSAL_POLL_S = 0.2
@@ -1082,6 +1092,8 @@ WAITING_EXPLAINED = {
                           "session_status says why \"waiting_on_question\"), and text typed "
                           "now would not answer it; the prompt goes in once the question is "
                           "answered"),
+    LIMIT_RECOVERY_PENDING: ("aidc closed the session's usage-limit menu and is putting the "
+                             "refused prompt back first; the queue goes on after it"),
     HELD_ELSEWHERE: ("the conversation is open on another of the person's machines (it is "
                      "synced with them); the paste is tried again each minute, and goes in "
                      "once that machine has let it go"),

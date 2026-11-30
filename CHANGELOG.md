@@ -272,7 +272,7 @@ and the envelope are unchanged; what an MCP caller sees differently:
   session to another account, holding every queued prompt, and the refused prompt was never
   run. Once the session's account has changed since the limit, aidc closes the menu and puts
   the refused prompt back at the head of the session's queue, on both backends, with no one at
-  the keyboard. Where it has not (`claude_account_switch: wait`, or every account spent) the
+  the keyboard; nothing queued after it goes in first, even when the menu is slow to close. Where it has not (`claude_account_switch: wait`, or every account spent) the
   menu stays for you, and `session_status` and `session_list` name it (`dialog:
   "limit_menu"`).
 - **A cluster session's status line** runs through aidc (it reports the weekly usage to the

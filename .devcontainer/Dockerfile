@@ -24,7 +24,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # is required by dockerd for its NAT/bridge rules.
 #
 # Explicitly NOT installed (anti-patterns):
-#   - gh (GitHub CLI) -- GIT-03 forbids it
+#   - gh (GitHub CLI) -- GIT-03 forbids it. /usr/local/bin/gh is aidc's stand-in
+#     (gh-standin.sh, below): no login, no network of its own; on the Kubernetes backend it
+#     hands pull requests to the user's git container as request files.
 #   - openssh-client / sshpass -- no SSH outbound from container
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -340,7 +342,7 @@ case "$mode" in
 esac
 # A headless run (--print / -p: session_invoke, session_invoke_async) is a fresh
 # Claude, never a resume: with --continue it would load the resident agent's whole
-# conversation and could act on its work (metallm, 2026-10-22).
+# conversation and could act on its work (the orchestrator, 2026-10-22).
 resume="${AIDC_CLAUDE_RESUME:-true}"
 for arg in "$@"; do
     case "$arg" in --print|-p) resume=false ;; esac
@@ -349,7 +351,20 @@ if [ "$resume" = "true" ]; then
     # A transcript holding a message, not just a transcript: see
     # aidc_has_resumable_conversation.
     . /usr/local/bin/aidc-claude-state-install.sh
-    if aidc_has_resumable_conversation "${HOME}/.claude/projects/$(aidc_claude_project_name "$(pwd)")"; then
+    proj="${HOME}/.claude/projects/$(aidc_claude_project_name "$(pwd)")"
+    if [ "${AIDC_BACKEND:-}" = kubernetes ]; then
+        # The history folder is the user's disk's, shared by their sessions: only this
+        # session's own newest conversation is resumed, by id (see
+        # aidc_own_resumable_conversation); a new session starts a new one.
+        own=$(aidc_own_resumable_conversation "$proj" "${AIDC_TRANSCRIPT_OUT:-/var/aidc/transcript-out}/own-transcripts")
+        # The history is synced with the user's machines too: one may hold that conversation now
+        # (its lease, aidc-claude-lease), and it is not resumed here then.
+        if [ -n "$own" ] && holder=$(/usr/local/bin/aidc-claude-lease free-id "$proj" "$own"); then
+            args+=(--resume "$own")
+        elif [ -n "$own" ]; then
+            echo "aidc: your last conversation here is open on ${holder}; starting a new one" >&2
+        fi
+    elif aidc_has_resumable_conversation "$proj"; then
         args+=(--continue)
     fi
 fi
@@ -459,15 +474,46 @@ COPY tmux-start.sh         /usr/local/bin/aidc-tmux-start.sh
 COPY entrypoint.sh         /usr/local/bin/aidc-entrypoint.sh
 COPY user-main.sh          /usr/local/bin/aidc-user-main.sh
 COPY transcript-mirror.sh  /usr/local/bin/aidc-transcript-mirror.sh
+COPY hook-event.sh        /usr/local/bin/aidc-hook-event
+COPY managed-settings.sh  /usr/local/bin/aidc-managed-settings.sh
+COPY claude-usage.sh      /usr/local/bin/aidc-claude-usage
+COPY claude-lease.sh      /usr/local/bin/aidc-claude-lease
 COPY claude-state-install.sh /usr/local/bin/aidc-claude-state-install.sh
 COPY dockerd-start.sh      /usr/local/bin/aidc-dockerd-start.sh
-RUN chmod 0755 /usr/local/bin/aidc-post-create.sh \
+COPY gh-standin.sh         /usr/local/bin/gh
+COPY git-remote-aidc.sh    /usr/local/bin/git-remote-aidc
+# git push to GitHub goes to git-remote-aidc, which explains how to push from a session and
+# pushes nothing (without it git asks GitHub first and fails for a login, before the hook).
+RUN git config --system --add url.aidc::https://github.com/.pushInsteadOf https://github.com/ \
+    && git config --system --add url.aidc::https://github.com/.pushInsteadOf git@github.com: \
+    && git config --system --add url.aidc::https://github.com/.pushInsteadOf ssh://git@github.com/
+RUN chmod 0755 /usr/local/bin/gh /usr/local/bin/git-remote-aidc /usr/local/bin/aidc-post-create.sh \
                 /usr/local/bin/aidc-tmux-start.sh \
                 /usr/local/bin/aidc-entrypoint.sh \
                 /usr/local/bin/aidc-user-main.sh \
                 /usr/local/bin/aidc-transcript-mirror.sh \
                 /usr/local/bin/aidc-claude-state-install.sh \
+                /usr/local/bin/aidc-hook-event \
+                /usr/local/bin/aidc-managed-settings.sh \
+                /usr/local/bin/aidc-claude-usage \
+                /usr/local/bin/aidc-claude-lease \
                 /usr/local/bin/aidc-dockerd-start.sh
+
+# testament (K8S-25), when the user's config names its repo: aidc builds its newest release
+# into a wheel on the user's machine (scripts/lib/testament.sh) and puts it in testament/ of
+# this build's context; the folder is empty otherwise, and the image has no testament. Installed
+# like poetry above (a uv tool on Ubuntu's Python, on everyone's PATH); the wheel stays in
+# /opt/aidc/testament for a project that wants testament's pytest plugin in its own venv. An
+# install that fails leaves the image without it and says so: testament is optional while it is
+# private, and never fails a build. `aidc upgrade` puts a newer release in a running session.
+COPY testament/ /opt/aidc/testament/
+RUN set -u; \
+    w=$(find /opt/aidc/testament -maxdepth 1 -name 'testament-*.whl' | head -n1); \
+    if [ -z "$w" ]; then echo "testament: not in this image (not configured, or not fetched)"; \
+    elif UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin \
+            uv tool install --python /usr/bin/python3 "$w" && testament --version; then :; \
+    else echo "testament: ${w##*/} did not install; the image goes on without it"; fi; \
+    chmod -R a+rX /opt/aidc/testament
 
 # tini is PID 1 — it reaps zombies (which a plain shell as PID 1 wouldn't)
 # and properly forwards SIGTERM/SIGINT through.

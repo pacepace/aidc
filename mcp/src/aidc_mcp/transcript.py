@@ -2,8 +2,8 @@
 
 Pure, dependency-free logic for turning Claude Code's native per-session JSONL
 transcript into deliverable assistant turns, plus the durable high-water mark
-that makes delivery exactly-once across restarts. The watcher (tools.py) wires
-file I/O and the callback POST around this; everything here is unit-testable
+that makes delivery exactly-once across restarts. The watcher (service/delivery.py)
+wires file I/O and the callback POST around this; everything here is unit-testable
 against recorded `.jsonl` fixtures.
 
 Schema facts this relies on (verified 2026-06-09 against real transcripts; see
@@ -46,6 +46,9 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import Any
+
+from aidc_mcp import store as state_store
 
 # Assistant stop_reason values that mark a turn as complete (control returns to user).
 TERMINAL_STOP = frozenset({"end_turn", "stop_sequence"})
@@ -91,6 +94,12 @@ class Turn:
     # The watcher matches these against the prompts IT injected to decide which
     # were typed at the terminal by a person (consume_sent_prompt, in the drain).
     prompts: tuple[str, ...] = ()
+    # The prompt lines Claude Code held while a turn ran and then ran as this turn's
+    # opener (promptSource "queued", see queued_prompt_text). Their line alone does not
+    # say who sent them, so the watcher matches them against the send record as it does
+    # `prompts`, held entries included (hold_sent_entry). Not part of equality: what
+    # opened the turn is told by `prompts` and the delivery's origin.
+    queued_prompts: tuple[str, ...] = field(default=(), compare=False)
     # Set by the watcher at delivery time: "terminal" when at least one prompt
     # was typed at the terminal (the delivered content then carries it), "person"
     # when the MCP injected it for a person named by session_send's ``sent_by``,
@@ -120,7 +129,7 @@ class Turn:
     error_code: str = field(default="", compare=False)
     # Set by the watcher at delivery time: "human" when every prompt the turn answers
     # was typed at the terminal, "agent" otherwise. Sent only when the aidc setting
-    # metallm.send_speaker is on (design 10 D4).
+    # orchestrator.send_speaker is on (design 10 D4).
     speaker: str = field(default="", compare=False)
     # Set by the watcher at delivery time from the send record: the time the batch
     # this turn answers was pasted (ISO UTC), and that batch's prompts in paste order
@@ -128,6 +137,13 @@ class Turn:
     # the MCP's opened. Delivery metadata, not what the turn is.
     pasted_at: str = field(default="", compare=False)
     batch: tuple[dict, ...] = field(default=(), compare=False)
+    # Set when the turn's terminal is Claude Code's own filler (NO_RESPONSE_FILLER), written
+    # for a turn that ended with no reply once the next prompt comes: when the turn's last
+    # line before the filler was written (epoch seconds); None when none says. The watcher
+    # does not deliver such a turn when that is from before its watch was (re)anchored (a
+    # watch start, or its registration after an MCP restart): it is history, only closed now
+    # (live 2026-11-27, a cut-off turn of an earlier run).
+    filler_after: float | None = field(default=None, compare=False)
 
     @property
     def is_empty(self) -> bool:
@@ -355,6 +371,43 @@ def _blocking_tool_use_block(message: dict) -> dict | None:
     return None
 
 
+def current_question(objs: list[dict]) -> dict | None:
+    """The input of the AskUserQuestion the session's current turn waits on: the newest tool
+    call, a question no later tool_result answers. None when none waits. A question left
+    open by a turn that was cut off does not count: a prompt (or an interrupt) after it
+    started another turn, and so does an answered question followed by other tool calls.
+
+    The transcript half of "is a question open" (service/turns.open_question adds the
+    screen, which the transcript can lag)."""
+    answered: set[str] = set()
+    for obj in reversed(objs):
+        if not isinstance(obj, dict) or _is_skippable(obj):
+            continue
+        message = obj.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if obj.get("type") == "user":
+            blocks = [b for b in content if isinstance(b, dict)] \
+                if isinstance(content, list) else []
+            results = [b for b in blocks if b.get("type") == "tool_result"]
+            for b in results:
+                if isinstance(b.get("tool_use_id"), str):
+                    answered.add(b["tool_use_id"])
+            if results or obj.get("isMeta"):
+                continue
+            return None         # a prompt, or an interrupt: a turn after any question
+        if obj.get("type") != "assistant" or not isinstance(content, list):
+            continue
+        uses = [b for b in content if isinstance(b, dict) and b.get("type") == "tool_use"]
+        if not uses:
+            continue
+        for b in uses:
+            if (b.get("name") == "AskUserQuestion" and b.get("id") not in answered
+                    and isinstance(b.get("input"), dict)):
+                return b["input"]
+        return None
+    return None
+
+
 def _render_interactive_prompt(block: dict) -> str:
     """Render an interactive-input tool_use block into deliverable text.
 
@@ -518,6 +571,17 @@ def human_prompt_text(obj: dict) -> str:
     return unwrap_paste(text).strip()
 
 
+def queued_prompt_text(obj: dict) -> str:
+    """The text of a prompt Claude Code held while a turn ran and then ran as a prompt
+    line of its own (``promptSource`` "queued"), by human_prompt_text's other rules; ""
+    for any other line. Whoever pasted or typed it, the line does not say: an MCP paste,
+    a person typing while Claude worked, or something in the session itself (the git
+    container's request watcher pastes its notices the same way)."""
+    if obj.get("promptSource") != "queued":
+        return ""
+    return human_prompt_text({**obj, "promptSource": "typed"})
+
+
 # The wrapper tags that open a slash command's own line. The command may be answered
 # by Claude (a skill, a custom command) or run locally (/clear, /login, /model); either
 # way a person typed it. The line alone does not say which: its neighbours do
@@ -533,7 +597,7 @@ def _is_local_output(obj: dict) -> bool:
     A prompt Claude Code raised itself also opens with a tag (`<task-notification>`),
     but Claude runs a turn on it, so it is not local output. Read as one, a turn a
     background task opened looked idle until Claude wrote its first line, and a paste
-    in that gap went into the new turn (metallm, 2026-10-22 19:19:35-40)."""
+    in that gap went into the new turn (the orchestrator, 2026-10-22 19:19:35-40)."""
     raw_msg = obj.get("message")
     msg = raw_msg if isinstance(raw_msg, dict) else {}
     text = _text_of(msg).strip()
@@ -697,6 +761,17 @@ def awaiting_stop_hooks(tail: list[dict], transcript: list[dict]) -> bool:
     return False
 
 
+#: the assistant line Claude Code writes itself, not the model, for a turn that ended with
+#: no reply (an interrupt, a rejected tool call), once the conversation goes on
+NO_RESPONSE_FILLER = "No response requested."
+SYNTHETIC_MODEL = "<synthetic>"
+
+
+def _is_no_response_filler(message: dict) -> bool:
+    return (message.get("model") == SYNTHETIC_MODEL
+            and _text_of(message).strip() == NO_RESPONSE_FILLER)
+
+
 def extract_completed_turns(objs: list[dict],
                             dropped: list[str] | None = None) -> list[Turn]:
     """Return completed assistant turns in file order, COALESCED by user-prompt
@@ -742,12 +817,15 @@ def extract_completed_turns(objs: list[dict],
     has_terminal = False      # has this group reached a TERMINAL_STOP yet?
     committed_ok = True        # False when the committed terminal is an API error
     prompts: list[str] = []   # person-typed prompt lines that opened this group
+    queued: list[str] = []    # held prompt lines Claude Code ran as this group's opener
     saw_assistant = False     # has an assistant line been seen since the prompt(s)?
     interrupted = False       # was the group closed by an interrupt marker?
     superseded = 0            # replies followed by more work with no pushback between
     terminal_had_text = False  # did the terminal line itself carry reply text?
     withdrawn_uuid = ""       # the last terminal a pushback withdrew in this group
     late_pushback = False     # a pushback found no terminal to withdraw
+    last_at: float | None = None        # when the group's newest line was written
+    filler_after: float | None = None   # set when the terminal is Claude Code's filler
 
     def withdraw_terminal() -> None:
         nonlocal committed, terminal_uuid, has_terminal, committed_ok, terminal_had_text
@@ -763,8 +841,8 @@ def extract_completed_turns(objs: list[dict],
 
     def flush(end_of_read: bool = False) -> None:
         nonlocal pending, committed, terminal_uuid, has_terminal, committed_ok
-        nonlocal prompts, saw_assistant, interrupted, superseded, terminal_had_text
-        nonlocal withdrawn_uuid, late_pushback
+        nonlocal prompts, queued, saw_assistant, interrupted, superseded, terminal_had_text
+        nonlocal withdrawn_uuid, late_pushback, last_at, filler_after
         # Only a group that reached a terminal is a completed (deliverable) turn.
         # Deliver the text COMMITTED at that terminal — never the trailing `pending`
         # text from non-terminal lines after it. Those lines sit past the turn's
@@ -774,8 +852,9 @@ def extract_completed_turns(objs: list[dict],
         if has_terminal:
             turns.append(Turn(terminal_uuid=terminal_uuid, text=committed.strip(),
                               ok=committed_ok, prompts=tuple(prompts),
+                              queued_prompts=tuple(queued),
                               interrupted=interrupted, superseded=superseded,
-                              late_pushback=late_pushback))
+                              late_pushback=late_pushback, filler_after=filler_after))
         elif withdrawn_uuid and dropped is not None and not end_of_read:
             # Only a group something else closed was dropped. At the end of the read
             # a pushed-back group is still open: Claude is working on its next reply.
@@ -786,12 +865,15 @@ def extract_completed_turns(objs: list[dict],
         has_terminal = False
         committed_ok = True
         prompts = []
+        queued = []
         saw_assistant = False
         interrupted = False
         superseded = 0
         terminal_had_text = False
         withdrawn_uuid = ""
         late_pushback = False
+        last_at = None
+        filler_after = None
 
     for index, obj in enumerate(objs):
         # `type` is attacker-influenced; an unhashable value would raise on the
@@ -832,8 +914,11 @@ def extract_completed_turns(objs: list[dict],
                 # typed text accumulates rather than being dropped by a flush.
                 if saw_assistant:
                     flush()
-                elif _is_system_sourced_prompt(obj):
+                elif _is_system_sourced_prompt(obj) and not queued_prompt_text(obj):
+                    # A held prompt line is someone's prompt, not one Claude Code raised:
+                    # it joins the prompts before it, as a typed line does.
                     prompts = []
+                    queued = []
                 # A local command or its output is nobody's request to Claude: it
                 # closes a reply before it, and adds no prompt to the next turn.
                 if _ends_without_reply(objs, index):
@@ -841,6 +926,10 @@ def extract_completed_turns(objs: list[dict],
                 typed = human_prompt_text(obj)
                 if typed:
                     prompts.append(typed)
+                held = queued_prompt_text(obj)
+                if held:
+                    queued.append(held)
+            last_at = wall_time(obj) or last_at
             continue
 
         # assistant line
@@ -925,6 +1014,9 @@ def extract_completed_turns(objs: list[dict],
                 # A real terminal SUPERSEDES a preceding API error in this group
                 # (the retry succeeded): deliver the successful answer, not a failure.
                 committed_ok = True
+                filler_after = last_at if _is_no_response_filler(message) else None
+        if not _is_no_response_filler(message):
+            last_at = wall_time(obj) or last_at
 
     flush(end_of_read=True)  # emit the final open group if it reached a terminal
     return turns
@@ -948,7 +1040,8 @@ def log_shows_turn_in_progress(objs: list[dict]) -> bool:
     output (/clear, /login, `!` bash mode), or nothing at all.
 
     A transcript cannot show an Esc pressed before Claude wrote anything: it still
-    reads as busy. The caller resolves that case from the screen.
+    reads as busy. The caller resolves that case from Claude's idle notice (a hook event,
+    service/turns.py).
     """
     stop_records = None
     after_summary = False
@@ -1034,6 +1127,66 @@ def unanswered_prompt_turn(objs: list[dict]) -> Turn | None:
     if not anchor or not prompts:
         return None
     return Turn(terminal_uuid=anchor, text="", prompts=prompts, interrupted=True)
+
+
+#: An API-error line is a usage-limit refusal when Claude Code names its error so
+#: (``"error": "rate_limit"``) or its words name a limit ("You've hit your weekly limit ·
+#: resets …", measured on 2.1.332). Claude Code writes the line itself: it is never Claude's
+#: reply, so its words cannot be a quote.
+_LIMIT_ERRORS = frozenset({"rate_limit"})
+_LIMIT_WORDS_RE = re.compile(r"\blimit\b", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class LimitRefusal:
+    """A prompt the account's usage limit refused: the API-error line's uuid (one per
+    refusal), when it was written (epoch seconds, None when the line does not say), and the
+    prompt as the transcript holds it (what was pasted or typed)."""
+
+    error_uuid: str
+    at: float | None
+    prompt: str
+
+
+def _is_limit_error(obj: dict) -> bool:
+    if not obj.get("isApiErrorMessage"):
+        return False
+    if obj.get("error") in _LIMIT_ERRORS:
+        return True
+    raw = obj.get("message")
+    return bool(_LIMIT_WORDS_RE.search(_text_of(raw if isinstance(raw, dict) else {})))
+
+
+def limit_refusal(objs: list[dict]) -> LimitRefusal | None:
+    """The refusal the transcript ends on, or None: its last message line is an API error
+    that names a usage limit, and the prompt it refused is the last real prompt line before
+    it (typed, pasted, or one Claude Code held and ran). Once that prompt is sent again, a
+    prompt line follows the error and the refusal is no longer at the tail, so it is found
+    only until it is answered. A turn opened by Claude Code itself (a background task's
+    notice) or a local command has no prompt anyone sent: None."""
+    error: dict | None = None
+    for index in range(len(objs) - 1, -1, -1):
+        obj = objs[index]
+        otype = obj.get("type")
+        if not isinstance(otype, str) or _is_skippable(obj) or otype not in _MESSAGE_TYPES:
+            continue
+        if error is None:
+            if otype != "assistant" or not _is_limit_error(obj) or not _uuid_of(obj):
+                return None
+            error = obj
+            continue
+        if otype == "assistant" or _role(obj) != "user" or obj.get("isMeta"):
+            continue
+        if _is_interrupt_marker(obj) or not _is_real_user_prompt(obj):
+            continue
+        if _ends_without_reply(objs, index):
+            return None
+        text = queued_prompt_text(obj) or (
+            "" if _is_system_sourced_prompt(obj) else human_prompt_text(obj))
+        if not text:
+            return None
+        return LimitRefusal(error_uuid=_uuid_of(error), at=wall_time(error), prompt=text)
+    return None
 
 
 @dataclass(frozen=True)
@@ -1146,8 +1299,8 @@ def line_text(obj: dict) -> str:
 
 
 def wall_time(obj: dict) -> float | None:
-    """The epoch seconds of a transcript line's timestamp, or None. Public: tools.py
-    reads the same lines."""
+    """The epoch seconds of a transcript line's timestamp, or None. Public:
+    service/sending.py and turns_view.py read the same lines."""
     raw = obj.get("timestamp")
     if not isinstance(raw, str):
         return None
@@ -1197,11 +1350,6 @@ def resume_anchor_on_new_transcript(objs: list[dict], seen: float | None) -> str
 # Clock skew allowed between the MCP host and the dev container when deciding a
 # transcript line was written after a send.
 _ECHO_SKEW_S = 5.0
-
-
-def prompt_seen_since(objs: list[dict], text: str, sent_at: float) -> bool:
-    """True when the transcript shows `text` arrived at or after `sent_at` (epoch s)."""
-    return prompt_index_since(objs, text, sent_at) is not None
 
 
 def prompt_index_since(objs: list[dict], text: str, sent_at: float) -> int | None:
@@ -1290,7 +1438,7 @@ class Watermark:
     # (the orchestrator stopped driving — far longer than any single turn) or a
     # person's prompt resets the count; a slow turn does NOT — those slow-turn gaps
     # are exactly what let the 019f1fde runaway dodge the old rate-based guard. See
-    # the loop guard in tools._drain_once_body.
+    # the loop guard in service.delivery._drain_once_body.
     consecutive_deliveries: int = 0
     # Every delivery since the last idle gap, whatever its prompt's origin: the
     # backstop for a runaway whose prompts were misread as typed at the terminal.
@@ -1307,23 +1455,19 @@ class Watermark:
 
 
 def now_iso() -> str:
-    """UTC timestamp in the form every aidc state file writes. Public: tools.py stamps
-    the same files."""
+    """UTC timestamp in the form aidc's stored state documents carry. Public: the service
+    modules (service/sending.py, service/delivery.py) stamp the same documents."""
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
 def slug(value: str) -> str:
-    """Filesystem-safe token for a (session|conversation_id) component.
-
-    Public because it is a contract between the modules, not an implementation detail:
-    tools.py names the marker files for a session's send-path state with it, and those
-    have to land beside the watermark and queue files this module writes.
-    """
+    """Filesystem-safe token for a session name in a file name (the screen captures kept
+    for debugging under watcher-state/screens/; state itself is rows of the store)."""
     return "".join(c if (c.isalnum() or c in "-_.") else "_" for c in value)
 
 
-def watermark_path(base_dir: Path, session: str, conversation_id: str) -> Path:
-    return Path(base_dir) / f"{slug(session)}__{slug(conversation_id)}.json"
+def _watermark_key(session: str, conversation_id: str) -> str:
+    return state_store.key_of(session, conversation_id)
 
 
 def watermark_exists(base_dir: Path, session: str, conversation_id: str) -> bool:
@@ -1332,14 +1476,18 @@ def watermark_exists(base_dir: Path, session: str, conversation_id: str) -> bool
     Used to distinguish a first-ever watch (which must baseline forward-only, so
     pre-existing transcript history is not replayed) from a resume (which picks
     up where it left off — survives MCP restart)."""
-    return watermark_path(base_dir, session, conversation_id).exists()
+    return state_store.for_dir(base_dir).get(
+        "watermarks", _watermark_key(session, conversation_id)) is not None
 
 
 def load_watermark(base_dir: Path, session: str, conversation_id: str) -> Watermark:
     """Load the persisted mark, or a fresh zero mark if none/corrupt."""
-    path = watermark_path(base_dir, session, conversation_id)
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        stored = state_store.for_dir(base_dir).get(
+            "watermarks", _watermark_key(session, conversation_id))
+        if not isinstance(stored, dict):
+            raise TypeError("no watermark")
+        data: dict[str, Any] = stored
         return Watermark(
             session=session,
             conversation_id=conversation_id,
@@ -1357,19 +1505,16 @@ def load_watermark(base_dir: Path, session: str, conversation_id: str) -> Waterm
             updated_at=str(data.get("updated_at", "")),
             baselined_at=str(data.get("baselined_at", "")),
         )
-    except (OSError, ValueError, TypeError):
+    except (ValueError, TypeError):
         return Watermark(session=session, conversation_id=conversation_id)
 
 
 def save_watermark(base_dir: Path, mark: Watermark) -> None:
-    """Atomically persist the mark (temp + rename), matching the taint-flag pattern."""
-    base = Path(base_dir)
-    base.mkdir(parents=True, exist_ok=True)
+    """Persist the mark; returns once it is committed (store.py)."""
     mark.updated_at = now_iso()
-    path = watermark_path(base, mark.session, mark.conversation_id)
-    tmp = path.with_suffix(path.suffix + ".new")
-    tmp.write_text(mark.to_json(), encoding="utf-8")
-    os.replace(tmp, path)
+    state_store.for_dir(base_dir).put(
+        "watermarks", _watermark_key(mark.session, mark.conversation_id), asdict(mark),
+        session=mark.session, conversation_id=mark.conversation_id)
 
 
 # --- durable delivery ledger (structural exactly-once at the POST boundary) --
@@ -1389,11 +1534,11 @@ def save_watermark(base_dir: Path, mark: Watermark) -> None:
 # turn, the ledger drops it before it reaches the orchestrator. The watermark bugs
 # degrade from "double-deliver and poison the agent" to "waste a disk read".
 #
-# Growth: one ~65-byte line per delivered turn, bounded per conversation by its
-# turn count; the file accumulates across conversations exactly like the sibling
-# watermark files (both persist under watcher-state and are not auto-evicted).
-# A future janitor sweep can drop ledgers for conversations no longer watched;
-# there is no compaction here by design (Retrieval > premature optimization).
+# Growth: one row of the store's `deliveries` table per delivered turn, bounded per
+# conversation by its turn count; the table accumulates across conversations like the
+# watermarks (neither is evicted). A conversation's ledger is read through its own index
+# (store.LEDGER_INDEX), so a read costs that conversation's rows, not the table's. A
+# future janitor sweep can drop ledgers for conversations no longer watched.
 
 def content_fingerprint(text: str) -> str:
     """Stable idempotency key for a deliverable turn: sha256 of its exact text.
@@ -1422,37 +1567,18 @@ def delivery_fingerprint(turn: Turn) -> str:
     return content_fingerprint(turn.text)
 
 
-def ledger_path(base_dir: Path, session: str, conversation_id: str) -> Path:
-    """Delivery-ledger file, a sibling of the watermark (same state dir/keying)."""
-    return Path(base_dir) / f"{slug(session)}__{slug(conversation_id)}.delivered"
-
-
 def load_delivered(base_dir: Path, session: str, conversation_id: str) -> set[str]:
-    """The set of confirmed-delivered content fingerprints for this conversation.
-
-    Missing file -> empty set (nothing delivered yet). The file is append-only,
-    one hex fingerprint per line; a torn final line from a crash mid-append is a
-    value that can never equal a real sha256, so it is inert on load — it can
-    neither corrupt prior entries nor cause a false dedup."""
-    try:
-        text = ledger_path(base_dir, session, conversation_id).read_text(encoding="utf-8")
-    except OSError:
-        return set()
-    return {line.strip() for line in text.splitlines() if line.strip()}
+    """The set of confirmed-delivered content fingerprints for this conversation
+    (empty when nothing was delivered yet)."""
+    return state_store.for_dir(base_dir).ledger(session, conversation_id)
 
 
 def record_delivered(base_dir: Path, session: str, conversation_id: str,
                      fingerprint: str) -> None:
-    """Append one confirmed-delivered fingerprint to the durable ledger.
-
-    Append-only: a crash mid-write can lose at most the trailing line (worst case
-    one future duplicate — never corruption of prior entries). Called ONLY after
-    a 2xx ack, so a turn that failed delivery or was dead-lettered is never
-    recorded and stays eligible for a later resend."""
-    base = Path(base_dir)
-    base.mkdir(parents=True, exist_ok=True)
-    with ledger_path(base, session, conversation_id).open("a", encoding="utf-8") as fh:
-        fh.write(fingerprint + "\n")
+    """Record one confirmed-delivered fingerprint in the durable ledger; returns once it
+    is committed. Called ONLY after a 2xx ack, so a turn that failed delivery or was
+    dead-lettered is never recorded and stays eligible for a later resend."""
+    state_store.for_dir(base_dir).ledger_add(session, conversation_id, fingerprint)
 
 
 # --- injected-prompt record (terminal-typed prompt attribution) ---------------
@@ -1475,6 +1601,13 @@ def record_delivered(base_dir: Path, session: str, conversation_id: str,
 # linger forever and swallow a person later typing the same words.
 
 _SENT_PROMPTS_MAX = 200
+# The same age holds for a held entry (hold_sent_entry), on purpose. A held paste is taken
+# only when the turn it was queued behind ends and Claude Code writes it as a "queued" prompt
+# line, and a turn has no bound (hours of work), nor does the send queue give up on a prompt;
+# a shorter age would drop the entry before its line comes and credit the MCP's own prompt to
+# a person. What is left: one Claude Code answered inside the running turn is never taken, and
+# until it ages out a person's queued line (typed while Claude works) with the very same words
+# would take it, newest first. Typed lines at the prompt never take a held entry.
 _SENT_PROMPTS_TTL_S = 24 * 3600.0
 
 
@@ -1492,20 +1625,13 @@ def prompt_fingerprint(text: str) -> str:
     return hashlib.sha256(normalize_prompt(text).encode("utf-8")).hexdigest()
 
 
-def sent_prompts_path(base_dir: Path, session: str) -> Path:
-    """Per-session (not per-conversation) record: a session has one tmux pane, and
-    whichever conversation watches it needs the same answer."""
-    return Path(base_dir) / f"{slug(session)}.sent-prompts.json"
-
-
 def _load_sent_prompts(base_dir: Path, session: str, now: float) -> list[dict]:
     """Entries as ``[{"fp": <sha256>, "at": <epoch>, "by": <sent_by>}]``, expired
     ones dropped; "by" is "" for the caller's own prompt and for an entry written
-    before it existed. A missing or corrupt file is an empty record (never raises)."""
-    try:
-        data = json.loads(sent_prompts_path(base_dir, session).read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError):
-        return []
+    before it existed. The record is per session (not per conversation): a session has
+    one tmux pane, and whichever conversation watches it needs the same answer. A
+    missing or malformed record is empty (never raises)."""
+    data = state_store.for_dir(base_dir).get("sent_prompts", session)
     if not isinstance(data, list):
         return []
     out: list[dict] = []
@@ -1522,6 +1648,8 @@ def _load_sent_prompts(base_dir: Path, session: str, now: float) -> list[dict]:
             batch = _valid_batch(e.get("batch"))
             if batch:
                 entry["batch"] = batch
+            if e.get("held") is True:
+                entry["held"] = True
             out.append(entry)
     return out
 
@@ -1550,19 +1678,7 @@ def _valid_batch(raw: object) -> dict | None:
 
 
 def _save_sent_prompts(base_dir: Path, session: str, entries: list[dict]) -> None:
-    """Atomic write (temp + rename), matching save_watermark."""
-    base = Path(base_dir)
-    base.mkdir(parents=True, exist_ok=True)
-    path = sent_prompts_path(base, session)
-    tmp = path.with_suffix(path.suffix + ".new")
-    tmp.write_text(json.dumps(entries, separators=(",", ":")), encoding="utf-8")
-    os.replace(tmp, path)
-
-
-def prompt_origin_path(base_dir: Path, session: str) -> Path:
-    """Per-session, like the send record: whose prompt the session's last
-    prompted turn answered."""
-    return Path(base_dir) / f"{slug(session)}.prompt-origin.json"
+    state_store.for_dir(base_dir).put("sent_prompts", session, entries, session=session)
 
 
 #: The origins a turn's prompt can have (``Turn.prompt_origin``), "" aside.
@@ -1574,36 +1690,25 @@ def record_prompt_origin(base_dir: Path, session: str, origin: str, *, sent_by: 
     """Remember whose prompt ``session``'s latest prompted turn answered (one of
     PROMPT_ORIGINS, and for "person" who sent it), and the pasted batch it answered
     (see _valid_batch; None when no batch of the MCP's opened it), so a continuation
-    of that turn can say so. Atomic write (temp + rename), matching save_watermark."""
-    base = Path(base_dir)
-    base.mkdir(parents=True, exist_ok=True)
-    path = prompt_origin_path(base, session)
-    tmp = path.with_suffix(path.suffix + ".new")
+    of that turn can say so. Per session, like the send record."""
     record: dict = {"origin": origin, "sent_by": sent_by, "at": now_fn()}
     if batch:
         record["batch"] = batch
-    tmp.write_text(json.dumps(record), encoding="utf-8")
-    os.replace(tmp, path)
+    state_store.for_dir(base_dir).put("prompt_origins", session, record, session=session)
 
 
 def last_prompt_batch(base_dir: Path, session: str) -> dict | None:
     """The pasted batch ``session``'s latest prompted turn answered, or None (none on
-    record, or a missing or corrupt file; never raises)."""
-    try:
-        data = json.loads(prompt_origin_path(base_dir, session).read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError):
-        return None
+    record, or a malformed one; never raises)."""
+    data = state_store.for_dir(base_dir).get("prompt_origins", session)
     return _valid_batch(data.get("batch")) if isinstance(data, dict) else None
 
 
 def last_prompt_origin(base_dir: Path, session: str) -> tuple[str, str]:
     """Whose prompt ``session``'s latest prompted turn answered, and who sent it
-    when that was a person: ("", "") when none is on record. A missing or corrupt
-    file is ("", "") (never raises)."""
-    try:
-        data = json.loads(prompt_origin_path(base_dir, session).read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError):
-        return "", ""
+    when that was a person: ("", "") when none is on record, or a malformed one (never
+    raises)."""
+    data = state_store.for_dir(base_dir).get("prompt_origins", session)
     if not isinstance(data, dict) or data.get("origin") not in PROMPT_ORIGINS:
         return "", ""
     sent_by = data.get("sent_by") if data["origin"] == "person" else ""
@@ -1679,7 +1784,7 @@ class QueuedPrompt:
     # The conversation that sent it, so a prompt that can never be pasted is reported
     # back there instead of vanishing ("" when it came with no webhook).
     conversation_id: str = ""
-    # The session's instance id when it was accepted (see tools._session_instance), so a
+    # The session's instance id when it was accepted (see service.turns.session_instance), so a
     # session killed and re-created under the same name is not handed the old
     # session's prompts, while one upgraded in place keeps them.
     session_instance: str = ""
@@ -1700,7 +1805,7 @@ class QueuedPrompt:
     # (session_queue_cancel) and match it to the reply that answers it.
     prompt_id: str = field(default_factory=lambda: new_prompt_id())
     # True while this prompt is part of a batch pasted into Claude's input box and not
-    # yet submitted (tools._unsubmitted_paste). Persisted so that, after an aidc-mcp
+    # yet submitted (service.state.unsubmitted_paste). Persisted so that, after an aidc-mcp
     # restart, the batch is still the session's: the drainer submits it as it is, and a
     # cancel of it is "already pasted" rather than taking back text left in the box.
     in_box: bool = False
@@ -1722,24 +1827,21 @@ def new_prompt_id() -> str:
     return "p-" + os.urandom(8).hex()
 
 
-def send_queue_path(base_dir: Path, session: str) -> Path:
-    return Path(base_dir) / f"{slug(session)}.send-queue.json"
-
-
 def save_send_queue(base_dir: Path, session: str, prompts: Sequence[QueuedPrompt]) -> None:
-    """Atomic write (temp + rename). An empty queue removes the file, so a file on
-    disk always means prompts are waiting."""
-    base = Path(base_dir)
-    path = send_queue_path(base, session)
+    """Persist the session's queue (design 10 S4's object); returns once it is committed.
+    An empty queue removes the row, so a stored queue always means prompts are waiting."""
+    store = state_store.for_dir(base_dir)
     if not prompts:
-        path.unlink(missing_ok=True)
+        store.delete("send_queues", session)
         return
-    base.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".new")
-    tmp.write_text(json.dumps({"session": session, "updated_at": now_iso(),
-                               "prompts": [asdict(q) for q in prompts]}, indent=1),
-                   encoding="utf-8")
-    os.replace(tmp, path)
+    store.put("send_queues", session,
+              {"session": session, "updated_at": now_iso(),
+               "prompts": [asdict(q) for q in prompts]}, session=session)
+
+
+def has_send_queue(base_dir: Path, session: str) -> bool:
+    """Whether a queue is stored for `session` (prompts are waiting)."""
+    return state_store.for_dir(base_dir).get("send_queues", session) is not None
 
 
 def _persisted_paste_text(entry: dict) -> str:
@@ -1754,14 +1856,14 @@ def _persisted_paste_text(entry: dict) -> str:
                         conversation_id=str(entry.get("conversation_id", "")))
 
 
-def load_send_queues(base_dir: Path) -> tuple[dict[str, list[QueuedPrompt]], list[Path]]:
-    """Every persisted queue under `base_dir` as {session: prompts}, plus the files
-    that could not be read (left in place, for a person to look at)."""
+def load_send_queues(base_dir: Path) -> tuple[dict[str, list[QueuedPrompt]], list[str]]:
+    """Every persisted queue as {session: prompts}, plus the sessions whose stored queue
+    could not be read (left in place, for a person to look at)."""
     queues: dict[str, list[QueuedPrompt]] = {}
-    unreadable: list[Path] = []
-    for path in sorted(Path(base_dir).glob("*.send-queue.json")):
+    unreadable: list[str] = []
+    for row in state_store.for_dir(base_dir).rows("send_queues"):
+        data = row.document
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
             session = data["session"]
             prompts = [QueuedPrompt(text=str(e["text"]),
                                     enqueued_at=str(e.get("enqueued_at", "")),
@@ -1778,13 +1880,12 @@ def load_send_queues(base_dir: Path) -> tuple[dict[str, list[QueuedPrompt]], lis
                        for e in data["prompts"]]
             if not isinstance(session, str) or not session:
                 raise ValueError("no session")
-        except (OSError, ValueError, TypeError, KeyError, RecursionError):
-            unreadable.append(path)
+        except (ValueError, TypeError, KeyError, RecursionError):
+            unreadable.append(row.key)
             continue
         if prompts:
             queues[session] = prompts
     return queues, unreadable
-
 
 # --- persisted webhooks (MCP-34) ------------------------------------------------
 #
@@ -1794,43 +1895,40 @@ def load_send_queues(base_dir: Path) -> tuple[dict[str, list[QueuedPrompt]], lis
 # Readers: the MCP on start (which watchers to resume), and a person inspecting
 # watcher-state/. Written when a watcher opens, removed on session_unwatch.
 
-def watch_path(base_dir: Path, session: str) -> Path:
-    return Path(base_dir) / f"{slug(session)}.watch.json"
-
-
 def save_watch(base_dir: Path, session: str, conversation_id: str, callback_base: str, *,
                session_instance: str = "") -> None:
-    base = Path(base_dir)
-    base.mkdir(parents=True, exist_ok=True)
-    path = watch_path(base, session)
-    tmp = path.with_suffix(path.suffix + ".new")
-    tmp.write_text(json.dumps({"session": session, "conversation_id": conversation_id,
-                               "callback_base": callback_base, "session_instance": session_instance,
-                               "updated_at": now_iso()},
-                              indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    state_store.for_dir(base_dir).put(
+        "watches", session,
+        {"session": session, "conversation_id": conversation_id,
+         "callback_base": callback_base, "session_instance": session_instance,
+         "updated_at": now_iso()}, session=session)
+
+
+def has_watch(base_dir: Path, session: str) -> bool:
+    """Whether a webhook is stored for `session`."""
+    return state_store.for_dir(base_dir).get("watches", session) is not None
 
 
 def remove_watch(base_dir: Path, session: str) -> None:
-    watch_path(base_dir, session).unlink(missing_ok=True)
+    state_store.for_dir(base_dir).delete("watches", session)
 
 
-def load_watches(base_dir: Path) -> tuple[list[dict[str, str]], list[Path]]:
+def load_watches(base_dir: Path) -> tuple[list[dict[str, str]], list[str]]:
     """Every persisted webhook as {session, conversation_id, callback_base,
-    session_instance}, plus the files that could not be read (left in place).
-    `session_instance` is "" when it could not be read when the watch was saved."""
+    session_instance}, plus the sessions whose stored webhook could not be read (left in
+    place). `session_instance` is "" when it could not be read when the watch was saved."""
     watches: list[dict[str, str]] = []
-    unreadable: list[Path] = []
-    for path in sorted(Path(base_dir).glob("*.watch.json")):
+    unreadable: list[str] = []
+    for row in state_store.for_dir(base_dir).rows("watches"):
+        data = row.document
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
             entry = {k: data[k] for k in ("session", "conversation_id", "callback_base")}
             if not all(isinstance(v, str) and v for v in entry.values()):
                 raise ValueError("incomplete watch")
             instance = data.get("session_instance", "")
             entry["session_instance"] = instance if isinstance(instance, str) else ""
-        except (OSError, ValueError, TypeError, KeyError, RecursionError):
-            unreadable.append(path)
+        except (ValueError, TypeError, KeyError, RecursionError):
+            unreadable.append(row.key)
             continue
         watches.append(entry)
     return watches, unreadable
@@ -1858,7 +1956,25 @@ def sent_prompts_remaining(base_dir: Path, session: str, *, now_fn=time.time) ->
     """Live (unexpired) entries still waiting to be matched — the health signal
     for the record: a count that only grows while replies keep arriving means
     matching has drifted (every reply then goes out under the terminal note)."""
-    return len(_load_sent_prompts(base_dir, session, now_fn()))
+    return sum(1 for e in _load_sent_prompts(base_dir, session, now_fn()) if not e.get("held"))
+
+
+def hold_sent_entry(base_dir: Path, session: str, text: str, *,
+                    now_fn=time.time) -> dict | None:
+    """The entry ``text`` matches, as take_sent_entry finds it, now marked held: Claude
+    Code took the paste while a turn ran, so it reaches the transcript only as a
+    queue-operation, or as a later prompt line marked promptSource "queued". Such a line
+    then takes the entry (take_sent_entry ``held``), and no typed line can: the same
+    words typed by a person later are not the MCP's. None when nothing matches."""
+    now = now_fn()
+    entries = _load_sent_prompts(base_dir, session, now)
+    fp = prompt_fingerprint(text)
+    for e in entries:
+        if e["fp"] == fp and not e.get("held"):
+            e["held"] = True
+            _save_sent_prompts(base_dir, session, entries)
+            return e
+    return None
 
 
 def take_sent_prompt(base_dir: Path, session: str, text: str, *,
@@ -1873,14 +1989,21 @@ def take_sent_prompt(base_dir: Path, session: str, text: str, *,
     return None if entry is None else entry["by"]
 
 
-def take_sent_entry(base_dir: Path, session: str, text: str, *,
+def take_sent_entry(base_dir: Path, session: str, text: str, *, held: bool = False,
                     now_fn=time.time) -> dict | None:
     """take_sent_prompt, returning the whole entry: ``by``, and ``batch`` when the
-    paste carried one."""
+    paste carried one. An entry Claude Code held (hold_sent_entry) is matched only for a
+    held prompt line (``held``), and first then, the newest first: an older held entry may
+    be one Claude Code answered inside a running turn, which no line ever takes; a typed
+    prompt line never takes one."""
     now = now_fn()
     entries = _load_sent_prompts(base_dir, session, now)
     fp = prompt_fingerprint(text)
-    for i, e in enumerate(entries):
+    order = ([i for i in reversed(range(len(entries))) if entries[i].get("held")]
+             + [i for i, e in enumerate(entries) if not e.get("held")]) if held \
+        else [i for i, e in enumerate(entries) if not e.get("held")]
+    for i in order:
+        e = entries[i]
         if e["fp"] == fp:
             del entries[i]
             _save_sent_prompts(base_dir, session, entries)
@@ -1894,36 +2017,25 @@ def take_sent_entry(base_dir: Path, session: str, text: str, *,
 # that turn, which opened with prompts of its own. Its batch waits here, per session,
 # until the watcher delivers the next reply, which names it after the turn's own.
 
-def joined_batches_path(base_dir: Path, session: str) -> Path:
-    return Path(base_dir) / f"{slug(session)}.joined-batches.json"
-
-
 def record_joined_batch(base_dir: Path, session: str, batch: dict) -> None:
-    """Remember a joined prompt's batch for the next delivered reply. Atomic write."""
+    """Remember a joined prompt's batch for the next delivered reply."""
     valid = _valid_batch(batch)
     if not valid:
         return
     pending = take_joined_batches(base_dir, session, remove=False)
     pending.append(valid)
-    base = Path(base_dir)
-    base.mkdir(parents=True, exist_ok=True)
-    path = joined_batches_path(base, session)
-    tmp = path.with_suffix(path.suffix + ".new")
-    tmp.write_text(json.dumps(pending[-_SENT_PROMPTS_MAX:]), encoding="utf-8")
-    os.replace(tmp, path)
+    state_store.for_dir(base_dir).put("joined_batches", session,
+                                      pending[-_SENT_PROMPTS_MAX:], session=session)
 
 
 def take_joined_batches(base_dir: Path, session: str, *, remove: bool = True) -> list[dict]:
     """The joined batches waiting for a reply, oldest first, removed unless
-    ``remove`` is False. A missing or corrupt file is none (never raises on read)."""
-    path = joined_batches_path(base_dir, session)
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError):
-        data = []
+    ``remove`` is False. A missing or malformed record is none (never raises on read)."""
+    store = state_store.for_dir(base_dir)
+    data = store.get("joined_batches", session)
     out = [b for b in (_valid_batch(x) for x in data) if b] if isinstance(data, list) else []
     if remove and out:
-        path.unlink(missing_ok=True)
+        store.delete("joined_batches", session)
     return out
 
 
@@ -1936,15 +2048,8 @@ def take_joined_batches(base_dir: Path, session: str, *, remove: bool = True) ->
 _PASTED_IDS_MAX = 500
 
 
-def pasted_ids_path(base_dir: Path, session: str) -> Path:
-    return Path(base_dir) / f"{slug(session)}.pasted-prompts.json"
-
-
 def _load_pasted_ids(base_dir: Path, session: str) -> list[dict]:
-    try:
-        data = json.loads(pasted_ids_path(base_dir, session).read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError):
-        return []
+    data = state_store.for_dir(base_dir).get("pasted_ids", session)
     if not isinstance(data, list):
         return []
     return [e for e in data if isinstance(e, dict) and isinstance(e.get("id"), str)
@@ -1953,23 +2058,18 @@ def _load_pasted_ids(base_dir: Path, session: str) -> list[dict]:
 
 def record_pasted_ids(base_dir: Path, session: str, prompt_ids: Sequence[str],
                       pasted_at: str) -> None:
-    """Remember that these prompts were pasted at ``pasted_at``. Atomic write."""
+    """Remember that these prompts were pasted at ``pasted_at``."""
     if not prompt_ids:
         return
     entries = _load_pasted_ids(base_dir, session)
     entries.extend({"id": i, "at": pasted_at} for i in prompt_ids)
     del entries[:-_PASTED_IDS_MAX]
-    base = Path(base_dir)
-    base.mkdir(parents=True, exist_ok=True)
-    path = pasted_ids_path(base, session)
-    tmp = path.with_suffix(path.suffix + ".new")
-    tmp.write_text(json.dumps(entries, separators=(",", ":")), encoding="utf-8")
-    os.replace(tmp, path)
+    state_store.for_dir(base_dir).put("pasted_ids", session, entries, session=session)
 
 
 def pasted_at_of(base_dir: Path, session: str, prompt_id: str) -> str:
     """When the prompt ``prompt_id`` was pasted into ``session``, or "" when it is
-    not on record. A missing or corrupt file is "" (never raises)."""
+    not on record (never raises)."""
     for e in reversed(_load_pasted_ids(base_dir, session)):
         if e["id"] == prompt_id:
             return e["at"]

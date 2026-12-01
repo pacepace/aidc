@@ -8,9 +8,14 @@ from pathlib import Path
 import pytest
 
 from aidc_mcp.screen import (
+    ADD_DIR_PROMPT,
     EMPTY,
+    FIRST_LAUNCH_DIALOGS,
     HAS_TEXT,
+    LIMIT_MENU,
     NOT_AT_PROMPT,
+    QUESTION_MENU,
+    TRUST_PROMPT,
     UNRECOGNIZED,
     ScreenState,
     classify,
@@ -44,16 +49,157 @@ def test_real_captures(name, expected):
     assert classify(_screen(name)) == expected
 
 
+@pytest.mark.parametrize("fixture", [
+    "claude-2.1.27x-trust-folder.ansi",
+    # Claude Code 2.1.332 in a home folder (the git agent's, live 2026-11-27): it trusts a
+    # home folder for one run only, so every restart stopped here, reported as "starting".
+    "claude-2.1.332-trust-home-folder.ansi",
+])
+def test_the_folder_trust_prompt_is_named(fixture):
+    state = classify((SCREENS / fixture).read_text())
+    assert state.input_box == NOT_AT_PROMPT and state.dialog == TRUST_PROMPT
+    assert TRUST_PROMPT in FIRST_LAUNCH_DIALOGS
+
+
+def test_the_added_folder_prompt_is_named():
+    """Claude Code 2.1.332 asks about a folder passed with --add-dir that it has not worked
+    in, before its input box appears (the git agent, live 2026-11-27: it never started, and
+    session_status said running, "starting"). A plain capture (no -e), home path replaced."""
+    state = classify((SCREENS / "claude-2.1.332-add-dir-new-directory.ansi").read_text())
+    assert state.input_box == NOT_AT_PROMPT and state.dialog == ADD_DIR_PROMPT
+    assert ADD_DIR_PROMPT in FIRST_LAUNCH_DIALOGS
+
+
+QUESTION = SCREENS / "claude-2.1.332-question-menu.ansi"
+QUESTION_ID = "a41e5935805a68a3297915532e7b1e28"
+
+
+def test_the_question_menu_is_named_with_its_options_and_pointer():
+    """Claude Code 2.1.332's question tool (AskUserQuestion) menu, the git agent asking about
+    a git request (live 2026-11-27; a plain capture, names replaced): no input box, a dialog
+    of its own, its numbered options and the pointer on the first."""
+    state = classify(QUESTION.read_text())
+    assert state.input_box == NOT_AT_PROMPT and state.dialog == QUESTION_MENU
+    menu = state.question
+    assert menu.options == ((1, "Deny"), (2, "Approve"), (3, "Type something."),
+                            (4, "Chat about this"))
+    assert menu.pointer == 1 and menu.several is False
+    assert QUESTION_ID in "".join(menu.text.split())
+    assert QUESTION_MENU not in FIRST_LAUNCH_DIALOGS
+
+
+def test_the_pointer_is_read_on_any_option():
+    text = QUESTION.read_text().replace("❯ 1. Deny", "  1. Deny").replace(
+        "  2. Approve", "❯ 2. Approve")
+    assert classify(text).question.pointer == 2
+
+
+def test_a_menu_of_several_questions_says_so():
+    text = QUESTION.read_text().replace(" ☐ PR request", "←  ☐ PR request  ☐ Merge  ✔ Submit  →")
+    assert classify(text).question.several is True
+
+
+def test_a_reply_quoting_the_question_menu_is_not_one():
+    """Quoted above the live input box (a reply, a diff), the menu's rows are text."""
+    quoted = QUESTION.read_text().rsplit("\n", 3)[0]
+    rule = "─" * 80
+    state = classify(quoted + "\n" + "\n".join(["", rule, "❯\xa0", rule, "  ? for shortcuts"]))
+    assert state.input_box == EMPTY and state.question is None
+
+
+def test_a_permission_menu_is_not_the_question_menu():
+    state = classify(RULE + "\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n")
+    assert state.dialog == "" and state.question is None
+
+
+LIMIT = SCREENS / "claude-2.1.332-limit-menu.ansi"
+
+
+def test_the_usage_limit_menu_is_named():
+    """Claude Code 2.1.332's menu after a prompt hit the account's weekly limit (live
+    2026-11-28; a plain capture, home path replaced): no input box, a dialog of its own."""
+    state = classify(LIMIT.read_text())
+    assert state.input_box == NOT_AT_PROMPT and state.dialog == LIMIT_MENU
+    assert LIMIT_MENU not in FIRST_LAUNCH_DIALOGS and state.question is None
+
+
+def test_a_reply_quoting_the_limit_menu_is_not_one():
+    """Quoted above the live input box (a reply, a diff), the menu's rows are text."""
+    rule = "─" * 80
+    state = classify(LIMIT.read_text().rstrip("\n") + "\n"
+                     + "\n".join(["", rule, "❯\xa0", rule, "  ? for shortcuts"]))
+    assert state.input_box == EMPTY and state.dialog == ""
+
+
+@pytest.mark.parametrize("text", [
+    # A permission menu below a quoted copy: its own rule comes after the quoted `▔` row.
+    LIMIT.read_text().rstrip("\n").rsplit("\n", 1)[0] + "\n" + "─" * 80
+    + "\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n",
+    # The title without the menu's option is not the menu.
+    "▔" * 80 + "\n  What do you want to do?\n\n  ❯ 1. Yes\n\n  Enter to confirm · Esc to cancel\n",
+    # The option without the title first.
+    "▔" * 80 + "\n  Pick one\n  ❯ 1. Stop and wait for limit to reset\n\n  Esc to cancel\n",
+])
+def test_a_dialog_quoting_the_limit_menu_is_not_that_menu(text):
+    state = classify(text)
+    assert state.input_box == NOT_AT_PROMPT and state.dialog == ""
+
+
+RULE = "─" * 80
+# A permission menu inside a turn, whose diff preview (above the menu's own rule) quotes the
+# trust prompt: a session working on this very module shows one.
+QUOTING_PREVIEW = "\n".join([
+    RULE, " Edit file", " mcp/tests/fixtures/screens/trust.ansi",
+    " ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    " 1 + Accessing workspace:", " 2 + Do you trust the files in this folder?",
+    " 3 + ❯ 1. Yes, I trust this folder",
+    " ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    " Do you want to make this edit to trust.ansi?", " ❯ 1. Yes", "   2. No", "",
+    " Esc to cancel · Tab to amend", ""])
+
+
+@pytest.mark.parametrize("text", [
+    # A permission or question menu inside a turn is a dialog, but no first-launch one.
+    RULE + "\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n",
+    QUOTING_PREVIEW,
+    # The trust text above the dialog's own rule is another screen's, not this dialog's.
+    " Accessing workspace:\n ❯ 1. Yes, I trust this folder\n" + RULE
+    + "\n Do you want to proceed?\n ❯ 1. Yes\n\n Enter to confirm · Esc to cancel\n",
+])
+def test_a_dialog_quoting_the_trust_text_is_not_the_trust_prompt(text):
+    state = classify(text)
+    assert state.input_box == NOT_AT_PROMPT and state.dialog == ""
+
+
+@pytest.mark.parametrize("text", [
+    # A permission menu whose preview quotes the added-folder prompt.
+    RULE + "\n Edit file\n 1 + Adding a new directory:\n 2 + ❯ No, exit\n 3 +   Yes, add it\n"
+    " Do you want to make this edit?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel · Tab to amend\n",
+    # Its rows above the dialog's own rule are another screen's.
+    " Adding a new directory:\n   Yes, add it\n" + RULE
+    + "\n Do you want to proceed?\n ❯ 1. Yes\n\n Enter to confirm · Esc to cancel\n",
+    # The title without its option is not the dialog.
+    RULE + "\n Adding a new directory:\n\n /home/alice\n\n ❯ 1. Yes\n\n Enter to confirm\n",
+])
+def test_a_dialog_quoting_the_added_folder_text_is_not_that_prompt(text):
+    state = classify(text)
+    assert state.input_box == NOT_AT_PROMPT and state.dialog == ""
+
+
+def test_a_screen_with_its_input_box_names_no_dialog():
+    assert classify(_screen("idle-empty")).dialog == ""
+
+
 def test_a_rule_carrying_the_session_name_still_bounds_the_box():
     """Claude Code 2.1.284 draws a named session's name into the box's top rule
-    (`──── metallm ─`). Read as "no box", every orchestrator prompt to the session
+    (`──── orchestrator ─`). Read as "no box", every orchestrator prompt to the session
     waited in the queue as screen_unrecognized (live, 2026-09-29)."""
     screen = (SCREENS / "claude-2.1.284-idle-empty-session-name-in-rule.ansi").read_text()
     assert classify(screen) == ScreenState(EMPTY, working=False)
 
 
 @pytest.mark.parametrize("rule", [
-    "─" * 30 + " metallm ─",
+    "─" * 30 + " orchestrator ─",
     "─" * 30 + " a longer name ─" + "─" * 5,
     "── label " + "─" * 30,
 ])
@@ -110,6 +256,26 @@ def test_startup_placeholder_is_empty():
     assert classify(_box(row)).input_box == EMPTY
 
 
+def test_startup_placeholder_under_the_cursor_is_empty():
+    """Measured on Claude Code 2.1.332 in a new cluster session: the cursor (reverse
+    video, not dim) covers the placeholder's first letter. Read as typed text, every
+    prompt to the session was held as input_has_text (live, 2026-11-27)."""
+    row = '\x1b[39m❯\xa0\x1b[7mT\x1b[0;2mry "edit <filepath> to…"\x1b[0m'
+    assert classify(_box(row)).input_box == EMPTY
+
+
+@pytest.mark.parametrize("row, typed", [
+    # The cursor on a typed letter, typed text after it.
+    ('❯\xa0\x1b[7ma\x1b[27mbc', "abc"),
+    # The cursor on the only typed letter.
+    ('❯\xa0x\x1b[7my\x1b[0m', "xy"),
+    # Typed text, then the cursor as a reverse space.
+    ('❯\xa0typed\x1b[7m \x1b[0m', "typed"),
+])
+def test_text_under_the_cursor_is_still_typed(row, typed):
+    assert classify(_box(row)) == ScreenState(HAS_TEXT, working=False, typed=typed)
+
+
 def test_dim_is_cleared_by_reset_so_later_typed_text_counts():
     row = '\x1b[39m❯\xa0\x1b[2mhint\x1b[0mtyped'
     assert classify(_box(row)).input_box == HAS_TEXT
@@ -153,7 +319,7 @@ def test_the_background_agent_list_under_the_status_rows_still_has_the_box():
 
 def _with_agents(rows, status="  ⏵⏵ bypass permissions on · ← for agents"):
     return "\n".join(["some reply text", "", RULE, "❯\xa0typed", RULE,
-                      "  metallm · ctx 64%", status, "", *rows, ""])
+                      "  the orchestrator · ctx 64%", status, "", *rows, ""])
 
 
 def test_any_number_of_listed_agents_is_set_aside():

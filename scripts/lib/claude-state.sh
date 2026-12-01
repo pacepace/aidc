@@ -43,6 +43,33 @@ aidc_claude_state_seed() {
     ' "$src"
 }
 
+# aidc_claude_state_rekey <from> <to>
+# A seed (on stdin) with each project entry at <from>, or below it, moved to the same place
+# under <to>. A cluster session sees the repo at another path than this machine does (a Mac's
+# /Users/<name>/x is /home/<user>/x there), and Claude finds a project's entry by the path it
+# runs in. Prints the result.
+aidc_claude_state_rekey() {
+    jq --arg from "$1" --arg to "$2" '
+        .projects = ((.projects // {}) | with_entries(
+            if .key == $from then .key = $to
+            elif (.key | startswith($from + "/")) then .key = $to + (.key | ltrimstr($from))
+            else . end))'
+}
+
+# aidc_claude_state_ready <folder>
+# A ~/.claude.json (on stdin, a JSON object) with onboarding marked done and <folder> trusted,
+# merged into what is there: the one writer of these first-launch keys. For a cluster session's
+# first launch, which has no host state of its own to carry the dialogs' answers and starts in
+# <folder> (owner ruling 2026-11-27, cluster sessions trust their start folder); and for each
+# start of the git agent, which runs it from its image (gitctl/git-claude.sh; owner ruling
+# 2026-11-27, the git agent trusts its own work folder on both backends). Prints the result;
+# exits non-zero when jq cannot merge it.
+aidc_claude_state_ready() {
+    jq --arg dir "$1" '.hasCompletedOnboarding = true
+        | .projects = (.projects // {})
+        | .projects[$dir] = ((.projects[$dir] // {}) + {hasTrustDialogAccepted: true})'
+}
+
 # aidc_statusline_scripts <settings.json> <host-home>
 # The status line's script, for the settings bridge. settings.json is mounted into
 # the session, so its statusLine command runs there too, but a script it names under

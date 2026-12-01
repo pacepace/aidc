@@ -37,6 +37,12 @@ volumes:
   pyenv-versions:
     name: aidc-pyenv-versions
     external: true
+  # The git container's request folder (aidc git setup), shared and never removed with a
+  # session: external. Declared only when it exists.
+${GIT_REQUESTS_VOLUME_DECL}
+  # The Claude account broker's sessions' folders (aidc claude account add), shared and never
+  # removed with a session: external. Declared only when the broker manages this session.
+${CLAUDE_CONFIG_VOLUME_DECL}
 ${OVERLAY_VOLUMES_DECLARATIONS}
 services:
   squid:
@@ -114,12 +120,16 @@ ${DNS_BLOCK}
     environment:
       AIDC_SESSION: "${SESSION}"
       AIDC_PROFILE: "${PROFILE}"
+      # Where the session's Claude writes its conversations: dev-home's .claude/projects, or
+      # projects/ of the account broker's folder for this session when the broker manages it.
+      AIDC_AUDIT_CLAUDE_PROJECTS: "${AUDIT_CLAUDE_PROJECTS}"
     volumes:
       - squid-log:/var/log/squid:ro
       - aidc-log:/var/log/aidc:ro
       - state:/var/state:ro
       - dev-home:/var/aidc/dev-home:ro
       - ${AUDIT_DIR}:/var/aidc/audit:rw
+      ${AUDIT_CLAUDE_CONFIG_MOUNT}          # the account broker's folder for this session, read-only (only when it manages it)
     depends_on:
       squid:
         condition: service_healthy
@@ -156,6 +166,11 @@ ${DEV_NETWORKS_BLOCK}
       AIDC_SHARE_PLUGINS: "${AIDC_SHARE_PLUGINS}"
       AIDC_GIT_USER_NAME: "${GIT_USER_NAME}"
       AIDC_GIT_USER_EMAIL: "${GIT_USER_EMAIL}"
+      # The git container (aidc git setup): the request folder the gh stand-in writes to (empty
+      # when none is set up), and this session's own token, sent with each request.
+      AIDC_BACKEND: "docker"
+      AIDC_GIT_REQUESTS: "${GIT_REQUESTS_PATH}"
+      AIDC_GIT_TOKEN: "${GIT_TOKEN}"
       # The container owns its Claude config directory, on the dev-home volume
       # (same layout as Anthropic's reference devcontainer): credentials,
       # .claude.json and session state live here and are never bind-mounted from
@@ -167,6 +182,10 @@ ${DEV_NETWORKS_BLOCK}
       # When set, it takes precedence over any stored login (inference-only:
       # Remote Control is unavailable with it).
       CLAUDE_CODE_OAUTH_TOKEN: "${AIDC_CLAUDE_TOKEN}"
+      # 1 when the account broker manages this session's Claude config dir (its folder of the
+      # aidc-claude-config volume, mounted over dev-home's below): the entrypoint then has its
+      # status line and rate-limit hook tell the broker the account's usage. Empty otherwise.
+      AIDC_CLAUDE_BROKER: "${CLAUDE_BROKER}"
     # Dev container's DIRECT-lookup resolvers (proxied HTTP goes through
     # squid, which has its own dns_nameservers — see the squid service env).
     # Rendered from --dns flags / dns_servers config; defaults to Quad9.
@@ -184,12 +203,14 @@ ${DNS_BLOCK}
       # other Python version installed by the entrypoint persists too.
       - pyenv-versions:/usr/local/pyenv/versions:rw
       - ${AUDIT_DIR}:/var/aidc/audit:ro     # transparency: Claude can see logs about it
+      ${CLAUDE_CONFIG_MOUNT}                # the account broker's folder for this session at /home/vscode/.claude (only when it manages it)
       ${CLAUDE_MEMORY_MOUNT}                # per-project memory dir (optional; share_memory config)
       ${CLAUDE_SCRATCHPAD_MOUNT}            # per-project scratchpad + tasks (optional; share_scratchpad config)
       ${CLAUDE_SETTINGS_MOUNT}              # the status-line script, read-only (settings.json itself is copied in at create)
       ${CLAUDE_PLUGINS_MOUNT}              # ~/.claude/plugins RO at home path (cache resolves by convention; share_plugins)
       ${CLAUDE_PLUGINS_MOUNT_ABS}         # same dir RO at host-absolute path (marketplace resolves by installLocation)
       ${TRANSCRIPT_MIRROR_MOUNT}           # design-09: in-container mirror copies transcripts here for MCP to read
+      ${GIT_REQUESTS_MOUNT}                # the git container's request folder (only when it is set up)
 ${OVERLAY_VOLUMES_MOUNTS}
     depends_on:
       squid:

@@ -43,6 +43,16 @@ set -euo pipefail
 : "${CLAUDE_RESUME:=true}"
 : "${GIT_USER_NAME:=}"
 : "${GIT_USER_EMAIL:=}"
+# The git identity lands in double-quoted YAML values, which compose then interpolates: a
+# backslash or double quote is escaped for YAML and a $ doubled for compose, so any name arrives
+# as written. One with a control character (a newline would end the value and start YAML of its
+# own) is not bridged at all, as on Kubernetes (aidc create says so).
+yaml_dq() { local v="${1//\\/\\\\}"; v="${v//\"/\\\"}"; printf '%s' "${v//\$/\$\$}"; }
+if [ "$(printf '%s%s' "$GIT_USER_NAME" "$GIT_USER_EMAIL" | LC_ALL=C tr -d -c '\000-\037\177' | wc -c)" != 0 ]; then
+    GIT_USER_NAME="" GIT_USER_EMAIL=""
+fi
+GIT_USER_NAME=$(yaml_dq "$GIT_USER_NAME"); GIT_USER_EMAIL=$(yaml_dq "$GIT_USER_EMAIL")
+export GIT_USER_NAME GIT_USER_EMAIL
 
 # Compute the conditional docker-socket mount. In freeze mode (the product
 # default) the policy sidecar needs the host docker socket so it can
@@ -146,6 +156,26 @@ export MCP_DENY
 : "${DEV_NETWORKS_BLOCK:=      - default}"
 export EXTNET_DECLARATIONS DEV_NETWORKS_BLOCK
 
+# The git container (aidc git setup): its request folder's volume declaration, mount and path,
+# all empty when none is set up, and the session's own git token.
+: "${GIT_REQUESTS_VOLUME_DECL:=}"
+: "${GIT_REQUESTS_MOUNT:=}"
+: "${GIT_REQUESTS_PATH:=}"
+: "${GIT_TOKEN:=}"
+export GIT_REQUESTS_VOLUME_DECL GIT_REQUESTS_MOUNT GIT_REQUESTS_PATH GIT_TOKEN
+
+# The Claude account broker (scripts/docker/broker.sh, dk_claude_session_ready): the session's
+# folder of aidc-claude-config, its volume's declaration, and AIDC_CLAUDE_BROKER; all empty when
+# no broker manages the session (its Claude config dir stays on dev-home).
+: "${CLAUDE_CONFIG_VOLUME_DECL:=}"
+: "${CLAUDE_CONFIG_MOUNT:=}"
+: "${CLAUDE_BROKER:=}"
+# The audit sidecar's read-only mount of that folder, and where it reads the conversations from:
+# dev-home's .claude/projects when no broker manages the session.
+: "${AUDIT_CLAUDE_CONFIG_MOUNT:=}"
+: "${AUDIT_CLAUDE_PROJECTS:=/var/aidc/dev-home/.claude/projects}"
+export CLAUDE_CONFIG_VOLUME_DECL CLAUDE_CONFIG_MOUNT CLAUDE_BROKER AUDIT_CLAUDE_CONFIG_MOUNT AUDIT_CLAUDE_PROJECTS
+
 # Restrict envsubst to the known variable set so unrelated `${...}` tokens
 # (e.g. shell-style references inside service commands) survive untouched.
-exec envsubst '${SESSION} ${PROFILE} ${REPO_PATH} ${WORKSPACE_PATH} ${AUDIT_DIR} ${HOST_CLAUDE_PROJECT_DIR} ${ENCODED_REPO} ${TAINT_RESPONSE} ${TLD_TAINTS} ${NOTIFY_WEBHOOK} ${DOCKER_SOCK_MOUNT} ${CLAUDE_MEMORY_MOUNT} ${CLAUDE_SCRATCHPAD_MOUNT} ${CLAUDE_SETTINGS_MOUNT} ${CLAUDE_PLUGINS_MOUNT} ${CLAUDE_PLUGINS_MOUNT_ABS} ${AIDC_SHARE_PLUGINS} ${TRANSCRIPT_MIRROR_MOUNT} ${CLAUDE_MODE} ${CLAUDE_RESUME} ${GIT_USER_NAME} ${GIT_USER_EMAIL} ${PORT_FORWARDER_SERVICES} ${EGRESS_RELAY_SERVICES} ${NET_INTERNAL} ${AIDC_VERSION_TAG} ${OVERLAY_VOLUMES_DECLARATIONS} ${OVERLAY_VOLUMES_MOUNTS} ${AIDC_CLAUDE_TOKEN} ${DNS_SERVERS} ${DNS_BLOCK} ${MCP_DENY} ${EXTNET_DECLARATIONS} ${DEV_NETWORKS_BLOCK}'
+exec envsubst '${SESSION} ${PROFILE} ${REPO_PATH} ${WORKSPACE_PATH} ${AUDIT_DIR} ${HOST_CLAUDE_PROJECT_DIR} ${ENCODED_REPO} ${TAINT_RESPONSE} ${TLD_TAINTS} ${NOTIFY_WEBHOOK} ${DOCKER_SOCK_MOUNT} ${CLAUDE_MEMORY_MOUNT} ${CLAUDE_SCRATCHPAD_MOUNT} ${CLAUDE_SETTINGS_MOUNT} ${CLAUDE_PLUGINS_MOUNT} ${CLAUDE_PLUGINS_MOUNT_ABS} ${AIDC_SHARE_PLUGINS} ${TRANSCRIPT_MIRROR_MOUNT} ${CLAUDE_MODE} ${CLAUDE_RESUME} ${GIT_USER_NAME} ${GIT_USER_EMAIL} ${PORT_FORWARDER_SERVICES} ${EGRESS_RELAY_SERVICES} ${NET_INTERNAL} ${AIDC_VERSION_TAG} ${OVERLAY_VOLUMES_DECLARATIONS} ${OVERLAY_VOLUMES_MOUNTS} ${AIDC_CLAUDE_TOKEN} ${DNS_SERVERS} ${DNS_BLOCK} ${MCP_DENY} ${EXTNET_DECLARATIONS} ${DEV_NETWORKS_BLOCK} ${GIT_REQUESTS_VOLUME_DECL} ${GIT_REQUESTS_MOUNT} ${GIT_REQUESTS_PATH} ${GIT_TOKEN} ${CLAUDE_CONFIG_VOLUME_DECL} ${CLAUDE_CONFIG_MOUNT} ${CLAUDE_BROKER} ${AUDIT_CLAUDE_CONFIG_MOUNT} ${AUDIT_CLAUDE_PROJECTS}'

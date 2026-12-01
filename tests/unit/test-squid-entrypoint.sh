@@ -70,12 +70,12 @@ assert "squid started from the baked config" "[ '$CONF_USED' = '$SCRATCH/plain/s
 assert "no derived copy written" "[ ! -e '$SCRATCH/plain/derived.conf' ]"
 
 echo "== AIDC_MCP_DENY with a specific address"
-run_entry mcp AIDC_MCP_DENY=10.23.68.16:7878
+run_entry mcp AIDC_MCP_DENY=10.0.0.16:7878
 D="$SCRATCH/mcp/derived.conf"
 assert "exits 0" "[ $RC -eq 0 ]"
 assert "squid started from the derived config" "[ '$CONF_USED' = '$D' ]"
 assert "port acl present" "grep -qx 'acl aidc_mcp_port port 7878' '$D'"
-assert "dst acl present" "grep -qx 'acl aidc_mcp_dst dst 10.23.68.16' '$D'"
+assert "dst acl present" "grep -qx 'acl aidc_mcp_dst dst 10.0.0.16' '$D'"
 assert "deny rule present" "grep -qx 'http_access deny aidc_mcp_dst aidc_mcp_port' '$D'"
 assert "deny comes before allow localnet" \
     "[ \$(line_of '$D' '^http_access deny aidc_mcp') -lt \$(line_of '$D' '^http_access allow localnet') ]"
@@ -93,7 +93,7 @@ assert "port-only deny rule" "grep -qx 'http_access deny aidc_mcp_port' '$D'"
 assert "no dst acl" "! grep -q '^acl aidc_mcp_dst' '$D'"
 
 echo "== DNS override and MCP deny together"
-run_entry both AIDC_DNS_SERVERS="10.147.17.1 9.9.9.9" AIDC_MCP_DENY=10.23.68.16:7878
+run_entry both AIDC_DNS_SERVERS="10.0.0.1 9.9.9.9" AIDC_MCP_DENY=10.0.0.16:7878
 D="$SCRATCH/both/derived.conf"
 assert "exits 0" "[ $RC -eq 0 ]"
 assert "dns_nameservers removed" "! grep -q '^dns_nameservers ' '$D'"
@@ -101,27 +101,70 @@ assert "deny rule present before allow" \
     "[ \$(line_of '$D' '^http_access deny aidc_mcp') -lt \$(line_of '$D' '^http_access allow localnet') ]"
 
 echo "== DNS override alone still works"
-run_entry dns AIDC_DNS_SERVERS="10.147.17.1"
+run_entry dns AIDC_DNS_SERVERS="10.0.0.1"
 assert "exits 0" "[ $RC -eq 0 ]"
 assert "dns_nameservers removed" "! grep -q '^dns_nameservers ' '$SCRATCH/dns/derived.conf'"
 
 echo "== malformed AIDC_MCP_DENY fails loudly instead of starting an open proxy"
-run_entry badport AIDC_MCP_DENY=10.23.68.16:78x8
+run_entry badport AIDC_MCP_DENY=10.0.0.16:78x8
 assert "bad port exits non-zero" "[ $RC -ne 0 ]"
 assert "squid not started" "[ -z '$CONF_USED' ]"
-run_entry badaddr "AIDC_MCP_DENY=10.23.68.16;rm:7878"
+run_entry badaddr "AIDC_MCP_DENY=10.0.0.16;rm:7878"
 assert "bad address exits non-zero" "[ $RC -ne 0 ]"
 
 echo "== a config with no 'allow localnet' line cannot silently skip the deny"
-run_entry noallow AIDC_MCP_DENY=10.23.68.16:7878
+run_entry noallow AIDC_MCP_DENY=10.0.0.16:7878
 cp "$AIDC_ROOT/proxy/squid/squid.conf" "$SCRATCH/noallow/squid.conf"
 sed -i '/^http_access allow localnet/d' "$SCRATCH/noallow/squid.conf"
 rm -f "$SCRATCH/noallow/used"
 env AIDC_SQUID_CONF="$SCRATCH/noallow/squid.conf" AIDC_SQUID_DERIVED="$SCRATCH/noallow/derived.conf" \
     AIDC_SQUID_ENTRYPOINT="$SCRATCH/stub.sh" STUB_OUT="$SCRATCH/noallow/used" \
-    AIDC_MCP_DENY=10.23.68.16:7878 PATH="$IMAGE_BIN" "$IMAGE_BIN/sh" "$ENTRY" >/dev/null 2>&1
+    AIDC_MCP_DENY=10.0.0.16:7878 PATH="$IMAGE_BIN" "$IMAGE_BIN/sh" "$ENTRY" >/dev/null 2>&1
 assert "exits non-zero" "[ $? -ne 0 ]"
 assert "squid not started" "[ ! -e '$SCRATCH/noallow/used' ]"
+
+echo "== AIDC_PUBLIC_ONLY (the git container's proxy on Docker): private destinations refused"
+run_entry public AIDC_PUBLIC_ONLY=1
+D="$SCRATCH/public/derived.conf"
+assert "exits 0" "[ $RC -eq 0 ]"
+assert "squid started from the derived config" "[ '$CONF_USED' = '$D' ]"
+for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 127.0.0.0/8 169.254.0.0/16 100.64.0.0/10 ::1 fc00::/7 fe80::/10 64:ff9b::/96 64:ff9b:1::/48 2002::/16; do
+    assert "refuses $net" "grep '^acl aidc_not_public dst' '$D' | grep -qF ' $net'"
+done
+assert "deny comes before allow localnet" \
+    "[ \$(line_of '$D' '^http_access deny aidc_not_public') -lt \$(line_of '$D' '^http_access allow localnet') ]"
+assert "baked config left untouched" "! grep -q aidc_not_public '$SCRATCH/public/squid.conf'"
+# squid holds IPv4 addresses as ::ffff:a.b.c.d, so the IPv4 ranges already refuse mapped private
+# addresses, and a ::ffff:0:0/96 range would refuse every IPv4 destination (seen live).
+assert "no ::ffff:0:0/96 range (it would match every IPv4 address)" "! grep '^acl aidc_not_public dst' '$D' | grep -qi '::ffff'"
+assert "resolves through Quad9 (the baked dns_nameservers kept)" "grep -qx 'dns_nameservers 9.9.9.9 149.112.112.112' '$D'"
+run_entry public-dns AIDC_PUBLIC_ONLY=1 AIDC_DNS_SERVERS=192.0.2.53
+assert "a DNS override is refused for the public-only proxy" "[ $RC -ne 0 ] && [ ! -e '$SCRATCH/public-dns/used' ]"
+# A Kubernetes session whose user named resolvers (aidc create --dns): taken, with the address
+# check still in place, so an internal name a resolver answers is refused, never reached.
+run_entry public-userdns AIDC_PUBLIC_ONLY=1 AIDC_DNS_SERVERS=192.0.2.53 AIDC_DNS_USER_CHOSEN=1
+D="$SCRATCH/public-userdns/derived.conf"
+assert "the user's resolvers are taken when the session's user chose them" "[ $RC -eq 0 ] && [ '$CONF_USED' = '$D' ]"
+assert "  squid resolves through the pod's resolv.conf (the Quad9 line dropped)" "! grep -q '^dns_nameservers' '$D'"
+assert "  and still refuses private destinations" "grep '^acl aidc_not_public dst' '$D' | grep -qF ' 10.0.0.0/8'"
+run_entry public-userdns-0 AIDC_PUBLIC_ONLY=1 AIDC_DNS_SERVERS=192.0.2.53 AIDC_DNS_USER_CHOSEN=0
+assert "the exception needs exactly 1" "[ $RC -ne 0 ] && [ ! -e '$SCRATCH/public-userdns-0/used' ]"
+mkdir -p "$SCRATCH/public-nodns"
+grep -v '^dns_nameservers ' "$AIDC_ROOT/proxy/squid/squid.conf" > "$SCRATCH/public-nodns/squid.conf"
+env AIDC_SQUID_CONF="$SCRATCH/public-nodns/squid.conf" AIDC_SQUID_DERIVED="$SCRATCH/public-nodns/derived.conf" \
+    AIDC_SQUID_ENTRYPOINT="$SCRATCH/stub.sh" STUB_OUT="$SCRATCH/public-nodns/used" \
+    AIDC_PUBLIC_ONLY=1 PATH="$IMAGE_BIN" "$IMAGE_BIN/sh" "$ENTRY" >/dev/null 2>&1
+assert "a config without the Quad9 resolvers does not start as the public-only proxy" "[ ! -e '$SCRATCH/public-nodns/used' ]"
+run_entry public-mcp AIDC_PUBLIC_ONLY=1 AIDC_MCP_DENY=192.0.2.10:7878
+assert "with the MCP deny too, both land before the allow" \
+    "[ \$(line_of '$SCRATCH/public-mcp/derived.conf' '^http_access deny aidc_not_public') -lt \$(line_of '$SCRATCH/public-mcp/derived.conf' '^http_access allow localnet') ]"
+run_entry public-off AIDC_PUBLIC_ONLY=0
+assert "off unless exactly 1: no derived config" "[ ! -e '$SCRATCH/public-off/derived.conf' ]"
+rm -f "$SCRATCH/noallow/used"
+env AIDC_SQUID_CONF="$SCRATCH/noallow/squid.conf" AIDC_SQUID_DERIVED="$SCRATCH/noallow/derived2.conf" \
+    AIDC_SQUID_ENTRYPOINT="$SCRATCH/stub.sh" STUB_OUT="$SCRATCH/noallow/used" \
+    AIDC_PUBLIC_ONLY=1 PATH="$IMAGE_BIN" "$IMAGE_BIN/sh" "$ENTRY" >/dev/null 2>&1
+assert "a config with no 'allow localnet' cannot skip the public-only rule" "[ ! -e '$SCRATCH/noallow/used' ]"
 
 echo
 echo "squid entrypoint: ${PASS} passed, ${FAIL} failed"

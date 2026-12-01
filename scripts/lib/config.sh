@@ -122,9 +122,9 @@ mcp:
                             # mounts your home into the aidc-mcp container. Off, the tool is not
                             # offered at all.
 
-# Only relevant if an orchestrator drives sessions over MCP (the key keeps its
-# historical name): where session_invoke_async / session_send POST results back.
-metallm:
+# Only relevant if an orchestrator drives sessions over MCP: where session_invoke_async /
+# session_send POST results back.
+orchestrator:
   callback_url: ""           # base URL of the orchestrator's callback endpoint, e.g. https://orchestrator.example.com
   send_speaker: false        # add "speaker": "human"|"agent" to session_send replies. Leave off until
                              # the orchestrator records human turns instead of dropping them.
@@ -258,11 +258,13 @@ aidc_host_home() {
 aidc_resolve_local() {
     local p="${1:-}" pair host mount mounts
     mounts="${AIDC_MCP_MOUNTS:-}"
-    if [ -z "$mounts" ] && [ -n "${AIDC_MCP_STATE_HOST:-}" ]; then
+    if [ -z "$mounts" ] && [ -n "${AIDC_MCP_STATE_HOST:-}" ] && [ -n "${AIDC_HOST_HOME:-}" ]; then
         # A container started before this list existed: /aidc is a read-only mount, so a
         # CLI update lands inside a RUNNING aidc-mcp whose env predates it. Fall back to
         # the two mounts that server was given, rather than declaring every host path
-        # unreachable and failing a create with a message naming the wrong cause.
+        # unreachable and failing a create with a message naming the wrong cause. Only
+        # inside aidc-mcp (AIDC_HOST_HOME set): on the host AIDC_MCP_STATE_HOST just moves
+        # the state dir, and /var/log/aidc-mcp exists only in the container.
         mounts="${AIDC_MCP_STATE_HOST}|/var/log/aidc-mcp"
         [ -n "${AIDC_AUDIT_HOST:-}" ] && mounts="${mounts},${AIDC_AUDIT_HOST}|/var/aidc-audit"
     fi
@@ -430,7 +432,7 @@ dns_servers|list|operator|AIDC_DNS_SERVERS
 networks|list|operator|AIDC_NETWORKS
 egress_tcp|list|operator|AIDC_EGRESS_TCP
 mcp|block|global|
-metallm|block|global|
+orchestrator|block|global|
 ROWS
 }
 
@@ -684,6 +686,56 @@ _aidc_global_config_file() {
     elif [ -f "$mcp_cfg" ]; then
         printf '%s' "$mcp_cfg"
     fi
+}
+
+# aidc_claude_broker_config_json: the Claude account broker's settings from the user's config, as
+# one line of JSON ({accounts: [{name, switch_at}], switch}): claude_accounts (the order, each
+# account's switch_at, default 90) and claude_account_switch (auto, the default, or wait). Both
+# backends hand the broker this (a ConfigMap in a cluster, a file in its container on Docker).
+# {} when there is no config or yq cannot read it.
+aidc_claude_broker_config_json() {
+    local cfg json='{}'
+    cfg=$(_aidc_global_config_file)
+    if [ -n "$cfg" ]; then
+        json=$(aidc_yq '{"accounts": ((.claude_accounts // []) | map({"name": .name, "switch_at": (.switch_at // 90)})), "switch": (.claude_account_switch // "auto")}' -o=json -I=0 "$cfg" 2>/dev/null) || json='{}'
+    fi
+    [ -n "$json" ] || json='{}'
+    printf '%s\n' "$json"
+}
+
+# aidc_callback_url_misplaced [file]: the top-level section, other than `orchestrator:`, that
+# holds a callback_url key (a config written before the section was renamed), echoed; returns
+# 1 when there is none. aidc-mcp reads only `orchestrator:` (no fallback). A key is
+# `callback_url:` at the start of an indented line, with or without a space after the colon:
+# the same test aidc-mcp's _callback_url_misplaced makes, and the readers of both (this file's
+# _aidc_yaml_nested, aidc-mcp's _orchestrator_setting) take `callback_url:"x"` as a key too.
+aidc_callback_url_misplaced() {
+    local file="${1:-$(_aidc_global_config_file)}"
+    [ -n "$file" ] && [ -f "$file" ] || return 1
+    local section
+    section=$(awk '
+        /^[[:space:]]*(#|$)/ { next }
+        /^[^[:space:]]/ { s = $0; sub(/[[:space:]]*(#.*)?$/, "", s)
+                          if (s ~ /:$/) { sub(/:$/, "", s); sec = s } else sec = ""; next }
+        sec != "" && sec != "orchestrator" && $0 ~ /^[[:space:]]+callback_url:/ { print sec; exit }
+    ' "$file")
+    [ -n "$section" ] || return 1
+    printf '%s\n' "$section"
+}
+
+# aidc_callback_url_warning [file]: what `aidc mcp start` says, one line each, when
+# callback_url sits under another section AND orchestrator.callback_url is unset, so every
+# callback aidc-mcp makes would fail; nothing otherwise. With orchestrator.callback_url set,
+# the other section is only a leftover: callbacks work and there is nothing to warn about.
+aidc_callback_url_warning() {
+    local file="${1:-$(_aidc_global_config_file)}" misplaced
+    [ -n "$file" ] || return 0
+    [ -z "$(_aidc_yaml_nested "$file" orchestrator callback_url)" ] || return 0
+    misplaced=$(aidc_callback_url_misplaced "$file") || return 0
+    printf '%s\n' \
+        "callback_url is under \`${misplaced}:\` in ~/.config/aidc/config.yaml, which aidc-mcp does not read:" \
+        "rename that section to \`orchestrator:\` (keys unchanged), or every callback fails with" \
+        "'orchestrator.callback_url not set'"
 }
 
 mcp_load_settings() {

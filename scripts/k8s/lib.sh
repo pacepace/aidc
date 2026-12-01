@@ -1,0 +1,857 @@
+# shellcheck shell=bash
+# aidc Kubernetes backend: settings, kubectl, and the names of what aidc makes in a cluster.
+#
+# Everything cluster-specific comes from the `kubernetes:` block of the global config
+# (~/.config/aidc/config.yaml), so the backend works on any cluster that has Sysbox (or
+# another runtime that runs Docker without privileged mode) and a storage class several pods on
+# one node can share. docs/design-12-kubernetes.md is the design; README "Kubernetes backend"
+# shows the block.
+#
+# Sourced by scripts/k8s/*.sh and by the cmd-*.sh verbs that route to them. Sources the
+# shared libraries itself, so it never calls a helper it has not loaded.
+
+# shellcheck source=../lib/common.sh
+. "${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}/lib/common.sh"
+# shellcheck source=../lib/config.sh
+. "$AIDC_SCRIPTS/lib/config.sh"
+# shellcheck source=../lib/git-common.sh
+. "$AIDC_SCRIPTS/lib/git-common.sh"
+
+# _k8s_cfg <yq-path>: a scalar from the global config's kubernetes block, "" when unset.
+_k8s_cfg() {
+    local cfg v
+    cfg=$(_aidc_global_config_file)
+    [ -n "$cfg" ] || return 0
+    v=$(aidc_yq "$1" "$cfg" 2>/dev/null || printf '')
+    [ "$v" = "null" ] && v=""
+    printf '%s' "$v"
+}
+
+# _k8s_cfg_json <yq-path> <empty>: a mapping or list from the kubernetes block as compact
+# JSON, <empty> ("{}" or "[]") when unset.
+_k8s_cfg_json() {
+    local cfg v
+    cfg=$(_aidc_global_config_file)
+    if [ -n "$cfg" ]; then
+        v=$(aidc_yq "$1" -o=json -I=0 "$cfg" 2>/dev/null || printf '')
+    fi
+    case "${v:-null}" in null|'') printf '%s' "$2" ;; *) printf '%s' "$v" ;; esac
+}
+
+# k8s_load_settings: the kubernetes block into AIDC_K8S_* variables, with defaults.
+#   AIDC_K8S_CONFIGURED     "true" when the block exists
+#   AIDC_K8S_CONTEXT        kubeconfig context ("" = kubectl's current context)
+#   AIDC_K8S_KUBECONFIG     kubeconfig file ("" = KUBECONFIG or ~/.kube/config)
+#   AIDC_K8S_PREFIX         prefix of every namespace aidc makes (default "aidc")
+#   AIDC_K8S_USER           whose sessions these are (default: the login name)
+#   AIDC_K8S_RUNTIME_CLASS  runtime class of session pods (default "sysbox-runc")
+#   AIDC_K8S_STORAGE_CLASS  storage class of the user's disk (required: no default fits
+#                           every cluster, and it must let several pods on a node share it)
+#   AIDC_K8S_NODE_SELECTOR  JSON mapping added to session pods (default {})
+#   AIDC_K8S_TOLERATIONS    JSON list added to session pods (default [])
+#   AIDC_K8S_REGISTRY_PORT  the registry's port (default 5000)
+#   AIDC_K8S_REGISTRY_PUSH  where the builder pushes (default the registry Service)
+#   AIDC_K8S_USER_DISK_SIZE size of each user's disk (default 100Gi)
+#   AIDC_K8S_SESSION_STORAGE_CLASS / _HOME_SIZE  each session's home volume, deleted with the
+#                           session (default: storage_class, 50Gi)
+#   AIDC_K8S_MCP_STATE_SIZE the user's MCP server's state claim (its store and access log; on the
+#                           user's retained class; default 5Gi)
+#   AIDC_K8S_TRANSCRIPTS_SIZE  the transcript mirror claim the MCP reads (manifests.sh,
+#                           k8s_render_transcripts; on the session class; default 10Gi)
+#   AIDC_K8S_CLAUDE_CONFIG_SIZE  the claim holding every session's Claude config dir, which the
+#                           user's Claude account broker writes credentials into (manifests.sh,
+#                           k8s_render_claude_config; on the session class; default 20Gi)
+#   AIDC_K8S_GIT_STORE_SIZE the git container's private copies of GitHub repos (git-run claim,
+#                           on the session class; default 10Gi)
+#   AIDC_K8S_GIT_STORAGE_WARN  `aidc git status` warns when those copies and its bundles take
+#                           more (default 1Gi)
+#   AIDC_K8S_USER_TOKEN_TTL how long a kubeconfig `aidc user add|creds` issues is valid
+#                           (default 720h; the API server may cap it)
+#   AIDC_K8S_GIT_MODE       how the git container treats sessions' push and PR requests: ask
+#                           (default: the user approves each) or rules (gitctl's rules decide)
+#   AIDC_K8S_CPU_REQUEST / _MEMORY_REQUEST / _CPU_LIMIT / _MEMORY_LIMIT  session size (2 / 8Gi
+#                           guaranteed, up to 16 / 32Gi: K8S-19)
+#   AIDC_K8S_REGISTRY_STORAGE_CLASS / _SIZE  the registry's volume (default the user disk's
+#                           class, 50Gi)
+#   AIDC_K8S_REGISTRY_PULL  where the node pulls (default localhost:<port>, the registry's
+#                           loopback host port: containerd pulls from localhost over plain HTTP
+#                           with no node configuration)
+#   AIDC_K8S_INGRESS_*      LAN pages (`aidc create --expose`, K8S-15; scripts/k8s/expose.sh):
+#                           _DOMAIN the wildcard domain pages live under (no default: it is the
+#                           user's, never aidc's), _CLASS the IngressClass, _TLS_SECRET a TLS
+#                           Secret in the user's namespace or _CLUSTER_ISSUER a cert-manager
+#                           ClusterIssuer (neither: the controller's default certificate),
+#                           _CONTROLLER traefik | ingress-nginx | other (how a login is put in
+#                           front; default from the IngressClass's spec.controller), _CONTROLLER_NS and _CONTROLLER_LABELS
+#                           (JSON) the controller's pods, the only ones let in to an exposed port
+k8s_load_settings() {
+    local cfg
+    cfg=$(_aidc_global_config_file)
+    AIDC_K8S_CONFIGURED="false"
+    if [ -n "$cfg" ] && [ "$(aidc_yq '.kubernetes | type' "$cfg" 2>/dev/null)" = "!!map" ]; then
+        AIDC_K8S_CONFIGURED="true"
+    fi
+    AIDC_K8S_CONTEXT=$(_k8s_cfg '.kubernetes.context')
+    AIDC_K8S_KUBECONFIG=$(_k8s_cfg '.kubernetes.kubeconfig')
+    # shellcheck disable=SC2088  # the literal "~/" a user wrote in the config file
+    case "$AIDC_K8S_KUBECONFIG" in "~/"*) AIDC_K8S_KUBECONFIG="${HOME}/${AIDC_K8S_KUBECONFIG#\~/}" ;; esac
+    AIDC_K8S_PREFIX=$(_k8s_cfg '.kubernetes.namespace_prefix')
+    AIDC_K8S_PREFIX="${AIDC_K8S_PREFIX:-aidc}"
+    AIDC_K8S_USER=$(_k8s_cfg '.kubernetes.user')
+    AIDC_K8S_USER="${AIDC_K8S_USER:-$(id -un)}"
+    AIDC_K8S_RUNTIME_CLASS=$(_k8s_cfg '.kubernetes.runtime_class')
+    AIDC_K8S_RUNTIME_CLASS="${AIDC_K8S_RUNTIME_CLASS:-sysbox-runc}"
+    AIDC_K8S_STORAGE_CLASS=$(_k8s_cfg '.kubernetes.storage_class')
+    AIDC_K8S_NODE_SELECTOR=$(_k8s_cfg_json '.kubernetes.node_selector' '{}')
+    AIDC_K8S_TOLERATIONS=$(_k8s_cfg_json '.kubernetes.tolerations' '[]')
+    AIDC_K8S_REGISTRY_PORT=$(_k8s_cfg '.kubernetes.registry.port')
+    AIDC_K8S_REGISTRY_PORT="${AIDC_K8S_REGISTRY_PORT:-5000}"
+    AIDC_K8S_REGISTRY_PUSH=$(_k8s_cfg '.kubernetes.registry.push')
+    AIDC_K8S_REGISTRY_PUSH="${AIDC_K8S_REGISTRY_PUSH:-registry.${AIDC_K8S_PREFIX}-system.svc.cluster.local:${AIDC_K8S_REGISTRY_PORT}}"
+    AIDC_K8S_REGISTRY_STORAGE_CLASS=$(_k8s_cfg '.kubernetes.registry.storage_class')
+    AIDC_K8S_REGISTRY_STORAGE_CLASS="${AIDC_K8S_REGISTRY_STORAGE_CLASS:-$AIDC_K8S_STORAGE_CLASS}"
+    AIDC_K8S_REGISTRY_SIZE=$(_k8s_cfg '.kubernetes.registry.size')
+    AIDC_K8S_REGISTRY_SIZE="${AIDC_K8S_REGISTRY_SIZE:-50Gi}"
+    AIDC_K8S_USER_DISK_SIZE=$(_k8s_cfg '.kubernetes.user_disk_size')
+    AIDC_K8S_USER_DISK_SIZE="${AIDC_K8S_USER_DISK_SIZE:-100Gi}"
+    AIDC_K8S_SESSION_STORAGE_CLASS=$(_k8s_cfg '.kubernetes.session_storage_class')
+    AIDC_K8S_SESSION_STORAGE_CLASS="${AIDC_K8S_SESSION_STORAGE_CLASS:-$AIDC_K8S_STORAGE_CLASS}"
+    AIDC_K8S_HOME_SIZE=$(_k8s_cfg '.kubernetes.home_size'); AIDC_K8S_HOME_SIZE="${AIDC_K8S_HOME_SIZE:-50Gi}"
+    AIDC_K8S_MCP_STATE_SIZE=$(_k8s_cfg '.kubernetes.mcp_state_size'); AIDC_K8S_MCP_STATE_SIZE="${AIDC_K8S_MCP_STATE_SIZE:-5Gi}"
+    AIDC_K8S_TRANSCRIPTS_SIZE=$(_k8s_cfg '.kubernetes.transcripts_size'); AIDC_K8S_TRANSCRIPTS_SIZE="${AIDC_K8S_TRANSCRIPTS_SIZE:-10Gi}"
+    AIDC_K8S_CLAUDE_CONFIG_SIZE=$(_k8s_cfg '.kubernetes.claude_config_size'); AIDC_K8S_CLAUDE_CONFIG_SIZE="${AIDC_K8S_CLAUDE_CONFIG_SIZE:-20Gi}"
+    AIDC_K8S_GIT_STORE_SIZE=$(_k8s_cfg '.kubernetes.git_store_size'); AIDC_K8S_GIT_STORE_SIZE="${AIDC_K8S_GIT_STORE_SIZE:-10Gi}"
+    AIDC_K8S_GIT_STORAGE_WARN=$(_k8s_cfg '.kubernetes.git_storage_warn'); AIDC_K8S_GIT_STORAGE_WARN="${AIDC_K8S_GIT_STORAGE_WARN:-1Gi}"
+    AIDC_K8S_GIT_MODE=$(_k8s_cfg '.kubernetes.git_mode'); AIDC_K8S_GIT_MODE="${AIDC_K8S_GIT_MODE:-ask}"
+    AIDC_K8S_USER_TOKEN_TTL=$(_k8s_cfg '.kubernetes.user_token_ttl'); AIDC_K8S_USER_TOKEN_TTL="${AIDC_K8S_USER_TOKEN_TTL:-720h}"
+    AIDC_K8S_CPU_REQUEST=$(_k8s_cfg '.kubernetes.cpu'); AIDC_K8S_CPU_REQUEST="${AIDC_K8S_CPU_REQUEST:-2}"
+    AIDC_K8S_MEMORY_REQUEST=$(_k8s_cfg '.kubernetes.memory'); AIDC_K8S_MEMORY_REQUEST="${AIDC_K8S_MEMORY_REQUEST:-8Gi}"
+    AIDC_K8S_CPU_LIMIT=$(_k8s_cfg '.kubernetes.cpu_limit'); AIDC_K8S_CPU_LIMIT="${AIDC_K8S_CPU_LIMIT:-16}"
+    AIDC_K8S_MEMORY_LIMIT=$(_k8s_cfg '.kubernetes.memory_limit'); AIDC_K8S_MEMORY_LIMIT="${AIDC_K8S_MEMORY_LIMIT:-32Gi}"
+    AIDC_K8S_REGISTRY_PULL=$(_k8s_cfg '.kubernetes.registry.pull')
+    AIDC_K8S_REGISTRY_PULL="${AIDC_K8S_REGISTRY_PULL:-localhost:${AIDC_K8S_REGISTRY_PORT}}"
+    AIDC_K8S_INGRESS_DOMAIN=$(_k8s_cfg '.kubernetes.ingress.domain')
+    AIDC_K8S_INGRESS_CLASS=$(_k8s_cfg '.kubernetes.ingress.class')
+    AIDC_K8S_INGRESS_TLS_SECRET=$(_k8s_cfg '.kubernetes.ingress.tls_secret')
+    AIDC_K8S_INGRESS_CLUSTER_ISSUER=$(_k8s_cfg '.kubernetes.ingress.cluster_issuer')
+    # The controller is never guessed from the class name: a class called "nginx" may be F5's
+    # NGINX, which ignores ingress-nginx's login annotations. Unset, the IngressClass's own
+    # spec.controller says which (k8s_ingress_controller_settle, when a page is made).
+    AIDC_K8S_INGRESS_CONTROLLER=$(_k8s_cfg '.kubernetes.ingress.controller')
+    AIDC_K8S_INGRESS_CONTROLLER_NS=$(_k8s_cfg '.kubernetes.ingress.controller_namespace')
+    AIDC_K8S_INGRESS_CONTROLLER_LABELS=$(_k8s_cfg_json '.kubernetes.ingress.controller_labels' '')
+    _k8s_ingress_controller_defaults
+    export AIDC_K8S_CONFIGURED AIDC_K8S_CONTEXT AIDC_K8S_KUBECONFIG AIDC_K8S_PREFIX AIDC_K8S_USER \
+        AIDC_K8S_RUNTIME_CLASS AIDC_K8S_STORAGE_CLASS AIDC_K8S_NODE_SELECTOR AIDC_K8S_TOLERATIONS \
+        AIDC_K8S_REGISTRY_PORT AIDC_K8S_REGISTRY_PUSH AIDC_K8S_REGISTRY_PULL \
+        AIDC_K8S_REGISTRY_STORAGE_CLASS AIDC_K8S_REGISTRY_SIZE AIDC_K8S_USER_DISK_SIZE \
+        AIDC_K8S_SESSION_STORAGE_CLASS AIDC_K8S_HOME_SIZE AIDC_K8S_MCP_STATE_SIZE AIDC_K8S_TRANSCRIPTS_SIZE AIDC_K8S_CLAUDE_CONFIG_SIZE AIDC_K8S_GIT_STORE_SIZE AIDC_K8S_GIT_STORAGE_WARN AIDC_K8S_GIT_MODE AIDC_K8S_USER_TOKEN_TTL \
+        AIDC_K8S_CPU_REQUEST AIDC_K8S_MEMORY_REQUEST \
+        AIDC_K8S_CPU_LIMIT AIDC_K8S_MEMORY_LIMIT \
+        AIDC_K8S_INGRESS_DOMAIN AIDC_K8S_INGRESS_CLASS AIDC_K8S_INGRESS_TLS_SECRET \
+        AIDC_K8S_INGRESS_CLUSTER_ISSUER AIDC_K8S_INGRESS_CONTROLLER AIDC_K8S_INGRESS_CONTROLLER_NS \
+        AIDC_K8S_INGRESS_CONTROLLER_LABELS
+}
+
+# _k8s_ingress_controller_defaults: where the controller's pods run, by its usual install (k3s
+# puts Traefik in kube-system), unless the config names them.
+_k8s_ingress_controller_defaults() {
+    case "$AIDC_K8S_INGRESS_CONTROLLER" in
+        traefik)
+            AIDC_K8S_INGRESS_CONTROLLER_NS="${AIDC_K8S_INGRESS_CONTROLLER_NS:-kube-system}"
+            AIDC_K8S_INGRESS_CONTROLLER_LABELS="${AIDC_K8S_INGRESS_CONTROLLER_LABELS:-{\"app.kubernetes.io/name\":\"traefik\"\}}" ;;
+        ingress-nginx)
+            AIDC_K8S_INGRESS_CONTROLLER_NS="${AIDC_K8S_INGRESS_CONTROLLER_NS:-ingress-nginx}"
+            AIDC_K8S_INGRESS_CONTROLLER_LABELS="${AIDC_K8S_INGRESS_CONTROLLER_LABELS:-{\"app.kubernetes.io/name\":\"ingress-nginx\"\}}" ;;
+    esac
+}
+
+# k8s_ingress_controller_settle: AIDC_K8S_INGRESS_CONTROLLER from the config, or else from the
+# IngressClass's spec.controller, matched exactly: k8s.io/ingress-nginx is ingress-nginx,
+# traefik.io/ingress-controller is Traefik, anything else (F5 NGINX's nginx.org/ingress-controller
+# among them) is "other". Returns 1, saying why on stderr, for a controller value aidc does not
+# know or an IngressClass it could not read.
+k8s_ingress_controller_settle() {
+    local c
+    case "$AIDC_K8S_INGRESS_CONTROLLER" in
+        traefik|ingress-nginx|other) _k8s_ingress_controller_defaults; return 0 ;;
+        nginx) printf 'kubernetes.ingress.controller: nginx is ambiguous: say ingress-nginx (the Kubernetes project'"'"'s controller) or other (F5 NGINX and the rest)\n' >&2; return 1 ;;
+        '') ;;
+        *) printf 'kubernetes.ingress.controller %s: expected traefik, ingress-nginx or other\n' "'$AIDC_K8S_INGRESS_CONTROLLER'" >&2; return 1 ;;
+    esac
+    [ -n "$AIDC_K8S_INGRESS_CLASS" ] || return 0
+    if ! c=$(k8s_kubectl get ingressclass "$AIDC_K8S_INGRESS_CLASS" -o jsonpath='{.spec.controller}' \
+            --request-timeout=10s </dev/null 2>&1); then
+        printf 'cannot read IngressClass %s to tell its controller (%s): set kubernetes.ingress.controller in your config\n' \
+            "$AIDC_K8S_INGRESS_CLASS" "$(printf '%s' "$c" | tail -n1)" >&2
+        return 1
+    fi
+    case "$c" in
+        k8s.io/ingress-nginx) AIDC_K8S_INGRESS_CONTROLLER=ingress-nginx ;;
+        traefik.io/ingress-controller) AIDC_K8S_INGRESS_CONTROLLER=traefik ;;
+        *) AIDC_K8S_INGRESS_CONTROLLER=other ;;
+    esac
+    _k8s_ingress_controller_defaults
+}
+
+# k8s_kubectl <args...>: kubectl against the configured cluster.
+k8s_kubectl() {
+    local opts=()
+    [ -n "${AIDC_K8S_KUBECONFIG:-}" ] && opts+=(--kubeconfig "$AIDC_K8S_KUBECONFIG")
+    [ -n "${AIDC_K8S_CONTEXT:-}" ] && opts+=(--context "$AIDC_K8S_CONTEXT")
+    kubectl ${opts[@]+"${opts[@]}"} "$@"
+}
+
+# k8s_has_vap: whether the cluster has ValidatingAdmissionPolicy (Kubernetes 1.30), which narrows
+# what a user's credentials may do with a volume, an Ingress, a Service, a Secret or a Traefik
+# Middleware (manifests.sh, k8s_render_user_shared).
+k8s_has_vap() {
+    k8s_kubectl api-resources --api-group=admissionregistration.k8s.io -o name 2>/dev/null \
+        | grep -q '^validatingadmissionpolicies'
+}
+
+# K8S_NO_VAP_WHY: why no user credentials are issued on a cluster without it (aidc user add and
+# creds refuse with it; aidc k8s check reports it missing). RBAC grants a verb
+# on a kind, not on what the object says: without the policies a user's Service could take
+# another namespace's traffic (externalIPs, CVE-2020-8554) or open a node port or load balancer,
+# an Ingress could serve another user's page names, a Middleware could make the ingress
+# controller call any address, and a Secret could be a token that never expires.
+# shellcheck disable=SC2034  # used by the scripts that source this
+K8S_NO_VAP_WHY="this cluster has no ValidatingAdmissionPolicy (Kubernetes 1.30 or later): without it nothing holds a user's Services, Ingresses, login Middlewares, Secrets and volumes to their own namespace, so aidc issues no user credentials here; upgrade the cluster to Kubernetes 1.30 or later"
+
+# k8s_valid_domain <name>: 0 when <name> is a domain name of lowercase DNS labels (two or more).
+k8s_valid_domain() {
+    printf '%s' "$1" | grep -Eq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
+}
+
+# Names. A namespace name is a DNS label: at most 63 characters of [a-z0-9-].
+k8s_system_ns()  { printf '%s-system' "$AIDC_K8S_PREFIX"; }
+k8s_user_ns()    { printf '%s-u-%s' "$AIDC_K8S_PREFIX" "${1:-$AIDC_K8S_USER}"; }
+
+# k8s_valid_label <value>: 0 when <value> can be part of a namespace name.
+k8s_valid_label() {
+    printf '%s' "$1" | grep -Eq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$' && [ "${#1}" -le 63 ]
+}
+
+# k8s_require: the tools and settings every Kubernetes verb needs; prints what is missing
+# to stderr and returns 1.
+k8s_require() {
+    local bad=0
+    command -v kubectl >/dev/null 2>&1 || { err "kubectl not found on PATH"; bad=1; }
+    _aidc_has_yq || { err "yq not found on PATH (the kubernetes backend reads its settings with it)"; bad=1; }
+    [ "$bad" = 0 ] || return 1
+    k8s_load_settings
+    if [ "$AIDC_K8S_CONFIGURED" != "true" ]; then
+        err "no kubernetes block in $(_aidc_global_config_file || true) (see README, Kubernetes backend)"
+        return 1
+    fi
+    k8s_valid_label "$AIDC_K8S_PREFIX" || { err "kubernetes.namespace_prefix '${AIDC_K8S_PREFIX}' is not a DNS label"; bad=1; }
+    k8s_valid_label "$AIDC_K8S_USER" || { err "kubernetes.user '${AIDC_K8S_USER}' is not a DNS label"; bad=1; }
+    [ -n "$AIDC_K8S_STORAGE_CLASS" ] || { err "kubernetes.storage_class is not set"; bad=1; }
+    case "$AIDC_K8S_GIT_MODE" in ask|rules) ;; *) err "kubernetes.git_mode '${AIDC_K8S_GIT_MODE}' is not ask or rules"; bad=1 ;; esac
+    [ "$bad" = 0 ]
+}
+
+# Session size (K8S-19). Quantities are checked here, before anything is rendered: a manifest
+# with a bad one is refused by the API server half way through a create.
+# k8s_cpu_milli <quantity>: the CPU quantity in millicores ("2", "1.5", "500m"), or returns 1.
+k8s_cpu_milli() {
+    case "$1" in
+        *m) printf '%s' "${1%m}" | grep -Eqx '[1-9][0-9]{0,6}' || return 1; printf '%s' "${1%m}" ;;
+        *) printf '%s' "$1" | grep -Eqx '[0-9]{1,4}(\.[0-9]{1,3})?' || return 1
+           awk -v q="$1" 'BEGIN { m = int(q * 1000 + 0.5); if (m < 1) exit 1; print m }' ;;
+    esac
+}
+# k8s_memory_bytes <quantity>: the memory quantity in bytes ("8Gi", "512Mi", "8G", "512k",
+# "1073741824"), or returns 1. Kubernetes' quantity grammar: binary suffixes Ki Mi Gi Ti Pi Ei,
+# decimal k M G T P E (lower-case k: "512K" is not a quantity, and the API server would refuse it
+# partway through a create). Left out on purpose: the milli suffix m (0.5 bytes, always a typo
+# for Mi in a memory size) and exponents (8e9).
+k8s_memory_bytes() {
+    local n u
+    printf '%s' "$1" | grep -Eqx '[0-9]{1,13}(\.[0-9]{1,3})?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?' || return 1
+    n=$(printf '%s' "$1" | sed -E 's/([KMGTPE]i|[kMGTPE])$//') u="${1#"$n"}"
+    awk -v n="$n" -v u="$u" 'BEGIN {
+        f["Ki"] = 1024; f["Mi"] = 1024^2; f["Gi"] = 1024^3; f["Ti"] = 1024^4; f["Pi"] = 1024^5; f["Ei"] = 1024^6
+        f["k"] = 1e3; f["M"] = 1e6; f["G"] = 1e9; f["T"] = 1e12; f["P"] = 1e15; f["E"] = 1e18; f[""] = 1
+        b = n * f[u]; if (b < 1) exit 1; printf "%.0f\n", b }'
+}
+# k8s_check_size: AIDC_K8S_CPU_REQUEST / _MEMORY_REQUEST / _CPU_LIMIT / _MEMORY_LIMIT are
+# quantities and each request is at most its limit; prints why to stderr and returns 1 when not.
+k8s_check_size() {
+    local rq lm what word req_var lim_var fn bad=0
+    for what in CPU MEMORY; do
+        req_var="AIDC_K8S_${what}_REQUEST" lim_var="AIDC_K8S_${what}_LIMIT" fn=k8s_cpu_milli word=cpu
+        [ "$what" = MEMORY ] && fn=k8s_memory_bytes word=memory
+        if ! rq=$("$fn" "${!req_var}"); then
+            printf '[aidc] error: %s request %s is not a quantity (e.g. %s)\n' "$word" "${!req_var}" \
+                "$([ "$what" = CPU ] && echo '2, 1.5 or 500m' || echo '8Gi or 512Mi')" >&2; bad=1; continue
+        fi
+        if ! lm=$("$fn" "${!lim_var}"); then
+            printf '[aidc] error: %s limit %s is not a quantity\n' "$word" "${!lim_var}" >&2; bad=1; continue
+        fi
+        if awk -v a="$rq" -v b="$lm" 'BEGIN { exit !(a > b) }'; then
+            printf '[aidc] error: the %s request (%s) is above its limit (%s)\n' "$word" "${!req_var}" "${!lim_var}" >&2; bad=1
+        fi
+    done
+    [ "$bad" = 0 ]
+}
+
+# The images `aidc k8s build` pushed from this machine, by digest. The tags are aidc's version,
+# so a build with --force pushes new content under a tag a running Deployment already names;
+# only the digest tells the two apart. One line per name of the cluster and image:
+#   <cluster name> <registry path:tag> <digest>
+# in ${XDG_STATE_HOME:-~/.local/state}/aidc/k8s-images. aidc mcp start reads its image's line
+# (mcp.sh). The registry is reachable from the cluster only, so start cannot ask it; the
+# cluster is named by what the builder's kubeconfig and a user's can both say about it, without
+# rights in it (k8s_cluster_ids): its API server URL, and the certificate authority it is
+# trusted by. The two kubeconfigs may name different addresses for the same API server (a
+# load balancer, a tunnel, 127.0.0.1), and then the CA still matches. A build made on another
+# machine leaves no line here.
+k8s_images_record_file() { printf '%s/aidc/k8s-images' "${XDG_STATE_HOME:-${HOME}/.local/state}"; }
+
+# k8s_cluster_server: the API server URL of the configured kubeconfig context ("" when it
+# cannot be read).
+k8s_cluster_server() {
+    k8s_kubectl config view --minify -o 'jsonpath={.clusters[0].cluster.server}' 2>/dev/null || true
+}
+
+# k8s_cluster_ca_id: "ca-sha256:<hex>", the SHA-256 of the configured context's cluster CA
+# certificate (inline data, or the file it names: --flatten reads it in) with its whitespace
+# taken out; "" when the kubeconfig names none (insecure-skip-tls-verify) or it cannot be read.
+k8s_cluster_ca_id() {
+    local data sum
+    data=$(k8s_kubectl config view --minify --flatten \
+        -o 'jsonpath={.clusters[0].cluster.certificate-authority-data}' 2>/dev/null) || return 0
+    [ -n "$data" ] || return 0
+    if command -v sha256sum >/dev/null 2>&1; then
+        sum=$(printf '%s' "$data" | base64 -d 2>/dev/null | tr -d ' \t\r\n' | sha256sum | cut -c1-64)
+    else
+        sum=$(printf '%s' "$data" | base64 -d 2>/dev/null | tr -d ' \t\r\n' | shasum -a 256 | cut -c1-64)
+    fi
+    # The hash of nothing is no CA (data that does not decode).
+    case "$sum" in ""|e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855) return 0 ;; esac
+    printf 'ca-sha256:%s\n' "$sum"
+}
+
+# k8s_cluster_ids: the configured cluster's names, one a line: its API server URL, then its CA's
+# (k8s_cluster_ca_id). Nothing when the kubeconfig says neither.
+k8s_cluster_ids() {
+    local server
+    server=$(k8s_cluster_server)
+    [ -z "$server" ] || printf '%s\n' "$server"
+    k8s_cluster_ca_id
+}
+
+# k8s_image_digest <registry path:tag>: the digest recorded for it on this cluster, under any of
+# the cluster's names (the newest line when several match), "" when none. The kubeconfig is read
+# only when some cluster has a record of the image.
+k8s_image_digest() {
+    local f ids
+    f=$(k8s_images_record_file)
+    [ -f "$f" ] && awk -v t="$1" '$2 == t { found = 1 } END { exit !found }' "$f" || return 0
+    ids=$(k8s_cluster_ids)
+    [ -n "$ids" ] || return 0
+    printf '%s\n' "$ids" | awk -v t="$1" 'NR == FNR { if ($1 != "") id[$1] = 1; next }
+        ($1 in id) && $2 == t { d = $3 } END { if (d != "") print d }' - "$f"
+}
+
+# k8s_image_digest_set <cluster names> <registry path:tag> <digest>: records it under each name
+# (one a line, k8s_cluster_ids), replacing that image's lines under them; an empty <digest>
+# removes them. Returns 1, saying why on stderr, when the record cannot be written.
+k8s_image_digest_set() {
+    local f tmp
+    f=$(k8s_images_record_file)
+    [ -n "$1" ] || { printf '[aidc] error: no name of the cluster to record %s under\n' "$2" >&2; return 1; }
+    mkdir -p "$(dirname "$f")" || { printf '[aidc] error: cannot make %s\n' "$(dirname "$f")" >&2; return 1; }
+    tmp=$(mktemp "${f}.XXXXXX") || { printf '[aidc] error: cannot write %s\n' "$f" >&2; return 1; }
+    { [ ! -f "$f" ] || printf '%s\n' "$1" | awk -v t="$2" 'NR == FNR { if ($1 != "") id[$1] = 1; next }
+          !(($1 in id) && $2 == t)' - "$f"
+      [ -z "$3" ] || printf '%s\n' "$1" | awk -v t="$2" -v d="$3" '$1 != "" { print $1, t, d }'; } > "$tmp" \
+        && mv -f "$tmp" "$f" \
+        || { rm -f "$tmp"; printf '[aidc] error: cannot write %s\n' "$f" >&2; return 1; }
+}
+
+# k8s_get <namespace> <kubectl get args...>: the backend's one reader for a cluster object whose
+# absence is an answer. Prints the answer and returns 0, with "" for an object that is not there
+# (--ignore-not-found); when kubectl fails (the cluster did not answer, no rights, a timeout),
+# prints kubectl's last stderr line instead and returns 2, so a failed read is never "not
+# there". kubectl's stderr is kept apart from the answer: a warning on a read that worked must
+# not read as a value. Use it as an assignment, so a caller's set -e or || sees the failure:
+#   v=$(k8s_get "$ns" pvc disk -o jsonpath='{.status.phase}') || die "...: the cluster did not answer (${v})"
+k8s_get() {
+    local ns="$1" out errf rc=0
+    shift
+    errf=$(mktemp) || { printf 'cannot make a temporary file'; return 2; }
+    out=$(k8s_kubectl -n "$ns" get "$@" --ignore-not-found --request-timeout=10s 2>"$errf" </dev/null) || rc=$?
+    if [ "$rc" != 0 ]; then
+        out=$(grep -v '^[[:space:]]*$' "$errf" | tail -n1)
+        rm -f "$errf"
+        printf '%s' "${out:-kubectl exited ${rc}}"
+        return 2
+    fi
+    rm -f "$errf"
+    printf '%s' "$out"
+}
+
+# The user's own one-replica Deployments (the MCP server, the Claude account broker, Syncthing)
+# share these: their state, stop and logs.
+
+# k8s_deployment_state <namespace> <name>: RUNNING, STARTING or NOT RUNNING, from the Deployment;
+# returns 2, saying why on stdout, when the cluster did not answer.
+k8s_deployment_state() {
+    local out
+    out=$(k8s_get "$1" deployment "$2" -o 'jsonpath={.metadata.name}|{.status.readyReplicas}') \
+        || { printf 'unknown (the cluster did not answer: %s)' "$out"; return 2; }
+    case "$out" in
+        "") printf 'NOT RUNNING' ;;
+        *"|"|*"|0") printf 'STARTING' ;;
+        *) printf 'RUNNING' ;;
+    esac
+}
+
+# k8s_deployment_stop <namespace> <app> [ingress]: its Deployment and NetworkPolicies (and its
+# Ingress, when asked) removed, claims, Secrets and Services kept, waiting for them to go.
+k8s_deployment_stop() {
+    if [ "${3:-}" = ingress ]; then
+        k8s_kubectl -n "$1" delete deployment,networkpolicy,ingress -l "app=$2" --wait=true >&2
+    else
+        k8s_kubectl -n "$1" delete deployment,networkpolicy -l "app=$2" --wait=true >&2
+    fi
+}
+
+# k8s_deployment_logs <namespace> <name> <container> [--follow|-f]: its log.
+k8s_deployment_logs() {
+    local follow=()
+    case "${4:-}" in --follow|-f) follow=(-f) ;; "") ;; *) printf '[aidc] error: unknown flag: %s\n' "$4" >&2; return 2 ;; esac
+    k8s_kubectl -n "$1" logs ${follow[@]+"${follow[@]}"} "deployment/$2" -c "$3"
+}
+
+# k8s_session_taint <namespace> <session>: "yes <flag json>", "no", or "unknown <why>", read
+# from the session's policy sidecar. Only the flag file being absent is "no": a sidecar that
+# cannot be asked is unknown, never clean.
+k8s_session_taint() {
+    local ns="$1" s="$2" proxy out
+    proxy=$(k8s_get "$ns" pod -l "aidc/session=${s},app=proxy" -o name) \
+        || { printf 'unknown (the cluster did not answer: %s)\n' "$proxy"; return 0; }
+    proxy=$(printf '%s\n' "$proxy" | head -n1)
+    [ -n "$proxy" ] || { printf 'unknown (no proxy pod)\n'; return 0; }
+    if out=$(k8s_kubectl -n "$ns" exec "$proxy" -c policy -- \
+            sh -c 'if [ -e /var/state/tainted ]; then printf "yes "; cat /var/state/tainted; else echo no; fi' \
+            </dev/null 2>&1); then
+        printf '%s\n' "$out"
+    else
+        printf 'unknown (the policy sidecar did not answer)\n'
+    fi
+}
+
+# k8s_session_frozen <namespace> <session>: "yes <mark json>", "stalled <why json>" (the server
+# tried and says what stops it), "no", or "unknown <why>": whether the user's MCP server froze the
+# session (cut its egress; its marks are on the state claim, beside the taint flag). A sidecar
+# that cannot be asked is unknown, never "not frozen".
+k8s_session_frozen() {
+    local ns="$1" s="$2" proxy out
+    proxy=$(k8s_get "$ns" pod -l "aidc/session=${s},app=proxy" -o name) \
+        || { printf 'unknown (the cluster did not answer: %s)\n' "$proxy"; return 0; }
+    proxy=$(printf '%s\n' "$proxy" | head -n1)
+    [ -n "$proxy" ] || { printf 'unknown (no proxy pod)\n'; return 0; }
+    if out=$(k8s_kubectl -n "$ns" exec "$proxy" -c policy -- \
+            sh -c 'if [ -e /var/state/frozen ]; then printf "yes "; cat /var/state/frozen; elif [ -e /var/state/freeze-trouble ]; then printf "stalled "; cat /var/state/freeze-trouble; else echo no; fi' \
+            </dev/null 2>&1); then
+        printf '%s\n' "$out"
+    else
+        printf 'unknown (the policy sidecar did not answer)\n'
+    fi
+}
+
+# k8s_untainted <namespace> <session>: 0 when the session is clean; says why on stderr and returns
+# 1 when it is tainted (it gets no new way out: SEC-06, a tainted session is never cleaned) or
+# when its taint cannot be read (unknown is never clean).
+k8s_untainted() {
+    local t
+    t=$(k8s_session_taint "$1" "$2")
+    case "$t" in
+        no) return 0 ;;
+        yes*) printf '[aidc] error: %s is tainted: it gets no new way out (aidc kill %s, then aidc create)\n' "$2" "$2" >&2 ;;
+        *) printf '[aidc] error: cannot tell whether %s is tainted: %s\n' "$2" "$t" >&2 ;;
+    esac
+    return 1
+}
+
+# k8s_session_lookup <namespace> <session>: prints "found", "absent" or "unknown <why>", and
+# returns 0, 1 or 2 alike. A cluster that cannot be asked is never "no such session".
+k8s_session_lookup() {
+    local ns="$1" s="$2" out
+    # The session's own workloads (dev, proxy; the git agent's): a relay of a half-removed
+    # session is not the session.
+    if ! out=$(k8s_kubectl -n "$ns" get deployment,statefulset -l "aidc/session=${s},app in (dev,proxy,git)" -o name \
+            --request-timeout=10s 2>&1); then
+        printf 'unknown (%s)\n' "$(printf '%s' "$out" | tail -n1)"
+        return 2
+    fi
+    if [ -n "$out" ]; then printf 'found\n'; return 0; fi
+    printf 'absent\n'
+    return 1
+}
+
+# k8s_require_session <namespace> <session>: dies unless the session is there, saying which of
+# "no such session" and "the cluster did not answer" it was.
+k8s_require_session() {
+    local where rc=0
+    where=$(k8s_session_lookup "$1" "$2") || rc=$?
+    case "$rc" in
+        0) return 0 ;;
+        1) die "no session '$2' in $1" ;;
+        *) die "cannot tell whether session '$2' exists: the cluster did not answer: ${where#unknown }" ;;
+    esac
+}
+
+# k8s_dev_pod_uid <namespace> <session>: the dev pod's uid now, "" when there is none; returns 2
+# (kubectl's last line on stdout, as k8s_get) when the cluster did not answer. restart and
+# upgrade stop then: an unknown old uid would let the old pod, still terminating with the ready
+# marker in its log, pass for the new one.
+k8s_dev_pod_uid() {
+    k8s_get "$1" pod "${2}-dev-0" -o jsonpath='{.metadata.uid}'
+}
+
+# k8s_wait_dev_ready <namespace> <session> <old-uid> <seconds>: wait until the session's dev pod
+# is a new one (its uid is not <old-uid>, and it is not being deleted) and has said it is ready
+# (user-main's marker, AIDC_DEV_READY_MARKER, in its log: tmux and Claude are up). <old-uid> ""
+# is a first start (create). A read that fails is "not yet". Returns 1 when it did not within
+# <seconds>, saying where to look on stderr.
+k8s_wait_dev_ready() {
+    local ns="$1" s="$2" old="$3" end now uid gone
+    end=$(( $(date +%s) + $4 ))
+    while [ "$(date +%s)" -lt "$end" ]; do
+        if now=$(k8s_get "$ns" pod "${s}-dev-0" -o jsonpath='{.metadata.uid}|{.metadata.deletionTimestamp}'); then
+            uid="${now%%|*}" gone="${now#*|}"
+            [ "$gone" != "$now" ] || gone=""
+            if [ -n "$uid" ] && [ "$uid" != "$old" ] && [ -z "$gone" ] \
+                    && k8s_kubectl -n "$ns" logs "${s}-dev-0" -c dev --request-timeout=10s </dev/null 2>/dev/null \
+                        | grep -qF "$AIDC_DEV_READY_MARKER"; then
+                return 0
+            fi
+        fi
+        sleep 3
+    done
+    printf '[aidc] error: the dev pod of %s did not come back ready in %ss; see: kubectl -n %s describe pod %s-dev-0\n' \
+        "$s" "$4" "$ns" "$s" >&2
+    return 1
+}
+
+# k8s_git_pod <namespace>: the name of the user's git container pod (Running, not being
+# deleted), and returns 0; prints "absent" and returns 1 when there is none; prints
+# "unknown <why>" and returns 2 when the cluster cannot be asked. Never "absent" for a cluster
+# that did not answer.
+k8s_git_pod() {
+    local ns="$1" out errf
+    # stderr apart from the JSON: a kubectl warning on stdout's way would make it unreadable.
+    errf=$(mktemp)
+    if ! out=$(k8s_kubectl -n "$ns" get pod -l app=git --field-selector=status.phase=Running \
+            -o json --request-timeout=10s 2>"$errf"); then
+        printf 'unknown (%s)\n' "$(tail -n1 "$errf")"
+        rm -f "$errf"
+        return 2
+    fi
+    rm -f "$errf"
+    # A pod being replaced (Recreate) is still Running until it is gone: skip it.
+    out=$(printf '%s' "$out" | yq -p=json '.items[] | select(.metadata.deletionTimestamp == null) | .metadata.name' \
+        2>/dev/null | grep -m1 . || true)
+    if [ -n "$out" ]; then printf '%s\n' "$out"; return 0; fi
+    printf 'absent\n'
+    return 1
+}
+
+# k8s_cluster_repo_path <path>: where <path> is on the user's disk. A path under this
+# machine's home directory maps to /home/<user>/..., so a Mac's /Users/<name>/x and a Linux
+# /home/<name>/x name the same repo and the same Claude history; /home/<user>/... is taken as
+# it is. Returns 1 for anything else.
+k8s_cluster_repo_path() {
+    local p="$1" home="${HOME%/}"
+    case "$p" in /*) ;; *) p="${PWD%/}/${p}" ;; esac
+    case "$p" in
+        "/home/${AIDC_K8S_USER}"|"/home/${AIDC_K8S_USER}/"*) printf '%s' "${p%/}" ;;
+        "$home"|"$home/"*) printf '/home/%s%s' "$AIDC_K8S_USER" "${p#"$home"}" ;;
+        *) return 1 ;;
+    esac
+}
+
+
+# k8s_repo_path_ok <cluster-path>: a folder below /home/<user> named only with letters,
+# digits, '.', '_' and '-', with no . or .. part: what gitctl clone accepts, and safe to put
+# in a manifest.
+k8s_repo_path_ok() {
+    local p="$1" c parts
+    case "$p" in "/home/${AIDC_K8S_USER}/"?*) ;; *) return 1 ;; esac
+    printf '%s' "$p" | grep -Eq '^(/[A-Za-z0-9._-]+)+$' || return 1
+    IFS=/ read -ra parts <<<"${p#/}"
+    for c in "${parts[@]}"; do case "$c" in .|..) return 1 ;; esac; done
+}
+
+# The git container's agent user (gitctl/Dockerfile): it clones a new working copy, in a folder
+# `aidc repo add` gives it, before the folder goes to the session user.
+# shellcheck disable=SC2034  # read by manifests.sh
+K8S_GIT_AGENT_UID=2000
+# The request holder (gitctl/Dockerfile, gitreq): it owns the request folder and decides
+# requests, in the git pod's own gitreq container, out of the agent's reach.
+# shellcheck disable=SC2034  # read by manifests.sh
+K8S_GIT_HOLDER_UID=2003
+
+# The git agent's session name, reserved: the git container's Deployment carries it as its
+# aidc/session label, so `aidc list|attach|logs|status` find it like any session. No session may
+# take it (its objects would also collide with the git container's: git-home is the git
+# container's home claim), and `aidc kill` refuses it: `aidc git setup` manages it.
+# shellcheck disable=SC2034  # read by manifests.sh and session-list.sh
+K8S_GIT_SESSION="$AIDC_GIT_SESSION"
+k8s_is_git_session() { aidc_is_git_session "$@"; }
+
+# k8s_git_attach: the git agent's tmux (its Claude in window "claude", a shell beside it), as
+# the git user: the container runs as that user, so `kubectl exec` reaches its tmux socket.
+# `aidc attach git` and `aidc git attach` both come here.
+k8s_git_attach() {
+    local ns pod rc=0
+    ns=$(k8s_user_ns "$AIDC_K8S_USER")
+    pod=$(k8s_git_pod "$ns") || rc=$?
+    case "$rc" in
+        0) ;;
+        1) die "no running git container in ${ns}: run \`aidc git setup\`" ;;
+        *) die "cannot reach the git container: the cluster did not answer: ${pod#unknown }" ;;
+    esac
+    k8s_kubectl -n "$ns" exec -it "$pod" -c git -- env TERM="${TERM:-xterm-256color}" tmux attach -d -t main
+}
+
+# k8s_repo_state <namespace> <git-pod> <cluster-path>: what is at the path, asked of the git
+# container: "repo <origin url>" (a git working copy), "folder" (a folder that is not empty),
+# "empty" (missing or empty), or "unknown <why>" when the container cannot be asked. Never
+# "empty" for a container that did not answer.
+k8s_repo_state() {
+    local ns="$1" pod="$2" p="$3" out
+    # shellcheck disable=SC2016  # expanded by the container's shell
+    out=$(k8s_kubectl -n "$ns" exec "$pod" -c git -- sh -c '
+        if [ -d "$1/.git" ]; then echo "state=repo $(git config --file "$1/.git/config" --get remote.origin.url 2>/dev/null || echo "?")"
+        elif [ -d "$1" ] && [ -n "$(ls -A "$1" 2>/dev/null)" ]; then echo "state=folder"
+        else echo "state=empty"; fi' sh "$p" </dev/null 2>&1) || true
+    case "$out" in
+        *state=*) printf '%s\n' "${out##*state=}" ;;
+        *) printf 'unknown (the git container did not answer: %s)\n' "$(printf '%s' "$out" | tail -n1)" ;;
+    esac
+}
+
+
+# k8s_repo_dir_step <namespace> <cluster-path> <mode> <node-selector-json>: run the repo folder
+# pod (manifests.sh, k8s_render_repo_dir; loaded here when the caller has not) in <mode> and wait for it,
+# up to three minutes. Prints the pod's last line; returns 1, with why on stderr, when it
+# failed or did not finish. The pod is deleted either way.
+k8s_repo_dir_step() {
+    local ns="$1" path="$2" mode="$3" sel="$4" name phase="" logs
+    name="repo-dir-${mode}-$(date -u +%Y%m%d%H%M%S)-$$"
+    # shellcheck source=manifests.sh
+    declare -F k8s_render_repo_dir >/dev/null || . "$AIDC_SCRIPTS/k8s/manifests.sh"
+    if ! k8s_render_repo_dir "$name" "$path" "$mode" "$sel" | k8s_kubectl apply -f - >/dev/null; then
+        printf '[aidc] error: could not start the folder step for %s\n' "$path" >&2
+        return 1
+    fi
+    for _ in $(seq 90); do
+        # A read that fails is "not finished yet" (the loop asks again); its last answer is kept.
+        if phase=$(k8s_get "$ns" pod "$name" -o jsonpath='{.status.phase}'); then
+            case "$phase" in Succeeded|Failed) break ;; esac
+        else
+            phase="unknown: the cluster did not answer (${phase})"
+        fi
+        sleep 2
+    done
+    logs=$(k8s_kubectl -n "$ns" logs "$name" 2>&1 || true)
+    k8s_kubectl -n "$ns" delete pod "$name" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+    case "$phase" in
+        Succeeded) printf '%s\n' "$logs" | tail -n1 ;;
+        Failed) printf '[aidc] error: %s\n' "$(printf '%s' "$logs" | tail -n1)" >&2; return 1 ;;
+        *) printf '[aidc] error: the folder step for %s did not finish (phase: %s)\n' "$path" "${phase:-unknown}" >&2; return 1 ;;
+    esac
+}
+
+# The list of repos the user added: the ConfigMap git-repos in the user's namespace, key repos,
+# one lower-case owner/name a line, written here only (aidc repo add|remove and git setup, with
+# the user's kubectl). The git pod mounts it read-only at K8S_GIT_REPOS_FILE's folder; gitctl's
+# gitrun copies, and gitcred acts on, only a repo on it. No pod in the namespace holds an API
+# token (automountServiceAccountToken: false), so neither the git agent nor a session can
+# change it.
+K8S_GIT_REPOS_CM=git-repos
+K8S_GIT_REPOS_FILE=/etc/aidc/git-repos/repos
+
+# k8s_git_repos_read <namespace>: the list now, in K8S_GIT_REPOS, and the ConfigMap's
+# resourceVersion in K8S_GIT_REPOS_RV (empty: there is none yet). Returns 1, saying why on
+# stderr, when the cluster did not answer: never "no repos" then.
+k8s_git_repos_read() {
+    local out
+    K8S_GIT_REPOS="" K8S_GIT_REPOS_RV=""
+    if ! out=$(k8s_get "$1" configmap "$K8S_GIT_REPOS_CM" -o json); then
+        printf '[aidc] error: cannot read the list of added repos in %s: the cluster did not answer (%s)\n' "$1" "$out" >&2
+        return 1
+    fi
+    [ -n "$out" ] || return 0
+    K8S_GIT_REPOS=$(printf '%s' "$out" | jq -r '.data.repos // ""') \
+        && K8S_GIT_REPOS_RV=$(printf '%s' "$out" | jq -r '.metadata.resourceVersion // ""') \
+        || { printf '[aidc] error: cannot read the list of added repos in %s\n' "$1" >&2; return 1; }
+    [ -n "$K8S_GIT_REPOS_RV" ] || { printf '[aidc] error: the list of added repos in %s has no resourceVersion\n' "$1" >&2; return 1; }
+}
+
+# k8s_git_repos_write <namespace> <list>: the ConfigMap with <list>: created when there is none
+# (K8S_GIT_REPOS_RV empty), else replaced at the resourceVersion just read, so a change made in
+# between is refused (a conflict), never overwritten.
+k8s_git_repos_write() {
+    local verb=create
+    [ -z "$K8S_GIT_REPOS_RV" ] || verb=replace
+    # shellcheck source=manifests.sh
+    declare -F k8s_render_git_repos >/dev/null || . "$AIDC_SCRIPTS/k8s/manifests.sh"
+    k8s_render_git_repos "$1" "$2" "$K8S_GIT_REPOS_RV" | k8s_kubectl "$verb" -f - >/dev/null
+}
+
+# k8s_git_repos_change <namespace> add|remove <owner/name>: put the repo on the list or take it
+# off (read, change, write; tried again on a conflict). Returns 1, saying why, when it could not.
+k8s_git_repos_change() {
+    local ns="$1" op="$2" slug new
+    slug=$(printf '%s' "$3" | tr '[:upper:]' '[:lower:]')
+    for _ in 1 2 3; do
+        k8s_git_repos_read "$ns" || return 1
+        if [ "$op" = add ]; then
+            printf '%s\n' "$K8S_GIT_REPOS" | grep -qxF -- "$slug" && [ -n "$K8S_GIT_REPOS_RV" ] && return 0
+            new=$(printf '%s\n%s\n' "$K8S_GIT_REPOS" "$slug" | grep -v '^$' | sort -u)
+        else
+            printf '%s\n' "$K8S_GIT_REPOS" | grep -qxF -- "$slug" || return 0
+            new=$(printf '%s\n' "$K8S_GIT_REPOS" | grep -vxF -- "$slug" | grep -v '^$' || true)
+        fi
+        k8s_git_repos_write "$ns" "$new" && return 0
+    done
+    printf '[aidc] error: could not update the list of added repos in %s\n' "$ns" >&2
+    return 1
+}
+
+# k8s_git_repos_wait <namespace> <git-pod> <owner/name>: wait until the git pod's mounted copy
+# of the list has the repo (the kubelet brings a changed ConfigMap into a pod's volume within
+# about a minute), up to AIDC_K8S_GIT_REPOS_WAIT seconds (default 180). Returns 1 when it
+# never did.
+k8s_git_repos_wait() {
+    local ns="$1" pod="$2" slug end
+    slug=$(printf '%s' "$3" | tr '[:upper:]' '[:lower:]')
+    end=$(( $(date +%s) + ${AIDC_K8S_GIT_REPOS_WAIT:-180} ))
+    while :; do
+        k8s_kubectl -n "$ns" exec "$pod" -c git -- cat "$K8S_GIT_REPOS_FILE" </dev/null 2>/dev/null \
+            | tr '[:upper:]' '[:lower:]' | grep -qxF -- "$slug" && return 0
+        [ "$(date +%s)" -lt "$end" ] || return 1
+        sleep 3
+    done
+}
+
+# The request folder on the user's disk: sessions' gh stand-in drops push and pull request
+# requests in it for the git container (gitctl/git-requests.sh). The request holder's own.
+k8s_git_requests_path() { printf '/home/%s/.aidc/git-requests' "$AIDC_K8S_USER"; }
+
+# k8s_git_target: the git container's namespace and running pod, in GIT_NS and GIT_POD; dies
+# saying which of "not set up" and "the cluster did not answer" it was.
+k8s_git_target() {
+    local rc=0
+    GIT_NS=$(k8s_user_ns "$AIDC_K8S_USER")
+    GIT_POD=$(k8s_git_pod "$GIT_NS") || rc=$?
+    case "$rc" in
+        0) ;;
+        1) die "no running git container in ${GIT_NS}: run \`aidc git setup\`" ;;
+        *) die "cannot reach the git container: the cluster did not answer: ${GIT_POD#unknown }" ;;
+    esac
+}
+
+# k8s_git_repo_arg <path>: the working copy's path on the user's disk (a path on this machine
+# under its home maps there, as for aidc repo), or dies.
+k8s_git_repo_arg() {
+    local p
+    p=$(k8s_cluster_repo_path "$1") \
+        || die "the path must be under your home directory (${HOME}) or /home/${AIDC_K8S_USER}: got ${1}"
+    k8s_repo_path_ok "$p" || die "${p}: not a repo folder below /home/${AIDC_K8S_USER}"
+    printf '%s' "$p"
+}
+
+# k8s_git_exec <args...>: run in the git container (after k8s_git_target), with no stdin.
+k8s_git_exec() { k8s_kubectl -n "$GIT_NS" exec "$GIT_POD" -c git -- "$@" </dev/null; }
+
+# --- the backend interface of `aidc git` (scripts/git/git-*.sh) -----------------------------
+# The same gb_* functions as scripts/docker/lib.sh's: each scripts/git/git-<verb>.sh is one
+# script for both backends.
+
+gb_require() { k8s_require || exit 1; }
+gb_target() { k8s_git_target; }
+gb_exec() { k8s_git_exec "$@"; }
+gb_exec_in() { k8s_kubectl -n "$GIT_NS" exec -i "$GIT_POD" -c git -- "$@"; }
+gb_exec_tty() { k8s_kubectl -n "$GIT_NS" exec -it "$GIT_POD" -c git -- env TERM="${TERM:-xterm-256color}" "$@"; }
+# gb_exec_req ARGS / gb_exec_req_in ARGS: run as the request holder, in the pod's gitreq
+# container (kubectl exec cannot choose a user: a container of its own is how the user's machine
+# reaches gitreq while nothing in the agent's container can).
+gb_exec_req() { k8s_kubectl -n "$GIT_NS" exec "$GIT_POD" -c gitreq -- "$@" </dev/null; }
+gb_exec_req_in() { k8s_kubectl -n "$GIT_NS" exec -i "$GIT_POD" -c gitreq -- "$@"; }
+gb_repo_arg() { k8s_git_repo_arg "$1"; }
+# The GitHub working copies on the user's disk (aidc repo list's first column).
+gb_repos() { bash "$AIDC_SCRIPTS/k8s/repo-list.sh" | tail -n +2 | awk '{ print $1 }'; }
+gb_repo_ok() { k8s_repo_path_ok "$1"; }
+# shellcheck disable=SC2034  # GB_* are read by scripts/git/git-*.sh
+gb_settings() {
+    GB_MODE="$AIDC_K8S_GIT_MODE" GB_MODE_KEY=kubernetes.git_mode
+    # shellcheck disable=SC2034  # read by scripts/git/git-status.sh
+    GB_STORAGE_WARN="$AIDC_K8S_GIT_STORAGE_WARN" GB_STORAGE_KEY=kubernetes.git_storage_warn
+}
+# gb_session_token NAME (after gb_target): the session's own git token, from its StatefulSet, or
+# dies saying why.
+gb_session_token() {
+    local token
+    k8s_require_session "$GIT_NS" "$1"
+    token=$(k8s_kubectl -n "$GIT_NS" get statefulset "${1}-dev" \
+        -o jsonpath='{.spec.template.spec.containers[?(@.name=="dev")].env[?(@.name=="AIDC_GIT_TOKEN")].value}') \
+        || die "cannot read session '${1}': the cluster did not answer"
+    printf '%s' "$token" | grep -Eq '^[0-9a-f]{64}$' \
+        || die "session '${1}' was created before sessions had their own git mode: create it again (aidc kill ${1}; aidc create ${1})"
+    printf '%s' "$token"
+}
+# gb_sessions (after gb_target): "<session> <token>" for every session in the user's namespace;
+# returns 1 when the cluster did not answer (then nothing may be pruned).
+gb_sessions() {
+    local out
+    out=$(k8s_kubectl -n "$GIT_NS" get statefulset -l aidc/session -o json --request-timeout=10s 2>/dev/null) || return 1
+    printf '%s' "$out" | yq -p=json '.items[] | (.metadata.labels["aidc/session"] // "") + " " +
+        ((.spec.template.spec.containers[] | select(.name == "dev") | .env[]? | select(.name == "AIDC_GIT_TOKEN") | .value) // "")' \
+        2>/dev/null | grep -E '^[a-z0-9-]+ [0-9a-f]{64}$' || true
+}
+# shellcheck disable=SC2034  # read by scripts/git/git-status.sh
+GB_STATUS_W=10
+# shellcheck disable=SC2034  # GB_UP is read by scripts/git/git-status.sh
+gb_status_head() {
+    local ns pod rc=0 dep
+    ns=$(k8s_user_ns "$AIDC_K8S_USER")
+    GIT_NS="$ns" GB_UP=0
+    printf 'git container: %s (namespace %s)\n' "$AIDC_K8S_USER" "$ns"
+    pod=$(k8s_git_pod "$ns") || rc=$?
+    case "$rc" in
+        0) printf 'pod:      %s, running\n' "$pod"; GIT_POD="$pod" GB_UP=1 ;;
+        1)
+            # No running pod: say whether there is a git container at all.
+            if dep=$(k8s_get "$ns" deployment git -o name); then
+                if [ -n "$dep" ]; then printf 'pod:      not running (see: kubectl -n %s describe pod -l app=git)\n' "$ns"
+                else printf 'pod:      not set up (run: aidc git setup)\n'; fi
+            else
+                printf 'pod:      unknown (the cluster did not answer)\n'
+            fi ;;
+        *) printf 'pod:      %s\n' "$pod" ;;
+    esac
+}
+gb_status_tail() {
+    local have missing p
+    if have=$(k8s_kubectl -n "$GIT_NS" get networkpolicy -o name --request-timeout=10s 2>/dev/null); then
+        missing=""
+        for p in default-deny git-egress; do
+            printf '%s\n' "$have" | grep -qx "networkpolicy.networking.k8s.io/${p}" || missing="${missing} ${p}"
+        done
+        if [ -z "$missing" ]; then
+            printf 'egress:   enforced: NetworkPolicy, public addresses and Quad9 DNS only; no connections in\n'
+        else
+            printf 'egress:   NOT ENFORCED: NetworkPolicy missing:%s\n' "$missing"
+        fi
+    else
+        printf 'egress:   unknown (the cluster did not answer)\n'
+    fi
+}

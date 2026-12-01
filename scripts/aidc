@@ -21,9 +21,32 @@ export AIDC_ROOT
 AIDC_SCRIPTS="$AIDC_ROOT/scripts"
 export AIDC_SCRIPTS
 
+# The hooks `aidc sync setup --hooks` puts in a machine's own Claude settings run here on every
+# session start, prompt, tool call and turn end, so they go straight to their script, ahead of
+# everything below (the VERSION check, the audit warnings and their cluster call). For a Claude
+# Code hook, exit 2 is a decision (a prompt refused, a Stop blocked): only the lease's own
+# refusal may give it, and any other failure becomes 1, which Claude shows and moves past.
+if [ "${1:-}" = sync ]; then
+    case "${2:-}" in
+        lease-hook)
+            rc=0
+            bash "$AIDC_ROOT/.devcontainer/claude-lease.sh" hook "${@:3}" || rc=$?
+            case "$rc" in 0|2) exit "$rc" ;; *) exit 1 ;; esac ;;
+        reconcile)
+            if [ "${3:-}" = --hook ]; then
+                rc=0
+                bash "$AIDC_SCRIPTS/cmd-sync.sh" reconcile --hook || rc=$?
+                [ "$rc" = 0 ] || exit 1
+                exit 0
+            fi ;;
+    esac
+fi
+
 # Source common library (provides err/die/info, validation, etc.).
 # shellcheck source=lib/common.sh
 . "$AIDC_SCRIPTS/lib/common.sh"
+# shellcheck source=lib/git-common.sh
+. "$AIDC_SCRIPTS/lib/git-common.sh"
 
 # ---- VERSION read + validation ----------------------------------------------
 #
@@ -73,6 +96,138 @@ shift
 if [ "$SUBCOMMAND" = "help" ] || [ "$SUBCOMMAND" = "-h" ] || [ "$SUBCOMMAND" = "--help" ]; then
     exec bash "$AIDC_SCRIPTS/cmd-help.sh" "$@"
 fi
+
+# The backend switch point (docs/design-12-kubernetes.md, "Backend seam"): `--backend
+# kubernetes` runs the verb's Kubernetes implementation, scripts/k8s/session-<verb>.sh, instead
+# of the Docker one. `--backend docker` (the default) is the same as no flag.
+BACKEND=""
+ARGS=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --backend) BACKEND="${2:-}"; shift 2 || { err "--backend needs a value"; exit 2; } ;;
+        --backend=*) BACKEND="${1#--backend=}"; shift ;;
+        *) ARGS+=("$1"); shift ;;
+    esac
+done
+set -- ${ARGS[@]+"${ARGS[@]}"}
+
+# The verbs whose first argument names a session. The --help interception and the routing to
+# where the session lives (below) both read this one list, so a verb added to one is in both
+# (tests/unit/test-k8s-session.sh runs --help on each).
+SESSION_VERBS="attach kill logs status restart upgrade proxy network egress refresh"
+names_session() { case " $SESSION_VERBS " in *" $1 "*) return 0 ;; esac; return 1; }
+
+# verb_help <backend>: the session verb's help on that backend.
+verb_help() {
+    if [ "$1" = kubernetes ]; then bash "$AIDC_SCRIPTS/k8s/session-${SUBCOMMAND}.sh" --help
+    else bash "$AIDC_SCRIPTS/cmd-${SUBCOMMAND}.sh" --help; fi
+}
+
+# A verb that names a session, with -h or --help anywhere on its line, prints its help and
+# nothing else: no session is looked up, no backend asked, and nothing named runs (`aidc kill
+# demo --help` must not kill demo). With --backend it is that backend's help; without, the
+# session could be on either, so it is the default backend's, then the other's.
+if names_session "$SUBCOMMAND"; then
+    for a in "$@"; do
+        case "$a" in
+            -h|--help)
+                def=$(AIDC_BACKEND_FLAG="$BACKEND" aidc_default_backend) || exit 2
+                if [ -n "$BACKEND" ]; then verb_help "$def"; exit $?; fi
+                other=kubernetes; [ "$def" = kubernetes ] && other=docker
+                rc=0
+                printf 'On %s (your default backend):\n\n' "$def"
+                verb_help "$def" || rc=$?
+                printf '\nOn %s (--backend %s):\n\n' "$other" "$other"
+                verb_help "$other" || rc=$?
+                exit "$rc" ;;
+        esac
+    done
+fi
+# No flag: `create` (and `clean-env`) takes the default backend (aidc_default_backend: the config's top-level
+# `backend:`, else docker; `aidc git` and `aidc repo` use the same rule); a verb that names
+# a session goes where that session lives, asking the configured cluster first (a quiet no
+# when there is none) and Docker otherwise. `list` shows both.
+if [ -z "$BACKEND" ]; then
+    if names_session "$SUBCOMMAND"; then
+        if [ $# -gt 0 ]; then
+            rc=0
+            where=$(bash "$AIDC_SCRIPTS/k8s/session-where.sh" "$1") || rc=$?
+            case "$rc" in
+                0) BACKEND="kubernetes" ;;
+                2) info "the configured cluster did not answer; trying Docker for '$1' (--backend kubernetes to insist)" ;;
+                3) info "the configured cluster answered with an error, not whether '$1' is there (${where}); trying Docker (--backend kubernetes to insist)" ;;
+            esac
+        fi
+    else
+        case "$SUBCOMMAND" in
+            create|clean-env)
+                # clean-env names a session that is no longer running, so it cannot be found where
+                # it lives: it goes where create would have made it.
+                BACKEND=$(AIDC_BACKEND_FLAG="" aidc_default_backend) || exit 2
+                ;;
+            list)
+                bash "$AIDC_SCRIPTS/k8s/session-where.sh" --configured && LIST_BOTH=1
+                ;;
+        esac
+    fi
+fi
+
+# Every command warns when the kept audit trails total more than 100 MB (K8S-26), without
+# slowing it: on Docker one du of the audit dir; on Kubernetes only during a cluster command,
+# from a total cached for about a day (lib/audit.sh). `aidc audit` shows the sizes itself.
+if [ "$SUBCOMMAND" != audit ]; then
+    # shellcheck source=lib/audit.sh
+    . "$AIDC_SCRIPTS/lib/audit.sh"
+    aidc_audit_warn_docker || true
+    CLUSTER_CMD=0
+    case "${BACKEND:-}" in kubernetes|k8s) CLUSTER_CMD=1 ;; esac
+    [ "${LIST_BOTH:-0}" = 1 ] && CLUSTER_CMD=1
+    case "$SUBCOMMAND" in
+        git|repo|mcp|claude|sync)
+            # shellcheck source=lib/git-common.sh
+            . "$AIDC_SCRIPTS/lib/git-common.sh"
+            [ "$(AIDC_BACKEND_FLAG="$BACKEND" aidc_default_backend 2>/dev/null)" = kubernetes ] && CLUSTER_CMD=1 ;;
+    esac
+    [ "$CLUSTER_CMD" = 1 ] && { aidc_audit_warn_k8s || true; }
+fi
+
+if [ "${LIST_BOTH:-0}" = 1 ]; then
+    # The Docker list first; on a machine without Docker it says nothing.
+    if out=$(bash "$AIDC_SCRIPTS/cmd-list.sh" "$@" 2>/dev/null); then printf '%s\n\n' "$out"; fi
+    exec bash "$AIDC_SCRIPTS/k8s/session-list.sh"
+fi
+# `aidc git`, `aidc repo`, `aidc audit`, `aidc mcp` and `aidc claude` serve both backends themselves
+# (lib/git-common.sh, aidc_default_backend; cmd-audit.sh): the flag, if any, goes with them.
+case "$SUBCOMMAND" in
+    git|repo|audit|mcp|claude|sync)
+        AIDC_BACKEND_FLAG="$BACKEND"; export AIDC_BACKEND_FLAG
+        exec bash "$AIDC_SCRIPTS/cmd-${SUBCOMMAND}.sh" "$@" ;;
+esac
+case "${BACKEND:-docker}" in
+    docker)
+        # The git agent is a session named git on Docker too, managed by `aidc git setup`:
+        # attach and status go to its own scripts, and nothing may stop or rebuild it as a
+        # session (logs work as for any session).
+        if aidc_is_git_session "${1:-}"; then
+            case "$SUBCOMMAND" in
+                attach) shift; AIDC_GIT_BACKEND=docker exec bash "$AIDC_SCRIPTS/git/git-attach.sh" "$@" ;;
+                status) shift; AIDC_GIT_BACKEND=docker exec bash "$AIDC_SCRIPTS/git/git-status.sh" "$@" ;;
+                kill|restart|upgrade|proxy|network|egress|refresh)
+                    err "git is your git agent (the git container), not a session aidc ${SUBCOMMAND} manages: aidc git setup starts or updates it"
+                    exit 2 ;;
+            esac
+        fi
+        ;;
+    kubernetes|k8s)
+        K8S_SCRIPT="$AIDC_SCRIPTS/k8s/session-${SUBCOMMAND}.sh"
+        if [ ! -f "$K8S_SCRIPT" ]; then
+            err "aidc ${SUBCOMMAND} is not available on the kubernetes backend yet"
+            exit 2
+        fi
+        exec bash "$K8S_SCRIPT" "$@"
+        ;;
+    *) err "unknown backend: ${BACKEND}; the backends are docker and kubernetes"; exit 2 ;;
+esac
 
 SUBCOMMAND_SCRIPT="$AIDC_SCRIPTS/cmd-${SUBCOMMAND}.sh"
 if [ ! -f "$SUBCOMMAND_SCRIPT" ]; then

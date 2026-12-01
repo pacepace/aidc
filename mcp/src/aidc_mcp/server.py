@@ -1,90 +1,314 @@
-"""aidc-mcp entry point.
+"""aidc-mcp's local face: the tools and resources served by 3tears-mcp over Streamable HTTP.
 
-Boots an MCPServer with our tools + resources + bearer auth
-middleware, then runs the streamable-HTTP transport bound to the
-container's 0.0.0.0:${AIDC_MCP_PORT}. Docker's -p flag on the host
-restricts which host interface the listener is reachable from.
+`McpServer` serves the TearsTools (aidc_mcp/tearstools) through 3tears' bridge, in
+stateful mode (TRS-08) answering on SSE streams, so a call's progress and log lines
+reach the caller before its result and a change of the watched sessions reaches every
+connected client as `notifications/tools/list_changed` (MCP-21). In front of it, the
+bearer gate answers 401 to any request without the token and logs every request
+(auth.py). The authorizer (authz.py) refuses out-of-scope and tainted calls before a
+tool runs; aidc's error codes are registered as protocol codes (TRS-05).
+
+Bound to the container's 0.0.0.0:${AIDC_MCP_PORT}; Docker's -p flag on the host decides
+which host interface reaches it. The transport's Host-header check (DNS-rebinding
+protection, meant for browser-facing services) is off: the server is bearer-gated, and the
+Host a client sends is the user's bind choice, which this container cannot know.
 """
 
 from __future__ import annotations
 
+import contextlib
+import json
 import os
+import signal
 import sys
+from collections.abc import AsyncIterator
 from typing import Any
 
-from mcp.server.mcpserver import MCPServer
-from mcp.server.transport_security import TransportSecuritySettings
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse, PlainTextResponse, Response
+from starlette.routing import Route
+from starlette.types import Receive, Scope, Send
+from threetears.mcp import (
+    BearerTokenIdentityProvider,
+    ErrorCode,
+    ErrorCodes,
+    McpHttpTransport,
+    McpServer,
+    McpTool,
+    ResourceRegistry,
+    current_bearer_token,
+)
+from threetears.tool_contract.mcp_face import mcp_tool
 
-from aidc_mcp import __version__, audit, resources, tools
+from aidc_mcp import __version__, audit, auth, authz, backend, observability, resources, scope
+from aidc_mcp import store as state_store
+from aidc_mcp.authz import PERMISSION, AidcAuthorizer
+from aidc_mcp.service import common as com
+from aidc_mcp.service import delivery as dlv
+from aidc_mcp.service import startup as sup
+from aidc_mcp.service import state as ss
+from aidc_mcp.service import taint as tnt
+from aidc_mcp.tearstools import AidcTool, ToolHooks, build_tools
+
+INSTRUCTIONS = (
+    "Control plane for the aidc sandbox. Tools manage sessions "
+    "(create / list / status / kill / exec), invoke the in-container "
+    "Claude, read/write files inside sessions, and surface audit data. "
+    "Give a session's agent any task or anything long (edits, builds, tests, "
+    "multi-step work) with session_send; session_invoke is only for short, "
+    "single-shot questions. When the git agent (session \"git\") asks about a git "
+    "request, answer with session_send and exactly \"Approve\" or \"Deny: <why>\": aidc "
+    "carries the decision out (the agent cannot), and the result's git_request says what "
+    "happened."
+)
+
+MCP_PATH = "/mcp"
+#: per-tool call counts and durations, when AIDC_MCP_METRICS=true (observability.py); behind
+#: the same bearer as the MCP endpoint
+METRICS_PATH = "/metrics"
 
 
-class ResumeOnStartup:
-    """ASGI wrapper that resumes persisted send queues and webhooks when the server starts.
-
-    A prompt queued before an aidc-mcp restart must be pasted without waiting for some
-    later tool call, and its reply must still reach the conversation: the orchestrator
-    is waiting for that reply and will not make another call to ask for it. The
-    lifespan scope is the first thing uvicorn runs inside the event loop."""
-
-    def __init__(self, app: Any, mcp_app: Any) -> None:
-        self.app = app
-        self.mcp_app = mcp_app
-        self.started = False
-
-    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
-        if scope.get("type") == "lifespan" and not self.started:
-            self.started = True
-            tools.fire(tools.resume_on_startup(self.mcp_app))
-        await self.app(scope, receive, send)
+def error_codes() -> ErrorCodes:
+    """aidc's error codes as protocol codes: every code an envelope can carry (TRS-05)."""
+    return ErrorCodes(
+        ErrorCode(code, description, retryable=code in com.RETRYABLE_ERROR_CODES)
+        for code, description in com.ERROR_CODE_DESCRIPTIONS.items())
 
 
-def build_app() -> Any:
-    """The ASGI app main() serves: the SDK's streamable-HTTP app behind bearer auth,
-    wrapped so startup resumes persisted queues and webhooks."""
-    # DNS rebinding protection is designed for browser-facing services where
-    # JS can spoof Host headers. Our server is bearer-auth gated and bound
-    # to a private interface (ZeroTier / Tailscale / localhost) via Docker
-    # `-p`. The Host header the client sends matches the user's bind choice;
-    # we don't know that bind choice from inside the container, so the SDK's
-    # auto-enabled localhost-only allow-list rejects everything else. Turning
-    # the check off here is safe given our auth + network model.
-    app = MCPServer(
-        name="aidc",
-        version=__version__,
-        instructions=(
-            "Control plane for the aidc sandbox. Tools manage sessions "
-            "(create / list / status / kill / exec), invoke the in-container "
-            "Claude, read/write files inside sessions, and surface audit data. "
-            "Give a session's agent any task or anything long (edits, builds, tests, "
-            "multi-step work) with session_send; session_invoke is only for short, "
-            "single-shot questions."
-        ),
-    )
+class Face:
+    """One local MCP face: the server, the tools it serves and their MCP listing.
 
-    tools.register(app)
-    resources.register(app)
+    The listing is rebuilt from the tools on every `tools/list` and `tools/call`, so the
+    session tools' descriptions name the sessions watched right now. Each tool's MCP form
+    is kept while its description stays the same, and rebuilt when it changes.
+    """
 
-    # We import the bearer-auth middleware lazily so a missing token file
-    # produces a clean error message on startup rather than during import.
-    from aidc_mcp.auth import BearerAuthMiddleware
+    def __init__(self, *, include_create: bool | None = None) -> None:
+        if include_create is None:
+            # session_create is registered only where the operator turned it on (MCP-38)
+            include_create = scope.session_create_enabled()
+        self.tools: list[AidcTool] = build_tools(ToolHooks(announce=self.announce),
+                                                 include_create=include_create)
+        self._listed: dict[str, McpTool] = {}
+        self.server = McpServer(
+            name="aidc",
+            version=__version__,
+            instructions=INSTRUCTIONS,
+            identity_provider=BearerTokenIdentityProvider(
+                resolver=authz.resolve_identity, token_source=current_bearer_token),
+            authorizer=AidcAuthorizer(),
+            tool_provider=self.listing,
+            error_codes=error_codes(),
+            resources=_resource_registry(),
+        )
 
-    http_app = app.streamable_http_app(
-        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
-    )
-    from aidc_mcp.disconnect import StopInvokeOnDisconnect
+    def listing(self) -> list[McpTool]:
+        """The tools as MCP lists them now: each under its local name (TRS-15)."""
+        out = []
+        for tool in self.tools:
+            held = self._listed.get(tool.local_name)
+            if held is None or held.description != tool.description():
+                held = mcp_tool(tool, required_permission=PERMISSION, name=tool.local_name,
+                                prepare_arguments=tool.prepare_arguments)
+                self._listed[tool.local_name] = held
+            out.append(held)
+        return out
 
-    return ResumeOnStartup(BearerAuthMiddleware(
-        StopInvokeOnDisconnect(http_app, tools.stop_invoke_of_gone_client)), app)
+    async def announce(self) -> None:
+        """Tell every connected client the tool list changed (the watched sessions did)."""
+        try:
+            await self.server.notify_tools_changed()
+        except Exception as exc:  # prawduct:allow prawduct/broad-except -- best-effort notify
+            audit.log_event("tool_list_changed_notify_failed",
+                            error_type=type(exc).__name__, error=repr(exc))
+
+    def session_changed(self, name: str) -> None:
+        """The service's notice that session `name`'s status may have changed: clients that
+        subscribed to its status resource, or to the session list, are told to read it
+        again (MCP-09). Only the URIs go out; a read is a request of its own. A scoped
+        server says nothing of a session outside its scope, not even that it changed."""
+        if scope.refusal(name) is not None:
+            return
+        com.fire(self.server.notify_resource_updated(f"aidc://sessions/{name}/status"))
+        com.fire(self.server.notify_resource_updated("aidc://sessions"))
+
+    async def resume(self) -> None:
+        """Startup resume (service/startup.py): saved send queues, then the webhooks. When
+        a webhook reopens, the clients hear that the tool list changed."""
+        def resumed() -> None:
+            com.fire(self.announce())
+        await sup.resume(lambda: dlv.resume_watches(resumed))
+
+
+def _resource_registry() -> ResourceRegistry:
+    registry = ResourceRegistry()
+    for entry in resources.all_resources():
+        registry.register(entry)
+    return registry
+
+
+async def _metrics(request: Request) -> Response:
+    served = observability.metrics_text()
+    if served is None:
+        return PlainTextResponse("metrics are off (AIDC_MCP_METRICS)", status_code=404)
+    body, media_type = served
+    return Response(body, media_type=media_type)
+
+
+class _LazyEndpoint:
+    """The MCP endpoint, bound to the transport the lifespan builds.
+
+    3tears-mcp builds a transport only once its server has started, which is async; the
+    app's routes are fixed before that. So the route points here, and the lifespan sets
+    the transport before the first request can arrive."""
+
+    def __init__(self) -> None:
+        self.transport: McpHttpTransport | None = None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if self.transport is None:
+            raise RuntimeError("the MCP transport is not running (the app's lifespan was not run)")
+        await self.transport.endpoint(scope, receive, send)
+
+
+def build_app(face: Face | None = None) -> Any:
+    """The ASGI app main() serves: the MCP endpoint behind the bearer gate. Its lifespan
+    starts the server and the transport, then resumes persisted queues and webhooks: a
+    prompt queued before a restart is pasted without waiting for a later tool call, and
+    its reply still reaches the conversation."""
+    face = face if face is not None else Face()
+    endpoint = _LazyEndpoint()
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app: Starlette) -> AsyncIterator[None]:
+        await face.server.start()
+        endpoint.transport = face.server.build_http_transport(
+            path=MCP_PATH, stateless=False, json_response=False)
+        ss.session_change_listeners.append(face.session_changed)
+        try:
+            async with endpoint.transport.lifespan():
+                com.fire(face.resume())
+                if backend.server_freezes():
+                    # A tainted session's freeze is this server's on Kubernetes: every
+                    # session's flag is looked at now and then, for a poke that never came.
+                    com.fire(tnt.watch())
+                yield
+        finally:
+            ss.session_change_listeners.remove(face.session_changed)
+            await face.server.stop()
+
+    app = Starlette(routes=[Route(MCP_PATH, endpoint=endpoint),
+                            Route(METRICS_PATH, endpoint=_metrics)], lifespan=lifespan)
+    return auth.BearerAuthMiddleware(app)
+
+
+#: The taint webhook's path, on its own port (AIDC_MCP_TAINT_PORT), apart from the MCP's.
+TAINT_PATH = "/taint"
+#: A poke is one session name; anything longer is not one.
+_TAINT_BODY_MAX = 1024
+
+
+async def _taint_poke(request: Request) -> Response:
+    """POST /taint {"session": <name>} from a session's policy sidecar (Kubernetes, W-M4). It
+    carries no token: the proxy pods are aidc's own, and nothing else reaches the port. A
+    poke is never trusted: it only says which session's flag to read (service/taint.py)."""
+    body = b""
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > _TAINT_BODY_MAX:
+            break   # not a poke: read no further
+    client = request.client.host if request.client else ""
+    name: Any = None
+    if len(body) <= _TAINT_BODY_MAX:
+        try:
+            parsed = json.loads(body)
+            name = parsed.get("session") if isinstance(parsed, dict) else None
+        except ValueError:
+            name = None
+    if not tnt.valid_session(name):
+        audit.log_event("taint_webhook_refused", client=client, bytes=len(body))
+        return JSONResponse({"ok": False, "error": "expected {\"session\": <name>}"},
+                            status_code=400)
+    audit.log_event("taint_webhook", session=name, client=client)
+    tnt.poked(name)
+    return JSONResponse({"ok": True}, status_code=202)
+
+
+async def _taint_other(request: Request) -> Response:
+    audit.log_event("taint_webhook_refused", client=request.client.host if request.client else "",
+                    method=request.method, path=request.url.path)
+    return PlainTextResponse("not found", status_code=404)
+
+
+def build_taint_app() -> Starlette:
+    """The taint webhook's app: POST /taint only; every request logged (MCP-14)."""
+    return Starlette(routes=[Route(TAINT_PATH, endpoint=_taint_poke, methods=["POST"]),
+                             Route("/{rest:path}", endpoint=_taint_other,
+                                   methods=["GET", "POST", "PUT", "DELETE", "PATCH"])])
+
+
+def open_state_store() -> bool:
+    """Open the state store (reading 1.x's files in) before serving: a store another process
+    holds, or one this version cannot read, stops the server at start, logged, rather than
+    failing at the first tool call that needs it (data-model item 6)."""
+    try:
+        state_store.for_dir(ss.WATCHER_STATE_DIR)
+    except state_store.StoreError as exc:
+        audit.log_event("state_store_unavailable", dir=str(ss.WATCHER_STATE_DIR),
+                        error=str(exc)[:300])
+        return False
+    return True
 
 
 def main() -> int:
     port = int(os.environ.get("AIDC_MCP_PORT", "7878"))
-    audit.log_event("server_start", port=port)
+    observability.configure()
+    try:
+        kind = backend.check_config()
+    except backend.BackendConfigError as exc:
+        audit.log_event("server_start_refused", reason="backend_config", error=str(exc))
+        return 1
+    audit.log_event("server_start", port=port, backend=kind)
+    if not open_state_store():
+        return 1
     wrapped = build_app()
+
+    import asyncio
 
     import uvicorn
 
-    uvicorn.run(wrapped, host="0.0.0.0", port=port, log_level="info")
+    taint_port = os.environ.get("AIDC_MCP_TAINT_PORT", "").strip()
+    if not taint_port:
+        uvicorn.run(wrapped, host="0.0.0.0", port=port, log_level="info")
+        return 0
+    # The taint webhook on a port of its own, in the same process and event loop as the MCP,
+    # which owns the sessions' state: a NetworkPolicy lets the sessions' proxies reach this
+    # port and no other (K8S-13).
+    servers = [uvicorn.Server(uvicorn.Config(wrapped, host="0.0.0.0", port=port,
+                                             log_level="info")),
+               uvicorn.Server(uvicorn.Config(build_taint_app(), host="0.0.0.0",
+                                             port=int(taint_port), log_level="info",
+                                             lifespan="off"))]
+
+    def stop_all() -> None:
+        for srv in servers:
+            srv.should_exit = True
+
+    async def serve_both() -> None:
+        # One set of signal handlers for both servers: each would install its own and, on its
+        # way out, raise the signal again under the one before it, so the process would end
+        # killed by its own SIGTERM rather than return. Either server stopping stops both.
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(sig, stop_all)
+        for srv in servers:
+            srv.capture_signals = contextlib.nullcontext  # type: ignore[method-assign,assignment]
+        tasks = [asyncio.ensure_future(srv.serve()) for srv in servers]
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        stop_all()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    asyncio.run(serve_both())
     return 0
 
 

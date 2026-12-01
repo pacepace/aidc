@@ -8,4 +8,4 @@ paths:
 
 # Shell libraries
 
-- When a function in a sourced shell library must report a failure, print to stderr and return non-zero itself — never call a helper (die, err) defined in a different library — because a missing function inside `cmd || die...` is a command-not-found that the `||` swallows, and the failure it was meant to stop passes silently. Instance: aidc_mkdir_host's failed chown in scripts/lib/config.sh (2026-09-17), found only because a test sourced config.sh on its own.
+- A sourced shell library reports failure itself (stderr, non-zero) and never calls a helper (die, err) from a library it does not load, because `cmd || die` swallows a missing die. Checked by tests/unit/test-lib-self-contained.sh.

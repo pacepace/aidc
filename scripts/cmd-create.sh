@@ -25,6 +25,10 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/lib/config.sh"
 # shellcheck source=lib/claude-state.sh
 . "$AIDC_SCRIPTS/lib/claude-state.sh"
+# shellcheck source=lib/git-common.sh
+. "$AIDC_SCRIPTS/lib/git-common.sh"
+# shellcheck source=docker/lib.sh
+. "$AIDC_SCRIPTS/docker/lib.sh"
 # The container's Claude-state helpers, for the one rule both sides must agree on:
 # the project-dir name (aidc_claude_project_name).
 # shellcheck source=../.devcontainer/claude-state-install.sh
@@ -108,7 +112,7 @@ aidc create <name> [--profile P] [--repo PATH] [--workspace PATH] [--resume|--no
                 (no merging -- resolver order must be deterministic).
                 Applies to BOTH the dev container's direct lookups AND
                 squid's resolution of proxied traffic.
-                Example: --dns 10.147.17.1 --dns 9.9.9.9
+                Example: --dns 10.0.0.1 --dns 9.9.9.9
   --network     attach the dev container to an existing docker bridge network
                 so the session can reach another stack's services by container
                 name, on any port. Repeatable. Merges with the `networks:`
@@ -158,6 +162,8 @@ EOF
 done
 
 validate_session_name "$NAME"
+# The git agent's name, on both backends (aidc git setup makes it; its container would collide).
+! aidc_is_git_session "$NAME" || die "'${AIDC_GIT_SESSION}' is the name of your git agent (aidc git setup); choose another session name"
 require_docker
 aidc_retire_auth_bridge
 require_cmd jq envsubst
@@ -494,8 +500,14 @@ fi
 # anthropics/claude-code#18443) and cannot be written on the other (EBUSY).
 # That is what made in-container logins expire and account switches not stick.
 #
-# Two ways in:
+# Three ways in:
 #
+# 0. The user's Claude account broker (aidc claude account add; scripts/docker/broker.sh), when it
+#    runs now: the session's Claude config dir is then its own folder of the aidc-claude-config
+#    volume instead (mounted over dev-home's), which the broker keeps holding the active
+#    account's credentials, without the refresh token, and switches with it. No token is handed
+#    on (CLAUDE_CODE_OAUTH_TOKEN would override them). The choice is in the compose file, so
+#    restart and upgrade keep it; sessions made with no broker keep 1 or 2.
 # 1. Long-lived OAuth token (~/.config/aidc/claude-oauth-token, written by
 #    `aidc claude-token setup`): injected as CLAUDE_CODE_OAUTH_TOKEN. No login,
 #    no refresh -- but the token is inference-only, so Remote Control is not
@@ -508,7 +520,17 @@ AIDC_CLAUDE_TOKEN_FILE="$(aidc_host_home)/.config/aidc/claude-oauth-token"
 AIDC_CLAUDE_TOKEN=""
 USING_LONG_LIVED_TOKEN=0
 
-if [ -f "$AIDC_CLAUDE_TOKEN_FILE" ]; then
+dk_claude_session_ready "$NAME"
+export CLAUDE_CONFIG_MOUNT CLAUDE_CONFIG_VOLUME_DECL CLAUDE_BROKER AUDIT_CLAUDE_CONFIG_MOUNT AUDIT_CLAUDE_PROJECTS
+# A create that fails from here until compose is asked to start the session forgets the folder
+# the broker just made (scripts/docker/broker.sh, dk_claude_create_cleanup).
+AIDC_COMPOSE_STARTED=0
+trap 'dk_claude_create_cleanup "$NAME" "$?" "$AIDC_COMPOSE_STARTED"' EXIT
+if [ "$DK_CLAUDE_VIA" = broker ]; then
+    if [ -f "$AIDC_CLAUDE_TOKEN_FILE" ]; then
+        info "auth: your long-lived token is not handed on (it would override the broker's credentials)"
+    fi
+elif [ -f "$AIDC_CLAUDE_TOKEN_FILE" ]; then
     AIDC_CLAUDE_TOKEN=$(cat "$AIDC_CLAUDE_TOKEN_FILE" 2>/dev/null | tr -d '[:space:]' || true)
     case "$AIDC_CLAUDE_TOKEN" in
         sk-ant-oat01-*)
@@ -521,7 +543,7 @@ if [ -f "$AIDC_CLAUDE_TOKEN_FILE" ]; then
             ;;
     esac
 fi
-if [ "$USING_LONG_LIVED_TOKEN" -eq 0 ]; then
+if [ "$USING_LONG_LIVED_TOKEN" -eq 0 ] && [ "$DK_CLAUDE_VIA" != broker ]; then
     info "auth: log in inside the session once it is up ('aidc attach ${NAME}', then /login)"
 fi
 export AIDC_CLAUDE_TOKEN USING_LONG_LIVED_TOKEN
@@ -640,6 +662,9 @@ MCP_TRANSCRIPTS_WRITE="$AIDC_LOCAL_PATH"
 MCP_AUDIT_BASE_WRITE=$(aidc_local_path "$MCP_AUDIT_BASE") || MCP_AUDIT_BASE_WRITE="$MCP_TRANSCRIPTS_WRITE"
 # Keep the whole tree private (transcripts hold conversation content).
 chmod 0700 "$MCP_AUDIT_BASE_WRITE" "$MCP_TRANSCRIPTS_WRITE"
+# The session's Claude Code hook events (MCP-46) start empty: a session killed and created
+# again under this name must not have its state read from the old session's last event.
+rm -rf -- "${MCP_TRANSCRIPTS_WRITE}/hook-events"
 TRANSCRIPT_MIRROR_MOUNT="- ${MCP_TRANSCRIPTS_DIR}:/var/aidc/transcript-out:rw"
 export TRANSCRIPT_MIRROR_MOUNT
 info "transcript mirror: ${MCP_TRANSCRIPTS_DIR} -> dev:/var/aidc/transcript-out"
@@ -688,12 +713,35 @@ export CLAUDE_RESUME
 # config).
 GIT_USER_NAME="$(git config --get user.name 2>/dev/null || true)"
 GIT_USER_EMAIL="$(git config --get user.email 2>/dev/null || true)"
+# A control character would reach the session's config (proxy/compose-render.sh drops it too).
+if [ "$(printf '%s%s' "$GIT_USER_NAME" "$GIT_USER_EMAIL" | LC_ALL=C tr -d -c '\000-\037\177' | wc -c)" != 0 ]; then
+    GIT_USER_NAME="" GIT_USER_EMAIL=""
+fi
 export GIT_USER_NAME GIT_USER_EMAIL
 if [ -n "$GIT_USER_NAME" ] && [ -n "$GIT_USER_EMAIL" ]; then
     info "git identity: ${GIT_USER_NAME} <${GIT_USER_EMAIL}>"
 else
     info "git identity: NOT bridged (set host's git config --global user.name and user.email)"
 fi
+# The git container (aidc git setup, scripts/docker/lib.sh). Every session gets its own random
+# token: its gh stand-in sends it with each request, so a git mode the user gives this session
+# (aidc git mode) applies to its requests alone. Only its dev container holds it. When the git
+# container is set up, the session also gets its request folder (the aidc-git-requests volume,
+# the git container's: sessions may only drop requests in and read their own results).
+GIT_TOKEN=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+printf '%s' "$GIT_TOKEN" | grep -Eq '^[0-9a-f]{64}$' || die "could not make the session's git token"
+GIT_REQUESTS_PATH="" GIT_REQUESTS_MOUNT="" GIT_REQUESTS_VOLUME_DECL=""
+if docker volume inspect aidc-git-requests >/dev/null 2>&1; then
+    GIT_REQUESTS_PATH=/var/aidc/git-requests
+    GIT_REQUESTS_MOUNT="- git-requests:${GIT_REQUESTS_PATH}:rw"
+    GIT_REQUESTS_VOLUME_DECL="  git-requests:
+    name: aidc-git-requests
+    external: true"
+    info "git container: requests go to ${GIT_REQUESTS_PATH} (gh pr create asks it)"
+else
+    info "git container: none set up (aidc git setup); this session cannot ask for pushes"
+fi
+export GIT_TOKEN GIT_REQUESTS_PATH GIT_REQUESTS_MOUNT GIT_REQUESTS_VOLUME_DECL
 export TAINT_RESPONSE="$AIDC_TAINT_RESPONSE"
 export TLD_TAINTS="$AIDC_TLD_TAINTS"
 export NOTIFY_WEBHOOK="$AIDC_NOTIFY_WEBHOOK"
@@ -1044,6 +1092,7 @@ remove_session_networks "$NAME" || \
     die "a network from an earlier session named '${NAME}' could not be removed; remove it by hand: docker network rm aidc-${NAME}-net aidc-${NAME}-egress"
 
 info "starting compose project: $PROJECT"
+AIDC_COMPOSE_STARTED=1
 docker compose -p "$PROJECT" -f "$COMPOSE_OUT" up -d
 
 # ---- wait for Squid healthy --------------------------------------------------
@@ -1084,9 +1133,24 @@ fi
 # process happens to be: see aidc_mkdir_host.
 aidc_fix_host_owner "$AUDIT_DIR"
 
+# The git container keys this session's git mode on its token (git-requests register: the
+# user's mode until `aidc git mode` gives it its own; a session made again under an old name
+# starts afresh). Without it, the session's requests wait for the user's approval in every mode,
+# until aidc git setup registers it.
+if [ -n "$GIT_REQUESTS_PATH" ]; then
+    if [ "$(docker inspect -f '{{.State.Running}}' "$DK_GIT_CT" 2>/dev/null)" = true ] \
+            && printf '%s\n' "$GIT_TOKEN" | docker exec -i -u gitreq -e HOME=/var/lib/gitctl/gitreq "$DK_GIT_CT" git-requests register "$NAME" >/dev/null 2>&1; then
+        info "git container: session ${NAME} registered (your git mode applies to it)"
+    else
+        info "git container: not running, so ${NAME} is not registered yet: its requests wait for your approval until aidc git setup"
+    fi
+fi
+
 # ---- summary -----------------------------------------------------------------
 
-if [ "${USING_LONG_LIVED_TOKEN:-0}" = "1" ]; then
+if [ "${DK_CLAUDE_VIA:-none}" = broker ]; then
+    CLAUDE_AUTH_LINE="  claude:     your account broker's active account (aidc claude account list; switches reach the session)"
+elif [ "${USING_LONG_LIVED_TOKEN:-0}" = "1" ]; then
     CLAUDE_AUTH_LINE="  claude:     long-lived OAuth token (no login; Remote Control unavailable)"
 else
     CLAUDE_AUTH_LINE="  claude:     log in once inside: 'aidc attach ${NAME}', then /login (persists across restart/upgrade)"

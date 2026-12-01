@@ -22,6 +22,8 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/lib/common.sh"
 # shellcheck source=lib/egress.sh
 . "$AIDC_SCRIPTS/lib/egress.sh"
+# shellcheck source=docker/lib.sh
+. "$AIDC_SCRIPTS/docker/lib.sh"
 
 case "${1:-}" in
     -h|--help)
@@ -55,6 +57,9 @@ if ! session_exists "$NAME"; then
         exit 0
     fi
     if [ -n "$LEFT_FILES" ]; then
+        # A create that stopped after compose was asked to start it, with the account broker's
+        # folder for it made (one that stopped before that forgot the folder itself).
+        dk_claude_session_forget "$NAME"
         printf "Session '%s' had no containers left; removed its leftover compose file.\n" "$NAME"
         exit 0
     fi
@@ -112,6 +117,18 @@ fi
 
 # Drop the rendered compose file (it carries the session's secrets), wherever it is.
 aidc_remove_session_compose "$NAME" >/dev/null
+
+# The git container forgets the session (its token and any git mode of its own), so a mode never
+# outlives the session it was given to. Best effort: a git container that is not running prunes
+# it at the next aidc git setup.
+if [ "$(docker inspect -f '{{.State.Running}}' "$DK_GIT_CT" 2>/dev/null)" = true ]; then
+    docker exec -u gitreq -e HOME=/var/lib/gitctl/gitreq "$DK_GIT_CT" git-requests forget "$NAME" >/dev/null 2>&1 \
+        || info "the git container did not forget ${NAME}'s git mode; aidc git setup prunes it"
+fi
+
+# The session's Claude config dir in the account broker's volume, when it had one (its
+# conversation goes with it, as dev-home's does): scripts/docker/broker.sh.
+dk_claude_session_forget "$NAME"
 
 # Anything else still attached (another session joined with `aidc network`) keeps a
 # network alive past the down; detach it and remove the network, or say so loudly.

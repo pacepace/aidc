@@ -40,6 +40,54 @@ _WORKING_TEXT = "esc to interrupt"
 # 2.1.270). A screen without the input box that shows one of these is a dialog waiting
 # for a person; one that shows neither is a layout this module does not know.
 _DIALOG_HINTS = ("Enter to confirm", "Esc to cancel")
+# The first-launch screens named: dialogs a starting Claude shows before its input box ever
+# appears and cannot get past without a person. They are named in session_status so an
+# orchestrator sees why such a session is stuck, which the bare "not at prompt" does not say.
+# Each is recognised by its own structure, never by its text anywhere on screen (a diff or a
+# reply can quote that text): the dialog's rows run from the last full-width rule down to its
+# hint row, which is the last row on screen; the first of them is the title, and one of them
+# is the option.
+#   TRUST_PROMPT    the folder-trust prompt (no seeded ~/.claude.json), measured on 2.1.270
+#                   and 2.1.332 (where a home folder adds "This is your home folder, so Yes
+#                   lasts for this session only").
+#   ADD_DIR_PROMPT  the prompt for a folder passed with --add-dir that this Claude has not
+#                   worked in ("Adding a new directory:", options "No, exit" and "Yes, add
+#                   it"), measured on 2.1.332 (the git agent, live 2026-11-27).
+TRUST_PROMPT = "trust_prompt"
+ADD_DIR_PROMPT = "add_dir_prompt"
+_FIRST_LAUNCH_ROWS = (
+    (TRUST_PROMPT, "Accessing workspace:",
+     re.compile(r"(?:❯\s+)?(?:\d+\.\s+)?Yes, I trust this folder")),
+    (ADD_DIR_PROMPT, "Adding a new directory:",
+     re.compile(r"(?:❯\s+)?(?:\d+\.\s+)?Yes, add it")),
+)
+FIRST_LAUNCH_DIALOGS = frozenset(name for name, _, _ in _FIRST_LAUNCH_ROWS)
+# The menu of Claude's question tool (AskUserQuestion), measured on 2.1.332 (the git agent,
+# live 2026-11-27). Below the last-but-one full-width rule: a tab row with one `☐ <header>`
+# per question, the question's rows (each starting `│ `), then one row per option, numbered,
+# the one under the keyboard carrying the pointer `❯ ` in place of the two-space indent, with
+# its description indented further on the next row. Claude Code adds "Type something." and,
+# under the last rule, "Chat about this"; the last row is the hint
+# "Enter to select · ↑/↓ to navigate · Esc to cancel". Recognised by that structure, never by
+# text anywhere on screen: a reply or a diff can quote any of it.
+QUESTION_MENU = "question"
+_QUESTION_HINTS = ("Enter to select", "to navigate")
+_QUESTION_TAB_RE = re.compile(r"\s*(?:←\s+)?[☐☒✔]\s+\S")
+_QUESTION_MARK_RE = re.compile(r"[☐☒✔]")
+_QUESTION_OPTION_RE = re.compile(r"(❯ |  )(\d+)\. (\S.*)")
+# Claude Code's menu after a prompt hits the account's usage limit, measured on 2.1.332 (live
+# 2026-11-28, a weekly limit). The refused prompt is shown with Claude's error under it
+# (`⎿  You've hit your weekly limit · resets …`), then a full-width row of `▔`, and below it the
+# menu: the title "What do you want to do?", numbered options ("Stop and wait for limit to
+# reset", "Wait here, then continue automatically at …", "Switch to usage credits"), the one
+# under the keyboard carrying the pointer, and the hint "Enter to confirm · Esc to cancel" as
+# the last row. Esc closes it and leaves the input box empty; the prompt can then be sent
+# again. Recognised by that structure (its rows from the last `▔` row down to the hint, with
+# no `─` rule among them), never by text anywhere on screen: a reply can quote any of it.
+LIMIT_MENU = "limit_menu"
+_LIMIT_RULE_CHAR = "▔"
+_LIMIT_TITLE = "What do you want to do?"
+_LIMIT_OPTION_RE = re.compile(r"(?:❯\s+)?(?:\d+\.\s+)?Stop and wait for limit to reset")
 # The live box's second rule is the last rule on screen, with only the status row(s)
 # below it. More trailing rows than this means the rules belong to something else.
 _MAX_ROWS_BELOW_BOX = 4
@@ -63,9 +111,25 @@ _OTHER_ESCAPE_RE = re.compile(r"\x1b(?:\[[\x20-\x3f]*[\x40-\x7e]|\][^\x07\x1b]*(
 
 
 @dataclass(frozen=True)
+class QuestionMenu:
+    """The question menu on screen: its text, its numbered options in order, which one the
+    pointer is on, and whether it holds more than one question (tabs)."""
+
+    text: str
+    options: tuple[tuple[int, str], ...]
+    pointer: int          # the number of the option under the pointer, 0 for none
+    several: bool = False
+
+
+@dataclass(frozen=True)
 class ScreenState:
     input_box: str   # EMPTY, HAS_TEXT, NOT_AT_PROMPT or UNRECOGNIZED
     working: bool    # the status row shows `esc to interrupt`
+    # Which dialog, when input_box is NOT_AT_PROMPT: one of FIRST_LAUNCH_DIALOGS,
+    # QUESTION_MENU (then `question` holds the menu) or LIMIT_MENU; "" for any other (a
+    # permission menu).
+    dialog: str = field(default="", compare=False)
+    question: QuestionMenu | None = field(default=None, compare=False)
     # The text in the input box when it is HAS_TEXT: the non-dim characters, rows
     # joined with newlines, continuation indent and trailing padding removed. How
     # Claude Code wraps a long line is not preserved, so compare it with
@@ -92,8 +156,15 @@ def _cells(line: str, dim: bool) -> tuple[list[tuple[str, bool]], bool]:
     Only intensity matters here: SGR 2 turns dim on; 0, 22 or an empty parameter
     list turns it off. Colour changes (e.g. 39) leave it alone, which is exactly how
     Claude Code draws the queued-message placeholder (`\\x1b[2m\\x1b[39m…`).
+
+    Reverse video (SGR 7, off with 27 or a reset) is Claude Code's own cursor. Over
+    the startup placeholder it covers the first character, drawn reverse but not dim
+    (`\\x1b[7mT\\x1b[0;2mry "edit <filepath> to…"`, measured on 2.1.332): a reverse
+    character with dim text right after it is the placeholder's, so it counts as dim.
     """
     out: list[tuple[str, bool]] = []
+    rev: list[bool] = []
+    reverse = False
     i = 0
     while i < len(line):
         if line[i] == "\x1b":
@@ -109,10 +180,16 @@ def _cells(line: str, dim: bool) -> tuple[list[tuple[str, bool]], bool]:
                         mode = params[k + 1] if k + 1 < len(params) else ""
                         k += 3 if mode == "5" else 5 if mode == "2" else 2
                         continue
-                    if p in ("", "0", "22"):
+                    if p in ("", "0"):
+                        dim = reverse = False
+                    elif p == "22":
                         dim = False
                     elif p == "2":
                         dim = True
+                    elif p == "7":
+                        reverse = True
+                    elif p == "27":
+                        reverse = False
                     k += 1
                 i = m.end()
                 continue
@@ -120,13 +197,17 @@ def _cells(line: str, dim: bool) -> tuple[list[tuple[str, bool]], bool]:
             i = other.end() if other else i + 1
             continue
         out.append((line[i], dim))
+        rev.append(reverse)
         i += 1
+    for j in range(len(out) - 1):
+        if rev[j] and not out[j][1] and out[j + 1][1]:
+            out[j] = (out[j][0], True)
     return out, dim
 
 
 def _is_rule(text: str) -> bool:
     """A full-width `─` rule, which may carry one label set off by spaces: Claude Code
-    2.1.284 draws a named session's name into the box's top rule (`──── metallm ─`)."""
+    2.1.284 draws a named session's name into the box's top rule (`──── orchestrator ─`)."""
     m = _RULE_RE.fullmatch(text.strip())
     return m is not None and len(m.group(1)) + len(m.group(2) or "") >= _RULE_MIN_LEN
 
@@ -140,6 +221,65 @@ def _agent_list_start(plain: list[str]) -> int:
     if start == len(plain) or start == 0 or plain[start - 1].strip():
         return len(plain)
     return start - 1
+
+
+def _first_launch_dialog(plain: list[str], rules: list[int]) -> str:
+    """The first-launch screen a screen without the input box shows (one of
+    FIRST_LAUNCH_DIALOGS), read from the dialog's own rows only, or "" for any other dialog
+    (a permission or question menu, which may quote a first-launch text in a preview)."""
+    if not plain or not rules or not any(hint in plain[-1] for hint in _DIALOG_HINTS):
+        return ""
+    body = [text.strip() for text in plain[rules[-1] + 1:-1] if text.strip()]
+    for name, title, option in _FIRST_LAUNCH_ROWS:
+        if body and body[0] == title and any(option.fullmatch(t) for t in body):
+            return name
+    return ""
+
+
+def _limit_menu(plain: list[str], rules: list[int]) -> bool:
+    """Whether a screen without the input box shows the usage-limit menu (LIMIT_MENU), read
+    from its own rows: from the last full-width `▔` row down to the hint row, the last row on
+    screen, with no `─` rule between (a permission menu below a quoted copy has its own)."""
+    if not plain or not any(hint in plain[-1] for hint in _DIALOG_HINTS):
+        return False
+    bars = [i for i, text in enumerate(plain)
+            if len(text.strip()) >= _RULE_MIN_LEN and not text.strip().strip(_LIMIT_RULE_CHAR)]
+    if not bars or any(r > bars[-1] for r in rules):
+        return False
+    body = [text.strip() for text in plain[bars[-1] + 1:-1] if text.strip()]
+    return bool(body) and body[0] == _LIMIT_TITLE and any(
+        _LIMIT_OPTION_RE.fullmatch(t) for t in body)
+
+
+def _question_menu(plain: list[str], rules: list[int]) -> QuestionMenu | None:
+    """The question menu a screen without the input box shows, read from its own rows (from
+    the last-but-one rule down to its hint row, the last row on screen), or None."""
+    if len(rules) < 2 or not plain or not all(h in plain[-1] for h in _QUESTION_HINTS):
+        return None
+    rows = plain[rules[-2] + 1:-1]
+    tab = next((i for i, text in enumerate(rows) if text.strip()), None)
+    if tab is None or not _QUESTION_TAB_RE.match(rows[tab]):
+        return None
+    several = (len(_QUESTION_MARK_RE.findall(rows[tab])) > 1
+               or rows[tab].strip().startswith("←"))
+    text: list[str] = []
+    options: list[tuple[int, str]] = []
+    pointer = 0
+    for row in rows[tab + 1:]:
+        m = _QUESTION_OPTION_RE.fullmatch(row.rstrip())
+        if m is not None:
+            number = int(m.group(2))
+            if number != len(options) + 1:
+                return None
+            options.append((number, m.group(3).strip()))
+            if m.group(1) == _POINTER:
+                pointer = number
+        elif not options and row.startswith("│"):
+            text.append(row[1:].strip())
+    if not options or not text:
+        return None
+    return QuestionMenu(text="\n".join(text), options=tuple(options), pointer=pointer,
+                        several=several)
 
 
 def classify(ansi: str) -> ScreenState:
@@ -156,7 +296,13 @@ def classify(ansi: str) -> ScreenState:
 
     rules = [i for i, text in enumerate(plain) if _is_rule(text)]
     dialog = any(hint in text for text in plain for hint in _DIALOG_HINTS)
-    no_box = ScreenState(NOT_AT_PROMPT if dialog else UNRECOGNIZED, False)
+    question = _question_menu(plain, rules) if dialog else None
+    no_box = (ScreenState(NOT_AT_PROMPT, False, dialog=QUESTION_MENU, question=question)
+              if question is not None
+              else ScreenState(NOT_AT_PROMPT, False, dialog=LIMIT_MENU)
+              if dialog and _limit_menu(plain, rules)
+              else ScreenState(NOT_AT_PROMPT, False, dialog=_first_launch_dialog(plain, rules))
+              if dialog else ScreenState(UNRECOGNIZED, False))
     end = _agent_list_start(plain)
     if len(rules) < 2 or end - 1 - rules[-1] > _MAX_ROWS_BELOW_BOX:
         return no_box
@@ -164,7 +310,8 @@ def classify(ansi: str) -> ScreenState:
     working = any(_WORKING_TEXT in text for text in plain[bottom + 1:end])
     box = rows[top + 1:bottom]
     if not box or not plain[top + 1].startswith(_BOX_GLYPH):
-        return ScreenState(no_box.input_box, working)
+        return ScreenState(no_box.input_box, working, dialog=no_box.dialog,
+                           question=no_box.question)
 
     pointed = any(text.startswith(_POINTER) for text in plain[end:])
     focused = pointed and any(hint in text for text in plain[bottom + 1:end]

@@ -42,6 +42,12 @@ FAIL=0
 trap 'rm -rf "$SCRATCH"' EXIT INT TERM
 mkdir -p "$SCRATCH/host/.config/aidc" "$SCRATCH/mount" "$SCRATCH/empty" "$SCRATCH/container" \
          "$SCRATCH/bin"
+# docker and kubectl first on PATH are stubs, or the test refuses to run; the inner shells' bare
+# PATH (where /usr/bin holds a real docker) starts with the stubs too.
+# shellcheck source=lib/stub-tools.sh
+. "$SCRIPT_DIR/lib/stub-tools.sh"
+stub_tools "$SCRATCH/stub-bin"
+TEST_PATH="$STUB_TOOLS_DIR:$TEST_PATH"
 
 eq() {
     local desc="$1" want="$2" got="$3"
@@ -111,33 +117,45 @@ esac
 # spelling there makes a container-local directory the host never sees, and the session
 # then binds a path nothing created. AIDC_MCP_MOUNTS is the one list `aidc mcp start`
 # builds the -v flags from, so the two cannot disagree.
-STATE_MOUNTS="/home/pace/.local/state/aidc-mcp|/var/log/aidc-mcp,/home/pace/aidc-audit|/var/aidc-audit"
-HOME_MOUNTS="${STATE_MOUNTS},/home/pace|/home/pace"
+STATE_MOUNTS="/home/u/.local/state/aidc-mcp|/var/log/aidc-mcp,/home/u/aidc-audit|/var/aidc-audit"
+HOME_MOUNTS="${STATE_MOUNTS},/home/u|/home/u"
 
 local_path() {
-    # $1 = host path, $2 = AIDC_MCP_MOUNTS ("" for a host run)
+    # $1 = host path, $2 = AIDC_MCP_MOUNTS ("" for a host run), $3 = AIDC_HOST_HOME (set
+    # only inside aidc-mcp), $4 = AIDC_MCP_STATE_HOST
     # shellcheck disable=SC2016  # $1/$AIDC_ROOT expand in the inner shell, on purpose
     env -i PATH="$TEST_PATH" AIDC_NO_YQ="$AIDC_NO_YQ" AIDC_ROOT="$AIDC_ROOT" HOME="$SCRATCH/container" \
-        AIDC_HOST_HOME="${3:-}" AIDC_MCP_MOUNTS="${2:-}" \
+        AIDC_HOST_HOME="${3:-}" AIDC_MCP_MOUNTS="${2:-}" AIDC_MCP_STATE_HOST="${4:-}" \
         bash -c '
             . "$AIDC_ROOT/scripts/lib/config.sh"
             [ -z "$AIDC_HOST_HOME" ] && unset AIDC_HOST_HOME
+            [ -z "$AIDC_MCP_STATE_HOST" ] && unset AIDC_MCP_STATE_HOST
             if aidc_resolve_local "$1"; then printf "%s" "$AIDC_LOCAL_PATH"; else printf "unreachable"; fi' _ "$1"
 }
 
-eq "on the host a path is itself" "/home/pace/.local/state/aidc-mcp/transcripts/x" \
-    "$(local_path /home/pace/.local/state/aidc-mcp/transcripts/x)"
+eq "on the host a path is itself" "/home/u/.local/state/aidc-mcp/transcripts/x" \
+    "$(local_path /home/u/.local/state/aidc-mcp/transcripts/x)"
 eq "inside aidc-mcp it maps onto the mount" "/var/log/aidc-mcp/transcripts/x" \
-    "$(local_path /home/pace/.local/state/aidc-mcp/transcripts/x "$STATE_MOUNTS" /home/pace)"
+    "$(local_path /home/u/.local/state/aidc-mcp/transcripts/x "$STATE_MOUNTS" /home/u)"
 eq "a host path with no mount is unreachable there" "unreachable" \
-    "$(local_path /srv/somewhere-else "$STATE_MOUNTS" /home/pace)"
+    "$(local_path /srv/somewhere-else "$STATE_MOUNTS" /home/u)"
 # The defect three reviewers found in the first cut: the operator turned the home mount
 # on and Claude's per-project memory was still reported as unreachable.
 eq "with the home mount, the memory dir is reachable at its own path" \
-    "/home/pace/.claude/projects/x" \
-    "$(local_path /home/pace/.claude/projects/x "$HOME_MOUNTS" /home/pace)"
+    "/home/u/.claude/projects/x" \
+    "$(local_path /home/u/.claude/projects/x "$HOME_MOUNTS" /home/u)"
 eq "and without it, it is not" "unreachable" \
-    "$(local_path /home/pace/.claude/projects/x "$STATE_MOUNTS" /home/pace)"
+    "$(local_path /home/u/.claude/projects/x "$STATE_MOUNTS" /home/u)"
+# AIDC_MCP_STATE_HOST alone is the fallback for an aidc-mcp started before AIDC_MCP_MOUNTS
+# existed. On the host it is only an override of where the state dir lives (cmd-create.sh,
+# docker/lib.sh), and a host run once mapped its paths onto /var/log/aidc-mcp, a folder only
+# the container has (live 2026-11-28).
+eq "on the host, the state-dir override alone maps nothing" \
+    "/home/u/.local/state/aidc-mcp/transcripts/x" \
+    "$(local_path /home/u/.local/state/aidc-mcp/transcripts/x "" "" /home/u/.local/state/aidc-mcp)"
+eq "inside an older aidc-mcp it still maps onto the state mount" \
+    "/var/log/aidc-mcp/transcripts/x" \
+    "$(local_path /home/u/.local/state/aidc-mcp/transcripts/x "" /home/u /home/u/.local/state/aidc-mcp)"
 
 # mcp.session_create: off by default, and what it adds to `docker run` when on.
 create_args() {
@@ -252,7 +270,7 @@ mkdir -p "$STUB_STATE"
 mkdir -p "$SCRATCH/mnt"
 : > "$STUB_STATE/chowns"
 out=$(mkdir_host "/host/state/transcripts/sess" \
-    "/host/state|$SCRATCH/mnt" /home/pace)
+    "/host/state|$SCRATCH/mnt" /home/u)
 eq "it creates the path through the mount" "$SCRATCH/mnt/transcripts/sess owner=4242:4242" "$out"
 eq "and hands over the topmost dir it created, not just the leaf" \
     "4242:4242 $SCRATCH/mnt/transcripts" "$(head -1 "$STUB_STATE/chowns")"
@@ -260,10 +278,10 @@ eq "the directory exists" "yes" \
     "$([ -d "$SCRATCH/mnt/transcripts/sess" ] && echo yes || echo no)"
 
 out=$(mkdir_host "/host/state/other" "/host/state|$SCRATCH/mnt" \
-    /home/pace fail 2>/dev/null)
+    /home/u fail 2>/dev/null)
 eq "a chown it cannot do stops the create instead of leaving it unwritable" "refused" "$out"
 
-out=$(mkdir_host "/elsewhere/x" "/host/state|$SCRATCH/mnt" /home/pace)
+out=$(mkdir_host "/elsewhere/x" "/host/state|$SCRATCH/mnt" /home/u)
 eq "a path outside every mount is refused" "refused" "$out"
 
 # aidc_fix_host_owner takes the HOST path and must chown where this process reaches it.
@@ -281,7 +299,7 @@ fix_owner() {
 }
 mkdir -p "$SCRATCH/mnt/audit/s1"
 : > "$STUB_STATE/chowns"
-out=$(fix_owner "/host/audit/s1" "/host/audit|$SCRATCH/mnt/audit" /home/pace)
+out=$(fix_owner "/host/audit/s1" "/host/audit|$SCRATCH/mnt/audit" /home/u)
 eq "fix_host_owner succeeds for a mapped host path" "ok" "$out"
 eq "and chowns where it is mounted, not the host spelling" \
     "4242:4242 $SCRATCH/mnt/audit/s1" "$(head -1 "$STUB_STATE/chowns")"
@@ -365,8 +383,8 @@ eq "tightening settings apply without the flag, and nothing is reported" \
     "$(trust_load "$REPO_TIGHTEN" false '$AIDC_PROFILE|$AIDC_CLAUDE_MODE|$AIDC_EGRESS|$AIDC_SHARE_MEMORY|$AIDC_SHARE_PLUGINS|$AIDC_SHARE_SCRATCHPAD|$AIDC_TLD_TAINTS|$AIDC_TAINT_RESPONSE|$AIDC_BLOCKLIST_ADDITIONS|$AIDC_CONTAINER_ONLY_PATHS|$AIDC_REPO_REQUESTED')"
 
 # The operator's own config is trusted: the same keys there apply.
-printf 'egress: direct\negress_tcp:\n  - yuga.example:5433\n' > "$SCRATCH/trust/home/.config/aidc/config.yaml"
-eq "the operator's config sets them freely" "direct|yuga.example:5433|" \
+printf 'egress: direct\negress_tcp:\n  - dbhost.example:5433\n' > "$SCRATCH/trust/home/.config/aidc/config.yaml"
+eq "the operator's config sets them freely" "direct|dbhost.example:5433|" \
     "$(trust_load '' false '$AIDC_EGRESS|$AIDC_EGRESS_TCP|$AIDC_REPO_REQUESTED')"
 
 # A workspace config is as writable from inside as a repo's.
@@ -467,6 +485,78 @@ eq "an older yq without it gets the guessing form" "eval|.profile|-i|f.yaml|" \
 plain=$(grep -rnE '(^|[^_[:alnum:]])yq (eval|e) ' "$AIDC_ROOT/scripts" \
     | grep -v '^[^:]*/scripts/lib/yq\.sh:' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)
 eq "no yq eval outside scripts/lib/yq.sh" "" "$plain"
+
+# The orchestrator's settings are read from `orchestrator:` only; a config whose
+# callback_url sits under another section (one written before the rename) is named, so
+# `aidc mcp start` can say which section to rename.
+misplaced() {
+    printf '%b' "$1" > "$SCRATCH/misplaced.yaml"
+    env -i PATH="$TEST_PATH" AIDC_ROOT="$AIDC_ROOT" HOME="$SCRATCH/none" bash -c '
+        . "$AIDC_ROOT/scripts/lib/config.sh"
+        aidc_callback_url_misplaced "$1" || printf "none"' _ "$SCRATCH/misplaced.yaml"
+}
+eq "callback_url under another section is named" "previous_name" \
+    "$(misplaced 'mcp:\n  port: 7878\nprevious_name:   # old\n  # where\n  callback_url: https://o.example\n')"
+eq "under orchestrator: it is not misplaced" "none" \
+    "$(misplaced 'orchestrator:\n  callback_url: https://o.example\n')"
+eq "a top-level callback_url is no section's" "none" \
+    "$(misplaced 'callback_url: https://o.example\n')"
+eq "another section's keys alone are not" "none" "$(misplaced 'mcp:\n  port: 7878\n')"
+# Without a space after the colon it is still the key, as aidc-mcp reads it
+# (test_tools: TestOrchestratorSection).
+eq "callback_url:\"x\" (no space) under another section is named" "previous_name" \
+    "$(misplaced 'previous_name:\n  callback_url:"https://o.example"\n')"
+
+# `aidc mcp start` warns only when the misplaced setting is the one callbacks would need:
+# orchestrator.callback_url unset. With it set, the old section is a leftover.
+warning() {
+    printf '%b' "$1" > "$SCRATCH/warning.yaml"
+    env -i PATH="$TEST_PATH" AIDC_ROOT="$AIDC_ROOT" HOME="$SCRATCH/none" bash -c '
+        . "$AIDC_ROOT/scripts/lib/config.sh"
+        aidc_callback_url_warning "$1"' _ "$SCRATCH/warning.yaml"
+}
+got=$(warning 'previous_name:\n  callback_url: https://o.example\n')
+case "$got" in
+    *'callback_url is under `previous_name:`'*'rename that section to `orchestrator:`'*"'orchestrator.callback_url not set'"*)
+        echo "  PASS: mcp start warns, naming the section, when orchestrator.callback_url is unset"
+        PASS=$((PASS + 1)) ;;
+    *) echo "  FAIL: mcp start warns, naming the section, when orchestrator.callback_url is unset"
+       echo "    got: $got"; FAIL=$((FAIL + 1)) ;;
+esac
+eq "an empty orchestrator.callback_url still warns" "3" \
+    "$(warning 'orchestrator:\n  callback_url: ""\nprevious_name:\n  callback_url: https://o.example\n' | wc -l | tr -d ' ')"
+eq "no warning when orchestrator.callback_url is also set" "" \
+    "$(warning 'orchestrator:\n  callback_url: https://new.example\nprevious_name:\n  callback_url: https://o.example\n')"
+eq "no warning when nothing is misplaced" "" "$(warning 'orchestrator:\n  callback_url: ""\n')"
+# `aidc mcp start` itself, run with a docker that only records: the warning reaches the
+# user before the container starts, and nothing is said when orchestrator.callback_url is set.
+mcp_start() {
+    local home="$SCRATCH/mcp-home" stub="$SCRATCH/mcp-stub"
+    rm -rf "$home"; mkdir -p "$home/.config/aidc" "$stub"
+    printf '%b' "$1" > "$home/.config/aidc/config.yaml"
+    cat > "$stub/docker" <<'STUB'
+#!/bin/sh
+echo "docker $*" >> "$DOCKER_LOG"
+case "$1" in ps) exit 0 ;; esac
+exit 0
+STUB
+    chmod +x "$stub/docker"
+    : > "$SCRATCH/docker.log"
+    env -i PATH="$stub:$TEST_PATH" AIDC_NO_YQ="$AIDC_NO_YQ" HOME="$home" DOCKER_LOG="$SCRATCH/docker.log" \
+        AIDC_ROOT="$AIDC_ROOT" AIDC_SCRIPTS="$AIDC_ROOT/scripts" AIDC_VERSION_TAG=v0.0.0-test \
+        bash "$AIDC_ROOT/scripts/cmd-mcp.sh" start 2>&1
+}
+got=$(mcp_start 'previous_name:\n  callback_url: https://o.example\n')
+case "$got" in
+    *'error: callback_url is under `previous_name:`'*'rename that section to `orchestrator:`'*)
+        echo "  PASS: aidc mcp start prints the warning"; PASS=$((PASS + 1)) ;;
+    *) echo "  FAIL: aidc mcp start prints the warning"; echo "    got: $got"; FAIL=$((FAIL + 1)) ;;
+esac
+eq "and still starts the container" "1" "$(grep -c '^docker run -d' "$SCRATCH/docker.log")"
+got=$(mcp_start 'orchestrator:\n  callback_url: https://new.example\nprevious_name:\n  callback_url: https://o.example\n')
+eq "aidc mcp start says nothing about it when orchestrator.callback_url is set" "none" \
+    "$(printf '%s\n' "$got" | grep -c 'callback_url is under' | sed 's/^0$/none/')"
+eq "and starts the container" "1" "$(grep -c '^docker run -d' "$SCRATCH/docker.log")"
 
 echo
 echo "config sources: ${PASS} passed, ${FAIL} failed"

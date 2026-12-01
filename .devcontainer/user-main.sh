@@ -5,6 +5,12 @@ set -uo pipefail
 
 log() { printf '[aidc-user-main] %s\n' "$*" >&2; }
 
+# On Kubernetes the user's git container (uid 2000, in this session's group) tidies merged
+# worktrees on the shared disk; it can delete only what the group may write. Every process of
+# the session (tmux, Claude, its shells) inherits this umask, so new files and folders are
+# group-writable there. On Docker the repo is the host's: its umask is left alone.
+[ "${AIDC_BACKEND:-}" = kubernetes ] && umask 002
+
 # The container's own Claude state, installed once before Claude launches: clear
 # empty pre-v1.5.0 mount placeholders, then the onboarding seed on first start.
 # See claude-state-install.sh for the why of each; that file is also what the
@@ -45,10 +51,15 @@ log "starting tmux session 'main'"
 TRANSCRIPT_OUT=/var/aidc/transcript-out
 if [ -d "$TRANSCRIPT_OUT" ]; then
     _src="$_proj_dir"
-    log "transcript mirror: ${_src}/*.jsonl -> ${TRANSCRIPT_OUT}"
+    # A cluster session's Claude history is the user's disk's, shared by every session there:
+    # only this session's own conversations are mirrored (the ones its Claude's hooks named),
+    # so the MCP never follows, nor delivers, another session's.
+    _own=""
+    [ "${AIDC_BACKEND:-}" = kubernetes ] && _own="${TRANSCRIPT_OUT}/own-transcripts"
+    log "transcript mirror: ${_src}/*.jsonl -> ${TRANSCRIPT_OUT}${_own:+ (own conversations only)}"
     (
         while true; do
-            aidc_mirror_copy_forward_pass "$_src" "$TRANSCRIPT_OUT"
+            aidc_mirror_copy_forward_pass "$_src" "$TRANSCRIPT_OUT" "$_own"
             sleep 2
         done
     ) &

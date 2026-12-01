@@ -13,9 +13,9 @@ a dev container's tmux `claude` window:
 MCP-23; builds on `docs/done/design-09-callback-delivery.md`.
 
 **Status:** designed and built 2026-09-17 (branch `feature/turn-state`). D4's `speaker` is built
-behind `metallm.send_speaker`, off until MetaLLM's side is deployed. Transcript and screen facts measured in a dev container on Claude Code
+behind `orchestrator.send_speaker`, off until the orchestrator's side is deployed. Transcript and screen facts measured in a dev container on Claude Code
 2.1.270 and 2.1.274 the same day. D7, D8 and the dropped-prompt callback in D5 came out of the
-joint test with the metallm session that day.
+joint test with the orchestrator session that day.
 
 ---
 
@@ -35,7 +35,7 @@ defects and gaps in how aidc tracks a shared session's state.
    terminal. It is dropped as abandoned when the next prompt arrives, and the orchestrator is
    never told the work it asked for was cut off.
 3. **Who a turn belongs to is split across two unconnected fields.** aidc sends
-   `prompt_origin: "terminal"` plus a note in the content (MCP-23, 2026-09-11). MetaLLM added a
+   `prompt_origin: "terminal"` plus a note in the content (MCP-23, 2026-09-11). The orchestrator added a
    `speaker` field (2026-09-12) and never reads `prompt_origin`; aidc never sends `speaker`.
 4. **Sending still reads the screen.** Design 09 moved delivery onto the transcript, but the send
    path kept `_wait_for_idle` (pane byte-stable for 1.5s). It depends on Claude Code animating
@@ -68,7 +68,7 @@ below fails safe when a line is missing or unrecognized.
 
 | Fact | Evidence |
 |---|---|
-| A Stop-hook block writes a `user` line with `isMeta: true` and string content starting `Stop hook feedback:`, whether the hook blocks by JSON `decision: "block"` or by exit 2 | container: both kinds; host: 14 lines in the metallm project |
+| A Stop-hook block writes a `user` line with `isMeta: true` and string content starting `Stop hook feedback:`, whether the hook blocks by JSON `decision: "block"` or by exit 2 | container: both kinds; host: 14 lines in the orchestrator project |
 | The feedback line is written when the blocking hook **finishes** (8 s after the reply for a hook that runs 8 s), and is followed ~150 ms later by `system` / `stop_hook_summary` with non-empty `hookErrors`. No `turn_duration` follows a blocked stop | container: both kinds, and an 8 s hook |
 | A Stop hook that **fails without blocking** (exit 1) is also listed in `hookErrors` (`Failed with non-blocking status code: …`), but there is no feedback line, Claude stops, and `turn_duration` follows. So non-empty `hookErrors` does not mean a block | container |
 | An allowed stop writes `stop_hook_summary` with `hookErrors: []`, then `system` / `turn_duration` within a few ms. One `turn_duration` covers the whole exchange, pushbacks included | container: 5 of 5 allowed stops; host: 7 of 7; tangle's scan ~9.9k |
@@ -78,8 +78,8 @@ below fails safe when a line is missing or unrecognized.
 | Esc **before** Claude has written anything writes **nothing**: the prompt line stays with no reply, and the prompt text is put back into the input box on screen | container |
 | A background task finishing writes a `user` line `<task-notification>…` with `promptSource: "system"` and `origin.kind: "task-notification"`, and Claude runs a new turn on it | container |
 | A prompt submitted while Claude is working is not written as a `user` line. Claude Code writes a `queue-operation` enqueue carrying its text, removes it at the next tool boundary, and answers it inside the running turn | container |
-| That removal is a `queue-operation` `remove` with `reason: "absorbed_mid_turn"`, followed by an `attachment` of type `queued_command` carrying the prompt. If the turn ends first, Claude Code runs the prompt as the next turn, written as a `user` line with `promptSource: "queued"` | metallm transcript, Claude Code 2.1.300, 2026-10-22 |
-| A notification line opens with `<task-notification>`; read as local output it made a notification turn look idle until Claude's first line, and a paste in that gap joined the new turn | metallm, 2026-10-22 19:19:35-40 |
+| That removal is a `queue-operation` `remove` with `reason: "absorbed_mid_turn"`, followed by an `attachment` of type `queued_command` carrying the prompt. If the turn ends first, Claude Code runs the prompt as the next turn, written as a `user` line with `promptSource: "queued"` | The orchestrator transcript, Claude Code 2.1.300, 2026-10-22 |
+| A notification line opens with `<task-notification>`; read as local output it made a notification turn look idle until Claude's first line, and a paste in that gap joined the new turn | The orchestrator, 2026-10-22 19:19:35-40 |
 | A message from another Claude session is an `isMeta` `user` line with `origin.kind` `peer` (or `coordinator`), and Claude runs a turn on it | host transcripts, 2026-10-22 |
 
 Raw notes and captures: `.prawduct/artifacts/claude-code-measurements.md`.
@@ -122,7 +122,7 @@ the delivery ledger (MCP-17) still guards the POST.
 ### D2. The end-of-turn record skips the settle wait (MCP-25)
 
 The drain's settle gate (`_drain_once_body`, `settle_seconds`) holds delivery until the
-transcript has been quiet for `metallm.turn_settle_seconds` (default 4s). New rule: when the last
+transcript has been quiet for `orchestrator.turn_settle_seconds` (default 4s). New rule: when the last
 group's terminal is followed by a `turn_duration` line, and nothing but ignorable lines comes
 after that, deliver on this poll without waiting.
 
@@ -157,11 +157,11 @@ answering it.
 The interrupt line is delivered without waiting for the next prompt. It still goes through the
 settle gate, because Claude Code can write more lines right after an interrupt.
 
-**Why not `ok: false`.** It was the first choice, but MetaLLM renders `ok: false` as
-"Dev agent (error)" with an `[ERROR]` prefix, which reads as a crash. MetaLLM's `CallbackRequest`
-is a plain pydantic model that ignores unknown fields (confirmed by the metallm session,
-2026-09-17), so `interrupted` can ship before MetaLLM knows it: until then the turn shows as an
-ordinary reply with the note on top. MetaLLM will render `interrupted: true` as
+**Why not `ok: false`.** It was the first choice, but the orchestrator renders `ok: false` as
+"Dev agent (error)" with an `[ERROR]` prefix, which reads as a crash. The orchestrator's `CallbackRequest`
+is a plain pydantic model that ignores unknown fields (confirmed by the orchestrator session,
+2026-09-17), so `interrupted` can ship before the orchestrator knows it: until then the turn shows as an
+ordinary reply with the note on top. The orchestrator will render `interrupted: true` as
 "stopped at the terminal".
 
 ### D4. `speaker` says who the turn belongs to (MCP-27)
@@ -174,30 +174,30 @@ The payload gains `speaker`:
 
 `prompt_origin` and the content note stay as they are.
 
-**Ordering constraint.** MetaLLM today *drops* callbacks with `speaker: "human"` (not enqueued,
-BUSY not cleared). Sending the field before MetaLLM changes that would hide every person turn
-from the orchestrator. The metallm session has been asked (2026-09-17) to change the rule so a
+**Ordering constraint.** The orchestrator today *drops* callbacks with `speaker: "human"` (not enqueued,
+BUSY not cleared). Sending the field before the orchestrator changes that would hide every person turn
+from the orchestrator. The orchestrator session has been asked (2026-09-17) to change the rule so a
 human turn is shown to the orchestrator as something the person did, not answered, and not
-counted as its own task finishing. The metallm session confirmed the same day: Pace chose "record
+counted as its own task finishing. The orchestrator session confirmed the same day: Pace chose "record
 without wake" (the turn is written into the conversation, runs no turn, leaves BUSY alone, and
-renders under a distinct source). aidc starts sending `speaker` only when the metallm session
+renders under a distinct source). aidc starts sending `speaker` only when the orchestrator session
 reports that change released and deployed.
 
-**Built behind a setting** (Pace, 2026-09-17). `metallm.send_speaker: true` in the aidc config
-turns it on; off (the default) leaves the payload unchanged. The metallm session corrected an
-assumption on the way: the released MetaLLM (v0.46.0) already reads `speaker` and drops `human`
+**Built behind a setting** (Pace, 2026-09-17). `orchestrator.send_speaker: true` in the aidc config
+turns it on; off (the default) leaves the payload unchanged. The orchestrator session corrected an
+assumption on the way: the released orchestrator (v0.46.0) already reads `speaker` and drops `human`
 turns, so sending it unconditionally before its deploy would hide typed turns rather than change
-nothing. The setting lets the joint test prove the whole path against metallm's dev instance while
-the live MCP keeps it off. Turn it on only once the metallm session confirms record-without-wake
+nothing. The setting lets the joint test prove the whole path against the orchestrator's dev instance while
+the live MCP keeps it off. Turn it on only once the orchestrator session confirms record-without-wake
 is released and deployed, and the production host's running version is checked. It is not sent on
 the `prompt_dropped` and `prompt_waiting` notices, which are not replies.
 
 ### D5. The callback payload contract
 
-aidc and MetaLLM once built the same feature twice with fields neither side read (`prompt_origin`
+aidc and the orchestrator once built the same feature twice with fields neither side read (`prompt_origin`
 vs `speaker`). This table is the single description of the shared-session callback body
 (`POST {callback_url}/api/v1/internal/callback/{conversation_id}`). A change to it is agreed with
-the metallm session and written here before either side builds it.
+the orchestrator session and written here before either side builds it.
 
 | Field | Type | Values and meaning | Since |
 |---|---|---|---|
@@ -205,10 +205,10 @@ the metallm session and written here before either side builds it.
 | `ok` | bool | `false` only when the turn ended on an API error Claude Code did not recover from. An interrupt is `true`. | design 09 |
 | `source` | string | Always `"agent_watch"` for this path. | design 09 |
 | `session` | string | The aidc session that produced the turn. | design 09 |
-| `prompt_origin` | string | `"terminal"` if any prompt the turn answers was typed at the pane; else `"person"` if the MCP sent one for a person (`session_send`'s `sent_by`); else `"orchestrator"` if all were sent by the MCP for the caller; `""` if the turn had no prompt and none came before it. A turn with no prompt of its own (a continuation, a task notification) carries the origin of the session's last prompted turn. MetaLLM records a `"terminal"` or `"person"` reply as addressed to that person, not as a report on its own prompt. | MCP-23 |
+| `prompt_origin` | string | `"terminal"` if any prompt the turn answers was typed at the pane; else `"person"` if the MCP sent one for a person (`session_send`'s `sent_by`); else `"orchestrator"` if all were sent by the MCP for the caller; `""` if the turn had no prompt and none came before it. A turn with no prompt of its own (a continuation, a task notification) carries the origin of the session's last prompted turn. The orchestrator records a `"terminal"` or `"person"` reply as addressed to that person, not as a report on its own prompt. | MCP-23 |
 | `sent_by` | string | Present only with `prompt_origin: "person"`: the `sent_by` the caller gave `session_send`, returned as given. The orchestrator names who the prompt was for; aidc does not read it. | 2026-10-09 |
 | `interrupted` | bool | `true` when the turn was cut off by Esc at the terminal (D3), else `false`. Always sent. | MCP-26 |
-| `speaker` | string | `"human"` when every prompt the turn answers was typed at the terminal, else `"agent"`. Sent only on replies, and only with `metallm.send_speaker: true` (D4), which stays off until MetaLLM's record-without-wake change is deployed. | MCP-27 |
+| `speaker` | string | `"human"` when every prompt the turn answers was typed at the terminal, else `"agent"`. Sent only on replies, and only with `orchestrator.send_speaker: true` (D4), which stays off until the orchestrator's record-without-wake change is deployed. | MCP-27 |
 | `error_code` | string | Present only on a callback that is not a reply, naming what it is: `"prompt_dropped"` (a failure, `ok: false`) or `"prompt_waiting"` (a status, `ok: true`), both below. It never says anything `content` does not. | MCP-33, MCP-36 |
 | `prompts` | list | The `session_send` prompts the turn answers, in paste order, each `{"prompt_id", "sent_by", "conversation_id"}` (`sent_by` `""` for the caller's own; `conversation_id` the conversation that sent it, which may differ from the one this callback goes to). One entry for a prompt pasted alone, several for a batch (S7); a prompt joined into the running turn (`deliver: "join"`) follows the turn's own in the reply that turn ends with. A continuation carries its turn's. Absent when no paste of the MCP's opened the turn (a prompt typed at the pane, a task notification with nothing before it) and on `session_resend`. On `prompt_dropped` and `prompt_waiting` it names the one prompt the notice is about. | MCP-44 |
 | `pasted_at` | string | ISO UTC time the batch carrying those prompts was pasted (the latest paste, when one turn answers several). Present exactly when `prompts` is, on replies. | MCP-44 |
@@ -216,7 +216,7 @@ the metallm session and written here before either side builds it.
 **A prompt that will never be pasted** (MCP-33). A queued prompt leaves the queue unpasted only
 when its session is gone: it no longer exists, or a session of the same name is a different
 instance because it was killed and created again (S4 item 5). Each such prompt that came with a
-`conversation_id` gets one callback to that conversation (agreed with the metallm session
+`conversation_id` gets one callback to that conversation (agreed with the orchestrator session
 2026-09-17):
 
 ```json
@@ -229,7 +229,7 @@ It is retried and dead-lettered like a reply, and the prompt is also written to 
 dead-letter dir. A prompt sent without a `conversation_id` has nobody to tell; only the
 dead-letter record remains.
 
-**A prompt that has waited long** (MCP-36; proposed by the metallm session, approved by Pace
+**A prompt that has waited long** (MCP-36; proposed by the orchestrator session, approved by Pace
 2026-09-17). The orchestrator is told a queued prompt will go in when the session is free, and
 by design it does not poll, so a queue that never moves (a bug, a forgotten dialog, text left in
 the box) would otherwise leave it waiting in silence. A queued prompt with a `conversation_id` that
@@ -244,7 +244,7 @@ once, with the flag persisted in the queue file so a restart does not repeat it:
 
 `<reason>` is `session_status`'s `waiting_because` for the queue's first prompt; a prompt behind
 it reads "an earlier prompt is still waiting (held because <that reason>)". `ok` is true: nothing
-has failed, and MetaLLM renders `ok: false` as an error, which invites a resend (the metallm
+has failed, and the orchestrator renders `ok: false` as an error, which invites a resend (the orchestrator
 session's objection, accepted). The drainer checks once per round, so the notice can be up to about
 a minute late. If the prompt is pasted later, its reply follows as usual; if the session goes,
 `prompt_dropped` follows.
@@ -252,38 +252,62 @@ a minute late. If the prompt is pasted later, its reply follows as usual; if the
 ### D6. The tool result envelope
 
 Every MCP tool returns one envelope. An MCP client sees it twice: as a JSON string in
-`content[0].text`, and as an object in `structuredContent`. `isError` stays false. A failure is
-reported inside the envelope, not through the MCP error flag.
+`content[0].text`, and as an object in `structuredContent`. From aidc 2.0 a failure is also
+`isError: true`, with the same code and whether the call can succeed later under
+`_meta["threetears.mcp/error"]` (`{"code", "message", "retryable", "argument"?}`, TRS-05); 1.x
+left `isError` false and reported a failure inside the envelope only. A call the framework
+refuses before any aidc code runs (no such tool, arguments the input schema refuses) has no
+envelope: its text is the framework's (`Input validation error: ...`), and its code
+(`UNKNOWN_TOOL`, `INVALID_ARGUMENTS`) is under `_meta` the same way.
 
 - Success: `{"ok": true, "data": {...}}`.
 - Failure: `{"ok": false, "error": "<a sentence for a model or person to read>", "error_code": "<kind>"}`,
   sometimes with `data` for context.
 
 `error_code` lets a caller decide what to do without matching prose (MCP-32, agreed with the
-metallm session 2026-09-17). The set is `tools.ERROR_CODES`, and a test fails if any failure path is
+orchestrator session 2026-09-17). The set is `ERROR_CODES` in `mcp/src/aidc_mcp/service/common.py`, and a test fails if any failure path is
 missing a code or uses one outside the set:
 
-| Code | Meaning | Caller |
-|---|---|---|
-| `no_such_session` | the session does not exist (its network is gone) | tell the person, no retry |
-| `queue_full` | 25 prompts already waiting: the session is wedged | tell the person, no retry |
-| `out_of_scope` | a scoped server refusing another session (MCP-31) | tell the person, no retry |
-| `create_not_allowed` | `session_create` on a scoped server | tell the person, no retry |
-| `invalid_argument` | a required argument is missing or invalid | fix the call |
-| `not_configured` | the aidc config lacks what the call needs (`metallm.callback_url`) | tell the person |
-| `cli_failed` | an `aidc` CLI call exited non-zero | transient: retry once |
-| `command_failed` | a command inside the session failed | tell the person |
-| `timeout` | a command inside the session ran out of time | tell the person |
-| `claude_not_running` / `session_not_ready` / `turn_not_finished` / `paste_failed` | synchronous `session_run` only (`session_send` queues a failed paste); `session_not_ready` also from `session_mcp_set` on a session whose first start has not finished | tell the person |
-| `no_reply` / `callback_failed` | `session_resend` found nothing, or its POST failed | tell the person |
-| `not_found` | a file or directory the call reads is missing | tell the person |
-| `path_not_allowed` | `session_create`: a `repo` or `workspace` outside the directory the operator exposed to this server (MCP-38) | fix the call |
-| `tainted` | the session is tainted: `session_send`, `session_resend`, `session_invoke`, `session_invoke_async`, `session_exec` and `file_put` put nothing into it; `data.tainted` says when and why | tell the person, no retry |
-| `outside_repo` | `file_get`, `file_list`, `file_search`, `repo_diff`, `repo_log`: a path outside the session's repository, or a symlink in it that points out | fix the call |
-| `invoke_busy` | `session_invoke` / `session_invoke_async`: a headless run is already going in the session (one at a time per session, S6); `data.running` names it (`run_id`, `started_at`, `tool`, `prompt`, `pid`, `orphan`) | wait, stop it with `session_interrupt` `target: "headless"`, or use `session_send` |
+| Code | Meaning | Caller | Retryable |
+|---|---|---|---|
+| `no_such_session` | the session does not exist (its network is gone) | tell the person, no retry | no |
+| `queue_full` | 25 prompts already waiting: the session is wedged | tell the person, no retry | no |
+| `out_of_scope` | a scoped server refusing another session (MCP-31) | tell the person, no retry | no |
+| `create_not_allowed` | `session_create` on a scoped server | tell the person, no retry | no |
+| `invalid_argument` | a required argument is missing or invalid | fix the call | no |
+| `not_configured` | the aidc config lacks what the call needs (`orchestrator.callback_url`) | tell the person | no |
+| `cli_failed` | an `aidc` CLI call exited non-zero | transient: retry once | yes |
+| `command_failed` | a command inside the session failed | tell the person | no |
+| `timeout` | a command inside the session ran out of time | tell the person | no |
+| `session_not_ready` | `session_mcp_set` on a session whose first start has not finished | tell the person | no |
+| `no_reply` / `callback_failed` | `session_resend` found nothing, or its POST failed | tell the person | no |
+| `not_found` | a file or directory the call reads is missing | tell the person | no |
+| `path_not_allowed` | `session_create`: a `repo` or `workspace` outside the directory the operator exposed to this server (MCP-38) | fix the call | no |
+| `tainted` | the session is tainted: `session_send`, `session_resend`, `session_invoke`, `session_invoke_async`, `session_exec` and `file_put` put nothing into it; `data.tainted` says when and why | tell the person, no retry | no |
+| `outside_repo` | `file_get`, `file_list`, `file_search`, `repo_diff`, `repo_log`: a path outside the session's repository, or a symlink in it that points out | fix the call | no |
+| `invoke_busy` | `session_invoke` / `session_invoke_async`: a headless run is already going in the session (one at a time per session, S6); `data.running` names it (`run_id`, `started_at`, `tool`, `prompt`, `pid`, `orphan`) | wait, stop it with `session_interrupt` `target: "headless"`, or use `session_send` | yes |
+| `session_outdated` | `session_send`: the session predates aidc 2.0's hook events, so whether it is free cannot be told (MCP-47); `session_status` reports `turn: "unknown"`, `why: "session_predates_hook_events"` | kill it and create it again (the git agent, which `aidc kill` refuses: `aidc rebuild`, then `aidc git setup`) | no |
+| `git_answer_unclear` | `session_send` to the git agent while its open question names one git request (waiting or not: the answer is read before the waiting list): the answer is not plainly Approve (alone) or Deny (with its reason), or the question offers no such option; nothing was approved or sent (S10) | fix the call: "Approve", or "Deny: <why>" | no |
+| `git_request_ambiguous` | `session_send` to the git agent: its open question names several git requests; nothing was approved or sent; `data.request_ids` names them (S10) | tell the person (`aidc git approve <id>`, or `aidc git deny <id>`) | no |
+| `git_request_not_waiting` | `session_send` to the git agent: the text is plainly Approve or Deny (with its reason) and the agent has no question open (known: its screen or its transcript was read), so no request waits for the answer; nothing was approved or sent (S10). Only this: a request already decided is the successful result's `git_request.already_decided`, never this code | wait for the agent's question, or tell the person (`aidc git approve <id>`, or `aidc git deny <id>`) | no |
+| `git_request_not_named` | `session_send` to the git agent: the text is plainly Approve or Deny, and the agent's open question names no git request id that could be read (cut short on its screen, or a question about something else), so which request it answers cannot be told; nothing was approved or sent, and nothing pasted or queued (S10) | read the question (`session_status`, or attach); tell the person (`aidc git approve <id>`, or `aidc git deny <id>`) | no |
+| `git_requests_unreadable` | `session_send` to the git agent: the git container's waiting requests could not be read; nothing was approved or sent (S10) | retry | yes |
+| `git_transcript_unreadable` | `session_send` to the git agent: the text is plainly Approve or Deny, and neither the agent's transcript nor its screen could be read, so whether a question is open cannot be told; nothing was approved or sent (S10) | retry | yes |
 
-`session_send` itself only fails with `no_such_session`, `queue_full`, `out_of_scope`, `tainted`, or `invalid_argument` for a `deliver` other than `"queue"` or `"join"`. Every other condition, a failed paste and a declined join included, queues the prompt. The
-metallm side never retries a `session_send`, even after a transport failure (a retry could paste
+**Retryable** is what a failed call carries as `retryable` from 2.0 (TRS-05): whether the same
+call, made again unchanged, can succeed later. It follows the Caller column: `cli_failed` is
+transient (retry once), `invoke_busy` succeeds once the running headless run ends, and
+`git_requests_unreadable` once the git container answers, `git_transcript_unreadable` once
+the git agent's transcript copy or screen can be read again. Every
+other code meets the same refusal until something changes (the person acts, or the call is
+fixed). `RETRYABLE_ERROR_CODES` in `service/common.py` is this column, held to it by a test.
+
+Retired in 2.0: `claude_not_running`, `paste_failed` and `turn_not_finished`. Only the
+synchronous `session_run` returned them, and 2.0 offers no `session_run` (`session_send` queues
+a prompt Claude cannot take yet, a failed paste included, and says why in `waiting_reason`).
+
+`session_send` itself only fails with `no_such_session`, `session_outdated`, `queue_full`, `out_of_scope`, `tainted`, or `invalid_argument` for a `deliver` other than `"queue"` or `"join"`. Every other condition, a failed paste and a declined join included, queues the prompt. The
+The orchestrator side never retries a `session_send`, even after a transport failure (a retry could paste
 the prompt twice), and retries a read once on a transport failure or `cli_failed`.
 
 ### D7. A webhook survives an `aidc-mcp` restart (MCP-34)
@@ -292,9 +316,11 @@ Found in the joint test: after a restart the send queue resumed and pasted its p
 answered, and no callback was sent, because webhooks lived only in memory. Now:
 
 - Opening a webhook (`session_watch`, or `session_send` with a `conversation_id`) saves
-  `watcher-state/<session>.watch.json` (`session`, `conversation_id`, `callback_base`,
-  `session_instance`, `updated_at`; atomic write). `session_unwatch` removes it.
-- At startup (`server.ResumeOnStartup`), after the send queues, `resume_watchers` reopens every
+  the session's webhook (`session`, `conversation_id`, `callback_base`, `session_instance`,
+  `updated_at`) in aidc-mcp's state store (from 2.0; 1.x wrote
+  `watcher-state/<session>.watch.json`; see `.prawduct/artifacts/data-model.md`).
+  `session_unwatch` removes it.
+- At startup (the server's lifespan start), after the send queues, `delivery.resume_watches` reopens every
   saved webhook in scope whose session still exists, and removes the file of one whose session
   is gone or is a different instance (killed and created again: the new session was never asked
   to report to that conversation; an upgraded session is the same instance and keeps it). An
@@ -336,20 +362,25 @@ first, so a reply from before a restart can still be fetched by hand. Measured o
 `--continue` starts a new file holding only the new session's lines, not a copy of the old ones.
 
 Combinations are independent. An interrupted turn on a prompt the person typed carries
-`interrupted: true` and (once enabled) `speaker: "human"`, so MetaLLM records it without waking
+`interrupted: true` and (once enabled) `speaker: "human"`, so the orchestrator records it without waking
 the orchestrator and labels it as stopped at the terminal.
 
 ---
 
 ## Sending
 
-### S1. The transcript decides whether Claude is busy (MCP-28)
+### S1. Whether Claude is busy (MCP-28; from 2.0, S9 and MCP-47)
+
+From aidc 2.0 the session's Claude Code hook events decide it (S9). What follows about the
+screen's working text, the prompt put back in the box and the stall window describes 1.x and
+is kept for the record; the two questions below are unchanged.
+
 
 Two questions are kept apart, because they have different callers:
 
 - **Is Claude working on a turn?** `_session_state` returns a `SessionState` whose `turn` is
   `running` or `idle`, with `why` naming the evidence. `session_resend`'s "still working"
-  warning and `session_run`'s wait for a turn to end (`_wait_for_turn_end`) read only this.
+  warning reads only this (1.x's `session_run` waited on it too; 2.0 offers no session_run).
   A person's unsent text, or a prompt Esc put back in the box, does not keep a turn running.
 - **May a prompt be pasted now?** `_paste_reason` combines the turn with the screen (S2) and
   returns `""` or a reason (S4's table). `_check_free` is that answer; `session_send` and the
@@ -392,7 +423,8 @@ Two questions are kept apart, because they have different callers:
    Claude Code that renames the text costs a slow queue, never a paste into a running turn. The
    send path learns the text on its own screen reads; the watcher reads the screen while a turn
    is in progress until it has seen it once. Having seen it is remembered in
-   `watcher-state/<session>.working-text-seen`, so a restart does not forget it. The marker
+   aidc-mcp's state store (a `working-text-seen` marker; 1.x's
+   `watcher-state/<session>.working-text-seen`), so a restart does not forget it. The marker
    records the session instance it was seen on (S4 item 5), and one from another instance is
    ignored and removed, so a session killed and created again under the same name, perhaps on a
    Claude Code whose working text reads differently, never inherits it; when the instance changes
@@ -406,8 +438,7 @@ Two questions are kept apart, because they have different callers:
 **Pasting requires two consecutive free readings**, 2.5 s apart (past the mirror's copy
 interval, so both cannot come from the same stale copy), in `_wait_until_free`. That catches a
 turn starting the moment another ends (a background task's notification). The drainer re-checks
-once more under the send lock right before pasting, and `_wait_for_turn_end` likewise needs two
-idle readings. `session_resend` takes a single reading: it only labels a reply, it does not paste.
+once more under the send lock right before pasting. `session_resend` takes a single reading: it only labels a reply, it does not paste.
 The wait is bounded on the clock as well as in polls: after a reading that was not free, no
 reading starts that could not finish inside the timeout, so slow readings do not stretch the free
 wait in `session_send` (`_SEND_FREE_WAIT_S`). A free reading is always followed by its confirming
@@ -441,15 +472,198 @@ sent-record entry. Until it has reported that prompt, the send path holds a sess
 watcher as `interrupt_not_reported_yet`, so the orchestrator hears about the interrupt before its
 next prompt lands. Once reported, that prompt's turn is over (`interrupt_reported`) unless the
 status row shows Claude working, and the report is kept, with its session instance, in
-`watcher-state/<session>.interrupt-reported`: the
+the state store (an `interrupt-reported` marker; 1.x's `watcher-state/<session>.interrupt-reported`): the
 watcher's watermark is past the prompt by then, so after a restart nothing would report it again,
 and a session remembered only in memory read busy for good (found in the joint test, when a
 queued prompt waited behind an interrupt reported before a restart). A tail made of a local command, its output, or a background task's notification is
 never reported; a slash command with no local-command mark (a skill Claude was about to run) is.
 
+### S9. Busy, idle and waiting from Claude Code hook events (MCP-46, MCP-47; aidc 2.0)
+
+Owner ruling 2026-11-26: session state comes from Claude Code's hooks, not the screen. Each
+session's managed settings run `aidc-hook-event` on `SessionStart`, `UserPromptSubmit`,
+`Notification` and `Stop`; it writes the hook's input, with `event` and `at`, as one file in
+`hook-events/` of the session's mirror dir, which aidc-mcp reads (`hook_events.py`). The
+settings reach every `claude` in the container, so the writer writes only for the Claude in
+tmux window `main:claude` (the window aidc-mcp reads and types into, the git agent's too): a
+headless `--print` run (`session_invoke`, by docker exec, no pane) or a claude someone starts
+in another window writes nothing, since its Stop is not the session's.
+
+- **The turn** (`turns.turn_from_hooks`) is the latest event about it: `SessionStart` idle
+  (`session_started`), `UserPromptSubmit` running (`prompt_submitted`), `Notification`
+  `permission_prompt` running (`waiting_on_permission`; `waiting_on_question` when the
+  newest tool call is an open AskUserQuestion, which raises the same notification, and the
+  screen, when read, decides between the two by the menu it shows), `idle_prompt` idle, `Stop` idle
+  (`turn_stopped`). Other notification types change nothing.
+- **The transcript, the record,** adds what the hooks cannot say. After each idle event Claude
+  Code can open or continue a turn with no `UserPromptSubmit`: a blocking Stop hook sends Claude
+  back (Claude Code runs every Stop hook at once, and the pushback fires no event of its own); an
+  auto-compact mid-turn fires `SessionStart` with `source: "compact"` and Claude carries on; a
+  background task's notice opens a turn after the idle notice. So a turn the transcript shows
+  open, written after the latest idle event (to the millisecond its `at` keeps), is running
+  however quiet it is, until the next idle event (`stop_pushed_back` after a Stop,
+  `turn_open_after_idle` otherwise). A `SessionStart` of another source (startup, resume, clear)
+  leaves Claude at its prompt, so a resumed transcript that ended mid-turn is idle. A turn still
+  being written when the event is ahead of
+  the copied transcript is running until quiet for `LOG_QUIET_S` (`log_growing`); a reply whose Stop
+  hooks have not reported is held for `STOP_HOOK_WAIT_S` (`stop_hooks_running`); and a turn
+  it shows over since the prompt was submitted (an Esc after Claude had written, which fires
+  no Stop) is idle (`log_finished`). The paste hold (`sent_prompt_not_in_log`) is unchanged.
+- **An Esc before output** fires no Stop and writes nothing: the prompt stays submitted until
+  Claude's idle notice, about a minute later. Then, with the transcript quiet and the turn
+  still open there, the watcher reports it as interrupted on two consecutive polls, as before;
+  it no longer reads the screen for it.
+- **A session with no event yet** is starting (`starting`) when its managed settings name the
+  hook (read once per instance by a probe that prints grep's own status, so an exec that fails
+  is "could not say", never "not installed"); past `HOOK_EVENTS_DUE_S` with none it is
+  `hook_events_missing`, logged once (the writer says nothing to Claude, so a mirror dir that is
+  missing or not the session user's would otherwise look like a Claude forever starting). It is
+  from before 2.0 when they do not name the hook: `turn: "unknown"`, `why:
+  "session_predates_hook_events"`, `session_send` refused with `session_outdated` (D6). A
+  session whose settings cannot be read waits (`hooks_unread`) rather than being refused.
+- **A first-launch screen** comes before any turn and any hook, and Claude waits there for a
+  person. Two are named: the folder-trust prompt, `trust_prompt`, and the prompt for a folder
+  passed with `--add-dir` that this Claude has not worked in, `add_dir_prompt` (2.1.332; it
+  stopped the git agent live when its start passed the user's disk that way, so it no longer
+  does). Each is recognised by the dialog's own rows, never by its text anywhere on screen: from
+  the last full-width rule down to the hint row that ends the screen, the first row is the title
+  (`Accessing workspace:`, `Adding a new directory:`) and one row is the option (`Yes, I trust
+  this folder`, `Yes, add it`); a permission menu's diff preview can quote both. With no
+  hook event yet, or none saying a turn is running, the session is `turn: "idle"`, `why:
+  "claude_not_at_prompt"`, and `session_status`'s `dialog` names the screen, so an orchestrator
+  sees it is stuck rather than `starting` (live, 2.1.332: a Claude started in a home folder is
+  trusted there for one run only). A hook that says a turn is running outranks it: the screen
+  never ends a turn. Any other menu without the input box (a permission or question menu, inside
+  a turn) has no `dialog` and leaves the turn as the hooks say.
+- **The usage-limit menu** (`dialog: "limit_menu"`, measured on 2.1.332, live 2026-11-28) is
+  what Claude Code shows after a prompt hits the account's usage limit: the refused prompt with
+  Claude's error under it, a full-width row of `▔`, then the title `What do you want to do?`,
+  numbered options starting with `Stop and wait for limit to reset`, and the hint `Enter to
+  confirm · Esc to cancel` as the last row. It is recognised by those rows alone (from the last
+  `▔` row to the hint, with no `─` rule between), never by its words elsewhere on screen. Prompts
+  wait behind it as `claude_not_at_prompt`. The drainer's free check, and the watcher when it
+  delivers a turn that ended on a limit refusal, start one task per session that looks at it
+  every 10 s for up to 10 minutes: once the session's account has changed since the limit
+  (design-12, "Switching accounts mid-work"), it presses Esc, sees the empty input box, and puts
+  the refused prompt back at the head of the queue, so the drainer sends it with every paste
+  guard; otherwise it leaves the menu for a person.
+- **A session created again** starts with no events: `aidc create` empties its `hook-events/`
+  (on Kubernetes the dev pod's mirror step, at every pod start), and the git container's main
+  process empties the git agent's as it starts.
+- **Reading** is incremental per session (the newest file read is remembered); after an MCP
+  restart every file is read again. The MCP removes none: the session's hook writer keeps the
+  newest 200 (MCP-46), and in the cluster the MCP's mount of the mirror is read-only.
+- **The screen** is read only for what a paste needs: the input box, a dialog (S2), the agent
+  list, and AskUserQuestion. The reply's content is still the transcript's, and exactly-once
+  delivery (the watermark and ledger) is unchanged.
+
+### S10. An orchestrator's answer to the git agent's question about a git request (K8S-05)
+
+Owner ruling 2026-11-26 ("git approvals out of the agent's reach"): the git agent decides
+nothing; in ask mode it asks about each waiting push, pull request or merge with its question
+tool, naming the request's id, and an orchestrator approves by answering. So `session_send` to
+the session `git` carries the answer out itself (`service/gitapprove.py`), before the answer goes
+into the question:
+
+- **Which request.** The id comes from the agent's open question, never from the orchestrator's
+  text. Whether a question is open, and which, is decided by one function for every caller
+  (`turns.open_question`: this gate, `session_status`'s `waiting_on_question`, and the menu
+  answer below): a screen that was read and recognized decides, because the transcript copy
+  lags it (the question menu on it is the open question; the input box or another dialog means
+  none); with no such screen, the transcript decides, and only the question the current turn
+  waits on counts (the newest tool call, an AskUserQuestion with no tool_result; one a cut-off
+  turn left unanswered does not). Sent to a question naming no request id that can be read (cut
+  short on the screen, or about something else), a plain Approve or Deny is refused,
+  `git_request_not_named`, nothing pasted or queued (a bare answer would wait behind the menu
+  and reach the agent as a stray prompt); any other text is an ordinary send. A question
+  naming several is refused, `git_request_ambiguous`, nothing sent. With no question open, a
+  plain Approve or Deny answers nothing: it is refused, `git_request_not_waiting`, nothing sent
+  (live 2026-11-27: pasted, it left the agent with nothing to act on); when neither the
+  transcript nor the screen can be read it is `git_transcript_unreadable`, retryable; any other
+  text is an ordinary send.
+- **Which decision.** The answer must start with Approve or Deny, Approve standing alone and Deny
+  followed by its reason if any, and the question must offer that option. Anything else is
+  refused, `git_answer_unclear`, nothing sent: an approval pushes to GitHub, so a conditional
+  or mixed answer is never read as one.
+- **Waiting, then decided.** The waiting requests are read from the holder (`git-requests list`
+  as gitreq; unreadable is `git_requests_unreadable`, retryable). A waiting one is decided by
+  `git-requests approve|deny <id> [why]` run as gitreq in the git container (Docker:
+  `docker exec -u gitreq -e HOME=/var/lib/gitctl/gitreq aidc-git-dev`, as `aidc git approve`
+  runs it; Kubernetes: the pod's gitreq container, plan chunk 14), which acts only on a request
+  still waiting. Its exit status says what it did: 0 done; 1 it ran the request and it failed
+  (a push refused, no GitHub login, the working copy moved, no pull request base: the result
+  says `failed` and why, and the request no longer waits); 3 it decided nothing because the
+  request was not waiting (decided or gone already, or another answer holds it or got there
+  first). One no longer waiting when the answer is read is decided by nothing: the result says
+  `already_decided`. So does exit 3 alone, never "send the answer again". Exit 1 is a failure,
+  never `already_decided`: `code` `git_request_not_decided` with the holder's reason, and
+  `failed: true` when the request no longer waits (the holder ran it); without `failed` the
+  holder was not reached (an exec that timed out) and the request still waits.
+- **Never queued.** The answer goes into the question menu, not the input box, so the git agent's
+  send queue does not hold it back, full or not (it fills while the menu is open: every other
+  prompt waits behind it as `claude_asking_question`).
+- **The question answered.** Claude's question menu takes no typed text (live 2026-11-27: the
+  answer waited behind it, never pasted), so once the holder has decided (or the request was no
+  longer waiting) the MCP chooses the same option in the menu under the send lock: it reads the
+  menu (`turns.open_question` from the screen alone: its one question must name the request
+  id), moves the pointer with the arrow keys, reads the pointer back on the option, then
+  presses Enter. It counts the question answered only when a later read shows a screen aidc
+  knows without that question (the input box, Claude at its prompt or working, or a question
+  about another request). Another dialog in its place (a permission prompt for the agent's
+  next command) means the option was chosen and the question is gone: status `dialog_open`,
+  `question_answered: true`, the dialog named in `dialog` (amended 2026-11-28: it said
+  `question_open` and `question_answered: false`, as if the question still waited); an empty or failed read,
+  or one aidc cannot classify, is `screen_unread`, and a send-keys that fails is
+  `keys_not_sent`. Arrows rather than a number key, because a number may choose at once with no
+  chance to check what was chosen. Nothing is pasted or queued: after the menu the text would
+  be a second, stray prompt. A menu that cannot be answered gets no Enter; the decision stands
+  and the result says `question_answered: false` with `question_not_answered`. A request that
+  failed is no longer waiting, so its option is chosen too and the agent reports the failure.
+  Only a holder that was not reached leaves the question open, so the answer can be sent
+  again. When the holder did not say it was done and neither the request's result nor the
+  waiting list can be read after, whether it ran is not known: `code`
+  `git_request_outcome_unknown`, the question is left alone, and the delivery says to check
+  the request before answering again (never "still waits, send again"). A request no longer
+  waiting at the holder (decided by this answer or another, or failed) whose screen, read,
+  shows no question menu, or a question about another request, was answered already (by
+  another answer, or at the terminal): status `decided_no_question`, `question_answered:
+  false`, `question_not_answered` `no_question_on_screen` or `another_question`, and the
+  delivery says not to re-send, never that the question is still open (live 2026-11-28: the
+  winner of a race was told it was). Another request's menu is never touched for this
+  answer. A screen that cannot be read at that point is `question_screen_unread`, never taken
+  for no question; another dialog in the menu's place (a permission prompt) before anything
+  was chosen is status `dialog_open` with `question_answered: false`, `question_not_answered`
+  `dialog_on_screen` and the dialog named in `dialog`, never "nothing is open". Each tmux
+  command of the menu answer (a capture, the keys) is given `_MENU_EXEC_TIMEOUT_S` (15 s);
+  one that does not finish is killed and the result is `menu_timed_out`: whether the option
+  was chosen is not known, never answered, and the delivery sends the user to the terminal.
+- **One answer at a time.** The decision and the menu answer run under the session's git
+  answer lock (`state.git_answer_locks`), so two answers sent together (from two orchestrator
+  sessions) are decided and put to the menu one after the other: the second finds the
+  request decided at the holder (exit 3, `already_decided`) and the menu gone
+  (`decided_no_question`). Without it, both read the question open; the one that lost at the
+  holder chose the option in the menu while the winner's push ran, and the winner found no
+  menu. The lock is taken only here, before the send lock (taken inside the menu answer), so
+  the two are never taken in the other order. Every wait under it has a timeout: the
+  holder's (300 s to decide, 30 s to list or show) and each tmux command's (15 s), with a
+  fixed number of polls between them. An answer for a request another answer is already
+  being carried out for (or waits on the lock for) does not wait: it returns at once, status
+  `answer_in_progress` with `git_request.in_progress: true`, having run, chosen and typed
+  nothing, and says not to re-send (the other answer's outcome reaches the orchestrator that
+  sent it). An answer for a different request waits its turn.
+- **Reported.** The result (status `answered_question`, `dialog_open`, `decided_no_question`, `answer_in_progress`, or `question_open`) carries `git_request`: `request_id`, `decision`, `done`, the
+  holder's `exit` and `message`, `already_decided: true` when the request was not waiting (or
+  the holder exited 3), or `code` `git_request_not_decided` when the holder did not carry it
+  out, with `failed: true` when it ran and failed, or `git_request_outcome_unknown` when
+  whether it ran cannot be told.
+  The access log records each as `git_request_answered`, and each refusal as
+  `git_request_answer_refused` with its reason.
+
 ### S2. What the screen is still read for (MCP-28, MCP-29)
 
-Only three things, each invisible to the transcript:
+From 2.0 (S9) the screen no longer decides whether Claude is working: of the list below, only
+what a paste needs (the input box, a dialog) is still read, and the working-text item describes
+1.x. Only three things, each invisible to the transcript:
 
 1. **Unsent text in Claude's input box.** The transcript records a prompt only after it is sent.
 2. **Whether Claude is at its input prompt at all.** After a start or restart, Claude can be on a
@@ -463,7 +677,7 @@ attributes are visible). Measured on Claude Code 2.1.270 and 2.1.274:
 
 - **The input box** is the region between the last two full-width `─` rules near the bottom of
   the pane; the status row sits directly below the second rule. From 2.1.284 the top rule of a
-  named session carries its name (`──── metallm ─`), so a rule may hold one label set off by
+  named session carries its name (`──── orchestrator ─`), so a rule may hold one label set off by
   spaces. From 2.1.300, while background agents run, a blank row and one row per agent
   (`  ● main`, `  ◯ general-purpose  <activity>`) follow the status rows; that list is set aside
   before the rows below the box are counted, and a row with an unmeasured glyph fails closed.
@@ -534,13 +748,14 @@ ways:
 3. **Paste failures retry** with backoff (2, 4, 8 … s, capped at 60 s) and no attempt limit;
    each is logged and shown as `paste_failing`. A failed paste in `session_send` itself queues
    the prompt the same way.
-4. **Persisted.** The queue is written to the watcher-state dir (atomic temp+rename, like the
-   watermark) on every change; an emptied queue removes its file. When `aidc-mcp` starts
-   (`server.ResumeOnStartup`, on the ASGI lifespan start), `resume_send_queues` gives each
+4. **Persisted.** The queue is written to aidc-mcp's state store (from 2.0; 1.x wrote a file
+   in the watcher-state dir) on every change, committed before the write returns; an emptied
+   queue removes its row. When `aidc-mcp` starts
+   (the server's lifespan start), `resume_send_queues` gives each
    persisted queue a drainer, and dead-letters the queue of a session that is gone. An
-   unreadable queue file is logged and left in place at startup (its session's name is inside
-   it); the first send to that session renames it to `<file>.unreadable-<time>` before saving,
-   so it is kept for a person rather than overwritten. Loading a saved queue happens once per
+   unreadable stored queue is logged and left in place at startup; the first send to that
+   session moves it to a dead letter (`queue_unreadable`) before saving, so it is kept for a
+   person rather than overwritten. Loading a saved queue happens once per
    process, under the session's send lock, from whichever comes first: startup resume or a
    `session_send` to that session. Saved prompts always go ahead of new ones.
 5. **The only exits** are "pasted" and "session gone": the session no longer exists, or a
@@ -572,6 +787,7 @@ a plain-language `waiting_because`, and `paste_attempts`):
 | `agent_list_selected` | the person has the keyboard in Claude Code's background-agent list, where typed keys are list commands |
 | `claude_not_running` | the `claude` window is at a shell |
 | `claude_not_at_prompt` | Claude is running and showing a dialog (e.g. the folder-trust or login screen) instead of its input box |
+| `conversation_held_elsewhere` | a cluster session: its conversation is open on another of the user's machines (its lease, design 12 "One history per repo"); a prompt pasted then was refused and kept queued; the paste is tried again a minute later (this server's clock), and goes in once that machine has let the conversation go |
 | `screen_unrecognized` | Claude is running but the screen is neither its input box nor a known dialog; the capture is saved to `watcher-state/screens/<session>-unrecognized.ansi` for whoever updates `screen.py` |
 | `paste_failing` | the paste did not land; retrying |
 | `queued_behind` | an earlier prompt in the queue is waiting |
@@ -581,13 +797,14 @@ accepted one.
 
 **Persisted format.** A persisted queue locks in a schema, so its questions come first. What reads
 it: the MCP on restart (to resume draining), `session_status` (to report), and a person
-inspecting the MCP's `watcher-state/` dir after an incident. The questions it answers: which
+inspecting the MCP's state after an incident (`python -m aidc_mcp.store` in its container
+prints the store; 1.x kept one file per session in `watcher-state/`). The questions it answers: which
 prompts are waiting for which session, in what order, since when, how many paste attempts each
-has had, and the last recorded waiting reason. File:
-`watcher-state/<session>.send-queue.json`, one object per session:
+has had, and the last recorded waiting reason. One document per session (the store's
+`send_queues` row; 1.x's `watcher-state/<session>.send-queue.json`):
 
 ```json
-{ "session": "metallm",
+{ "session": "orchestrator",
   "updated_at": "2026-09-17T12:00:00Z",
   "prompts": [
     { "text": "...", "enqueued_at": "2026-09-17T11:58:02Z",
@@ -607,7 +824,7 @@ Same trust level as the existing send record and dead-letter files, which alread
 
 ### S5. What a busy session is doing, and joining its turn (MCP-40, MCP-41)
 
-2026-10-22, metallm: an orchestrator's prompt waited 45 minutes (`claude_busy`) behind one
+2026-10-22, the orchestrator: an orchestrator's prompt waited 45 minutes (`claude_busy`) behind one
 turn a background task's notification had opened, while `session_status.working_on` named the
 person's previous prompt, answered before the turn began. `working_on` was the newest prompt
 `human_prompt_text` attributes to a person, and that skips every prompt Claude Code raises
@@ -649,11 +866,16 @@ reading of the session (`_join_running_turn`, under the send lock): idle, it sen
 pastes now through `_inject`, with its send record and echo hold, and returns `status:
 "joined_turn"`. The two-reading wait exists to keep a prompt out of a turn just starting, which is
 what joining asks for. Claude Code holds the paste as a queue-operation and hands it to the turn
-at its next tool boundary; `_prompt_arrived` sees the queue-operation, gives the send record back
-(no turn will claim the prompt) and logs `session_send_queued_by_claude`. The answer comes in the
-running turn's final reply, delivered as any reply. If the turn ends first, Claude Code runs the
-prompt next as a `promptSource: "queued"` line, which no turn attributes; `_prompt_arrived` gives
-that record back too.
+at its next tool boundary; `_prompt_arrived` sees the queue-operation, holds the send record
+(`hold_sent_entry`: no typed line can take it, so a person's same words later are not the MCP's)
+and logs `session_send_queued_by_claude`. The answer comes in the running turn's final reply,
+delivered as any reply. If the turn ends first, Claude Code runs the prompt next as a
+`promptSource: "queued"` line, which human_prompt_text does not attribute; the turn keeps it as
+`Turn.queued_prompts`, and the watcher matches it against the send record, held entries
+included. A held line that matches no entry was not the MCP's paste (a person typing while
+Claude worked, or the git container's request watcher pasting a notice): it is delivered as
+typed at the terminal, `prompt_origin` `"terminal"`, never as a continuation carrying the
+orchestrator's last prompt and its id (live 2026-11-27).
 
 A join is declined, and the prompt queued as `"queue"` would, with `join_declined` naming why,
 when: a prompt is already queued for the session (`queued_behind`: order is kept, a join never
@@ -666,7 +888,7 @@ refused at the door already); or the paste failed (`paste_failing`).
 
 ### S6. Headless runs: fresh, one at a time, visible, stopped (MCP-42, MCP-43)
 
-2026-10-22, metallm: four `session_invoke` calls (22:48-23:04Z) left two `claude --print` runs
+2026-10-22, the orchestrator: four `session_invoke` calls (22:48-23:04Z) left two `claude --print` runs
 going 23 and 9 minutes later, both editing the same spec file; the caller had given up on the
 first and sent a correction. Each resumed the resident agent's whole conversation, because the
 image's `aidc-claude` wrapper added `--continue` to every launch with a conversation to resume,
@@ -702,13 +924,12 @@ invoke at a time per dev container"; long work belongs to `session_send`.
 - **Stopped when nobody waits.** `session_invoke` has no timeout. When its handler is cancelled
   or reading the answer fails, the run is stopped in a task of its own: every process carrying its
   tag gets SIGTERM, then SIGKILL after 3 s (`headless.stop`), then the host's `docker exec` is
-  killed; logged as `session_invoke_cancelled` with the pids. Measured on MCP SDK 2.3 with the
-  2025-11-25 protocol (`tests/test_invoke_cancel_wire.py`, real uvicorn and HTTP client): the SDK
-  cancels the handler on `notifications/cancelled` and on a session `DELETE`, but not when the
-  client drops the connection. `disconnect.StopInvokeOnDisconnect` watches each `session_invoke`
-  call for `http.disconnect` and stops its run (`session_invoke_client_disconnected`,
-  `session_invoke_stopped_client_gone`). A client that abandons a call with none of the three
-  cannot be seen (metallm's stop button, on the evidence of 23:04Z); the one-at-a-time rule and
+  killed; logged as `session_invoke_cancelled` with the pids. From 2.0 the handler is cancelled
+  by 3tears-mcp's call context (TRS-09) on `notifications/cancelled`, on a session `DELETE` and
+  when the client drops the HTTP request carrying the call (the MCP SDK alone does not cancel
+  on the last; 3tears does, on the SSE responses aidc answers with). Tested end to end in
+  `tests/test_invoke_cancel_wire.py` (real uvicorn and HTTP client). A client that abandons a call with none of the three
+  cannot be seen (the orchestrator's stop button, on the evidence of 23:04Z); the one-at-a-time rule and
   `headless_runs` are what is left for it, with `session_interrupt(target="headless")`. The
   call a stop ended says it was stopped, not that claude failed; an `invoke_busy` refusal names
   the running run's pid as well as its `run_id`.
@@ -731,7 +952,7 @@ invoke at a time per dev container"; long work belongs to `session_send`.
 
 ### S7. Batch on free, and cancel by id (MCP-44, MCP-45)
 
-2026-10-25, asked by the metallm session and approved by Pace: while a session is busy, prompts
+2026-10-25, asked by the orchestrator session and approved by Pace: while a session is busy, prompts
 from the person and the agent pile up and used to go in one per idle, each as its own turn.
 
 **Batch on free.** `session_send` still queues and answers `queued` at once. When the session
@@ -781,7 +1002,7 @@ the box, and a cancel still says `already_pasted`.
 
 ### S8. A pasted prompt says who sent it
 
-2026-11-08, asked by the metallm session and approved by Pace. A pasted prompt and a typed one
+2026-11-08, asked by the orchestrator session and approved by Pace. A pasted prompt and a typed one
 look the same to the session's Claude, so an orchestrator's send, or one it made for a person,
 read as the session's own person typing at the terminal (live 2026-11-07 18:39:44Z: an agent's
 vote prompt was answered as the person's). The sender the orchestrator writes into its own text
@@ -837,7 +1058,7 @@ pass it only when the aidc it talks to declares it.
 
 - A channel into Claude other than the pane. None is known that feeds a running interactive
   session; running `--print` into the same session would give one transcript two writers.
-- MetaLLM's handling of `speaker: "human"`. That change belongs to the metallm repo; this design
+- The orchestrator's handling of `speaker: "human"`. That change belongs to the orchestrator repo; this design
   only records the ordering constraint.
 - Engines other than Claude.
 - Detecting permission dialogs. aidc prevents them (`--dangerously-skip-permissions`, and
@@ -847,17 +1068,17 @@ pass it only when the aidc it talks to declares it.
 
 - Requirements: MCP-15..19, MCP-23, MCP-24..30, MCP-32..37 (`docs/requirements.md`).
 - Delivery path: `mcp/src/aidc_mcp/transcript.py` (`extract_completed_turns`, `human_prompt_text`),
-  `mcp/src/aidc_mcp/tools.py` (`_drain_once_body` settle gate, `_post_turn`).
-- Send path: `mcp/src/aidc_mcp/tools.py` (`session_send`, `_drain_pending_sends`,
-  `_enqueue_send`, `_inject`, `_session_state`, `_turn_verdict`, `_paste_reason`, `_check_free`,
-  `_wait_until_free`, `_wait_for_turn_end`, `_watch_for_echo`, `_load_persisted_queue`,
-  `_drop_prompts_of_removed_session`, `_notify_dropped`, `resume_on_startup`, `resume_watchers`,
-  `session_run`, `session_resend`);
-  `mcp/src/aidc_mcp/screen.py` (`classify`).
+  `mcp/src/aidc_mcp/service/delivery.py` (`_drain_once_body` settle gate, `resend`,
+  `resume_watches`), `service/callbacks.py` (`post_turn`).
+- Send path: `mcp/src/aidc_mcp/service/sending.py` (`send`, `_drain_pending_sends`,
+  `enqueue_send`, `inject`, `_check_free`, `wait_until_free`, `load_persisted_queue`,
+  `_drop_prompts_of_removed_session`, `_notify_prompts`, `resume_send_queues`);
+  `service/turns.py` (`session_state`, `turn_from_hooks`, `paste_reason`, `watch_for_echo`); `service/startup.py` (`resume`); `mcp/src/aidc_mcp/screen.py` (`classify`).
+  `mcp/src/aidc_mcp/tearstools/` holds the tools over them, served by `server.py`.
 - Turn info and join (S5): `transcript.open_turn`, `turns_view.turn_info`,
-  `tools._join_running_turn`, `tools._join_refusal`.
-- Headless runs (S6): `mcp/src/aidc_mcp/headless.py`, `mcp/src/aidc_mcp/disconnect.py`,
-  `tools._claim_headless`, `tools._stop_headless`, `tools._interrupt_headless`; the wrapper in
+  `service/sending.py` (`join_running_turn`, `_join_refusal`).
+- Headless runs (S6): `mcp/src/aidc_mcp/headless.py`,
+  `service/invoke.py` (`claim_headless`, `stop_headless`, `interrupt_headless`); the wrapper in
   `.devcontainer/Dockerfile` (`aidc-claude`).
 - Transcript mirror: `.devcontainer/transcript-mirror.sh`. tmux session: `.devcontainer/tmux-start.sh`.
-- MetaLLM callback contract: `api/src/api/v1/internal/callback.py` in the metallm repo.
+- The orchestrator callback contract: `api/src/api/v1/internal/callback.py` in the orchestrator repo.

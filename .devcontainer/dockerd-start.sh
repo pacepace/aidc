@@ -152,13 +152,43 @@ fuse_overlay_works() {
 # Start dockerd on one driver and wait up to ~15s for it to answer. The socket
 # file alone is not enough: dockerd creates it before initialising storage, so a
 # driver that fails leaves a socket behind a daemon that has already exited.
+# The inner Docker network's MTU: this container's own, when that is below Docker's default
+# 1500. A Kubernetes overlay (VXLAN and the like) carries smaller packets, and large transfers
+# from inner containers then stall and reset (seen on a 1450 pod network: a git clone reset
+# after 150 s). On a plain Docker host the container's MTU is 1500 and nothing is passed.
+# iface_mtu <iface>: the interface's MTU in this network namespace, from the kernel's
+# SIOCGIFMTU ioctl through perl (every image here has it), else from sysfs. The kernel first:
+# under Sysbox /sys/class/net lists the NODE's interfaces, so on a node whose own NIC is named
+# eth0 sysfs would answer with the node's MTU, not the pod's. Empty when unknown.
+iface_mtu() {
+    local iface="$1" sysfs="${AIDC_MTU_SYSFS:-/sys/class/net}" mtu
+    mtu=$(perl -e 'socket(my $s, 2, 2, 0) or exit 1; my $r = pack("a16 x16", $ARGV[0]);
+             ioctl($s, 0x8921, $r) or exit 1; print unpack("x16 i", $r), "\n"' "$iface" 2>/dev/null || true)
+    if [ -n "$mtu" ]; then
+        printf '%s\n' "$mtu"
+    elif [ -r "${sysfs}/${iface}/mtu" ]; then
+        cat "${sysfs}/${iface}/mtu"
+    fi
+}
+
+inner_mtu_args() {
+    local mtu
+    mtu=$(iface_mtu "${AIDC_MTU_IFACE:-eth0}")
+    case "$mtu" in ''|*[!0-9]*) return 0 ;; esac
+    [ "$mtu" -lt 1500 ] && printf -- '--mtu=%s' "$mtu"
+    return 0
+}
+
 start_dockerd() {
-    local driver="$1"
-    log "starting inner dockerd (logs: /var/log/aidc/dockerd.log, storage driver: ${driver})"
+    local driver="$1" mtu_arg
+    mtu_arg=$(inner_mtu_args)
+    log "starting inner dockerd (logs: /var/log/aidc/dockerd.log, storage driver: ${driver}${mtu_arg:+, ${mtu_arg}})"
     rm -f /var/run/docker.sock /var/run/docker.pid
+    # shellcheck disable=SC2086  # mtu_arg is one word or empty
     nohup dockerd \
         --host=unix:///var/run/docker.sock \
         --storage-driver="${driver}" \
+        ${mtu_arg} \
         >> /var/log/aidc/dockerd.log 2>&1 &
     local pid=$! waited=0
     while [ $waited -lt 30 ]; do

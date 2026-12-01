@@ -25,6 +25,8 @@ trap '' PIPE
 . "$AIDC_SCRIPTS/lib/network.sh"
 # shellcheck source=lib/egress.sh
 . "$AIDC_SCRIPTS/lib/egress.sh"
+# shellcheck source=lib/feeds.sh
+. "$AIDC_SCRIPTS/lib/feeds.sh"
 
 case "${1:-}" in
     -h|--help)
@@ -32,8 +34,9 @@ case "${1:-}" in
 aidc status [<name>]
 
 No arg   pass through to `aidc list` plus a session count.
-<name>   detailed per-session report: component health, taint status,
-         declared + adhoc port forwards, and the last few dev-container logs.
+<name>   detailed per-session report: component health, taint status, the
+         malware feeds (a lost feed or a stale list), declared + adhoc port
+         forwards, and the last few dev-container logs.
 EOF
         exit 0 ;;
 esac
@@ -79,21 +82,43 @@ done
 # Taint detail.
 POLICY_CT="$(container_name "$NAME" policy)"
 printf '\n-- taint status --\n'
-if docker exec "$POLICY_CT" test -f /var/state/tainted >/dev/null 2>&1; then
+# `test -f` says "no flag" by exiting 1 with nothing on stderr. docker exits 1 too when the
+# policy container is gone, stopped or paused, but says why on stderr: that is not a clean
+# session, and is said as such.
+taint_rc=0
+taint_err=$(docker exec "$POLICY_CT" test -f /var/state/tainted 2>&1 >/dev/null) || taint_rc=$?
+if [ "$taint_rc" -eq 0 ]; then
     printf 'TAINTED.\n'
     docker exec "$POLICY_CT" cat /var/state/tainted 2>/dev/null || true
-else
+elif [ "$taint_rc" -eq 1 ] && [ -z "$taint_err" ]; then
     printf 'clean.\n'
+else
+    printf 'unknown: the policy sidecar did not answer (%s).\n' "${taint_err:-docker exec exited ${taint_rc}}"
+fi
+
+# The malware feeds behind the blocklist (#60): a lost feed or a refresh that stopped, from the
+# refresher's state file. A refresher that cannot be asked is unknown, never fine.
+printf '\n-- malware feeds --\n'
+REFRESHER_CT="$(container_name "$NAME" refresher)"
+if fstate=$(docker exec "$REFRESHER_CT" sh -c 'cat /etc/squid/aidc-feeds.state 2>/dev/null; true' 2>/dev/null); then
+    aidc_feeds_describe "$fstate" "$(date +%s)" | sed 's/^/  /'
+else
+    printf '  unknown: the refresher sidecar did not answer\n'
 fi
 
 DEV_CT="$(container_name "$NAME" dev)"
 
 # Port forwards: declared (from compose, baked at create time) + adhoc
-# (from `aidc proxy`, one socat sidecar per forward).
+# (from `aidc proxy`, one socat sidecar per forward). Declared ports are published by the
+# aidc-<s>-dfwd-<host port> sidecars (the dev container is on an internal network and publishes
+# nothing), and by the dev container itself only on a session from before those sidecars.
 printf '\n-- port forwards --\n'
-declared_ports=$(docker inspect "$DEV_CT" \
-    --format '{{range $p, $b := .NetworkSettings.Ports}}{{if $b}}{{(index $b 0).HostPort}}:{{$p}}{{"\n"}}{{end}}{{end}}' \
-    2>/dev/null | sed 's|/tcp$||' | awk 'NF')
+declared_ports=$( {
+    aidc_declared_forwards "$NAME"
+    docker inspect "$DEV_CT" \
+        --format '{{range $p, $b := .NetworkSettings.Ports}}{{if $b}}{{(index $b 0).HostPort}}:{{$p}}{{"\n"}}{{end}}{{end}}' \
+        2>/dev/null | sed 's|/tcp$||'
+} | awk 'NF && !seen[$0]++')
 if [ -n "$declared_ports" ]; then
     printf '  declared:\n'
     printf '%s\n' "$declared_ports" | while IFS= read -r line; do

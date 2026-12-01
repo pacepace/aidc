@@ -355,7 +355,8 @@ risk_surfaces:
   - mcp/src/aidc_mcp/auth.py
   - mcp/src/aidc_mcp/scope.py
   - mcp/src/aidc_mcp/server.py
-  - mcp/src/aidc_mcp/tools.py
+  - mcp/src/aidc_mcp/tearstools/
+  - mcp/src/aidc_mcp/authz.py
   - mcp/src/aidc_mcp/resources.py
   - mcp/src/aidc_mcp/transcript.py
   - scripts/cmd-mcp.sh
@@ -512,7 +513,7 @@ operator_verification_required: false
 # Set to `null` to disable it entirely; raise it if this repo genuinely reviews
 # more. A budget that gets `--force`d past every time is a budget set wrong.
 
-review_round_budget: 6
+review_round_budget: 40
 
 # =============================================================================
 # API VERSIONING DECISION (advisory resolution fact, v2.2+)
@@ -599,3 +600,5 @@ backlog_service_repo: pacepace/aidc
 
 # Decided 2026-09-22 (Pace: "A"). The MCP control plane follows aidc's version number.
 api_versioning_decided: "semver on the MCP interface: additions (a tool, a field, a default-off setting) in any release; removing or changing an existing tool, field, callback or error code only in a major release, announced in the CHANGELOG"
+
+tests_dirs: mcp/tests tests

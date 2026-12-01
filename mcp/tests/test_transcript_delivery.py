@@ -6,26 +6,20 @@ post function and no-op sleep, against fixture transcript files in tmp dirs.
 import asyncio
 import json
 import os
+import sqlite3
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from aidc_mcp import store as state_store
 from aidc_mcp import transcript as ts
-from aidc_mcp.tools import (
-    _LOOP_GUARD_BACKSTOP,
-    _LOOP_GUARD_IDLE_RESET_S,
-    _LOOP_GUARD_MAX_CONSECUTIVE,
-    _STALE_PIN_RECOVER_POLLS,
-    _TORN_READ_RECOVER_POLLS,
-    _baseline_watermark,
-    _consumed_idle_counts,
-    _deliver_with_retry,
-    _drain_locks,
-    _drain_transcript_once,
-    _PermanentDeliveryError,
-    _post_turn,
-)
+from aidc_mcp.service import callbacks as cbk
+from aidc_mcp.service import delivery as dlv
+from aidc_mcp.service import state as ss
+from aidc_mcp.service import turns as tn
+from tests.logs import log_event_patched, patch_log_event
+from tests.statefiles import dead_letters, forget, put_raw, stored
 
 
 class _EmptyStrError(Exception):
@@ -98,22 +92,22 @@ class Recorder:
         return True
 
 
-# --- _deliver_with_retry -----------------------------------------------------
+# --- cbk.deliver_with_retry -----------------------------------------------------
 
 class TestDeliverWithRetry:
     async def test_succeeds_first_try(self):
         rec = Recorder()
-        assert await _deliver_with_retry(ts.Turn("a1", "x"), post_fn=rec, sleep_fn=_nosleep) is True
+        assert await cbk.deliver_with_retry(ts.Turn("a1", "x"), post_fn=rec, sleep_fn=_nosleep) is True
         assert rec.calls == 1
 
     async def test_retries_then_succeeds(self):
         rec = Recorder(fail_times=2)
-        assert await _deliver_with_retry(ts.Turn("a1", "x"), post_fn=rec, sleep_fn=_nosleep) is True
+        assert await cbk.deliver_with_retry(ts.Turn("a1", "x"), post_fn=rec, sleep_fn=_nosleep) is True
         assert rec.calls == 3
 
     async def test_budget_exhausted_returns_false(self):
         rec = Recorder(always_fail=True)
-        ok = await _deliver_with_retry(ts.Turn("a1", "x"), post_fn=rec, sleep_fn=_nosleep, budget=5.0)
+        ok = await cbk.deliver_with_retry(ts.Turn("a1", "x"), post_fn=rec, sleep_fn=_nosleep, budget=5.0)
         assert ok is False
         assert rec.calls >= 2  # tried a couple times before the next backoff blew the budget
 
@@ -126,17 +120,17 @@ class TestDeliverWithRetry:
         async def gone(turn, attempt):
             nonlocal calls
             calls += 1
-            raise _PermanentDeliveryError(404)
+            raise cbk._PermanentDeliveryError(404)
 
-        ok = await _deliver_with_retry(ts.Turn("a1", "x"), post_fn=gone, sleep_fn=_nosleep)
+        ok = await cbk.deliver_with_retry(ts.Turn("a1", "x"), post_fn=gone, sleep_fn=_nosleep)
         assert ok is False
         assert calls == 1  # <-- did NOT retry the dead conversation
 
 
-# --- _drain_transcript_once (forward-only: first pass baselines, no replay) ----
+# --- dlv._drain_transcript_once (forward-only: first pass baselines, no replay) ----
 
 async def _drain(base, state, rec, session="sess", conv="conv"):
-    await _drain_transcript_once(session, conv, "http://cb", transcripts_base=base,
+    await dlv._drain_transcript_once(session, conv, "http://cb", transcripts_base=base,
                                  state_dir=state, post_fn=rec, sleep_fn=_nosleep)
 
 
@@ -173,6 +167,69 @@ class TestDrain:
         await _drain(base, state, rec)              # dedup
         assert rec.delivered == ["a2", "a3"]
 
+    @staticmethod
+    def _filler(uuid, at):
+        """Claude Code's own line closing a turn that ended with no reply, written once the
+        next prompt comes (live 2026-11-27, Claude Code 2.1.332)."""
+        return _ts({"type": "assistant", "uuid": uuid, "message": {
+            "role": "assistant", "model": ts.SYNTHETIC_MODEL, "stop_reason": "stop_sequence",
+            "content": [{"type": "text", "text": ts.NO_RESPONSE_FILLER}]}}, at)
+
+    async def test_a_turn_cut_off_before_the_watch_is_not_delivered_when_closed(self, tmp_path):
+        """A turn cut off in an earlier run (its tool call rejected, then Claude restarted)
+        is still open when the watch starts; the next prompt makes Claude Code close it with
+        its filler. That is history: the watch delivers the new turn only."""
+        base = tmp_path / "t"; state = tmp_path / "s"
+        old = "2020-01-01T00:00:00.000Z"
+        hist = [_ts(_user("u1", "a"), old), _ts(_assistant("a1", "OLD"), old),
+                _ts(_user("u2", "git request 1 waits"), old),
+                _ts(_assistant("a2", None, stop="tool_use"), old)]
+        _mk_transcript(base, "sess", "sid1", hist)
+        rec = Recorder()
+        await _drain(base, state, rec)              # the watch starts
+        new = "2100-01-01T00:00:00.000Z"
+        _mk_transcript(base, "sess", "sid1", hist + [
+            self._filler("f1", new), _ts(_user("u3", "git request 2 waits"), new),
+            _ts(_assistant("a3", "NEW"), new)])
+        await _drain(base, state, rec)
+        assert rec.delivered == ["a3"]
+        assert ts.load_watermark(state, "sess", "conv").last_delivered_uuid == "a3"
+
+    async def test_a_turn_cut_off_within_the_clock_slack_is_delivered(self, tmp_path):
+        """The transcript's times are the session's clock, the watch's anchor the MCP
+        server's (different nodes on Kubernetes): a turn cut off a few seconds before the
+        watch began is within their skew, so it is delivered, never skipped as history."""
+        import datetime as _dt
+        base = tmp_path / "t"; state = tmp_path / "s"
+        near = (_dt.datetime.now(_dt.UTC) - _dt.timedelta(seconds=dlv.CLOCK_SLACK_S / 3)
+                ).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        old = "2020-01-01T00:00:00.000Z"
+        hist = [_ts(_user("u1", "a"), old), _ts(_assistant("a1", "OLD"), old),
+                _ts(_user("u2", "git request 1 waits"), near),
+                _ts(_assistant("a2", None, stop="tool_use"), near)]
+        _mk_transcript(base, "sess", "sid1", hist)
+        rec = Recorder()
+        await _drain(base, state, rec)
+        new = "2100-01-01T00:00:00.000Z"
+        _mk_transcript(base, "sess", "sid1", hist + [
+            self._filler("f1", new), _ts(_user("u3", "git request 2 waits"), new),
+            _ts(_assistant("a3", "NEW"), new)])
+        await _drain(base, state, rec)
+        assert rec.delivered == ["f1", "a3"]
+
+    async def test_a_turn_cut_off_while_watched_is_still_delivered_when_closed(self, tmp_path):
+        base = tmp_path / "t"; state = tmp_path / "s"
+        old, new = "2020-01-01T00:00:00.000Z", "2100-01-01T00:00:00.000Z"
+        hist = [_ts(_user("u1", "a"), old), _ts(_assistant("a1", "OLD"), old)]
+        _mk_transcript(base, "sess", "sid1", hist)
+        rec = Recorder()
+        await _drain(base, state, rec)
+        _mk_transcript(base, "sess", "sid1", hist + [
+            _ts(_user("u2", "b"), new), _ts(_assistant("a2", None, stop="tool_use"), new),
+            self._filler("f1", new)])
+        await _drain(base, state, rec)
+        assert rec.delivered == ["f1"]
+
     async def test_baseline_persists_across_restart_no_replay(self, tmp_path):
         """A re-baseline with no new history re-anchors to the same turn — so a
         re-register (e.g. after MCP restart) never replays already-seen history."""
@@ -181,7 +238,7 @@ class TestDrain:
         rec = Recorder()
         await _drain(base, state, rec)              # baseline
         # Simulate restart: the watcher is gone but the mark file remains.
-        await _baseline_watermark("sess", "conv", transcripts_base=base, state_dir=state)
+        await dlv._baseline_watermark("sess", "conv", transcripts_base=base, state_dir=state)
         await _drain(base, state, rec)
         assert rec.delivered == []                  # still no replay
 
@@ -202,7 +259,7 @@ class TestDrain:
         ]
         _mk_transcript(base, "sess", "sid1", backlog)
         # Reconnect: the re-baseline must SKIP the gap, not deliver GAP-1/GAP-2.
-        await _baseline_watermark("sess", "conv", transcripts_base=base, state_dir=state)
+        await dlv._baseline_watermark("sess", "conv", transcripts_base=base, state_dir=state)
         await _drain(base, state, rec)
         assert rec.delivered == []                  # <-- backlog NOT caught up
         assert ts.load_watermark(state, "sess", "conv").last_delivered_uuid == "a3"
@@ -224,7 +281,7 @@ class TestDrain:
         mark.last_delivery_at = 12345.0
         ts.save_watermark(state, mark)
         # Reconnect re-baseline: run must survive.
-        await _baseline_watermark("sess", "conv", transcripts_base=base, state_dir=state)
+        await dlv._baseline_watermark("sess", "conv", transcripts_base=base, state_dir=state)
         after = ts.load_watermark(state, "sess", "conv")
         assert after.consecutive_deliveries == 7
         assert after.last_delivery_at == 12345.0
@@ -244,7 +301,7 @@ class TestDrain:
         _mk_transcript(base, "sess", "sidB",
                        [_user("x1", "z"), _assistant("b1", "SIBLING")], mtime=9000)
         # Reconnect re-baseline: must stay pinned to sidA, NOT jump to sidB.
-        await _baseline_watermark("sess", "conv", transcripts_base=base, state_dir=state)
+        await dlv._baseline_watermark("sess", "conv", transcripts_base=base, state_dir=state)
         mark = ts.load_watermark(state, "sess", "conv")
         assert mark.session_id == "sidA"            # pin preserved by prefer_session_id
         assert mark.last_delivered_uuid == "a1"     # anchored at sidA's end, not sidB's
@@ -272,7 +329,7 @@ class TestDrain:
         # Simulate the mirror caught mid-rewrite: the SAME session_id file now
         # reads back truncated, ending before a3 (and even before a1's line).
         _mk_transcript(base, "sess", "sid1", full[:1])  # only the leading user line
-        await _baseline_watermark("sess", "conv", transcripts_base=base, state_dir=state)
+        await dlv._baseline_watermark("sess", "conv", transcripts_base=base, state_dir=state)
         after_torn = ts.load_watermark(state, "sess", "conv")
         assert after_torn.last_delivered_uuid == "a3"   # NOT rewound to "" or a1/a2
         assert after_torn.session_id == "sid1"
@@ -317,14 +374,14 @@ class TestDrain:
         rec = Recorder()
         await _drain(base, state, rec)                       # baseline past SEED
         assert rec.delivered == []
-        # faidh blocks on a question — the transcript simply ends on the ask line.
+        # demo blocks on a question — the transcript simply ends on the ask line.
         blocked = seed + [_user("u1", "go"), _ask_line("ask1")]
         _mk_transcript(base, "sess", "sid1", blocked)
         await _drain(base, state, rec)
         assert rec.delivered == ["ask1"]                     # <-- was silently dropped before
         await _drain(base, state, rec)
         assert rec.delivered == ["ask1"]                     # dedup, no re-deliver
-        # The answer arrives (tool_result) and faidh continues to a normal turn.
+        # The answer arrives (tool_result) and demo continues to a normal turn.
         answered = blocked + [
             {"type": "user", "uuid": "tr1", "message": {"role": "user",
              "content": [{"type": "tool_result", "content": "A"}]}},
@@ -348,9 +405,9 @@ class TestDrain:
                 return False
 
         await _drain(base, state, AlwaysFail())
-        dl = list((state / "dead-letter").glob("*.json"))
+        dl = dead_letters(state)
         assert len(dl) == 1
-        assert json.loads(dl[0].read_text())["turn_uuid"] == "a1"
+        assert dl[0]["turn_uuid"] == "a1"
         assert ts.load_watermark(state, "sess", "conv").last_delivered_uuid == "a1"
         # A later turn still delivers (a1 didn't block the line).
         _mk_transcript(base, "sess", "sid1", [
@@ -435,10 +492,10 @@ class TestDrain:
         """A watcher pinned to a DEAD session — its transcript lingers on disk but
         the resume anchor is gone for good (torn final line / compaction) — must
         NOT torn_read_skip forever when a NEWER session transcript exists. After
-        _TORN_READ_RECOVER_POLLS consecutive misses it rotates: forward-baselines
+        dlv._TORN_READ_RECOVER_POLLS consecutive misses it rotates: forward-baselines
         onto the newest session and resumes delivery there.
 
-        Regression for prod 019f1fde: the faidh watcher was welded to the runaway
+        Regression for prod 019f1fde: the demo watcher was welded to the runaway
         session's 34MB transcript (killed mid-write → torn final line → anchor
         unparseable) and stuck in torn_read_skip for 40+ min while the live session
         (a fresh transcript after the container rebuild) went undelivered."""
@@ -463,7 +520,7 @@ class TestDrain:
                        [_user("v0", "seed"), _assistant("b0", "SEED")], mtime=2000)
         # Below the threshold: keep skipping, stay pinned to A (no premature rotate,
         # so a transient torn read next to an mtime-flapped sibling can't divert us).
-        for _ in range(_TORN_READ_RECOVER_POLLS - 1):
+        for _ in range(dlv._TORN_READ_RECOVER_POLLS - 1):
             await _drain(base, state, rec)
         assert ts.load_watermark(state, "sess", "conv").session_id == "A"
         assert rec.delivered == ["a1"]
@@ -504,7 +561,7 @@ class TestDrain:
         _mk_transcript(base, "sess", "B", [
             _ts(_user("v0", "later"), "2026-09-17T04:05:00.000Z"),
         ], mtime=2000)
-        for _ in range(_TORN_READ_RECOVER_POLLS):
+        for _ in range(dlv._TORN_READ_RECOVER_POLLS):
             await _drain(base, state, rec)
         await _drain(base, state, rec)
 
@@ -516,7 +573,7 @@ class TestDrain:
             _ts(_user("v0", "later"), "2026-09-17T04:05:00.000Z"),
             _ts(_assistant("b1", "NEW"), "2026-09-17T04:05:01.000Z"),
         ], mtime=2100)
-        for _ in range(_STALE_PIN_RECOVER_POLLS + 2):
+        for _ in range(dlv._STALE_PIN_RECOVER_POLLS + 2):
             await _drain(base, state, rec)
         assert ts.load_watermark(state, "sess", "conv").session_id == "B"
         # B's own reply, written after this conversation connected, follows (MCP-35).
@@ -540,7 +597,7 @@ class TestDrain:
             _ts(_user("u1", "q"), "2026-09-17T04:01:00.000Z"),
             _ts(_assistant("a1", "STRANDED"), "2026-09-17T04:01:02.000Z"),
         ])
-        for _ in range(_TORN_READ_RECOVER_POLLS + 1):
+        for _ in range(dlv._TORN_READ_RECOVER_POLLS + 1):
             await _drain(base, state, rec)
 
         assert rec.delivered == ["a1"]
@@ -552,7 +609,7 @@ class TestDrain:
         monkeypatch.setattr(ts, "now_iso", lambda: "2026-07-04T04:00:02Z")
         base = tmp_path / "t"; state = tmp_path / "s"
         sess, conv = "guard", "c"
-        _consumed_idle_counts.pop((sess, conv), None)
+        ss.consumed_idle_counts.pop((sess, conv), None)
         _mk_transcript(base, sess, "old", [
             _ts(_user("u1", "hi"), "2026-07-04T04:00:00.000Z"),
             _ts(_assistant("a1", "OLD"), "2026-07-04T04:00:01.000Z"),
@@ -568,7 +625,7 @@ class TestDrain:
             _ts(_user("u2", "go"), "2026-07-04T18:00:00.000Z"),
             _ts(_assistant("b1", "NEW"), "2026-07-04T18:00:01.000Z"),
         ])
-        for _ in range(_STALE_PIN_RECOVER_POLLS + 1):
+        for _ in range(dlv._STALE_PIN_RECOVER_POLLS + 1):
             await _drain(base, state, rec, sess, conv)
 
         moved = ts.load_watermark(state, sess, conv)
@@ -605,7 +662,7 @@ class TestDrain:
         _mk_transcript(base, "sess", "B", [
             _ts(_user("v0", "later"), "2026-09-17T04:05:00.000Z"),
         ], mtime=2000)
-        for _ in range(_TORN_READ_RECOVER_POLLS + 1):
+        for _ in range(dlv._TORN_READ_RECOVER_POLLS + 1):
             await _drain(base, state, rec)
 
         assert rec.delivered == ["a1"]                 # not sent twice
@@ -617,7 +674,7 @@ class TestDrain:
         must still progress: deliver the continuation, never wedge, never replay."""
         base = tmp_path / "t"; state = tmp_path / "s"
         _mk_transcript(base, "sess", "sid1", [_user("u0", "seed"), _assistant("a0", "SEED")])
-        await _baseline_watermark("sess", "conv", transcripts_base=base, state_dir=state)
+        await dlv._baseline_watermark("sess", "conv", transcripts_base=base, state_dir=state)
         rec = Recorder()
         # Premature: only the first segment exists when we deliver (settle off).
         _mk_transcript(base, "sess", "sid1", [
@@ -647,12 +704,12 @@ class TestDrain:
         stopped growing for settle_seconds — so a still-streaming burst coalesces."""
         base = tmp_path / "t"; state = tmp_path / "s"
         _mk_transcript(base, "sess", "sid1", [_user("u0", "seed"), _assistant("a0", "SEED")])
-        await _baseline_watermark("sess", "conv", transcripts_base=base, state_dir=state)
+        await dlv._baseline_watermark("sess", "conv", transcripts_base=base, state_dir=state)
         clock = [100.0]
         rec = Recorder()
 
         async def drain():
-            await _drain_transcript_once("sess", "conv", "http://cb", transcripts_base=base,
+            await dlv._drain_transcript_once("sess", "conv", "http://cb", transcripts_base=base,
                                          state_dir=state, post_fn=rec, sleep_fn=_nosleep,
                                          settle_seconds=4.0, now_fn=lambda: clock[0])
 
@@ -680,17 +737,17 @@ class TestDrain:
         assert rec.delivered == ["real"]
 
 
-# --- _post_turn instrumentation (MCP-19; the original "logs why" contract) ----
+# --- cbk.post_turn instrumentation (MCP-19; the original "logs why" contract) ----
 
 class TestPostTurnInstrumentation:
     async def _events_for(self, post_side_effect):
         logged = []
         with (
-            patch("aidc_mcp.tools.httpx.AsyncClient", return_value=_http_client(post_side_effect)),
-            patch("aidc_mcp.tools._load_token", return_value="tok"),
-            patch("aidc_mcp.tools.log_event", side_effect=lambda k, **f: logged.append((k, f))),
+            patch("httpx.AsyncClient", return_value=_http_client(post_side_effect)),
+            patch("aidc_mcp.auth.load_token", return_value="tok"),
+            log_event_patched(side_effect=lambda k, **f: logged.append((k, f))),
         ):
-            ok = await _post_turn("http://cb", "conv", ts.Turn("a1", "hi"), attempt=0, session="faidh")
+            ok = await cbk.post_turn("http://cb", "conv", ts.Turn("a1", "hi"), attempt=0, session="demo")
         return ok, logged
 
     async def test_payload_carries_session_name(self):
@@ -708,15 +765,15 @@ class TestPostTurnInstrumentation:
             return MagicMock(is_success=True, status_code=202, text="")
 
         with (
-            patch("aidc_mcp.tools.httpx.AsyncClient", return_value=_http_client(ok_post)),
-            patch("aidc_mcp.tools._load_token", return_value="tok"),
-            patch("aidc_mcp.tools.log_event"),
+            patch("httpx.AsyncClient", return_value=_http_client(ok_post)),
+            patch("aidc_mcp.auth.load_token", return_value="tok"),
+            log_event_patched(),
         ):
-            ok = await _post_turn("http://cb", "conv", ts.Turn("a1", "hi"),
-                                  attempt=0, session="faidh")
+            ok = await cbk.post_turn("http://cb", "conv", ts.Turn("a1", "hi"),
+                                  attempt=0, session="demo")
 
         assert ok is True
-        assert captured["session"] == "faidh"
+        assert captured["session"] == "demo"
         # the existing contract fields are unchanged
         assert captured["content"] == "hi"
         assert captured["source"] == "agent_watch"
@@ -732,13 +789,13 @@ class TestPostTurnInstrumentation:
             return MagicMock(is_success=True, status_code=202, text="")
 
         with (
-            patch("aidc_mcp.tools.httpx.AsyncClient", return_value=_http_client(ok_post)),
-            patch("aidc_mcp.tools._load_token", return_value="tok"),
-            patch("aidc_mcp.tools.log_event"),
+            patch("httpx.AsyncClient", return_value=_http_client(ok_post)),
+            patch("aidc_mcp.auth.load_token", return_value="tok"),
+            log_event_patched(),
         ):
-            await _post_turn("http://cb", "conv",
+            await cbk.post_turn("http://cb", "conv",
                              ts.Turn("a1", "hi", prompt_origin="terminal"),
-                             attempt=0, session="faidh")
+                             attempt=0, session="demo")
         assert captured["prompt_origin"] == "terminal"
         assert "sent_by" not in captured
 
@@ -750,13 +807,13 @@ class TestPostTurnInstrumentation:
             return MagicMock(is_success=True, status_code=202, text="")
 
         with (
-            patch("aidc_mcp.tools.httpx.AsyncClient", return_value=_http_client(ok_post)),
-            patch("aidc_mcp.tools._load_token", return_value="tok"),
-            patch("aidc_mcp.tools.log_event"),
+            patch("httpx.AsyncClient", return_value=_http_client(ok_post)),
+            patch("aidc_mcp.auth.load_token", return_value="tok"),
+            log_event_patched(),
         ):
-            await _post_turn("http://cb", "conv",
+            await cbk.post_turn("http://cb", "conv",
                              ts.Turn("a1", "hi", prompt_origin="person", sent_by="u-1"),
-                             attempt=0, session="faidh")
+                             attempt=0, session="demo")
         assert (captured["prompt_origin"], captured["sent_by"]) == ("person", "u-1")
 
     async def test_failed_post_logs_type_and_nonempty_repr(self):
@@ -780,7 +837,7 @@ class TestPostTurnInstrumentation:
         assert f["retryable"] is True
 
     async def test_404_raises_permanent_and_is_marked_non_retryable(self):
-        """404 conversation-gone is permanent: _post_turn raises rather than
+        """404 conversation-gone is permanent: cbk.post_turn raises rather than
         returning False, so the retry loop stops instead of hammering."""
         async def gone(*a, **kw):
             return MagicMock(is_success=False, status_code=404,
@@ -788,14 +845,14 @@ class TestPostTurnInstrumentation:
 
         logged = []
         with (
-            patch("aidc_mcp.tools.httpx.AsyncClient", return_value=_http_client(gone)),
-            patch("aidc_mcp.tools._load_token", return_value="tok"),
-            patch("aidc_mcp.tools.log_event", side_effect=lambda k, **f: logged.append((k, f))),
+            patch("httpx.AsyncClient", return_value=_http_client(gone)),
+            patch("aidc_mcp.auth.load_token", return_value="tok"),
+            log_event_patched(side_effect=lambda k, **f: logged.append((k, f))),
         ):
             try:
-                await _post_turn("http://cb", "conv", ts.Turn("a1", "hi"), attempt=0, session="faidh")
+                await cbk.post_turn("http://cb", "conv", ts.Turn("a1", "hi"), attempt=0, session="demo")
                 raised = False
-            except _PermanentDeliveryError as exc:
+            except cbk._PermanentDeliveryError as exc:
                 raised = True
                 assert exc.status == 404
         assert raised
@@ -823,18 +880,18 @@ class TestPostTurnInstrumentation:
 
 
 # --- loop guard (prod incident 2026-07-03: orchestrator<->session runaway) ----
-# A runaway where the orchestrator (MetaLLM) and a session answer each other forever
+# A runaway where the orchestrator (the orchestrator) and a session answer each other forever
 # has no natural end, so the guard caps an unbroken run of deliveries; only a long
 # idle gap resets it, so a slow runaway still trips. The run is durable so a short MCP
 # restart stays latched. It counts only replies to the orchestrator's own prompts: a
 # prompt typed at the terminal (or sent for a person) puts a human in the loop, which
 # a runaway never has, and resets the run. 2026-10-08: counting every delivery dropped
-# metallm's reply to the 11th of Pace's prompts that morning, the 21st delivery
+# The orchestrator's reply to the 11th of Pace's prompts that morning, the 21st delivery
 # counting the task notifications between them.
 
 class TestLoopGuard:
     async def _drain_at(self, base, state, rec, wall):
-        await _drain_transcript_once(
+        await dlv._drain_transcript_once(
             "sess", "conv", "http://cb", transcripts_base=base, state_dir=state,
             post_fn=rec, sleep_fn=_nosleep, wall_now_fn=lambda: wall,
         )
@@ -867,13 +924,13 @@ class TestLoopGuard:
         rec = Recorder()
         await self._drain_at(base, state, rec, wall=1000.0)          # baseline
         overflow = 5
-        _mk_transcript(base, "sess", "sid1", self._turns(_LOOP_GUARD_MAX_CONSECUTIVE + overflow, state))
+        _mk_transcript(base, "sess", "sid1", self._turns(dlv._LOOP_GUARD_MAX_CONSECUTIVE + overflow, state))
         await self._drain_at(base, state, rec, wall=1000.0)          # constant clock -> one run
-        assert rec.delivered == [f"a{i}" for i in range(1, _LOOP_GUARD_MAX_CONSECUTIVE + 1)]
-        assert len(list((state / "dead-letter").glob("*.json"))) == overflow
+        assert rec.delivered == [f"a{i}" for i in range(1, dlv._LOOP_GUARD_MAX_CONSECUTIVE + 1)]
+        assert len(dead_letters(state)) == overflow
         mark = ts.load_watermark(state, "sess", "conv")
-        assert mark.last_delivered_uuid == f"a{_LOOP_GUARD_MAX_CONSECUTIVE + overflow}"
-        assert mark.consecutive_deliveries == _LOOP_GUARD_MAX_CONSECUTIVE + overflow
+        assert mark.last_delivered_uuid == f"a{dlv._LOOP_GUARD_MAX_CONSECUTIVE + overflow}"
+        assert mark.consecutive_deliveries == dlv._LOOP_GUARD_MAX_CONSECUTIVE + overflow
 
     async def test_slow_deliveries_still_trip(self, tmp_path):
         """Regression for the 019f1fde dodge: deliveries spaced far beyond the old
@@ -889,13 +946,13 @@ class TestLoopGuard:
         # One new turn per pass, each spaced a quarter of the idle reset apart:
         # far slower than the old fast gap (would have reset every time), but not
         # idle, so the run accumulates and trips.
-        slow_gap = _LOOP_GUARD_IDLE_RESET_S / 4
-        for i in range(1, _LOOP_GUARD_MAX_CONSECUTIVE + overflow + 1):
+        slow_gap = dlv._LOOP_GUARD_IDLE_RESET_S / 4
+        for i in range(1, dlv._LOOP_GUARD_MAX_CONSECUTIVE + overflow + 1):
             _mk_transcript(base, "sess", "sid1", self._turns(i, state))     # one new turn per pass
             wall += slow_gap
             await self._drain_at(base, state, rec, wall=wall)
-        assert rec.delivered == [f"a{i}" for i in range(1, _LOOP_GUARD_MAX_CONSECUTIVE + 1)]
-        assert len(list((state / "dead-letter").glob("*.json"))) == overflow
+        assert rec.delivered == [f"a{i}" for i in range(1, dlv._LOOP_GUARD_MAX_CONSECUTIVE + 1)]
+        assert len(dead_letters(state)) == overflow
 
     async def test_long_idle_resets_the_run(self, tmp_path):
         """A genuinely idle gap (orchestrator stopped driving, longer than any
@@ -908,19 +965,19 @@ class TestLoopGuard:
         await self._drain_at(base, state, rec, wall=1000.0)          # baseline
         wall = 1000.0
         # Deliver right up to the cap (not over), rapid.
-        for i in range(1, _LOOP_GUARD_MAX_CONSECUTIVE + 1):
+        for i in range(1, dlv._LOOP_GUARD_MAX_CONSECUTIVE + 1):
             _mk_transcript(base, "sess", "sid1", self._turns(i, state))
             wall += 1.0
             await self._drain_at(base, state, rec, wall=wall)
-        assert len(rec.delivered) == _LOOP_GUARD_MAX_CONSECUTIVE
-        assert not (state / "dead-letter").exists()                  # at cap, not over
+        assert len(rec.delivered) == dlv._LOOP_GUARD_MAX_CONSECUTIVE
+        assert dead_letters(state) == []                  # at cap, not over
         # A long idle, then one more turn: the idle resets the run, so the turn
         # delivers instead of tripping (it would trip without the reset).
-        _mk_transcript(base, "sess", "sid1", self._turns(_LOOP_GUARD_MAX_CONSECUTIVE + 1, state))
-        wall += _LOOP_GUARD_IDLE_RESET_S + 1
+        _mk_transcript(base, "sess", "sid1", self._turns(dlv._LOOP_GUARD_MAX_CONSECUTIVE + 1, state))
+        wall += dlv._LOOP_GUARD_IDLE_RESET_S + 1
         await self._drain_at(base, state, rec, wall=wall)
-        assert rec.delivered[-1] == f"a{_LOOP_GUARD_MAX_CONSECUTIVE + 1}"
-        assert not (state / "dead-letter").exists()
+        assert rec.delivered[-1] == f"a{dlv._LOOP_GUARD_MAX_CONSECUTIVE + 1}"
+        assert dead_letters(state) == []
 
     async def test_empty_turns_do_not_count(self, tmp_path):
         """Empty (tool-only) turns are not deliveries and must not advance the
@@ -933,15 +990,15 @@ class TestLoopGuard:
         # If empties counted, 2*MAX would trip mid-way; they don't, so all MAX
         # reals deliver.
         objs = [_user("u0", "seed"), _assistant("a0", "SEED")]
-        for i in range(1, _LOOP_GUARD_MAX_CONSECUTIVE + 1):
+        for i in range(1, dlv._LOOP_GUARD_MAX_CONSECUTIVE + 1):
             objs += [_user(f"ue{i}", "x"), _assistant(f"e{i}", None)]   # empty
             objs += [_user(f"ur{i}", "y"), _assistant(f"a{i}", f"r{i}")]  # real
             ts.record_sent_prompt(state, "sess", "x")                     # the orchestrator's
             ts.record_sent_prompt(state, "sess", "y")
         _mk_transcript(base, "sess", "sid1", objs)
         await self._drain_at(base, state, rec, wall=1000.0)
-        assert rec.delivered == [f"a{i}" for i in range(1, _LOOP_GUARD_MAX_CONSECUTIVE + 1)]
-        assert not (state / "dead-letter").exists()
+        assert rec.delivered == [f"a{i}" for i in range(1, dlv._LOOP_GUARD_MAX_CONSECUTIVE + 1)]
+        assert dead_letters(state) == []
 
     async def test_short_restart_stays_latched(self, tmp_path):
         """The run is durable, so an MCP restart shorter than the idle reset (mark
@@ -950,13 +1007,13 @@ class TestLoopGuard:
         _mk_transcript(base, "sess", "sid1", [_user("u0", "seed"), _assistant("a0", "SEED")])
         rec = Recorder()
         await self._drain_at(base, state, rec, wall=1000.0)          # baseline
-        _mk_transcript(base, "sess", "sid1", self._turns(_LOOP_GUARD_MAX_CONSECUTIVE + 1, state))
+        _mk_transcript(base, "sess", "sid1", self._turns(dlv._LOOP_GUARD_MAX_CONSECUTIVE + 1, state))
         await self._drain_at(base, state, rec, wall=1000.0)          # trips on the overflow
-        assert len(rec.delivered) == _LOOP_GUARD_MAX_CONSECUTIVE
+        assert len(rec.delivered) == dlv._LOOP_GUARD_MAX_CONSECUTIVE
         # "Restart": fresh Recorder + one more turn, gap < idle reset. The persisted
         # run is already past the cap, so the new turn is dropped — no resume.
         rec2 = Recorder()
-        _mk_transcript(base, "sess", "sid1", self._turns(_LOOP_GUARD_MAX_CONSECUTIVE + 2, state))
+        _mk_transcript(base, "sess", "sid1", self._turns(dlv._LOOP_GUARD_MAX_CONSECUTIVE + 2, state))
         await self._drain_at(base, state, rec2, wall=1001.0)         # 1s later, < idle reset
         assert rec2.delivered == []
 
@@ -967,7 +1024,7 @@ class TestLoopGuard:
                 _assistant(uuid, f"noted {n}")]
 
     async def test_a_morning_at_the_terminal_never_trips(self, tmp_path):
-        """2026-10-08 at metallm: prompts typed at the terminal, each with task
+        """2026-10-08 at the orchestrator: prompts typed at the terminal, each with task
         notifications answered between them, and no orchestrator prompt at all. Every
         reply is delivered, well past the cap, with nothing dead-lettered."""
         base = tmp_path / "t"; state = tmp_path / "s"
@@ -976,14 +1033,14 @@ class TestLoopGuard:
         await self._drain_at(base, state, rec, wall=1000.0)          # baseline
         objs = [_user("u0", "seed"), _assistant("a0", "SEED")]
         want = []
-        for i in range(1, _LOOP_GUARD_MAX_CONSECUTIVE + 1):
+        for i in range(1, dlv._LOOP_GUARD_MAX_CONSECUTIVE + 1):
             objs += [_user(f"u{i}", f"typed {i}"), _assistant(f"a{i}", f"r{i}")]
             objs += self._notified(f"c{i}", i)
             want += [f"a{i}", f"c{i}"]
         _mk_transcript(base, "sess", "sid1", objs)
         await self._drain_at(base, state, rec, wall=1000.0)          # constant clock: one run
         assert rec.delivered == want
-        assert not (state / "dead-letter").exists()
+        assert dead_letters(state) == []
         assert ts.load_watermark(state, "sess", "conv").consecutive_deliveries == 0
 
     async def test_a_typed_prompt_resets_an_orchestrator_run(self, tmp_path):
@@ -994,7 +1051,7 @@ class TestLoopGuard:
         _mk_transcript(base, "sess", "sid1", [_user("u0", "seed"), _assistant("a0", "SEED")])
         rec = Recorder()
         await self._drain_at(base, state, rec, wall=1000.0)          # baseline
-        half = _LOOP_GUARD_MAX_CONSECUTIVE - 2
+        half = dlv._LOOP_GUARD_MAX_CONSECUTIVE - 2
         objs = [_user("u0", "seed"), _assistant("a0", "SEED")]
         for i in range(1, half + 1):
             objs += [_user(f"u{i}", f"orch {i}"), _assistant(f"a{i}", f"r{i}")]
@@ -1006,7 +1063,7 @@ class TestLoopGuard:
         _mk_transcript(base, "sess", "sid1", objs)
         await self._drain_at(base, state, rec, wall=1000.0)
         assert len(rec.delivered) == 2 * half + 1
-        assert not (state / "dead-letter").exists()
+        assert dead_letters(state) == []
         assert ts.load_watermark(state, "sess", "conv").consecutive_deliveries == half
 
     async def test_a_prompt_sent_for_a_person_resets_the_run_too(self, tmp_path):
@@ -1016,7 +1073,7 @@ class TestLoopGuard:
         _mk_transcript(base, "sess", "sid1", [_user("u0", "seed"), _assistant("a0", "SEED")])
         rec = Recorder()
         await self._drain_at(base, state, rec, wall=1000.0)          # baseline
-        half = _LOOP_GUARD_MAX_CONSECUTIVE - 2
+        half = dlv._LOOP_GUARD_MAX_CONSECUTIVE - 2
         objs = [_user("u0", "seed"), _assistant("a0", "SEED")]
         for i in range(1, half + 1):
             objs += [_user(f"u{i}", f"orch {i}"), _assistant(f"a{i}", f"r{i}")]
@@ -1029,7 +1086,7 @@ class TestLoopGuard:
         _mk_transcript(base, "sess", "sid1", objs)
         await self._drain_at(base, state, rec, wall=1000.0)
         assert len(rec.delivered) == 2 * half + 1
-        assert not (state / "dead-letter").exists()
+        assert dead_letters(state) == []
 
     async def test_a_runaway_misread_as_typed_still_hits_the_backstop(self, tmp_path):
         """Origin rests on matching each prompt to the send record. If that match
@@ -1041,13 +1098,13 @@ class TestLoopGuard:
         rec = Recorder()
         await self._drain_at(base, state, rec, wall=1000.0)          # baseline
         overflow = 3
-        _mk_transcript(base, "sess", "sid1", self._turns(_LOOP_GUARD_BACKSTOP + overflow))  # no record
+        _mk_transcript(base, "sess", "sid1", self._turns(dlv._LOOP_GUARD_BACKSTOP + overflow))  # no record
         await self._drain_at(base, state, rec, wall=1000.0)
-        assert len(rec.delivered) == _LOOP_GUARD_BACKSTOP
-        assert len(list((state / "dead-letter").glob("*.json"))) == overflow
+        assert len(rec.delivered) == dlv._LOOP_GUARD_BACKSTOP
+        assert len(dead_letters(state)) == overflow
         mark = ts.load_watermark(state, "sess", "conv")
         assert mark.consecutive_deliveries == 0                       # read as typed
-        assert mark.deliveries_since_idle == _LOOP_GUARD_BACKSTOP + overflow
+        assert mark.deliveries_since_idle == dlv._LOOP_GUARD_BACKSTOP + overflow
 
     async def test_an_idle_gap_resets_the_backstop_too(self, tmp_path):
         """A person who pauses for longer than the idle reset starts over on the
@@ -1056,13 +1113,13 @@ class TestLoopGuard:
         _mk_transcript(base, "sess", "sid1", [_user("u0", "seed"), _assistant("a0", "SEED")])
         rec = Recorder()
         await self._drain_at(base, state, rec, wall=1000.0)          # baseline
-        n = _LOOP_GUARD_BACKSTOP
+        n = dlv._LOOP_GUARD_BACKSTOP
         _mk_transcript(base, "sess", "sid1", self._turns(n))
         await self._drain_at(base, state, rec, wall=1000.0)          # right at the backstop
         _mk_transcript(base, "sess", "sid1", self._turns(n + 1))
-        await self._drain_at(base, state, rec, wall=1000.0 + _LOOP_GUARD_IDLE_RESET_S + 1)
+        await self._drain_at(base, state, rec, wall=1000.0 + dlv._LOOP_GUARD_IDLE_RESET_S + 1)
         assert len(rec.delivered) == n + 1
-        assert not (state / "dead-letter").exists()
+        assert dead_letters(state) == []
         assert ts.load_watermark(state, "sess", "conv").deliveries_since_idle == 1
 
     async def test_the_orchestrators_continuations_still_count(self, tmp_path):
@@ -1074,21 +1131,21 @@ class TestLoopGuard:
         rec = Recorder()
         await self._drain_at(base, state, rec, wall=1000.0)          # baseline
         objs = [_user("u0", "seed"), _assistant("a0", "SEED")]
-        for i in range(1, _LOOP_GUARD_MAX_CONSECUTIVE // 2 + 2):
+        for i in range(1, dlv._LOOP_GUARD_MAX_CONSECUTIVE // 2 + 2):
             objs += [_user(f"u{i}", f"orch {i}"), _assistant(f"a{i}", f"r{i}")]
             ts.record_sent_prompt(state, "sess", f"orch {i}")
             objs += self._notified(f"c{i}", i)
         _mk_transcript(base, "sess", "sid1", objs)
         await self._drain_at(base, state, rec, wall=1000.0)
-        assert len(rec.delivered) == _LOOP_GUARD_MAX_CONSECUTIVE
-        assert (state / "dead-letter").exists()
+        assert len(rec.delivered) == dlv._LOOP_GUARD_MAX_CONSECUTIVE
+        assert dead_letters(state) != []
 
     async def test_old_watermark_without_new_fields_loads(self, tmp_path):
         """A watermark written before the loop-guard fields existed (missing
         consecutive_deliveries / last_delivery_at) loads with zero defaults, no
         crash — existing prod watermark files must not KeyError after deploy."""
         state = tmp_path / "s"; state.mkdir()
-        p = ts.watermark_path(state, "sess", "conv")
+        p = state / "sess__conv.json"   # a 1.x watermark file, read in on upgrade
         p.write_text(json.dumps({
             "session": "sess", "conversation_id": "conv", "session_id": "sid1",
             "byte_offset": 100, "last_delivered_uuid": "a1", "updated_at": "x",
@@ -1105,7 +1162,7 @@ class TestLoopGuard:
         ``consecutive_deliveries`` so a deploy mid-incident doesn't silently reset
         a latched run and let another cap's worth of echoes through."""
         state = tmp_path / "s"; state.mkdir()
-        p = ts.watermark_path(state, "sess", "conv")
+        p = state / "sess__conv.json"   # a 1.x watermark file, read in on upgrade
         p.write_text(json.dumps({
             "session": "sess", "conversation_id": "conv", "session_id": "sid1",
             "byte_offset": 100, "last_delivered_uuid": "a1",
@@ -1139,13 +1196,13 @@ class TestStalePinRotation:
         return now
 
     async def _drain_rot(self, base, state, rec, sess, conv):
-        await _drain_transcript_once(sess, conv, "http://cb", transcripts_base=base,
+        await dlv._drain_transcript_once(sess, conv, "http://cb", transcripts_base=base,
                                      state_dir=state, post_fn=rec, sleep_fn=_nosleep)
 
     async def test_follows_rotation_when_pinned_fully_consumed(self, tmp_path):
         base = tmp_path / "t"; state = tmp_path / "s"
         sess, conv = "rot", "c"
-        _consumed_idle_counts.pop((sess, conv), None)
+        ss.consumed_idle_counts.pop((sess, conv), None)
         # OLD session, fully consumed. First watch baselines onto it (only file).
         _mk_transcript(base, sess, "old", [
             _ts(_user("u1", "hi"), "2026-07-04T04:00:00.000Z"),
@@ -1162,7 +1219,7 @@ class TestStalePinRotation:
             _ts(_assistant("a2", "NEW"), "2026-07-04T18:00:01.000Z"),
         ])
         # Gated: no rotation before the sustained-poll threshold.
-        for _ in range(_STALE_PIN_RECOVER_POLLS - 1):
+        for _ in range(dlv._STALE_PIN_RECOVER_POLLS - 1):
             await self._drain_rot(base, state, rec, sess, conv)
         assert ts.load_watermark(state, sess, conv).session_id == "old"
         # One more poll trips it — rotate forward onto "new".
@@ -1180,13 +1237,13 @@ class TestStalePinRotation:
         assert "a3" in rec.delivered
 
     async def test_follows_rotation_with_trailing_non_turn_tail(self, tmp_path):
-        """Real prod shape (faidh 1b968f61): the pinned session's tail holds a bare
+        """Real prod shape (demo 1b968f61): the pinned session's tail holds a bare
         user line AFTER the last delivered turn — so `suffix` is non-empty yet there
         are NO deliverable turns. Rotation must still follow (gate is 'no new turns',
         not 'empty suffix' — the bug the first fix shipped with)."""
         base = tmp_path / "t"; state = tmp_path / "s"
         sess, conv = "tail", "c"
-        _consumed_idle_counts.pop((sess, conv), None)
+        ss.consumed_idle_counts.pop((sess, conv), None)
         _mk_transcript(base, sess, "old", [
             _ts(_user("u1", "hi"), "2026-07-04T04:00:00.000Z"),
             _ts(_assistant("a1", "OLD"), "2026-07-04T04:00:01.000Z"),
@@ -1201,7 +1258,7 @@ class TestStalePinRotation:
             _ts(_user("u3", "go"), "2026-07-04T18:00:00.000Z"),
             _ts(_assistant("a2", "NEW"), "2026-07-04T18:00:01.000Z"),
         ])
-        for _ in range(_STALE_PIN_RECOVER_POLLS):
+        for _ in range(dlv._STALE_PIN_RECOVER_POLLS):
             await self._drain_rot(base, state, rec, sess, conv)
         assert ts.load_watermark(state, sess, conv).session_id == "new"
 
@@ -1210,7 +1267,7 @@ class TestStalePinRotation:
         added to survive) must NOT trigger rotation — content timestamps decide."""
         base = tmp_path / "t"; state = tmp_path / "s"
         sess, conv = "flap", "c"
-        _consumed_idle_counts.pop((sess, conv), None)
+        ss.consumed_idle_counts.pop((sess, conv), None)
         # Active (pinned) session has the NEWEST content, older mtime.
         _mk_transcript(base, sess, "active", [
             _ts(_user("u1", "hi"), "2026-07-04T18:00:00.000Z"),
@@ -1224,7 +1281,7 @@ class TestStalePinRotation:
             _ts(_user("u0", "old"), "2026-07-04T04:00:00.000Z"),
             _ts(_assistant("a0", "OLD"), "2026-07-04T04:00:01.000Z"),
         ], mtime=99999)
-        for _ in range(_STALE_PIN_RECOVER_POLLS + 2):
+        for _ in range(dlv._STALE_PIN_RECOVER_POLLS + 2):
             await self._drain_rot(base, state, rec, sess, conv)
         assert ts.load_watermark(state, sess, conv).session_id == "active"  # no flap rotation
 
@@ -1238,7 +1295,7 @@ class TestStalePinRotation:
         from collections import Counter
         base = tmp_path / "t"; state = tmp_path / "s"
         sess, conv = "rot1", "c"
-        _consumed_idle_counts.pop((sess, conv), None)
+        ss.consumed_idle_counts.pop((sess, conv), None)
         _mk_transcript(base, sess, "old", [
             _ts(_user("u1", "hi"), "2026-07-04T04:00:00.000Z"),
             _ts(_assistant("a1", "OLD"), "2026-07-04T04:00:01.000Z"),
@@ -1249,7 +1306,7 @@ class TestStalePinRotation:
         new_objs = [_ts(_user("u2", "go"), "2026-07-04T18:00:00.000Z"),
                     _ts(_assistant("b1", "AT-ROTATION"), "2026-07-04T18:00:01.000Z")]
         _mk_transcript(base, sess, "new", new_objs)
-        for _ in range(_STALE_PIN_RECOVER_POLLS + 1):
+        for _ in range(dlv._STALE_PIN_RECOVER_POLLS + 1):
             await self._drain_rot(base, state, rec, sess, conv)
         assert ts.load_watermark(state, sess, conv).session_id == "new"
         # Then three fresh turns arrive on "new".
@@ -1268,7 +1325,7 @@ class TestStalePinRotation:
         after is delivered."""
         base = tmp_path / "t"; state = tmp_path / "s"
         sess, conv = "hist", "c"
-        _consumed_idle_counts.pop((sess, conv), None)
+        ss.consumed_idle_counts.pop((sess, conv), None)
         _mk_transcript(base, sess, "old", [
             _ts(_user("u1", "hi"), "2026-07-04T04:00:00.000Z"),
             _ts(_assistant("a1", "OLD"), "2026-07-04T04:00:01.000Z"),
@@ -1281,7 +1338,7 @@ class TestStalePinRotation:
             _ts(_user("u2", "after the restart"), "2026-07-04T18:00:00.000Z"),
             _ts(_assistant("b1", "NEW"), "2026-07-04T18:00:01.000Z"),
         ])
-        for _ in range(_STALE_PIN_RECOVER_POLLS + 2):
+        for _ in range(dlv._STALE_PIN_RECOVER_POLLS + 2):
             await self._drain_rot(base, state, rec, sess, conv)
         assert rec.delivered == ["b1"]
 
@@ -1291,12 +1348,11 @@ class TestStalePinRotation:
         into a new transcript and works there; the conversation then watches again,
         re-anchoring on the old file. Moving onto the new file must not deliver the work
         done before the re-watch (MCP-17), only what comes after."""
-        from aidc_mcp import tools
         logged = []
-        monkeypatch.setattr(tools, "log_event", lambda kind, **f: logged.append((kind, f)))
+        patch_log_event(monkeypatch, lambda kind, **f: logged.append((kind, f)))
         base = tmp_path / "t"; state = tmp_path / "s"
         sess, conv = "rewatch", "c"
-        _consumed_idle_counts.pop((sess, conv), None)
+        ss.consumed_idle_counts.pop((sess, conv), None)
         _mk_transcript(base, sess, "old", [
             _ts(_user("u1", "hi"), "2026-07-04T04:00:00.000Z"),
             _ts(_assistant("a1", "OLD"), "2026-07-04T04:00:01.000Z"),
@@ -1307,11 +1363,11 @@ class TestStalePinRotation:
                     _ts(_assistant("b1", "UNWATCHED"), "2026-07-04T05:00:01.000Z")]
         _mk_transcript(base, sess, "new", new_objs)
         clock["iso"] = "2026-07-04T06:00:00Z"
-        await _baseline_watermark(sess, conv, transcripts_base=base, state_dir=state)
+        await dlv._baseline_watermark(sess, conv, transcripts_base=base, state_dir=state)
         new_objs += [_ts(_user("u3", "after the re-watch"), "2026-07-04T07:00:00.000Z"),
                      _ts(_assistant("b2", "WATCHED"), "2026-07-04T07:00:01.000Z")]
         _mk_transcript(base, sess, "new", new_objs)
-        for _ in range(_STALE_PIN_RECOVER_POLLS + 2):
+        for _ in range(dlv._STALE_PIN_RECOVER_POLLS + 2):
             await self._drain_rot(base, state, rec, sess, conv)
         assert rec.delivered == ["b2"]
         [(_, fields)] = [e for e in logged if e[0] == "transcript_stale_pin_recovered"]
@@ -1327,7 +1383,7 @@ class TestStalePinRotation:
         base = tmp_path / "t"; state = tmp_path / "s"
         sess, conv = "restart", "c"
         clock["iso"] = "2026-09-17T05:52:38Z"
-        _consumed_idle_counts.pop((sess, conv), None)
+        ss.consumed_idle_counts.pop((sess, conv), None)
         _mk_transcript(base, sess, "before", [
             _ts(_user("u1", "Reply with exactly the word SEVEN-A."), "2026-09-17T05:52:34.000Z"),
             _ts(_assistant("a1", "SEVEN-A"), "2026-09-17T05:52:37.155Z"),
@@ -1340,7 +1396,7 @@ class TestStalePinRotation:
             _ts(_user("u2", "Reply with exactly the word TEN."), "2026-09-17T05:56:51.380Z"),
             _ts(_assistant("a2", "TEN"), "2026-09-17T05:56:52.306Z"),
         ])
-        for _ in range(_STALE_PIN_RECOVER_POLLS + 3):
+        for _ in range(dlv._STALE_PIN_RECOVER_POLLS + 3):
             await self._drain_rot(base, state, rec, sess, conv)
         assert rec.delivered == ["a2"]
 
@@ -1355,10 +1411,9 @@ class TestStalePinRotation:
         ])
         rec = Recorder()
         await self._drain_rot(base, state, rec, sess, conv)
-        state_file = next(state.glob("*.json"))
-        data = json.loads(state_file.read_text())
+        data = stored(state, "watermarks", sess, conv)
         data["updated_at"] = "2026-07-04T12:00:00Z"   # save_watermark stamps "now"
-        state_file.write_text(json.dumps(data))
+        put_raw(state, "watermarks", data, sess, conv, session=sess, conversation_id=conv)
         old.unlink()
         _mk_transcript(base, sess, "new", [
             _ts(_user("h1", "hi"), "2026-07-04T11:00:00.000Z"),
@@ -1436,7 +1491,7 @@ class TestDeliveryLedgerNeverReplays:
         # does), then rewind its anchor back into the delivered region so a1 is
         # re-read. Without the durable ledger this replays a1; with it, the
         # on-disk fingerprint held across the reload suppresses it.
-        ts.watermark_path(state, "sess", "conv").unlink()
+        forget(state, "watermarks", "sess", "conv")
         rec2 = Recorder()
         await _drain(base, state, rec2)                      # first pass = baseline again (anchor a1)
         mark = ts.load_watermark(state, "sess", "conv")
@@ -1505,7 +1560,7 @@ class TestExactlyOnceUnderConcurrentPasses:
     async def test_two_overlapping_passes_deliver_turn_once(self, tmp_path):
         base = tmp_path / "t"; state = tmp_path / "s"
         sess, conv = "dup", "c"
-        _drain_locks.pop((sess, conv), None)
+        ss._drain_locks.pop((sess, conv), None)
         hist = [_user("u1", "a"), _assistant("a1", "OLD")]
         _mk_transcript(base, sess, "sid1", hist)
 
@@ -1521,7 +1576,7 @@ class TestExactlyOnceUnderConcurrentPasses:
             return True
 
         async def drain():
-            await _drain_transcript_once(sess, conv, "http://cb", transcripts_base=base,
+            await dlv._drain_transcript_once(sess, conv, "http://cb", transcripts_base=base,
                                          state_dir=state, post_fn=slow_post, sleep_fn=_nosleep)
 
         await drain()                                   # baseline past OLD
@@ -1536,12 +1591,12 @@ class TestExactlyOnceUnderConcurrentPasses:
         advanced and a later turn still delivers (exactly-once, no drop)."""
         base = tmp_path / "t"; state = tmp_path / "s"
         sess, conv = "dup2", "c"
-        _drain_locks.pop((sess, conv), None)
+        ss._drain_locks.pop((sess, conv), None)
         _mk_transcript(base, sess, "sid1", [_user("u1", "a"), _assistant("a1", "OLD")])
         rec = Recorder()
 
         async def drain():
-            await _drain_transcript_once(sess, conv, "http://cb", transcripts_base=base,
+            await dlv._drain_transcript_once(sess, conv, "http://cb", transcripts_base=base,
                                          state_dir=state, post_fn=rec, sleep_fn=_nosleep)
 
         await drain()
@@ -1758,8 +1813,7 @@ class TestTerminalPromptAttribution:
         """deliver="join" pastes into the running turn, which answers the joined prompt
         in the reply it ends with. That reply names the turn's own paste and then the
         joined prompt; the next reply does not name the joined one again."""
-        from aidc_mcp import tools
-        base, state = tmp_path / "t", tools._WATCHER_STATE_DIR
+        base, state = tmp_path / "t", ss.WATCHER_STATE_DIR
         seed = [_user("u0", "seed"), _assistant("a0", "SEED")]
         _mk_transcript(base, "sess", "sid1", seed)
         rec = ContentRecorder()
@@ -1773,7 +1827,7 @@ class TestTerminalPromptAttribution:
         queued = {"type": "queue-operation", "operation": "enqueue",
                   "content": "also check the docs"}
         running = seed + [_typed("u1", "open the task"), queued]
-        assert tools._prompt_arrived("sess", "also check the docs", 0.0, running)
+        assert tn._prompt_arrived("sess", "also check the docs", 0.0, running)
 
         _mk_transcript(base, "sess", "sid1", running + [_assistant("a1", "Done, docs too.")])
         await _drain(base, state, rec)
@@ -1784,6 +1838,92 @@ class TestTerminalPromptAttribution:
         assert [[p["prompt_id"] for p in t.batch] for t in rec.turns] == [
             ["p-open", "p-join"], []]
         assert rec.turns[0].pasted_at == own["pasted_at"]
+
+    async def test_a_held_prompt_no_one_sent_is_not_the_orchestrators(self, tmp_path):
+        """Live 2026-11-27: the git container's watcher pasted a request notice while the
+        agent was answering the orchestrator's prompt; Claude Code held it and ran it next
+        as a line marked promptSource "queued", and the turn it opened was delivered as
+        the orchestrator's, naming that earlier prompt's id. Nobody's send record holds
+        it, so it reads as typed at the terminal, with no batch."""
+        base, state = tmp_path / "t", ss.WATCHER_STATE_DIR
+        seed = [_user("u0", "seed"), _assistant("a0", "SEED")]
+        _mk_transcript(base, "sess", "sid1", seed)
+        rec = ContentRecorder()
+        await _drain(base, state, rec)
+        own = {"pasted_at": "2026-11-27T23:37:37Z",
+               "prompts": [{"prompt_id": "p-8bec", "sent_by": "", "conversation_id": "conv"}]}
+        ts.record_sent_prompt(state, "sess", "Approve", batch=own)
+        notice = "git request 1234 waits for the user's decision: run git-requests prompt 1234"
+        held = {**_typed("u2", notice), "promptSource": "queued"}
+        _mk_transcript(base, "sess", "sid1", seed + [
+            _typed("u1", "Approve"), _assistant("a1", "Nothing is waiting."),
+            held, _assistant("a2", "[Question] Git request 1234?")])
+        await _drain(base, state, rec)
+        assert [(t.prompt_origin, [p["prompt_id"] for p in t.batch]) for t in rec.turns] == [
+            ("orchestrator", ["p-8bec"]), ("terminal", [])]
+        assert rec.turns[1].text == ts.render_delivery("[Question] Git request 1234?", [notice])
+        assert rec.turns[1].pasted_at == "" and rec.turns[1].speaker == "human"
+
+    async def test_a_held_line_takes_the_newest_held_entry_and_beside_a_typed_one(self, tmp_path):
+        """An older held entry of the same words may be one Claude Code answered inside
+        a running turn, which no line takes: the newest is matched. Held lines that open a
+        turn beside a typed line are matched too, not left to wait out the record."""
+        base, state = tmp_path / "t", ss.WATCHER_STATE_DIR
+        seed = [_user("u0", "seed"), _assistant("a0", "SEED")]
+        _mk_transcript(base, "sess", "sid1", seed)
+        rec = ContentRecorder()
+        await _drain(base, state, rec)
+        def b(i):
+            return {"pasted_at": f"2026-11-27T10:0{i}:00Z",
+                    "prompts": [{"prompt_id": f"p-{i}", "sent_by": "", "conversation_id": "conv"}]}
+        for i in (1, 2):
+            ts.record_sent_prompt(state, "sess", "continue", batch=b(i))
+            assert ts.hold_sent_entry(state, "sess", "continue") is not None
+        _mk_transcript(base, "sess", "sid1", seed + [
+            _typed("u1", "by hand"), {**_typed("u2", "continue"), "promptSource": "queued"},
+            _assistant("a1", "Done.")])
+        await _drain(base, state, rec)
+        assert [p["prompt_id"] for p in rec.turns[0].batch] == ["p-2"]
+        assert rec.turns[0].prompt_origin == "terminal"      # "by hand" is quoted
+        assert rec.turns[0].text == ts.render_delivery("Done.", ["by hand"])
+
+    @pytest.mark.parametrize("seen", ["queue-operation", "queued-line", "not-yet"])
+    async def test_a_held_paste_of_the_mcps_answers_its_own_prompt(self, tmp_path, seen):
+        """The MCP's own paste held the same way is still the orchestrator's, with its own
+        batch: whether the send path saw it first as Claude Code's queue-operation or as
+        the held line (_prompt_arrived holds its entry), or not at all before the turn is
+        delivered (the line then takes the entry itself)."""
+        base, state = tmp_path / "t", ss.WATCHER_STATE_DIR
+        seed = [_user("u0", "seed"), _assistant("a0", "SEED")]
+        _mk_transcript(base, "sess", "sid1", seed)
+        rec = ContentRecorder()
+        await _drain(base, state, rec)
+        first = {"pasted_at": "2026-11-27T10:00:00Z",
+                 "prompts": [{"prompt_id": "p-1", "sent_by": "", "conversation_id": "conv"}]}
+        second = {"pasted_at": "2026-11-27T10:01:00Z",
+                  "prompts": [{"prompt_id": "p-2", "sent_by": "", "conversation_id": "conv"}]}
+        ts.record_sent_prompt(state, "sess", "first", batch=first)
+        ts.record_sent_prompt(state, "sess", "second", batch=second)
+        enqueue = {"type": "queue-operation", "operation": "enqueue", "content": "second"}
+        running = seed + [_typed("u1", "first"), enqueue]
+        lines = running + [_assistant("a1", "One."),
+                           {**_typed("u2", "second"), "promptSource": "queued"}]
+        if seen != "not-yet":
+            ts.record_prompt_origin(state, "sess", "orchestrator", batch=first)
+            assert tn._prompt_arrived("sess", "second", 0.0,
+                                      running if seen == "queue-operation" else lines)
+            # Held: a typed line of the same words is not the MCP's.
+            assert ts.take_sent_entry(state, "sess", "second") is None
+            assert ts.sent_prompts_remaining(state, "sess") == 1      # "first" only
+        _mk_transcript(base, "sess", "sid1", lines + [_assistant("a2", "Two.")])
+        await _drain(base, state, rec)
+        # Seen as a queue-operation, it may yet be answered in the running turn, so that
+        # turn's reply names it too (deliver="join"'s rule); its own turn names it alone.
+        joined = ["p-2"] if seen == "queue-operation" else []
+        assert [(t.prompt_origin, t.text, [p["prompt_id"] for p in t.batch])
+                for t in rec.turns] == [("orchestrator", "One.", ["p-1", *joined]),
+                                        ("orchestrator", "Two.", ["p-2"])]
+        assert ts.sent_prompts_remaining(state, "sess") == 0
 
     async def test_a_continuation_of_a_batch_turn_names_the_same_batch(self, tmp_path):
         """The reply that finishes a pasted batch's work may come in a continuation
@@ -1889,7 +2029,7 @@ class TestTerminalPromptAttribution:
         ts.record_sent_prompt(state, "sess", "never matched")   # a stuck entry
         _mk_transcript(base, "sess", "sid1", seed + [_typed("u1", "typed"), _assistant("a1", "R")])
         events = []
-        with patch("aidc_mcp.tools.log_event", side_effect=lambda k, **f: events.append((k, f))):
+        with log_event_patched(side_effect=lambda k, **f: events.append((k, f))):
             await _drain(base, state, rec)
         ev = next(f for k, f in events if k == "transcript_terminal_prompt")
         assert ev["prompts"] == 1 and ev["record_remaining"] == 1
@@ -1898,18 +2038,24 @@ class TestTerminalPromptAttribution:
         base, state, _, seed = await self._seeded(tmp_path)
         _mk_transcript(base, "sess", "sid1", seed + [_typed("u1", "typed q"), _assistant("a1", "R")])
         rec = Recorder(always_fail=True)
-        await _drain_transcript_once("sess", "conv", "http://cb", transcripts_base=base,
+        await dlv._drain_transcript_once("sess", "conv", "http://cb", transcripts_base=base,
                                      state_dir=state, post_fn=rec, sleep_fn=_nosleep)
-        dead = list((state / "dead-letter").glob("sess__conv__a1.json"))
+        dead = [d for d in dead_letters(state, session="sess") if d["turn_uuid"] == "a1"]
         assert len(dead) == 1
-        assert json.loads(dead[0].read_text())["content"] == ts.render_delivery("R", ["typed q"])
+        assert dead[0]["content"] == ts.render_delivery("R", ["typed q"])
 
     async def test_unwritable_record_counts_prompt_as_the_orchestrators(self, tmp_path):
         """Never err toward 'the person said this': if the record cannot be
         updated the prompt is treated as the MCP's own (no note)."""
         base, state, rec, seed = await self._seeded(tmp_path)
         _mk_transcript(base, "sess", "sid1", seed + [_typed("u1", "q"), _assistant("a1", "R")])
-        with patch("aidc_mcp.tools.ts.take_sent_entry", side_effect=OSError("ro")):
+        real_get = state_store.StateStore._get
+
+        async def record_unreadable(self, table, key):   # what the SQLite L3 raises
+            if table == "sent_prompts":
+                raise sqlite3.OperationalError("disk I/O error")
+            return await real_get(self, table, key)
+        with patch.object(state_store.StateStore, "_get", record_unreadable):
             await _drain(base, state, rec)
         assert rec.turns[0].text == "R"
         assert rec.turns[0].prompt_origin == "orchestrator"
@@ -1936,7 +2082,7 @@ def _interrupt(uuid):
 
 
 class _SettleHarness:
-    """Drives _drain_transcript_once with a settle window and a controllable clock."""
+    """Drives dlv._drain_transcript_once with a settle window and a controllable clock."""
 
     def __init__(self, tmp_path, seed):
         self.base = tmp_path / "t"; self.state = tmp_path / "s"
@@ -1946,14 +2092,14 @@ class _SettleHarness:
         _mk_transcript(self.base, "sess", "sid1", self.seed)
 
     async def baseline(self):
-        await _baseline_watermark("sess", "conv", transcripts_base=self.base, state_dir=self.state)
+        await dlv._baseline_watermark("sess", "conv", transcripts_base=self.base, state_dir=self.state)
 
     def write(self, extra):
         _mk_transcript(self.base, "sess", "sid1", self.seed + list(extra))
 
     async def drain(self, at):
         self.clock[0] = at
-        await _drain_transcript_once("sess", "conv", "http://cb", transcripts_base=self.base,
+        await dlv._drain_transcript_once("sess", "conv", "http://cb", transcripts_base=self.base,
                                      state_dir=self.state, post_fn=self.rec, sleep_fn=_nosleep,
                                      settle_seconds=4.0, now_fn=lambda: self.clock[0])
 
@@ -2002,7 +2148,7 @@ class TestPushbackDelivery:
     async def test_reply_with_no_stop_record_is_delivered_after_the_hook_wait(self, tmp_path):
         """If the stop record never comes, the reply still goes out once the hook
         wait has passed: a missing record costs time, never the reply."""
-        from aidc_mcp.tools import _STOP_HOOK_WAIT_S
+        from aidc_mcp.service.turns import STOP_HOOK_WAIT_S as _STOP_HOOK_WAIT_S
         h = _SettleHarness(tmp_path, [_user("u0", "seed"), _assistant("a0", "SEED"),
                                       _summary(), _TURN_DURATION])
         await h.baseline()
@@ -2030,7 +2176,7 @@ class TestPushbackDelivery:
         # Late pushback: the read window starts after an already-delivered reply.
         _mk_transcript(base, "sess", "sid1", seed + [
             _feedback("f0"), _assistant("a1", "more")])
-        with patch("aidc_mcp.tools.log_event") as log:
+        with log_event_patched() as log:
             await _drain(base, state, rec)
         assert "transcript_late_pushback" in [c.args[0] for c in log.call_args_list]
         # Dropped: pushed back, then a new prompt with no reply in between.
@@ -2038,7 +2184,7 @@ class TestPushbackDelivery:
             _feedback("f0"), _assistant("a1", "more"),
             _user("u2", "q"), _assistant("a2", "A."), _feedback("f1"),
             _user("u3", "next"), _assistant("a3", "B.")])
-        with patch("aidc_mcp.tools.log_event") as log:
+        with log_event_patched() as log:
             await _drain(base, state, rec)
         dropped = [c.kwargs for c in log.call_args_list
                    if c.args[0] == "transcript_withdrawn_reply_dropped"]
@@ -2052,7 +2198,7 @@ class TestPushbackDelivery:
         await _drain(base, state, rec)
         _mk_transcript(base, "sess", "sid1", seed + [
             _user("u1", "q"), _assistant("a1", "A."), _assistant("a2", "B.")])
-        with patch("aidc_mcp.tools.log_event") as log:
+        with log_event_patched() as log:
             await _drain(base, state, rec)
         events = [c.args[0] for c in log.call_args_list]
         assert "transcript_terminal_superseded" in events
@@ -2138,12 +2284,12 @@ class TestInterruptDelivery:
             return MagicMock(is_success=True, status_code=202, text="")
 
         with (
-            patch("aidc_mcp.tools.httpx.AsyncClient", return_value=_http_client(ok_post)),
-            patch("aidc_mcp.tools._load_token", return_value="tok"),
-            patch("aidc_mcp.tools.log_event"),
+            patch("httpx.AsyncClient", return_value=_http_client(ok_post)),
+            patch("aidc_mcp.auth.load_token", return_value="tok"),
+            log_event_patched(),
         ):
-            await _post_turn("http://cb", "conv", ts.Turn("a1", "hi"), attempt=0, session="s")
-            await _post_turn("http://cb", "conv", ts.Turn("i1", "x", interrupted=True),
+            await cbk.post_turn("http://cb", "conv", ts.Turn("a1", "hi"), attempt=0, session="s")
+            await cbk.post_turn("http://cb", "conv", ts.Turn("i1", "x", interrupted=True),
                              attempt=0, session="s")
         assert [c["interrupted"] for c in captured] == [False, True]
         assert [c["ok"] for c in captured] == [True, True]
@@ -2153,13 +2299,12 @@ class TestARewatchDoesNotStallTheServer:
     """Live 2026-10-21/22: the orchestrator calls session_unwatch and session_watch
     before each session_send. Unwatching dropped what the server knew of the
     session's earlier transcripts, so the new watcher's first pass read every one of
-    them again (29 files, 775 MB for `metallm`; about 9 s measured) on the event loop,
+    them again (29 files, 775 MB for `orchestrator`; about 9 s measured) on the event loop,
     and the session_send waiting on it took 12-15 s to answer."""
 
     def _session_with_history(self, tmp_path, monkeypatch):
-        from aidc_mcp import tools
         base, state = tmp_path / "t", tmp_path / "s"
-        monkeypatch.setattr(tools, "_TRANSCRIPTS_BASE", base)
+        monkeypatch.setattr(ss, "TRANSCRIPTS_BASE", base)
         for i in range(3):
             _mk_transcript(base, "sess", f"old{i}",
                            [_user(f"old{i}-u", "q"), _assistant(f"old{i}-a", "A")],
@@ -2170,7 +2315,6 @@ class TestARewatchDoesNotStallTheServer:
 
     async def test_unwatching_keeps_what_is_known_of_earlier_transcripts(self, tmp_path,
                                                                          monkeypatch):
-        from aidc_mcp import tools
         base, state = self._session_with_history(tmp_path, monkeypatch)
         rec = Recorder()
         await _drain(base, state, rec)      # baseline
@@ -2180,7 +2324,7 @@ class TestARewatchDoesNotStallTheServer:
         monkeypatch.setattr(ts, "parse_jsonl",
                             lambda text: parsed.append(text) or real_parse(text))
 
-        tools._evict_session_state("sess")
+        ss.evict_session_state("sess")
         await _drain(base, state, rec)
 
         assert not [t for t in parsed if "old" in t]
@@ -2207,7 +2351,7 @@ class TestAJoinedPromptIsAnsweredInTheRunningTurn:
     async def test_the_turn_it_joined_is_delivered_once_without_a_terminal_note(self, tmp_path):
         """session_send(deliver="join"): the prompt reaches the transcript only as a
         queue-operation and its queued_command attachment, and the answer is part of
-        the running turn's reply. Fixture shapes from metallm, 2026-10-22."""
+        the running turn's reply. Fixture shapes from the orchestrator, 2026-10-22."""
         from pathlib import Path
         evening = [json.loads(ln) for ln in
                    (Path(__file__).parent / "fixtures" / "claude-2.1.300-notification-turn.jsonl")
@@ -2233,9 +2377,8 @@ class TestAJoinedPromptsReplyIsTheJoiners:
         """A person typed the turn before; the orchestrator then joined the next one (a
         notification's). That turn has no prompt of its own and takes the session's
         recorded origin, which must be the joiner's, not "terminal"."""
-        from aidc_mcp import tools
         base = tmp_path / "t"; state = tmp_path / "s"
-        monkeypatch.setattr(tools, "_WATCHER_STATE_DIR", state)
+        monkeypatch.setattr(ss, "WATCHER_STATE_DIR", state)
         seed = [_user("u0", "seed"), _assistant("a0", "SEED")]
         _mk_transcript(base, "sess", "sid1", seed)
         rec = ContentRecorder()
@@ -2253,7 +2396,7 @@ class TestAJoinedPromptsReplyIsTheJoiners:
                          "</status>\\n</task-notification>"}},
             _assistant("a2", None, stop="tool_use"),
             {"type": "queue-operation", "operation": "enqueue", "content": joined}]
-        assert tools._prompt_arrived("sess", joined, time.time(), running)
+        assert tn._prompt_arrived("sess", joined, time.time(), running)
         _mk_transcript(base, "sess", "sid1", running + [_assistant("a3", "Parser checked.")])
         await _drain(base, state, rec)
         assert rec.turns[-1].text.endswith("Parser checked.")
@@ -2279,7 +2422,7 @@ class TestAHeadlessRunsTranscriptIsNotTheSessions:
         headless = [{"type": "queue-operation", "operation": "enqueue", "content": "q"},
                     *self._cli([_user("h1", "What does f return?"),
                                 _assistant("h2", "1")], "sdk-cli", "2026-10-23T03:31:00.000Z")]
-        for _ in range(_STALE_PIN_RECOVER_POLLS + 2):   # what moving over would take
+        for _ in range(dlv._STALE_PIN_RECOVER_POLLS + 2):   # what moving over would take
             _mk_transcript(base, "sess", "sid2", headless, mtime=time.time())
             await _drain(base, state, rec)
         assert rec.turns == []
@@ -2309,3 +2452,71 @@ class TestAHeadlessRunsTranscriptIsNotTheSessions:
         _mk_transcript(tmp_path / "t", "sess", "sid1", [_user("u0", "q")])
         assert ts.transcript_kind(d / "sid1.jsonl") == "unknown"
         assert ts.resolve_active_transcript(d).stem == "sid1"
+
+
+class TestStateDirsResolveAtCallTime:
+    """The base dirs are looked up when a delivery function runs, not bound as def-time
+    defaults: patching ss.WATCHER_STATE_DIR / ss.TRANSCRIPTS_BASE (as a test or a
+    restart with new settings does) must redirect start_watcher's baseline and the
+    drain, which pass neither, as it already did resend_reply."""
+
+    async def test_start_watcher_baselines_into_the_patched_dirs(self, tmp_path, monkeypatch):
+        base, state = tmp_path / "t", tmp_path / "s"
+        monkeypatch.setattr(ss, "TRANSCRIPTS_BASE", base)
+        monkeypatch.setattr(ss, "WATCHER_STATE_DIR", state)
+        _mk_transcript(base, "sess", "sid1", [_user("u1", "a"), _assistant("a1", "DONE")])
+
+        async def instance(name):
+            return None, "inst-1"
+
+        async def fake_watcher(*a, **k):
+            await asyncio.Event().wait()
+
+        async def announce():
+            return None
+
+        monkeypatch.setattr(tn, "session_instance", instance)
+        monkeypatch.setattr(dlv, "_run_transcript_watcher", fake_watcher)
+        await dlv.start_watcher("sess", "conv", "http://cb", announce)
+        ss.session_watchers.pop("sess").cancel()
+
+        assert ts.watermark_exists(state, "sess", "conv")
+        mark = ts.load_watermark(state, "sess", "conv")
+        assert mark.last_delivered_uuid == "a1"
+        assert mark.session_id == "sid1"
+
+    async def test_the_drain_reads_and_writes_the_patched_dirs(self, tmp_path, monkeypatch):
+        base, state = tmp_path / "t", tmp_path / "s"
+        monkeypatch.setattr(ss, "TRANSCRIPTS_BASE", base)
+        monkeypatch.setattr(ss, "WATCHER_STATE_DIR", state)
+        p = _mk_transcript(base, "sess", "sid1", [_user("u1", "a"), _assistant("a1", "OLD")])
+        rec = Recorder()
+        await dlv._drain_transcript_once("sess", "conv", "http://cb", post_fn=rec,
+                                         sleep_fn=_nosleep)
+        assert ts.watermark_exists(state, "sess", "conv")
+        with p.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(_user("u2", "b")) + "\n" + json.dumps(_assistant("a2", "NEW")) + "\n")
+        await dlv._drain_transcript_once("sess", "conv", "http://cb", post_fn=rec,
+                                         sleep_fn=_nosleep)
+        assert rec.delivered == ["a2"]
+
+
+def test_delivery_dirs_resolve_at_call_time(monkeypatch, tmp_path):
+    """_dirs, which every delivery entry point resolves its dirs through, reads ss as it is
+    at the call (a patched dir is seen), and a dir given wins."""
+    monkeypatch.setattr(ss, "TRANSCRIPTS_BASE", tmp_path / "t")
+    monkeypatch.setattr(ss, "WATCHER_STATE_DIR", tmp_path / "w")
+    assert dlv._dirs(None, None) == (tmp_path / "t", tmp_path / "w")
+    assert dlv._dirs(tmp_path / "a", tmp_path / "b") == (tmp_path / "a", tmp_path / "b")
+
+
+def test_no_delivery_entry_point_defaults_a_dir_at_def_time():
+    """No function in delivery.py takes ss.TRANSCRIPTS_BASE or ss.WATCHER_STATE_DIR as a
+    parameter default (frozen at import): each defaults to None and calls _dirs."""
+    import inspect
+    for name, fn in inspect.getmembers(dlv, inspect.isfunction):
+        if fn.__module__ != dlv.__name__:
+            continue
+        for p in inspect.signature(fn).parameters.values():
+            if p.name in ("transcripts_base", "state_dir") and p.default is not p.empty:
+                assert p.default is None, f"{name}({p.name}=...) defaults at def time"

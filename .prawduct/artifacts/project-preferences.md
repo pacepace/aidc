@@ -7,8 +7,8 @@ itself (2026-09-17), not from a survey: everything below is what the repo alread
 
 - **Languages**: bash for the CLI and the container entrypoints (`scripts/`, `.devcontainer/`,
   `proxy/`); Python for the MCP control plane (`mcp/`).
-- **Versions**: bash 4+ (GNU userland assumed: `sed -i`, `stat -c`); Python 3.12 and 3.14, both
-  exercised in CI.
+- **Versions**: bash 4+ (GNU userland assumed: `sed -i`, `stat -c`); Python 3.14 (the MCP server
+  requires it, and CI tests it).
 - **Package manager**: `uv`, with a committed `uv.lock`. Every command runs `uv run --frozen`.
 
 ## Code Style
@@ -21,6 +21,11 @@ itself (2026-09-17), not from a survey: everything below is what the repo alread
 - **Comments**: they say WHY, and name the incident or measurement behind a rule where one
   exists. A comment that narrates history ("used to be X") is deleted once the history is in
   the design doc or the changelog.
+- **No private names**: aidc is public. Code, docs, tests, fixtures and `.prawduct/` records
+  name none of the owner's private infrastructure, projects or people (their cluster, nodes,
+  addresses, domains, routers, private repos, other projects, colleagues). Use generic terms
+  ("the reference cluster", "the coordinator", "a second user") and keep specifics in the
+  owner's private repos. History is not rewritten for it (owner ruling 2026-11-24).
 - **Errors**: catch specific exceptions; a genuinely necessary broad catch carries
   `# prawduct:allow prawduct/broad-except -- <reason>`. Shell libraries report their own
   failures (never assume a `die` helper the caller may not have sourced).
@@ -43,10 +48,18 @@ itself (2026-09-17), not from a survey: everything below is what the repo alread
 - **Data modeling**: frozen dataclasses for read models (`Turn`, `SessionState`, `ScreenState`);
   plain dicts only at the wire boundary.
 - **Module split**: `transcript.py` is the pure core (parsing, delivery decisions, persistence
-  helpers) with no I/O of its own; `screen.py` and `scope.py` own one concept each; `tools.py`
-  holds the MCP surface, the send queue and the watcher.
-- **State**: anything that must survive a restart is a file in the watcher-state dir, written
-  temp+rename. In-memory caches are derived, never the source of truth.
+  helpers) with no I/O of its own; `screen.py` and `scope.py` own one concept each; the service
+  package `service/` holds the send queue, the watchers, delivery, resume and the session
+  operations, with no MCP or 3tears types (`test_service_boundary`), its state in
+  `service/state.py`; `tearstools/` holds one 3tears `TearsTool` per tool over it (schemas and
+  descriptions, no MCP types); `authz.py` the scope and taint refusals as the framework's
+  authorizer; `server.py` the local MCP face (3tears-mcp's `McpServer` and the error codes);
+  `auth.py` the bearer gate in front of it; `resources.py` the MCP resources.
+- **State**: anything that must survive a restart is a row of the 3tears state store
+  (`store.py`: one SQLite L3 file, `aidc-state.sqlite`, in the watcher-state dir), written
+  through `transcript.py`'s persistence functions, never a new file beside it (the files there
+  are 1.x's, read in once at upgrade). In-memory caches are derived, never the source of truth.
+  (Amended 2026-11-26 by the 2026-11-25 ruling on design-13 Q4, TRS-25 option A.)
 - **Contracts**: the MCP tool envelope and the callback payload are pinned in
   `docs/design-10-turn-state-and-sending.md` (D5/D6) and change only by agreement with the
   orchestrator, additively.
@@ -56,5 +69,5 @@ itself (2026-09-17), not from a survey: everything below is what the repo alread
 - **Tests**: `cd mcp && uv run --frozen pytest -q`, then `for t in tests/unit/*.sh; do bash "$t"; done`.
 - **Lint/types**: `uv run --frozen --extra dev ruff check .` and `mypy src`; `shellcheck` for shell.
 - **CI**: `.github/workflows/ci.yml` runs shellcheck (advisory), every `tests/unit/*.sh`
-  (blocking), and the MCP suite on 3.12 and 3.14.
+  (blocking), and the MCP suite on Python 3.14.
 - **Commit attribution**: none, ever (see CLAUDE.md). Merge commits, PRs onto `develop`.

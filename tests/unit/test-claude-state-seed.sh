@@ -13,15 +13,19 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
-# shellcheck source=../../scripts/lib/claude-state.sh
-. "$AIDC_ROOT/scripts/lib/claude-state.sh"
-
 SCRATCH="$AIDC_ROOT/tests/scratch/claude-state-unit-$$"
 PASS=0
 FAIL=0
 cleanup() { rm -rf "$SCRATCH" 2>/dev/null || true; }
 trap cleanup EXIT INT TERM
 mkdir -p "$SCRATCH"
+# docker and kubectl first on PATH are stubs, or the test refuses to run.
+# shellcheck source=lib/stub-tools.sh
+. "$SCRIPT_DIR/lib/stub-tools.sh"
+stub_tools "$SCRATCH/stub-bin"
+
+# shellcheck source=../../scripts/lib/claude-state.sh
+. "$AIDC_ROOT/scripts/lib/claude-state.sh"
 
 assert() {
     local desc="$1" cmd="$2"
@@ -98,6 +102,11 @@ assert "a file with no projects key yields an empty projects map" \
 printf 'not json' > "$SCRATCH/bad.json"
 assert "unparseable input fails (caller falls back to in-container onboarding)" \
     "! aidc_claude_state_seed '$SCRATCH/bad.json' /r /r"
+printf '%s' '{"theme":"x","projects":{"/Users/a/r":{"allowedTools":["Bash"]},"/Users/a/r/sub":{},"/Users/a/r2":{},"/o":{}}}' > "$SCRATCH/rekey.json"
+assert "rekey moves the project and its subfolders to the other path, nothing else" \
+    "[ \"\$(aidc_claude_state_rekey /Users/a/r /home/a/r < '$SCRATCH/rekey.json' | jq -c .)\" = '{\"theme\":\"x\",\"projects\":{\"/home/a/r\":{\"allowedTools\":[\"Bash\"]},\"/home/a/r/sub\":{},\"/Users/a/r2\":{},\"/o\":{}}}' ]"
+assert "rekey to the same path changes nothing" \
+    "[ \"\$(aidc_claude_state_rekey /Users/a/r /Users/a/r < '$SCRATCH/rekey.json' | jq -c .)\" = \"\$(jq -c . '$SCRATCH/rekey.json')\" ]"
 echo
 
 echo "passed: $PASS"

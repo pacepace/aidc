@@ -1,23 +1,33 @@
 """Tests for the send path's free check and the interrupted-before-output report
-(design-10 S1/S2).
+(design-10 S1, S2, S9).
 
-The transcript decides whether Claude is busy; the screen is consulted only for the
-input box, whether Claude is at its prompt, and (when the transcript shows a turn in
-progress that has gone quiet) the status row's working text. The Docker/tmux boundary
-is patched; the transcript is a real file under a temp mirror dir, and the screens
-are real captures from Claude Code 2.1.27x.
+The session's Claude Code hook events decide whether Claude is busy (MCP-47); the
+transcript, the record, adds a turn still being written and a turn it shows over; the
+screen is read only for what a paste needs (the input box, a dialog). The Docker/tmux
+boundary is patched; the transcript is a real file under a temp mirror dir, the hook
+events are files as the session writes them (tests/hooks.py), and the screens are real
+captures from Claude Code 2.1.27x.
 """
 import asyncio
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
-from mcp.server.mcpserver import MCPServer
 
-from aidc_mcp import tools
+from aidc_mcp import audit
+from aidc_mcp import session_facts as sf
 from aidc_mcp import transcript as ts
-from aidc_mcp.screen import EMPTY, ScreenState, classify
+from aidc_mcp.screen import classify
+from aidc_mcp.service import delivery as dlv
+from aidc_mcp.service import sending as snd
+from aidc_mcp.service import state as ss
+from aidc_mcp.service import tmux as tmx
+from aidc_mcp.service import turns as tn
+from tests import hooks as hk
+from tests import toolcall
+from tests.logs import patch_log_event
 
 SCREENS = Path(__file__).parent / "fixtures" / "screens"
 NOW = 1_789_609_900.0   # 2026-09-17T01:51:40Z
@@ -75,13 +85,13 @@ class Session:
         self.screen = _screen("idle-empty")
         self.clock = NOW
         self.instance = "net-1"
-        monkeypatch.setattr(tools, "_TRANSCRIPTS_BASE", self.base)
+        monkeypatch.setattr(ss, "TRANSCRIPTS_BASE", self.base)
 
         async def session_instance(name):
-            return tools.SESSION_EXISTS, self.instance
+            return tn.SESSION_EXISTS, self.instance
 
-        monkeypatch.setattr(tools, "_session_instance", session_instance)
-        monkeypatch.setattr(tools.time, "time", lambda: self.clock)
+        monkeypatch.setattr(tn, "session_instance", session_instance)
+        monkeypatch.setattr(time, "time", lambda: self.clock)
 
         async def is_running(container):
             return self.running
@@ -89,19 +99,31 @@ class Session:
         async def capture(container, window):
             return self.screen
 
-        monkeypatch.setattr(tools, "_is_claude_running", is_running)
-        monkeypatch.setattr(tools, "_capture_screen", capture)
+        monkeypatch.setattr(tmx, "is_claude_running", is_running)
+        monkeypatch.setattr(tmx, "capture_screen", capture)
+        self.hook(hk.he.SESSION_START, source="startup", age=1000.0)   # Claude is up
 
-    def write(self, objs, age=100.0):
+    def hook(self, event, age=0.0, **fields):
+        """The session's Claude reporting `event` (MCP-46), `age` seconds ago."""
+        return hk.fire(self.base, "proj", event, at_epoch=self.clock - age, **fields)
+
+    def write(self, objs, age=100.0, hooks=True):
+        """The transcript as Claude leaves it; with `hooks`, the event Claude reported as it
+        wrote it: a prompt submitted while a turn is open, a Stop once it has finished."""
         d = self.base / "proj"
         d.mkdir(parents=True, exist_ok=True)
         p = d / "sid.jsonl"
         p.write_text("\n".join(json.dumps(o) for o in objs) + "\n")
         os.utime(p, (self.clock - age, self.clock - age))
+        if hooks and objs:
+            if ts.log_shows_turn_in_progress(objs):
+                self.hook(hk.he.USER_PROMPT_SUBMIT, age=age + 1.0)
+            else:
+                self.hook(hk.he.STOP, age=age)
         return p
 
     async def check(self):
-        return await tools._check_free("aidc-proj-dev", "proj")
+        return await snd._check_free("aidc-proj-dev", "proj")
 
 
 @pytest.fixture
@@ -126,6 +148,168 @@ class TestCheckFree:
         session.screen = _screen("trust-folder")
         assert await session.check() == "claude_not_at_prompt"
 
+    async def test_a_trust_prompt_before_any_hook_event_is_not_starting(self, session):
+        """Claude Code 2.1.332 trusts a home folder for one run only: a restarted git agent
+        sat at the trust prompt, which fires no hook, and was reported running, "starting"
+        (live, 2026-11-27). It is not working; it is not at its prompt, and says which."""
+        ss.hook_events_read.clear()
+        ss.hook_turn_event.clear()
+        for f in (session.base / "proj" / "hook-events").iterdir():
+            f.unlink()
+        session.screen = (SCREENS / "claude-2.1.332-trust-home-folder.ansi").read_text()
+        assert await session.check() == "claude_not_at_prompt"
+        state = await tn.session_state("aidc-proj-dev", "proj")
+        assert (state.turn, state.why) == (tn.TURN_IDLE, "claude_not_at_prompt")
+        assert state.screen.dialog == "trust_prompt"
+        # long past HOOK_EVENTS_DUE_S, still the dialog, never a missing-hooks fault
+        session.clock += 10 * tn.HOOK_EVENTS_DUE_S
+        assert (await tn.session_state("aidc-proj-dev", "proj")).why == "claude_not_at_prompt"
+        assert "proj" not in ss.hooks_silent_since
+        # once a person answers it, Claude starts and reports as ever
+        session.screen = _screen("idle-empty")
+        session.hook(hk.he.SESSION_START, source="startup")
+        assert await session.check() == ""
+
+    async def test_a_dialog_inside_a_turn_keeps_the_turn(self, session):
+        """A permission or question menu is a dialog too, but a turn's: the turn stays
+        running; only a paste is held."""
+        session.write([_typed("u1", "q"), _reply("a1", None, stop="tool_use")], age=20.0)
+        session.hook(hk.he.NOTIFICATION, notification_type="permission_prompt")
+        session.screen = "Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n"
+        state = await tn.session_state("aidc-proj-dev", "proj")
+        assert (state.turn, state.why) == (tn.TURN_RUNNING, "waiting_on_permission")
+        assert state.screen.dialog == ""
+        assert await session.check() == "claude_not_at_prompt"
+
+    @staticmethod
+    def _asking(answered=False):
+        """A turn whose newest tool call is the question tool's (AskUserQuestion)."""
+        ask = {"type": "assistant", "uuid": "a1", "timestamp": ISO_NOW, "message": {
+            "role": "assistant", "stop_reason": "tool_use", "content": [
+                {"type": "tool_use", "id": "tq", "name": "AskUserQuestion", "input": {
+                    "questions": [{"question": "Approve?", "options": [{"label": "Deny"}]}]}}]}}
+        lines = [_typed("u1", "q"), ask]
+        if answered:
+            lines += [{"type": "user", "uuid": "r1", "timestamp": ISO_NOW, "message": {
+                "role": "user", "content": [{"type": "tool_result", "tool_use_id": "tq",
+                                             "content": "Deny"}]}},
+                      _reply("a2", None, stop="tool_use")]
+        return lines
+
+    async def test_an_open_question_is_its_own_why_not_a_permission_prompt(self, session):
+        """Claude Code raises the permission_prompt notification for its question tool too
+        (live 2026-11-27, 2.1.332): the screen shows the question menu, and session_status
+        says waiting_on_question; a send waits for the question, and says so."""
+        session.write(self._asking(), age=20.0)
+        session.hook(hk.he.NOTIFICATION, notification_type="permission_prompt")
+        session.screen = (SCREENS / "claude-2.1.332-question-menu.ansi").read_text()
+        state = await tn.session_state("aidc-proj-dev", "proj")
+        assert (state.turn, state.why) == (tn.TURN_RUNNING, "waiting_on_question")
+        assert state.screen.dialog == "question"
+        assert await session.check() == "claude_asking_question"
+        assert snd._join_refusal("proj", state) == "claude_asking_question"
+        assert "asking a question" in snd.WAITING_EXPLAINED["claude_asking_question"]
+        assert "first-launch screen (dialog)" not in snd.WAITING_EXPLAINED["claude_not_at_prompt"]
+
+    async def test_the_transcript_tells_a_question_from_a_permission_prompt(self, session):
+        """The watcher has no screen: the newest tool call decides. A question answered,
+        then a tool waiting on permission, is a permission prompt."""
+        session.write(self._asking(), age=20.0)
+        session.hook(hk.he.NOTIFICATION, notification_type="permission_prompt")
+        objs, mtime, _ = tn.session_transcript("proj")
+        assert tn.turn_from_hooks("proj", objs, mtime)[1] == "waiting_on_question"
+        session.write(self._asking(answered=True), age=20.0)
+        session.hook(hk.he.NOTIFICATION, notification_type="permission_prompt")
+        objs, mtime, _ = tn.session_transcript("proj")
+        assert tn.turn_from_hooks("proj", objs, mtime)[1] == "waiting_on_permission"
+
+    async def test_a_permission_menu_outranks_an_open_question_in_the_transcript(self, session):
+        session.write(self._asking(), age=20.0)
+        session.hook(hk.he.NOTIFICATION, notification_type="permission_prompt")
+        session.screen = "Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n"
+        state = await tn.session_state("aidc-proj-dev", "proj")
+        assert state.why == "waiting_on_permission"
+        assert await session.check() == "claude_not_at_prompt"
+
+    async def test_a_permission_menu_quoting_the_trust_prompt_keeps_the_turn(self, session):
+        """A session working on the screen reader itself: the permission menu's diff preview
+        quotes the trust prompt. The turn waits on permission, never idle."""
+        session.write([_typed("u1", "q"), _reply("a1", None, stop="tool_use")], age=20.0)
+        session.hook(hk.he.NOTIFICATION, notification_type="permission_prompt")
+        rule = "─" * 80
+        session.screen = "\n".join([
+            rule, " Edit file", " mcp/tests/fixtures/screens/trust.ansi",
+            " 1 + Accessing workspace:", " 2 + Do you trust the files in this folder?",
+            " 3 + ❯ 1. Yes, I trust this folder",
+            " Do you want to make this edit to trust.ansi?", " ❯ 1. Yes", "   2. No", "",
+            " Esc to cancel · Tab to amend", ""])
+        state = await tn.session_state("aidc-proj-dev", "proj")
+        assert (state.turn, state.why) == (tn.TURN_RUNNING, "waiting_on_permission")
+        assert state.screen.dialog == ""
+
+    async def test_the_trust_screen_never_ends_a_turn_the_hooks_say_is_running(self, session):
+        """Even a screen read as the trust prompt does not outrank a hook that says a turn is
+        running: the screen decides a turn is over only when no hook says it runs."""
+        session.write([_typed("u1", "q"), _reply("a1", None, stop="tool_use")], age=20.0)
+        session.hook(hk.he.NOTIFICATION, notification_type="permission_prompt")
+        session.screen = (SCREENS / "claude-2.1.332-trust-home-folder.ansi").read_text()
+        state = await tn.session_state("aidc-proj-dev", "proj")
+        assert (state.turn, state.why) == (tn.TURN_RUNNING, "waiting_on_permission")
+
+    async def test_a_claude_restarted_to_the_trust_screen_after_turns_is_not_working(
+            self, session):
+        session.write(FINISHED)
+        session.screen = (SCREENS / "claude-2.1.332-trust-home-folder.ansi").read_text()
+        state = await tn.session_state("aidc-proj-dev", "proj")
+        assert (state.turn, state.why) == (tn.TURN_IDLE, "claude_not_at_prompt")
+        assert state.screen.dialog == "trust_prompt"
+
+    async def test_the_added_folder_prompt_before_any_hook_event_is_not_starting(self, session):
+        """The git agent started with --add-dir stopped at "Adding a new directory" (2.1.332),
+        which fires no hook, with its hook-events emptied at the container's start: it was
+        reported running, "starting" (live, 2026-11-27). It is the dialog, named."""
+        ss.hook_events_read.clear()
+        ss.hook_turn_event.clear()
+        for f in (session.base / "proj" / "hook-events").iterdir():
+            f.unlink()
+        session.screen = (SCREENS / "claude-2.1.332-add-dir-new-directory.ansi").read_text()
+        assert await session.check() == "claude_not_at_prompt"
+        state = await tn.session_state("aidc-proj-dev", "proj")
+        assert (state.turn, state.why) == (tn.TURN_IDLE, "claude_not_at_prompt")
+        assert state.screen.dialog == "add_dir_prompt"
+
+    async def test_a_restart_reported_by_session_start_reads_as_the_dialog(self, session):
+        """A Claude that died mid-turn left a prompt submitted as the latest hook event; its
+        new process's SessionStart supersedes it, so a dialog after that start reads as the
+        dialog, not as the old turn still running."""
+        session.write([_typed("u1", "q"), _reply("a1", None, stop="tool_use")], age=20.0)
+        session.screen = (SCREENS / "claude-2.1.332-add-dir-new-directory.ansi").read_text()
+        assert (await tn.session_state("aidc-proj-dev", "proj")).turn == tn.TURN_RUNNING
+        session.hook(hk.he.SESSION_START, source="resume")
+        state = await tn.session_state("aidc-proj-dev", "proj")
+        assert (state.turn, state.why) == (tn.TURN_IDLE, "claude_not_at_prompt")
+        assert state.screen.dialog == "add_dir_prompt"
+
+    async def test_an_interrupt_sends_no_esc_to_the_trust_screen(self, session, monkeypatch):
+        """An Esc at the folder-trust prompt answers it "No, exit": Claude would quit."""
+        from aidc_mcp.service import repos as rps
+        from aidc_mcp.service import sessions as ses
+        ss.hook_events_read.clear()
+        ss.hook_turn_event.clear()
+        for f in (session.base / "proj" / "hook-events").iterdir():
+            f.unlink()
+        session.screen = (SCREENS / "claude-2.1.332-trust-home-folder.ansi").read_text()
+
+        async def tmux(container, args):
+            raise AssertionError(f"Esc sent to the trust screen: {args}")
+
+        async def tree(name):
+            return None
+        monkeypatch.setattr(tmx, "tmux_exec", tmux)
+        monkeypatch.setattr(rps, "tree", tree)
+        res = await ses.interrupt("proj")
+        assert res["data"]["interrupted"] is False and res["data"]["was_running"] is None
+
     async def test_unsent_text_holds_the_prompt(self, session):
         session.write(FINISHED)
         session.screen = _screen("typed-unsent")
@@ -140,192 +324,320 @@ class TestCheckFree:
         session.screen = _screen("busy-tool-empty-box")
         assert await session.check() == "claude_busy"
 
-    async def test_esc_before_output_is_free_once_the_working_text_has_been_seen(self, session):
-        """The prompt has no reply and nothing marks the interrupt; the status row,
-        whose wording this session has shown before, says Claude stopped."""
-        session.screen = _screen("busy-tool-empty-box")
-        session.write([_typed("u1", "q"), _reply("a1", None, stop="tool_use")], age=120.0)
-        assert await session.check() == "claude_busy"          # seen working
+    async def test_esc_before_output_is_free_once_claude_reports_it_is_idle(self, session):
+        """The prompt has no reply, nothing marks the interrupt in the transcript, and an Esc
+        fires no Stop; Claude's idle notice says it stopped (MCP-47)."""
         session.write([*FINISHED, _typed("u2", "essay")], age=30.0)
-        session.screen = _screen("idle-empty")
+        assert await session.check() == "claude_busy"
+        assert ss.last_free_verdict["proj"][1] == "prompt_submitted"
+        session.hook(hk.he.NOTIFICATION, notification_type="idle_prompt")
         assert await session.check() == ""
+        assert ss.last_free_verdict["proj"][1] == "idle_prompt"
 
-    async def test_a_prompt_put_back_in_the_box_is_a_stop_without_the_working_text(
+    async def test_a_prompt_put_back_in_the_box_waits_for_the_persons_text_once_idle(
             self, session):
-        """Claude Code returns the prompt to the input box when Esc is pressed before
-        it writes anything. That is proof enough, with no working text ever seen; the
-        session is then held for the person's text in the box, not for a turn."""
+        """Claude Code returns the prompt to the input box when Esc is pressed before it
+        writes anything. Once Claude reports idle, the session is held for the text in the
+        box (a person's to send or clear), not for a turn."""
         session.write([*FINISHED, _typed("u1", RESTORED)], age=10.0)
         session.screen = _screen("esc-before-output-sent-prompt-restored")
+        session.hook(hk.he.NOTIFICATION, notification_type="idle_prompt")
         assert await session.check() == "input_has_text"
-        assert tools._last_free_verdict["proj"][1] == "prompt_restored"
+        assert ss.last_free_verdict["proj"][1] == "idle_prompt"
 
-    async def test_a_wrapped_prompt_put_back_in_the_box_is_a_stop(self, session):
-        """The box shows what was pasted, never Claude Code's paste wrapper."""
-        wrapped = f'\n\n<pasted_content id="fab9">\n{RESTORED}\n</pasted_content id="fab9">\n'
-        session.write([*FINISHED, _typed("u1", wrapped)], age=10.0)
-        session.screen = _screen("esc-before-output-sent-prompt-restored")
-        assert await session.check() == "input_has_text"
-        assert tools._last_free_verdict["proj"][1] == "prompt_restored"
-
-    async def test_other_text_in_the_box_is_not_proof_of_a_stop(self, session):
-        session.write([*FINISHED, _typed("u1", "a different prompt")], age=10.0)
-        session.screen = _screen("esc-before-output-sent-prompt-restored")
-        assert await session.check() == "claude_busy"
-        assert tools._last_free_verdict["proj"][1] == "status_row_unproven"
-
-    async def test_the_working_text_is_remembered_across_a_restart(self, session):
-        session.screen = _screen("busy-tool-empty-box")
+    async def test_the_screen_does_not_decide_the_turn(self, session):
+        """The status row's working text and a prompt in the box once decided it; now the
+        session's own report does, whatever the screen shows (owner ruling 2026-11-26)."""
         session.write([_typed("u1", "q"), _reply("a1", None, stop="tool_use")], age=120.0)
-        assert await session.check() == "claude_busy"          # seen working
-        tools._working_indicator_seen.clear()                  # the MCP restarts
-        tools._session_instances.clear()
-        session.write([*FINISHED, _typed("u2", "essay")], age=30.0)
-        session.screen = _screen("idle-empty")
+        session.screen = _screen("idle-empty")                 # looks idle on screen
+        assert await session.check() == "claude_busy"          # Claude says it is working
+        session.write(FINISHED, age=120.0)
+        session.screen = _screen("busy-tool-empty-box")        # looks busy on screen
+        assert await session.check() == ""                     # Claude said it stopped
+
+    async def test_a_permission_prompt_is_busy_waiting_on_permission(self, session):
+        session.write([_typed("u1", "q"), _reply("a1", None, stop="tool_use")], age=20.0)
+        session.hook(hk.he.NOTIFICATION, notification_type="permission_prompt")
+        assert await session.check() == "claude_busy"
+        assert ss.last_free_verdict["proj"][1] == "waiting_on_permission"
+
+    async def test_a_notification_about_something_else_changes_nothing(self, session):
+        session.write([_typed("u1", "q"), _reply("a1", None, stop="tool_use")], age=20.0)
+        session.hook(hk.he.NOTIFICATION, notification_type="auth_success")
+        assert await session.check() == "claude_busy"
+        assert ss.last_free_verdict["proj"][1] == "prompt_submitted"
+
+    async def test_a_quiet_open_turn_stays_busy_until_claude_says_otherwise(self, session):
+        # no stall window: a long tool call with nothing written is still Claude's turn
+        session.write([_typed("u1", "essay")], age=3600.0)
+        assert await session.check() == "claude_busy"
+
+    async def test_an_esc_after_claude_wrote_frees_the_session_from_the_record(self, session):
+        """Claude Code marks an interrupt it wrote past in the transcript and fires no Stop:
+        the record shows the turn over since the prompt, which is enough."""
+        session.write([*FINISHED, _typed("u1", "q"), _reply("a1", "partial", stop=None),
+                       {"type": "user", "uuid": "i1", "timestamp": ISO_NOW,
+                        "message": {"role": "user",
+                                    "content": "[Request interrupted by user]"}}],
+                      age=30.0, hooks=False)
+        session.hook(hk.he.USER_PROMPT_SUBMIT, age=40.0)
         assert await session.check() == ""
-        assert tools._last_free_verdict["proj"][1] == "status_row_idle"
+        assert ss.last_free_verdict["proj"][1] == "log_finished"
 
-    async def test_a_session_created_again_does_not_inherit_the_working_text(self, session):
-        """Review rev-20260917T062841Z-0930096f: a marker keyed by name alone vouched
-        for a new session under the same name (say on a newer Claude Code whose working
-        text reads differently), so a quiet running turn could read as stopped."""
-        session.screen = _screen("busy-tool-empty-box")
-        session.write([_typed("u1", "q"), _reply("a1", None, stop="tool_use")], age=120.0)
-        assert await session.check() == "claude_busy"          # seen working
-        tools._working_indicator_seen.clear()                  # the MCP restarts...
-        tools._session_instances.clear()
-        session.instance = "net-2"                             # ...on a new session
-        session.write([*FINISHED, _typed("u2", "essay")], age=30.0)
-        session.screen = _screen("idle-empty")
+    async def test_a_session_whose_claude_has_just_started_waits_for_its_first_report(
+            self, session, monkeypatch):
+        ss.hook_events_read.clear()
+        ss.hook_turn_event.clear()
+        for f in (session.base / "proj" / "hook-events").iterdir():
+            f.unlink()
         assert await session.check() == "claude_busy"
-        assert tools._last_free_verdict["proj"][1] == "status_row_unproven"
-        assert not tools._working_seen_path("proj").exists()   # the stale marker is gone
+        assert ss.last_free_verdict["proj"][1] == "starting"
+        session.hook(hk.he.SESSION_START, source="startup")
+        assert await session.check() == ""
 
-    async def test_a_session_created_again_while_the_mcp_runs_is_forgotten(self, session):
-        session.screen = _screen("busy-tool-empty-box")
-        session.write([_typed("u1", "q"), _reply("a1", None, stop="tool_use")], age=120.0)
+    async def test_hooks_that_never_report_are_named_and_logged_once(
+            self, session, monkeypatch):
+        """A writer that cannot write (the mirror dir missing or not the session user's)
+        says nothing to Claude; past HOOK_EVENTS_DUE_S the session says so, and the log
+        records it once."""
+        ss.hook_events_read.clear()
+        ss.hook_turn_event.clear()
+        for f in (session.base / "proj" / "hook-events").iterdir():
+            f.unlink()
+        logged = []
+        patch_log_event(monkeypatch, lambda kind, **f: logged.append(kind))
+        assert await session.check() == "claude_busy"
+        assert ss.last_free_verdict["proj"][1] == "starting"
+        session.clock += tn.HOOK_EVENTS_DUE_S
+        for _ in range(3):
+            assert await session.check() == "claude_busy"
+            assert ss.last_free_verdict["proj"][1] == "hook_events_missing"
+        assert logged.count("hook_events_missing") == 1
+        session.hook(hk.he.SESSION_START, source="startup")
+        assert await session.check() == ""
+        assert "proj" not in ss.hooks_silent_since
+
+    async def test_a_session_from_before_hook_events_is_outdated(self, session, monkeypatch):
+        """Its Claude reports nothing and its settings lack aidc's hook: it is not guessed
+        at from the screen; it is said to be outdated (MCP-47)."""
+        for f in (session.base / "proj" / "hook-events").iterdir():
+            f.unlink()
+        ss.hook_events_read.clear()
+        ss.hook_turn_event.clear()
+
+        async def not_installed(container):
+            return False
+        monkeypatch.setattr(tmx, "hooks_installed", not_installed)
+        session.write(FINISHED, hooks=False)
+        assert await session.check() == "session_outdated"
+        state = await tn.session_state("aidc-proj-dev", "proj")
+        assert (state.turn, state.why) == (tn.TURN_UNKNOWN, tn.PREDATES_HOOK_EVENTS)
+        assert await tn.session_outdated("aidc-proj-dev", "proj") is True
+
+    async def test_settings_that_cannot_be_read_never_call_a_session_outdated(
+            self, session, monkeypatch):
+        for f in (session.base / "proj" / "hook-events").iterdir():
+            f.unlink()
+        ss.hook_events_read.clear()
+
+        async def unreadable(container):
+            return None
+        monkeypatch.setattr(tmx, "hooks_installed", unreadable)
+        assert await tn.session_outdated("aidc-proj-dev", "proj") is False
+        assert await session.check() == "claude_busy"          # waits, is not refused
+
+    async def test_the_events_are_read_again_after_a_restart(self, session):
+        session.write([_typed("u1", "q"), _reply("a1", None, stop="tool_use")], age=20.0)
+        assert await session.check() == "claude_busy"
+        ss.hook_events_read.clear()                            # the MCP restarts
+        ss.hook_turn_event.clear()
+        assert await session.check() == "claude_busy"
+        session.write(FINISHED, age=20.0)
+        assert await session.check() == ""
+
+    async def test_a_session_created_again_starts_from_its_own_events(self, session):
+        session.write([_typed("u1", "q"), _reply("a1", None, stop="tool_use")], age=20.0)
         await session.check()
-        tools._sent_awaiting_echo["proj"] = ("old", NOW)
-        session.instance = "net-2"
-        session.write([*FINISHED, _typed("u2", "essay")], age=30.0)
-        session.screen = _screen("idle-empty")
-        assert await session.check() == "claude_busy"
-        assert not tools._working_indicator_known("proj")
-        assert "proj" not in tools._sent_awaiting_echo
+        ss.sent_awaiting_echo["proj"] = ("old", NOW)
+        session.instance = "net-2"                             # killed and created again
+        session.write(FINISHED, age=20.0)
+        assert await session.check() == ""
+        assert "proj" not in ss.sent_awaiting_echo             # the old session's state
 
-    async def test_the_working_text_wins_over_an_earlier_interrupt_report(self, session):
-        """A reported prompt's turn is over unless the screen positively shows Claude
-        working (a person resubmitted it, and the transcript has not caught up)."""
-        tools._session_watchers["proj"] = object()
+    async def test_a_reported_interrupt_holds_unless_claude_reports_a_new_turn(self, session):
+        """A reported prompt's turn is over, until Claude says it is working again (a
+        person resubmitted it, and the transcript has not caught up)."""
+        ss.session_watchers["proj"] = object()
         try:
             session.write([*FINISHED, _typed("u2", "essay")], age=30.0)
-            await session.check()
-            tools._record_reported_interrupt("proj", "u2")
-            session.screen = _screen("busy-tool-empty-box")
+            session.hook(hk.he.NOTIFICATION, notification_type="idle_prompt")
+            tn.record_reported_interrupt("proj", "u2")
+            assert await session.check() == ""
+            assert ss.last_free_verdict["proj"][1] == "interrupt_reported"
+            session.hook(hk.he.USER_PROMPT_SUBMIT)
             assert await session.check() == "claude_busy"
-            assert tools._last_free_verdict["proj"][1] == "status_row_working"
+            assert ss.last_free_verdict["proj"][1] == "prompt_submitted"
         finally:
-            tools._session_watchers.pop("proj", None)
+            ss.session_watchers.pop("proj", None)
 
-    async def test_the_markers_hold_while_docker_cannot_answer(self, session, monkeypatch):
-        session.screen = _screen("busy-tool-empty-box")
-        session.write([_typed("u1", "q"), _reply("a1", None, stop="tool_use")], age=120.0)
+    async def test_a_removed_session_forgets_its_events(self, session):
+        session.write([_typed("u1", "q"), _reply("a1", None, stop="tool_use")], age=20.0)
         await session.check()
+        ss.forget_session_send_state("proj")
+        assert "proj" not in ss.hook_events_read and "proj" not in ss.hook_turn_event
 
-        async def unknown(name):
-            return tools.SESSION_UNKNOWN, ""
-
-        monkeypatch.setattr(tools, "_session_instance", unknown)
-        await session.check()
-        assert tools._working_indicator_known("proj")
-
-    async def test_a_removed_session_forgets_the_working_text_on_disk(self, session):
-        session.screen = _screen("busy-tool-empty-box")
-        session.write([_typed("u1", "q"), _reply("a1", None, stop="tool_use")], age=120.0)
-        await session.check()
-        tools._forget_session_send_state("proj")
-        assert not tools._working_indicator_known("proj")
-
-    async def test_without_ever_seeing_the_working_text_a_quiet_open_turn_stays_busy(
-            self, session):
-        session.write([_typed("u1", "essay")], age=30.0)
-        assert await session.check() == "claude_busy"
-        session.write([_typed("u1", "essay")], age=tools._LOG_STALL_S)
-        assert await session.check() == ""
+    async def test_the_server_only_reads_hook_events(self, session):
+        """The session's hook writer keeps its dir small (.devcontainer/hook-event.sh,
+        tests/unit/test-hook-event.sh); the server removes nothing there: in the cluster its
+        mount of the mirror is read-only, and a dir with two owners would be one too many."""
+        for _ in range(6):
+            session.hook(hk.he.STOP)
+        events = session.base / "proj" / "hook-events"
+        before = sorted(p.name for p in events.iterdir())
+        events.chmod(0o555)
+        try:
+            await session.check()
+            await session.check()
+        finally:
+            events.chmod(0o755)
+        assert sorted(p.name for p in events.iterdir()) == before
+        assert not hasattr(tn, "_prune_hook_events")
 
     async def test_reply_whose_stop_hooks_are_still_running_is_busy(self, session):
         session.write([*FINISHED, _typed("u1", "q"), _reply("a1", "B.")], age=1.0)
         assert await session.check() == "claude_busy"
 
     async def test_stop_hook_hold_is_busy_whatever_the_screen_shows(self, session):
-        tools._working_indicator_seen.add("proj")
-        session.write([*FINISHED, _typed("u1", "q"), _reply("a1", "B.")], age=30.0)
+        # Claude reported Stop, but the record shows another Stop hook still to report
+        session.write([*FINISHED, _typed("u1", "q"), _reply("a1", "B.")], age=30.0, hooks=False)
+        session.hook(hk.he.STOP, age=30.0)
         assert await session.check() == "claude_busy"
-        assert tools._last_free_verdict["proj"][1] == "stop_hooks_running"
+        assert ss.last_free_verdict["proj"][1] == "stop_hooks_running"
 
-    async def test_past_the_stop_hook_hold_an_idle_status_row_means_free(self, session):
-        tools._working_indicator_seen.add("proj")
+    async def test_past_the_stop_hook_hold_claudes_stop_means_free(self, session):
         session.write([*FINISHED, _typed("u1", "q"), _reply("a1", "B.")],
-                      age=tools._STOP_HOOK_WAIT_S)
+                      age=tn.STOP_HOOK_WAIT_S, hooks=False)
+        session.hook(hk.he.STOP, age=tn.STOP_HOOK_WAIT_S)
         assert await session.check() == ""
-        assert tools._last_free_verdict["proj"][1] == "status_row_idle"
+        assert ss.last_free_verdict["proj"][1] == "turn_stopped"
 
-    async def test_past_the_stop_hook_hold_a_working_status_row_still_wins(self, session):
-        """A Stop hook that runs longer than the hold (a long review gate) with the
-        status row still saying Claude is working must not get a prompt pasted in."""
-        session.write([*FINISHED, _typed("u1", "q"), _reply("a1", "B.")],
-                      age=tools._STOP_HOOK_WAIT_S + 60)
-        session.screen = _screen("busy-tool-empty-box")
+    async def test_a_turn_pushed_back_by_a_stop_hook_stays_running_through_a_quiet_tool_call(
+            self, session):
+        """Claude Code runs every Stop hook at once; a blocking one sends Claude back to
+        work with no event of its own. Claude then runs a long quiet tool call (a test
+        suite): the record, written after the Stop and showing the turn open, is that turn,
+        however long it has been quiet (1.x caught this from the status row)."""
+        session.hook(hk.he.STOP, age=200.0)
+        session.write([*FINISHED, _typed("u1", "q"), _reply("a1", "done?"),
+                       _reply("a2", None, stop="tool_use")], age=120.0, hooks=False)
         assert await session.check() == "claude_busy"
-        assert tools._last_free_verdict["proj"][1] == "status_row_working"
+        assert ss.last_free_verdict["proj"][1] == "stop_pushed_back"
+        session.hook(hk.he.STOP)                      # the next Stop ends it
+        session.write([*FINISHED, _typed("u1", "q"), _reply("a1", "done?"),
+                       _reply("a2", "Done."), SUMMARY, DURATION], age=10.0, hooks=False)
+        assert await session.check() == ""
+
+    async def test_a_stop_hook_that_pushes_claude_back_keeps_the_turn_running(self, session):
+        """A blocking Stop hook reopens the turn: Claude writes again, and the record
+        growing after the Stop is a turn still running, until it goes quiet."""
+        session.write([*FINISHED, _typed("u1", "q"), _reply("a1", None, stop="tool_use")],
+                      age=1.0, hooks=False)
+        session.hook(hk.he.STOP, age=5.0)
+        assert await session.check() == "claude_busy"
+        assert ss.last_free_verdict["proj"][1] == "stop_pushed_back"
+
+    async def test_an_auto_compact_mid_turn_keeps_the_turn_running_through_a_quiet_tool_call(
+            self, session):
+        """Claude Code fires SessionStart (source compact) after an auto-compact in the
+        middle of a turn and carries on with no new prompt: the record, open and written
+        after it, is that turn, however long it has been quiet."""
+        session.write([*FINISHED, _typed("u1", "q"), _reply("a1", None, stop="tool_use")],
+                      age=200.0)
+        session.hook(hk.he.SESSION_START, source="compact", age=150.0)
+        session.write([*FINISHED, _typed("u1", "q"), _reply("a1", None, stop="tool_use"),
+                       _reply("a2", None, stop="tool_use")], age=120.0, hooks=False)
+        assert await session.check() == "claude_busy"
+        assert ss.last_free_verdict["proj"][1] == "turn_open_after_idle"
+
+    async def test_a_resumed_session_whose_record_ended_mid_turn_is_idle(self, session):
+        """Claude restarted (--continue) after it was killed mid-turn: its SessionStart
+        (source resume) leaves it at the prompt, however the record it resumed ends."""
+        session.write([*FINISHED, _typed("u1", "q"), _reply("a1", None, stop="tool_use")],
+                      age=100.0, hooks=False)
+        session.hook(hk.he.SESSION_START, source="resume", age=200.0)
+        assert await session.check() == ""
+        assert ss.last_free_verdict["proj"][1] == "session_started"
+
+    async def test_a_turn_a_task_notice_opens_after_the_idle_notice_stays_running(
+            self, session):
+        """A background task's notice opens a turn with no UserPromptSubmit after Claude's
+        idle notice: once it goes quiet in a tool call, it is still running."""
+        session.write(FINISHED, age=400.0)
+        session.hook(hk.he.NOTIFICATION, notification_type="idle_prompt", age=300.0)
+        session.write(NOTIFIED, age=120.0, hooks=False)
+        assert await session.check() == "claude_busy"
+        assert ss.last_free_verdict["proj"][1] == "turn_open_after_idle"
+
+    async def test_a_stop_ahead_of_the_copied_transcript_is_busy_while_the_log_grows(
+            self, session):
+        """The mirror copies the transcript after the hook writes its event: a Stop that
+        arrives while the copy still shows the turn open, last written before the Stop, is
+        the turn ending, held as running until the copy has been quiet for LOG_QUIET_S."""
+        session.write([*FINISHED, _typed("u1", "q"), _reply("a1", None, stop="tool_use")],
+                      age=3.0, hooks=False)
+        session.hook(hk.he.STOP, age=1.0)
+        assert await session.check() == "claude_busy"
+        assert ss.last_free_verdict["proj"][1] == "log_growing"
 
     async def test_just_pasted_prompt_is_busy_until_the_log_shows_it(self, session):
         session.write(FINISHED)
-        tools._sent_awaiting_echo["proj"] = ("next task", NOW - 3)
+        ss.sent_awaiting_echo["proj"] = ("next task", NOW - 3)
         assert await session.check() == "claude_busy"
         session.write([*FINISHED, _typed("u1", "next task", when=ISO_NOW)], age=1.0)
         assert await session.check() == "claude_busy"           # now busy by the log
-        assert "proj" not in tools._sent_awaiting_echo
+        assert "proj" not in ss.sent_awaiting_echo
 
     async def test_a_paste_claude_code_wrapped_clears_the_echo_hold(self, session):
         """Claude Code 2.1.277+ may transcribe a paste inside a <pasted_content> wrapper
         (live 2026-10-08); the hold must still see the prompt arrive."""
         sent = "New project on saoirsesaur/sandbox. Work in a git worktree."
         session.write(FINISHED)
-        tools._sent_awaiting_echo["proj"] = (sent, NOW - 3)
+        ss.sent_awaiting_echo["proj"] = (sent, NOW - 3)
         wrapped = f'\n\n<pasted_content id="fab9">\n{sent}\n</pasted_content id="fab9">\n'
         session.write([*FINISHED, _typed("u1", wrapped, when=ISO_NOW)], age=1.0)
-        assert await session.check() == "claude_busy"           # busy by the log
-        assert "proj" not in tools._sent_awaiting_echo
-        assert tools._last_free_verdict["proj"][1] == "log_growing"
+        assert await session.check() == "claude_busy"           # busy: Claude took it
+        assert "proj" not in ss.sent_awaiting_echo
+        assert ss.last_free_verdict["proj"][1] == "prompt_submitted"
 
     async def test_prompt_queued_behind_a_running_turn_counts_as_arrived(self, session):
         session.write([*FINISHED, {"type": "queue-operation", "operation": "enqueue",
                                    "timestamp": ISO_NOW, "content": "next task"}])
-        tools._sent_awaiting_echo["proj"] = ("next task", NOW - 3)
+        ss.sent_awaiting_echo["proj"] = ("next task", NOW - 3)
         assert await session.check() == ""
-        assert "proj" not in tools._sent_awaiting_echo
+        assert "proj" not in ss.sent_awaiting_echo
 
-    async def test_free_after_a_clear_without_waiting_out_the_stall_window(self, session):
+    async def test_free_after_a_clear(self, session):
         """Live 2026-10-08: a prompt queued behind a pasted /clear waited 14 minutes as
-        claude_busy (status_row_unproven) while Claude sat at an empty input box."""
-        session.write(CLEARED, age=261.0)
+        busy while Claude sat at an empty input box. No turn opens for /clear: the
+        prompt was submitted, and the record shows nothing running since."""
+        session.write(CLEARED, age=261.0, hooks=False)
+        session.hook(hk.he.USER_PROMPT_SUBMIT, age=262.0)
         assert await session.check() == ""
-        assert tools._last_free_verdict["proj"][1] == "log_finished"
+        assert ss.last_free_verdict["proj"][1] == "log_finished"
 
     async def test_a_pasted_clear_frees_the_echo_hold_and_its_send_record(self, session):
         """No turn opens for /clear, so none would ever consume its send record."""
-        ts.record_sent_prompt(tools._WATCHER_STATE_DIR, "proj", "/clear")
+        ts.record_sent_prompt(ss.WATCHER_STATE_DIR, "proj", "/clear")
         session.write(CLEARED, age=1.0)
-        tools._sent_awaiting_echo["proj"] = ("/clear", NOW - 1)
+        ss.sent_awaiting_echo["proj"] = ("/clear", NOW - 1)
         assert await session.check() == ""
-        assert "proj" not in tools._sent_awaiting_echo
-        assert ts.sent_prompts_remaining(tools._WATCHER_STATE_DIR, "proj") == 0
+        assert "proj" not in ss.sent_awaiting_echo
+        assert ts.sent_prompts_remaining(ss.WATCHER_STATE_DIR, "proj") == 0
 
     async def test_free_check_logs_each_change_of_verdict_with_its_evidence(
             self, session, monkeypatch):
         logged = []
-        monkeypatch.setattr(tools, "log_event", lambda kind, **f: logged.append((kind, f)))
+        patch_log_event(monkeypatch, lambda kind, **f: logged.append((kind, f)))
         session.write(FINISHED)
         await session.check()
         await session.check()
@@ -333,19 +645,20 @@ class TestCheckFree:
         await session.check()
         checks = [f for kind, f in logged if kind == "session_free_check"]
         assert [(c["reason"], c["why"]) for c in checks] == [
-            ("", "log_finished"), ("input_has_text", "log_finished")]
+            ("", "turn_stopped"), ("input_has_text", "turn_stopped")]
 
-    async def test_free_without_a_transcript_says_so(self, session, monkeypatch):
+    async def test_free_without_a_transcript_once_claude_has_started(self, session,
+                                                                      monkeypatch):
         logged = []
-        monkeypatch.setattr(tools, "log_event", lambda kind, **f: logged.append((kind, f)))
+        patch_log_event(monkeypatch, lambda kind, **f: logged.append((kind, f)))
         assert await session.check() == ""
-        assert logged[-1][1]["why"] == "transcript_none"
+        assert logged[-1][1]["why"] == "session_started"
 
     async def test_unrecognized_screen_is_reported_and_saved(self, session):
         session.write(FINISHED)
         session.screen = "some layout nobody has seen\nwith no input box\n"
         assert await session.check() == "screen_unrecognized"
-        saved = tools._WATCHER_STATE_DIR / "screens" / "proj-unrecognized.ansi"
+        saved = ss.WATCHER_STATE_DIR / "screens" / "proj-unrecognized.ansi"
         assert saved.read_text() == session.screen
 
 
@@ -354,31 +667,21 @@ class TestSessionStateSeparatesTurnFromInputBox:
         """session_resend's 'STILL WORKING' warning reads the turn, not the box."""
         session.write([_typed("u1", "q"), _reply("a1", None, stop="tool_use")], age=1.0)
         session.screen = _screen("typed-unsent")
-        state = await tools._session_state("aidc-proj-dev", "proj")
-        assert (state.turn, tools._paste_reason(state)) == (tools.TURN_RUNNING, "claude_busy")
-
-    async def test_turn_end_ignores_a_prompt_put_back_in_the_box(self, session, monkeypatch):
-        """Esc before output puts the prompt back in the box. session_run's wait for the
-        turn to end must not sit out its full timeout on that."""
-        async def nosleep(_):
-            return None
-        monkeypatch.setattr(tools.asyncio, "sleep", nosleep)
-        session.write(FINISHED)
-        session.screen = _screen("esc-before-output-prompt-restored")
-        assert await tools._wait_for_turn_end("aidc-proj-dev", "proj", timeout=60) == ""
+        state = await tn.session_state("aidc-proj-dev", "proj")
+        assert (state.turn, tn.paste_reason(state)) == (tn.TURN_RUNNING, "claude_busy")
 
     async def test_send_path_waits_for_the_watcher_to_report_the_interrupt(self, session):
-        tools._working_indicator_seen.add("proj")
-        tools._session_watchers["proj"] = object()
+        ss.session_watchers["proj"] = object()
         try:
             session.write([*FINISHED, _typed("u2", "essay")], age=30.0)
-            state = await tools._session_state("aidc-proj-dev", "proj")
-            assert (state.turn, state.why) == (tools.TURN_RUNNING, "interrupt_not_reported_yet")
-            tools._record_reported_interrupt("proj", "u2")
-            state = await tools._session_state("aidc-proj-dev", "proj")
-            assert (state.turn, state.why) == (tools.TURN_IDLE, "interrupt_reported")
+            session.hook(hk.he.NOTIFICATION, notification_type="idle_prompt")
+            state = await tn.session_state("aidc-proj-dev", "proj")
+            assert (state.turn, state.why) == (tn.TURN_RUNNING, "interrupt_not_reported_yet")
+            tn.record_reported_interrupt("proj", "u2")
+            state = await tn.session_state("aidc-proj-dev", "proj")
+            assert (state.turn, state.why) == (tn.TURN_IDLE, "interrupt_reported")
         finally:
-            tools._session_watchers.pop("proj", None)
+            ss.session_watchers.pop("proj", None)
 
     async def test_a_reported_interrupt_still_frees_the_session_after_a_restart(self, session):
         """Joint test, 2026-09-17: the watcher's watermark is past a prompt it reported,
@@ -386,23 +689,24 @@ class TestSessionStateSeparatesTurnFromInputBox:
         session read busy with the working text unknown, and a queued prompt waited for
         good. The report is on disk, and the turn counts as over whatever the screen
         shows, even with the prompt cleared from the box."""
-        tools._session_watchers["proj"] = object()
+        ss.session_watchers["proj"] = object()
         try:
             session.write([*FINISHED, _typed("u2", "essay")], age=30.0)
+            session.hook(hk.he.NOTIFICATION, notification_type="idle_prompt")
             await session.check()                        # learns the session instance
-            tools._record_reported_interrupt("proj", "u2")
-            tools._reported_interrupts.clear()          # the MCP restarts
-            tools._session_instances.clear()
+            tn.record_reported_interrupt("proj", "u2")
+            ss.reported_interrupts.clear()          # the MCP restarts
+            ss.session_instances.clear()
             assert await session.check() == ""
-            assert tools._last_free_verdict["proj"][1] == "interrupt_reported"
+            assert ss.last_free_verdict["proj"][1] == "interrupt_reported"
             session.write([*FINISHED, _typed("u2", "essay"), _typed("u3", "next")], age=30.0)
             assert await session.check() == "claude_busy"   # a new prompt is a new turn
         finally:
-            tools._session_watchers.pop("proj", None)
+            ss.session_watchers.pop("proj", None)
 
     async def test_without_a_watcher_there_is_no_report_to_wait_for(self, session):
-        tools._working_indicator_seen.add("proj")
         session.write([*FINISHED, _typed("u2", "essay")], age=30.0)
+        session.hook(hk.he.NOTIFICATION, notification_type="idle_prompt")
         assert await session.check() == ""
 
 
@@ -410,25 +714,25 @@ class TestWatchForEcho:
     async def test_a_prompt_that_never_shows_is_logged_after_a_single_send(
             self, session, monkeypatch):
         logged = []
-        monkeypatch.setattr(tools, "log_event", lambda kind, **f: logged.append((kind, f)))
+        patch_log_event(monkeypatch, lambda kind, **f: logged.append((kind, f)))
 
         async def nosleep(_):
             return None
-        monkeypatch.setattr(tools.asyncio, "sleep", nosleep)
+        monkeypatch.setattr(asyncio, "sleep", nosleep)
         session.write(FINISHED)
-        tools._sent_awaiting_echo["proj"] = ("lost", NOW)
-        await tools._watch_for_echo("proj", "lost", NOW)
-        assert "proj" not in tools._sent_awaiting_echo
+        ss.sent_awaiting_echo["proj"] = ("lost", NOW)
+        await tn.watch_for_echo("proj", "lost", NOW)
+        assert "proj" not in ss.sent_awaiting_echo
         [(kind, fields)] = [e for e in logged if e[0] == "session_send_not_seen_in_transcript"]
-        assert fields["waited_s"] == tools._ECHO_WAIT_S
+        assert fields["waited_s"] == tn._ECHO_WAIT_S
 
     async def test_seen_prompt_clears_the_hold_without_logging(self, session, monkeypatch):
         logged = []
-        monkeypatch.setattr(tools, "log_event", lambda kind, **f: logged.append(kind))
+        patch_log_event(monkeypatch, lambda kind, **f: logged.append(kind))
         session.write([*FINISHED, _typed("u1", "next", when=ISO_NOW)])
-        tools._sent_awaiting_echo["proj"] = ("next", NOW - 1)
-        await tools._watch_for_echo("proj", "next", NOW - 1)
-        assert "proj" not in tools._sent_awaiting_echo
+        ss.sent_awaiting_echo["proj"] = ("next", NOW - 1)
+        await tn.watch_for_echo("proj", "next", NOW - 1)
+        assert "proj" not in ss.sent_awaiting_echo
         assert "session_send_not_seen_in_transcript" not in logged
 
     async def test_the_free_check_also_gives_a_queued_prompts_record_back(self, session):
@@ -436,66 +740,66 @@ class TestWatchForEcho:
         free check runs every 2.5 s and _watch_for_echo every 2 s, and whichever wins
         clears the marker. If only one of them released the record, the other winning
         left it to sit for 24 h — where a person's identical words would match it."""
-        ts.record_sent_prompt(tools._WATCHER_STATE_DIR, "proj", "next task")
+        ts.record_sent_prompt(ss.WATCHER_STATE_DIR, "proj", "next task")
         session.write([*FINISHED, {"type": "queue-operation", "operation": "enqueue",
                                    "timestamp": ISO_NOW, "content": "next task"}])
-        tools._sent_awaiting_echo["proj"] = ("next task", NOW - 1)
+        ss.sent_awaiting_echo["proj"] = ("next task", NOW - 1)
         assert await session.check() == ""
-        assert "proj" not in tools._sent_awaiting_echo
-        assert ts.sent_prompts_remaining(tools._WATCHER_STATE_DIR, "proj") == 0
+        assert "proj" not in ss.sent_awaiting_echo
+        assert ts.sent_prompts_remaining(ss.WATCHER_STATE_DIR, "proj") == 0
 
     async def test_a_prompt_claude_queued_gives_its_send_record_back(self, session):
         """Claude Code records a prompt pasted while it is working only as a queued
         message and answers it inside the running turn, so no turn ever claims it. Its
         send record must not sit there for 24 h, where the same words typed by a person
         would match it and be delivered as the orchestrator's own prompt."""
-        ts.record_sent_prompt(tools._WATCHER_STATE_DIR, "proj", "next task")
+        ts.record_sent_prompt(ss.WATCHER_STATE_DIR, "proj", "next task")
         session.write([*FINISHED, {"type": "queue-operation", "operation": "enqueue",
                                    "timestamp": ISO_NOW, "content": "next task"}])
-        tools._sent_awaiting_echo["proj"] = ("next task", NOW - 1)
-        await tools._watch_for_echo("proj", "next task", NOW - 1)
-        assert "proj" not in tools._sent_awaiting_echo
-        assert ts.sent_prompts_remaining(tools._WATCHER_STATE_DIR, "proj") == 0
+        ss.sent_awaiting_echo["proj"] = ("next task", NOW - 1)
+        await tn.watch_for_echo("proj", "next task", NOW - 1)
+        assert "proj" not in ss.sent_awaiting_echo
+        assert ts.sent_prompts_remaining(ss.WATCHER_STATE_DIR, "proj") == 0
 
     async def test_a_prompt_claude_answered_normally_keeps_its_send_record(self, session):
         """A prompt that reaches the transcript as a prompt line IS claimed by the turn
         it opens, which is where its record is consumed (with the reply's attribution)."""
-        ts.record_sent_prompt(tools._WATCHER_STATE_DIR, "proj", "next task")
+        ts.record_sent_prompt(ss.WATCHER_STATE_DIR, "proj", "next task")
         session.write([*FINISHED, _typed("u1", "next task", when=ISO_NOW)])
-        tools._sent_awaiting_echo["proj"] = ("next task", NOW - 1)
-        await tools._watch_for_echo("proj", "next task", NOW - 1)
-        assert ts.sent_prompts_remaining(tools._WATCHER_STATE_DIR, "proj") == 1
+        ss.sent_awaiting_echo["proj"] = ("next task", NOW - 1)
+        await tn.watch_for_echo("proj", "next task", NOW - 1)
+        assert ts.sent_prompts_remaining(ss.WATCHER_STATE_DIR, "proj") == 1
 
     async def test_a_later_paste_is_not_cleared_by_an_earlier_watch(self, session):
         session.write(FINISHED)
-        tools._sent_awaiting_echo["proj"] = ("second", NOW)
-        await tools._watch_for_echo("proj", "first", NOW - 5)
-        assert tools._sent_awaiting_echo["proj"] == ("second", NOW)
+        ss.sent_awaiting_echo["proj"] = ("second", NOW)
+        await tn.watch_for_echo("proj", "first", NOW - 5)
+        assert ss.sent_awaiting_echo["proj"] == ("second", NOW)
 
 
 class TestEviction:
     def _fill(self):
-        tools._working_indicator_seen.add("proj")
-        tools._sent_awaiting_echo["proj"] = ("x", NOW)
-        tools._record_reported_interrupt("proj", "u1")
-        tools._last_free_verdict["proj"] = ("", "log_finished")
+        ss.hook_events_read["proj"] = "1700000000000000000-1.json"
+        ss.sent_awaiting_echo["proj"] = ("x", NOW)
+        tn.record_reported_interrupt("proj", "u1")
+        ss.last_free_verdict["proj"] = ("", "log_finished")
 
     def test_unwatching_keeps_the_send_paths_state(self):
         """A session_unwatch must not make a prompt just pasted look unsent: that
         state belongs to the session, not to its webhook."""
         self._fill()
-        tools._evict_session_state("proj")
-        assert "proj" in tools._working_indicator_seen
-        assert tools._sent_awaiting_echo["proj"] == ("x", NOW)
-        assert "proj" in tools._last_free_verdict
+        ss.evict_session_state("proj")
+        assert "proj" in ss.hook_events_read
+        assert ss.sent_awaiting_echo["proj"] == ("x", NOW)
+        assert "proj" in ss.last_free_verdict
 
     def test_a_removed_session_forgets_it(self):
         self._fill()
-        tools._forget_session_send_state("proj")
-        assert "proj" not in tools._working_indicator_seen
-        assert "proj" not in tools._sent_awaiting_echo
-        assert not tools._interrupt_reported("proj", "u1")
-        assert "proj" not in tools._last_free_verdict
+        ss.forget_session_send_state("proj")
+        assert "proj" not in ss.hook_events_read
+        assert "proj" not in ss.sent_awaiting_echo
+        assert not tn._interrupt_reported("proj", "u1")
+        assert "proj" not in ss.last_free_verdict
 
 
 class TestWaitUntilFree:
@@ -510,9 +814,9 @@ class TestWaitUntilFree:
         async def nosleep(_):
             return None
 
-        monkeypatch.setattr(tools, "_check_free", check)
-        monkeypatch.setattr(tools.asyncio, "sleep", nosleep)
-        assert await tools._wait_until_free("c", "proj", timeout=10) == ""
+        monkeypatch.setattr(snd, "_check_free", check)
+        monkeypatch.setattr(asyncio, "sleep", nosleep)
+        assert await snd.wait_until_free("c", "proj", timeout=10) == ""
         assert len(calls) == 4
 
     async def test_returns_the_last_reason_when_it_never_frees(self, monkeypatch):
@@ -522,36 +826,16 @@ class TestWaitUntilFree:
         async def nosleep(_):
             return None
 
-        monkeypatch.setattr(tools, "_check_free", check)
-        monkeypatch.setattr(tools.asyncio, "sleep", nosleep)
-        assert await tools._wait_until_free("c", "proj", timeout=3) == "input_has_text"
-
-
-class TestReplyFromTranscript:
-    def test_reply_after_the_prompt(self, session):
-        session.write([*FINISHED, _typed("u1", "run it"), _reply("a1", "Done."),
-                       SUMMARY, DURATION])
-        assert tools._reply_from_transcript("proj", "run it", NOW - 1) == "Done."
-
-    def test_an_older_identical_prompt_is_not_the_one(self, session):
-        session.write([_typed("u0", "run it", when="2026-09-17T01:00:00.000Z"),
-                       _reply("a0", "OLD"), SUMMARY, DURATION])
-        assert tools._reply_from_transcript("proj", "run it", NOW - 1) == ""
-
-    def test_interrupted_reply_carries_the_note(self, session):
-        interrupt = {"type": "user", "uuid": "i1", "timestamp": ISO_NOW,
-                     "message": {"role": "user", "content": [
-                         {"type": "text", "text": "[Request interrupted by user]"}]}}
-        session.write([_typed("u1", "run it"), _reply("a1", "Starting.", stop="tool_use"),
-                       interrupt])
-        assert tools._reply_from_transcript("proj", "run it", NOW - 1) == ts.render_delivery(
-            "Starting.", [], interrupted=True)
+        monkeypatch.setattr(snd, "_check_free", check)
+        monkeypatch.setattr(asyncio, "sleep", nosleep)
+        assert await snd.wait_until_free("c", "proj", timeout=3) == "input_has_text"
 
 
 class TestInterruptedBeforeOutputDelivery:
-    """The watcher's report of an Esc pressed before Claude wrote anything."""
+    """The watcher's report of an Esc pressed before Claude wrote anything: no reply, no
+    marker in the transcript and no Stop; Claude's idle notice says it stopped (MCP-47)."""
 
-    def _setup(self, tmp_path, tail, working=False, seen=True):
+    def _setup(self, tmp_path, tail, idle=True):
         base = tmp_path / "t"; state = tmp_path / "s"
         d = base / "sess"; d.mkdir(parents=True)
         p = d / "sid1.jsonl"
@@ -559,27 +843,29 @@ class TestInterruptedBeforeOutputDelivery:
         self.path = p
         self.base, self.state = base, state
         self.tail = tail
-        self.screen = ScreenState(EMPTY, working=working)
+        self.idle = idle
         self.posted = []
-        if seen:
-            tools._working_indicator_seen.add("sess")
+        hk.started(base, "sess", at_epoch=p.stat().st_mtime - 100)
 
     async def _post(self, turn, attempt):
         self.posted.append(turn)
         return True
 
-    async def _screen_fn(self, session):
-        return self.screen
-
     async def drain(self, quiet=60.0):
         mtime = self.path.stat().st_mtime
-        await tools._drain_transcript_once(
+        await dlv._drain_transcript_once(
             "sess", "conv", "http://cb", transcripts_base=self.base, state_dir=self.state,
-            post_fn=self._post, screen_fn=self._screen_fn,
+            post_fn=self._post, detect_interrupts=True,
             wall_now_fn=lambda: mtime + quiet)
 
     def append_tail(self):
+        """The prompt goes in (Claude reports it), and, with `idle`, Claude reports it is
+        idle with no reply written."""
         self.path.write_text("\n".join(json.dumps(o) for o in [*FINISHED, *self.tail]) + "\n")
+        mtime = self.path.stat().st_mtime
+        hk.prompted(self.base, "sess", at_epoch=mtime - 1)
+        if self.idle:
+            hk.notified(self.base, "sess", "idle_prompt", at_epoch=mtime)
 
     async def test_reported_once_after_two_quiet_polls(self, tmp_path):
         self._setup(tmp_path, [_typed("u1", "write an essay")])
@@ -594,12 +880,26 @@ class TestInterruptedBeforeOutputDelivery:
         await self.drain()
         assert len(self.posted) == 1
 
-    async def test_not_reported_while_the_status_row_says_working(self, tmp_path):
-        """Claude can think for a long time before writing its first line."""
-        self._setup(tmp_path, [_typed("u1", "hard question")], working=True)
+    async def test_not_reported_until_claude_says_it_is_idle(self, tmp_path):
+        """Claude can think for a long time before writing its first line: without its idle
+        notice the turn is still its."""
+        self._setup(tmp_path, [_typed("u1", "hard question")], idle=False)
         await self.drain()
         self.append_tail()
         for _ in range(4):
+            await self.drain(quiet=3600.0)
+        assert self.posted == []
+        hk.notified(self.base, "sess", "idle_prompt", at_epoch=self.path.stat().st_mtime)
+        await self.drain()
+        await self.drain()
+        assert [t.terminal_uuid for t in self.posted] == ["u1"]
+
+    async def test_a_permission_prompt_is_not_an_interrupt(self, tmp_path):
+        self._setup(tmp_path, [_typed("u1", "q")], idle=False)
+        await self.drain()
+        self.append_tail()
+        hk.notified(self.base, "sess", "permission_prompt", at_epoch=self.path.stat().st_mtime)
+        for _ in range(3):
             await self.drain()
         assert self.posted == []
 
@@ -610,29 +910,6 @@ class TestInterruptedBeforeOutputDelivery:
         for _ in range(3):
             await self.drain(quiet=2.0)
         assert self.posted == []
-
-    async def test_unproven_working_text_waits_for_the_stall_window(self, tmp_path):
-        self._setup(tmp_path, [_typed("u1", "q")], seen=False)
-        await self.drain()
-        self.append_tail()
-        for _ in range(3):
-            await self.drain(quiet=60.0)
-        assert self.posted == []
-        await self.drain(quiet=tools._LOG_STALL_S)
-        await self.drain(quiet=tools._LOG_STALL_S)
-        assert [t.terminal_uuid for t in self.posted] == ["u1"]
-
-    async def test_a_restored_prompt_is_reported_without_waiting_for_the_stall_window(
-            self, tmp_path):
-        """The joint test of 2026-09-17: an MCP restarted a minute earlier had never
-        seen the working text, and reported this Esc only after ten minutes."""
-        self._setup(tmp_path, [_typed("u1", RESTORED)], seen=False)
-        self.screen = classify(_screen("esc-before-output-sent-prompt-restored"))
-        await self.drain()
-        self.append_tail()
-        await self.drain(quiet=10.0)
-        await self.drain(quiet=10.0)
-        assert [(t.terminal_uuid, t.interrupted) for t in self.posted] == [("u1", True)]
 
     async def test_only_the_latest_report_per_session_is_remembered(self, tmp_path):
         self._setup(tmp_path, [_typed("u1", "first")])
@@ -645,23 +922,14 @@ class TestInterruptedBeforeOutputDelivery:
         await self.drain()
         await self.drain()
         assert [t.terminal_uuid for t in self.posted] == ["u1", "u2"]
-        assert tools._reported_interrupts["sess"] == "u2"
+        assert ss.reported_interrupts["sess"] == "u2"
 
     async def test_a_prompt_whose_turn_ended_with_no_reply_is_not_called_interrupted(
             self, tmp_path):
-        """Only an open turn the screen shows stopped is an interrupt. A prompt followed
-        by Claude Code's end-of-turn record and no reply has not been measured; calling
-        it "interrupted at the terminal" would say something nobody saw happen."""
+        """A prompt followed by Claude Code's end-of-turn record and no reply has not been
+        measured; calling it "interrupted at the terminal" would say something nobody
+        saw happen."""
         self._setup(tmp_path, [_typed("u1", "q"), DURATION])
-        await self.drain()
-        self.append_tail()
-        for _ in range(3):
-            await self.drain()
-        assert self.posted == []
-
-    async def test_not_reported_when_claude_is_not_running(self, tmp_path):
-        self._setup(tmp_path, [_typed("u1", "q")])
-        self.screen = None
         await self.drain()
         self.append_tail()
         for _ in range(3):
@@ -682,26 +950,6 @@ class TestInterruptedBeforeOutputDelivery:
             await self.drain()
         assert self.posted == []
 
-    async def test_working_text_is_learned_while_a_turn_runs(self, tmp_path):
-        """A session only a person types into never goes through the send path's
-        screen reads, so the watcher learns the working text itself."""
-        self._setup(tmp_path, [_typed("u1", "q"), _reply("a1", None, stop="tool_use")],
-                    working=True, seen=False)
-        calls = []
-
-        async def screen_fn(session):
-            calls.append(session)
-            tools._working_indicator_seen.add(session)   # what _read_screen does
-            return self.screen
-
-        self._screen_fn = screen_fn
-        await self.drain()
-        self.append_tail()
-        await self.drain(quiet=1.0)
-        await self.drain(quiet=1.0)
-        assert calls == ["sess"]
-        assert "sess" in tools._working_indicator_seen
-
     async def test_report_consumes_the_send_record_and_names_the_orchestrator(self, tmp_path):
         self._setup(tmp_path, [_typed("u1", "refactor the parser")])
         ts.record_sent_prompt(self.state, "sess", "refactor the parser")
@@ -713,7 +961,7 @@ class TestInterruptedBeforeOutputDelivery:
         assert turn.prompt_origin == "orchestrator"
         assert turn.text == ts.render_delivery("", [], interrupted=True)
         assert ts.consume_sent_prompt(self.state, "sess", "refactor the parser") is False
-        assert tools._interrupt_reported("sess", "u1")
+        assert tn._interrupt_reported("sess", "u1")
 
 
 class TestQueuedPromptOnTheAgentListScreen:
@@ -741,13 +989,11 @@ class TestQueuedPromptOnTheAgentListScreen:
             def cancel(self):
                 pass
 
-        monkeypatch.setattr(tools, "_load_and_paste", load_paste)
-        monkeypatch.setattr(tools, "_tmux_exec", tmux_exec)
-        monkeypatch.setattr(tools.asyncio, "sleep", no_wait)
-        app = MCPServer("t")
-        tools.register(app)
-        send = app._tool_manager._tools["session_send"].fn
-        tools._session_watchers["proj"] = Watching()
+        monkeypatch.setattr(tmx, "load_and_paste", load_paste)
+        monkeypatch.setattr(tmx, "tmux_exec", tmux_exec)
+        monkeypatch.setattr(asyncio, "sleep", no_wait)
+        send = toolcall.tool("session_send")
+        ss.session_watchers["proj"] = Watching()
 
         session.screen = (SCREENS / "claude-2.1.300-idle-agent-panel.ansi").read_text()
         session.write([_typed("u1", "q"), _reply("a1", None, stop="tool_use")], age=1.0)
@@ -759,17 +1005,17 @@ class TestQueuedPromptOnTheAgentListScreen:
         session.write([*FINISHED], age=100.0)
         for _ in range(200):
             await real_sleep(0)
-            if "proj" not in tools._pending_sends:
+            if "proj" not in ss.pending_sends:
                 break
         assert pasted == [_f("please fix the other bugs")]
-        assert tools._last_free_verdict["proj"] == ("", "log_finished")
+        assert ss.last_free_verdict["proj"] == ("", "turn_stopped")   # Claude reported its Stop
 
 
 POINTED = "claude-2.1.30x-idle-agent-row-pointed.ansi"
 
 
 class TestSendWhileABackgroundAgentRuns:
-    """Live 2026-10-21, conv 01a15184: the session `metallm` had finished its reply
+    """Live 2026-10-21, conv 01a15184: the orchestrator's session had finished its reply
     and sat at its prompt while one background agent ran, the mouse resting on that
     agent's row. A session_send queued as screen_unrecognized and was pasted five
     minutes later. Claude Code takes typed input in that state, so the prompt goes in
@@ -803,13 +1049,11 @@ class TestSendWhileABackgroundAgentRuns:
             def cancel(self):
                 pass
 
-        monkeypatch.setattr(tools, "_load_and_paste", load_paste)
-        monkeypatch.setattr(tools, "_tmux_exec", tmux_exec)
-        monkeypatch.setattr(tools.asyncio, "sleep", no_wait)
-        app = MCPServer("t")
-        tools.register(app)
-        tools._session_watchers["proj"] = Watching()
-        return app._tool_manager._tools["session_send"].fn
+        monkeypatch.setattr(tmx, "load_and_paste", load_paste)
+        monkeypatch.setattr(tmx, "tmux_exec", tmux_exec)
+        monkeypatch.setattr(asyncio, "sleep", no_wait)
+        ss.session_watchers["proj"] = Watching()
+        return toolcall.tool("session_send")
 
     async def test_a_session_idle_at_its_prompt_takes_the_prompt_now(self, session,
                                                                      monkeypatch):
@@ -826,7 +1070,7 @@ class TestSendWhileABackgroundAgentRuns:
         send = self._setup(session, monkeypatch, lands=False)
         res = await send(name="proj", prompt="please look at the parser",
                          conversation_id="c1")
-        for task in tools._pending_drainers.values():
+        for task in ss.pending_drainers.values():
             task.cancel()
         assert self.keys == []
         assert res["data"]["status"] == "queued"
@@ -837,7 +1081,7 @@ class TestSendWhileABackgroundAgentRuns:
         send = self._setup(session, monkeypatch)
         session.screen = (SCREENS / "claude-2.1.30x-idle-agent-list-selected.ansi").read_text()
         res = await send(name="proj", prompt="x", conversation_id="c1")
-        for task in tools._pending_drainers.values():
+        for task in ss.pending_drainers.values():
             task.cancel()
         assert self.pasted == [] and self.keys == []
         assert res["data"]["status"] == "queued"
@@ -856,11 +1100,11 @@ class TestSendWhileABackgroundAgentRuns:
         session.screen = session.screen.replace("❯\xa0", "❯\xa0" + _f("please look at the parser"), 1)
         for _ in range(200):
             await asyncio.sleep(0)
-            if "proj" not in tools._pending_sends:
+            if "proj" not in ss.pending_sends:
                 break
         assert self.pasted == [_f("please look at the parser")]
         assert self.keys == ["Enter"]
-        assert "proj" not in tools._pending_sends
+        assert "proj" not in ss.pending_sends
 
     async def test_a_person_typing_after_a_lost_paste_is_still_held(self, session,
                                                                      monkeypatch):
@@ -868,7 +1112,7 @@ class TestSendWhileABackgroundAgentRuns:
         await send(name="proj", prompt="please look at the parser", conversation_id="c1")
         session.screen = session.screen.replace("❯\xa0", "❯\xa0something else", 1)
         assert await session.check() == "input_has_text"
-        for task in tools._pending_drainers.values():
+        for task in ss.pending_drainers.values():
             task.cancel()
         assert self.keys == []
 
@@ -877,11 +1121,11 @@ class TestSendWhileABackgroundAgentRuns:
         """A caller that does not queue (session_run) gave up on paste A; when A
         shows later, a following send must not paste B after it and submit "A B"."""
         send = self._setup(session, monkeypatch)
-        tools._unsubmitted_paste["proj"] = ("the first prompt", ())
+        ss.unsubmitted_paste["proj"] = ("the first prompt", ())
         session.screen = session.screen.replace("❯\xa0", "❯\xa0the first prompt", 1)
         assert await session.check() == "input_has_text"
         res = await send(name="proj", prompt="the second prompt", conversation_id="c1")
-        for task in tools._pending_drainers.values():
+        for task in ss.pending_drainers.values():
             task.cancel()
         assert res["data"]["status"] == "queued"
         assert self.pasted == [] and self.keys == []
@@ -889,8 +1133,8 @@ class TestSendWhileABackgroundAgentRuns:
     async def test_a_late_paste_that_is_not_the_queue_head_is_held(self, session,
                                                                     monkeypatch):
         self._setup(session, monkeypatch)
-        tools._unsubmitted_paste["proj"] = ("the first prompt", ("p-first",))
-        tools._pending_sends["proj"] = [ts.QueuedPrompt(text="another prompt",
+        ss.unsubmitted_paste["proj"] = ("the first prompt", ("p-first",))
+        ss.pending_sends["proj"] = [ts.QueuedPrompt(text="another prompt",
                                                         enqueued_at=ts.now_iso())]
         session.screen = session.screen.replace("❯\xa0", "❯\xa0the first prompt", 1)
         assert await session.check() == "input_has_text"
@@ -905,20 +1149,18 @@ class TestSendWhileABackgroundAgentRuns:
                            conversation_id="c1")
         second = await send(name="proj", prompt="and the lexer", conversation_id="c1")
         assert second["data"]["status"] == "queued"
-        cancel = MCPServer("t")
-        tools.register(cancel)
-        d = (await cancel._tool_manager._tools["session_queue_cancel"].fn(
+        d = (await toolcall.tool("session_queue_cancel")(
             name="proj", prompt_id=first["data"]["prompt_id"]))["data"]
         assert d["outcome"] == "already_pasted" and d["note"].endswith("being submitted")
 
         session.screen = session.screen.replace("❯\xa0", "❯\xa0" + _f("please look at the parser"), 1)
         for _ in range(300):
             await asyncio.sleep(0)
-            if tools._queue_ids("proj") == [second["data"]["prompt_id"]]:
+            if snd._queue_ids("proj") == [second["data"]["prompt_id"]]:
                 break
-        for task in tools._pending_drainers.values():
+        for task in ss.pending_drainers.values():
             task.cancel()
-        assert tools._queue_ids("proj") == [second["data"]["prompt_id"]]
+        assert snd._queue_ids("proj") == [second["data"]["prompt_id"]]
         assert self.keys == ["Enter"]
         assert set(self.pasted) == {_f("please look at the parser")}
 
@@ -932,31 +1174,28 @@ class TestSendWhileABackgroundAgentRuns:
         first = await send(name="proj", prompt="please look at the parser",
                            conversation_id="c1")
         pid = first["data"]["prompt_id"]
-        for task in tools._pending_drainers.values():
+        for task in ss.pending_drainers.values():
             task.cancel()
-        saved = ts.load_send_queues(tools._WATCHER_STATE_DIR)[0]["proj"]
+        saved = ts.load_send_queues(ss.WATCHER_STATE_DIR)[0]["proj"]
         assert [(q.prompt_id, q.in_box) for q in saved] == [(pid, True)]
 
         # The restart: everything in memory is gone; the screen still shows the paste.
-        tools._pending_sends.clear()
-        tools._pending_drainers.clear()
-        tools._queue_loaded.clear()
-        tools._unsubmitted_paste.clear()
+        ss.pending_sends.clear()
+        ss.pending_drainers.clear()
+        ss.queue_loaded.clear()
+        ss.unsubmitted_paste.clear()
         session.screen = session.screen.replace("❯\xa0", "❯\xa0" + _f("please look at the parser"), 1)
         pasted_before = len(self.pasted)
-
-        app = MCPServer("t")
-        tools.register(app)
-        d = (await app._tool_manager._tools["session_queue_cancel"].fn(
+        d = (await toolcall.tool("session_queue_cancel")(
             name="proj", prompt_id=pid))["data"]
         assert d["outcome"] == "already_pasted" and d["cancelled"] == []
         for _ in range(300):
             await asyncio.sleep(0)
-            if "proj" not in tools._pending_sends:
+            if "proj" not in ss.pending_sends:
                 break
-        for task in tools._pending_drainers.values():
+        for task in ss.pending_drainers.values():
             task.cancel()
-        assert "proj" not in tools._pending_sends
+        assert "proj" not in ss.pending_sends
         assert self.keys == ["Enter"] and len(self.pasted) == pasted_before
 
     async def test_a_running_main_turn_still_queues(self, session, monkeypatch):
@@ -964,7 +1203,7 @@ class TestSendWhileABackgroundAgentRuns:
         session.write([_typed("u1", "q"), _reply("a1", None, stop="tool_use")], age=1.0)
         res = await send(name="proj", prompt="please look at the parser",
                          conversation_id="c1")
-        for task in tools._pending_drainers.values():
+        for task in ss.pending_drainers.values():
             task.cancel()
         assert res["data"]["status"] == "queued"
         assert res["data"]["waiting_reason"] == "claude_busy"
@@ -985,11 +1224,11 @@ class TestSendReturnsWithinItsBound:
             await real_sleep(0.4)
             return "claude_busy"
 
-        monkeypatch.setattr(tools, "_check_free", slow_check)
-        monkeypatch.setattr(tools, "_FREE_POLL_S", 0.4)
+        monkeypatch.setattr(snd, "_check_free", slow_check)
+        monkeypatch.setattr(tn, "FREE_POLL_S", 0.4)
         loop = asyncio.get_running_loop()
         start = loop.time()
-        reason = await tools._wait_until_free("c", "proj", timeout=0.6)
+        reason = await snd.wait_until_free("c", "proj", timeout=0.6)
         assert loop.time() - start < 0.6 + 0.2
         assert reason == "claude_busy"
         assert readings == [1]
@@ -1005,9 +1244,9 @@ class TestSendReturnsWithinItsBound:
             await real_sleep(0.4)
             return ""
 
-        monkeypatch.setattr(tools, "_check_free", slow_free)
-        monkeypatch.setattr(tools, "_FREE_POLL_S", 0.1)
-        assert await tools._wait_until_free("c", "proj", timeout=0.3) == ""
+        monkeypatch.setattr(snd, "_check_free", slow_free)
+        monkeypatch.setattr(tn, "FREE_POLL_S", 0.1)
+        assert await snd.wait_until_free("c", "proj", timeout=0.3) == ""
         assert readings == [1, 1]
 
 
@@ -1018,18 +1257,18 @@ class TestTheFreeCheckLeavesItsScreen:
         session.write(FINISHED)
         session.screen = (SCREENS / POINTED).read_text()
         assert await session.check() == ""
-        assert tools._last_screen_raw["proj"] == session.screen
+        assert ss.last_screen_raw["proj"] == session.screen
 
     async def test_no_free_verdict_without_a_screen(self, session):
         session.running = False
         assert await session.check() == "claude_not_running"
-        assert "proj" not in tools._last_screen_raw
+        assert "proj" not in ss.last_screen_raw
 
 
 BUSY = "claude-2.1.27x-busy-tool-empty-box.ansi"
 NOTE = ("<task-notification>\n<task-id>a5f3d4d002a7a711d</task-id>\n<status>completed</status>\n"
         "<summary>Agent \"Map the memory code\" finished</summary>\n</task-notification>")
-# A turn a background task's notification opened, Claude mid-tool (metallm, 2026-10-22).
+# A turn a background task's notification opened, Claude mid-tool (the orchestrator, 2026-10-22).
 NOTIFIED = [*FINISHED,
             {"type": "user", "uuid": "n1", "timestamp": "2026-09-17T01:40:00.000Z",
              "promptSource": "system", "origin": {"kind": "task-notification"},
@@ -1043,7 +1282,7 @@ JOIN_SENT = ts.frame_prompt(JOIN, conversation_id="c1")   # JOIN as session_send
 
 class TestSendDeliverJoin:
     """session_send(deliver="join"): a prompt for the turn in flight goes in now and is
-    answered inside it, instead of waiting out a 47-minute turn (metallm, 2026-10-22,
+    answered inside it, instead of waiting out a 47-minute turn (the orchestrator, 2026-10-22,
     Pace's decision that day). Driven through session_send and the real session state;
     only docker and tmux are patched, and the screens are real captures."""
 
@@ -1069,23 +1308,21 @@ class TestSendDeliverJoin:
             def cancel(self):
                 pass
 
-        real_log = tools.log_event
+        real_log = audit.log_event
 
         def log(kind, **fields):
             self.logged.append((kind, fields))
             real_log(kind, **fields)
 
-        monkeypatch.setattr(tools, "_load_and_paste", load_paste)
-        monkeypatch.setattr(tools, "_tmux_exec", tmux_exec)
-        monkeypatch.setattr(tools.asyncio, "sleep", no_wait)
-        monkeypatch.setattr(tools, "log_event", log)
-        app = MCPServer("t")
-        tools.register(app)
-        tools._session_watchers["proj"] = Watching()
-        return app._tool_manager._tools["session_send"].fn
+        monkeypatch.setattr(tmx, "load_and_paste", load_paste)
+        monkeypatch.setattr(tmx, "tmux_exec", tmux_exec)
+        monkeypatch.setattr(asyncio, "sleep", no_wait)
+        patch_log_event(monkeypatch, log)
+        ss.session_watchers["proj"] = Watching()
+        return toolcall.tool("session_send")
 
     def _stop_drainers(self):
-        for task in tools._pending_drainers.values():
+        for task in ss.pending_drainers.values():
             task.cancel()
 
     async def test_join_pastes_into_the_running_turn_and_says_what_it_joined(
@@ -1095,16 +1332,16 @@ class TestSendDeliverJoin:
         d = res["data"]
         assert d["status"] == "joined_turn"
         assert self.pasted == [JOIN_SENT] and self.keys == ["Enter"]
-        assert "proj" not in tools._pending_sends
+        assert "proj" not in ss.pending_sends
         assert d["started_by"] == "background_task"
         assert d["working_on"].startswith("background task completed: Agent")
         assert d["turn_started_at"] == "2026-09-17T01:40:00Z"
         assert d["last_activity"] == {"kind": "tool_use", "name": "Bash",
                                       "at": "2026-09-17T01:51:30Z"}
         assert "final answer" in d["delivery"] and "join_declined" not in d
-        assert tools._sent_awaiting_echo["proj"][0] == JOIN_SENT
+        assert ss.sent_awaiting_echo["proj"][0] == JOIN_SENT
         assert ("session_send_joined_turn", {"session": "proj", "prompt_len": len(JOIN_SENT),
-                                             "why": "log_growing"}) in self.logged
+                                             "why": "prompt_submitted"}) in self.logged
 
     async def test_a_joined_prompt_arriving_as_a_queued_message_is_matched_once(
             self, session, monkeypatch):
@@ -1113,12 +1350,12 @@ class TestSendDeliverJoin:
         will claim it as its prompt (its answer is in the running turn's reply)."""
         send = self._setup(session, monkeypatch)
         await send(name="proj", prompt=JOIN, conversation_id="c1", deliver="join")
-        assert ts.sent_prompts_remaining(tools._WATCHER_STATE_DIR, "proj") == 1
+        assert ts.sent_prompts_remaining(ss.WATCHER_STATE_DIR, "proj") == 1
         session.write([*NOTIFIED, {"type": "queue-operation", "operation": "enqueue",
                                    "timestamp": ISO_NOW, "content": JOIN_SENT}], age=1.0)
         assert await session.check() == "claude_busy"
-        assert "proj" not in tools._sent_awaiting_echo
-        assert ts.sent_prompts_remaining(tools._WATCHER_STATE_DIR, "proj") == 0
+        assert "proj" not in ss.sent_awaiting_echo
+        assert ts.sent_prompts_remaining(ss.WATCHER_STATE_DIR, "proj") == 0
         assert [k for k, _ in self.logged].count("session_send_queued_by_claude") == 1
 
     async def test_the_default_still_queues_and_says_what_the_agent_is_busy_with(
@@ -1136,15 +1373,15 @@ class TestSendDeliverJoin:
 
     async def test_join_never_jumps_a_prompt_already_waiting(self, session, monkeypatch):
         send = self._setup(session, monkeypatch)
-        tools._queue_loaded.add("proj")
-        tools._pending_sends["proj"] = [ts.QueuedPrompt(text="earlier", enqueued_at=ts.now_iso())]
+        ss.queue_loaded.add("proj")
+        ss.pending_sends["proj"] = [ts.QueuedPrompt(text="earlier", enqueued_at=ts.now_iso())]
         res = await send(name="proj", prompt=JOIN, conversation_id="c1", deliver="join")
         self._stop_drainers()
         d = res["data"]
         assert d["status"] == "queued" and d["join_declined"] == "queued_behind"
         assert d["queued_behind"] == 1 and self.pasted == []
-        assert [q.text for q in tools._pending_sends["proj"]] == ["earlier", JOIN]
-        assert tools._pending_sends["proj"][1].paste() == JOIN_SENT
+        assert [q.text for q in ss.pending_sends["proj"]] == ["earlier", JOIN]
+        assert ss.pending_sends["proj"][1].paste() == JOIN_SENT
         assert d["delivery"].startswith("Not joined to the running turn: an earlier prompt")
 
     async def test_join_never_types_over_a_persons_unsent_text(self, session, monkeypatch):
@@ -1157,6 +1394,8 @@ class TestSendDeliverJoin:
 
     @pytest.mark.parametrize("screen,why", [
         ("claude-2.1.27x-trust-folder.ansi", "claude_not_at_prompt"),
+        ("claude-2.1.332-trust-home-folder.ansi", "claude_not_at_prompt"),
+        ("claude-2.1.332-add-dir-new-directory.ansi", "claude_not_at_prompt"),
         ("claude-2.1.27x-shell-after-exit.ansi", "screen_unrecognized"),
         ("claude-2.1.30x-idle-agent-list-selected.ansi", "agent_list_selected"),
     ])
@@ -1193,7 +1432,7 @@ class TestSendDeliverJoin:
             session.screen = (SCREENS / BUSY).read_text()
             session.write(NOTIFIED, age=1.0)
             return "claude_busy"
-        monkeypatch.setattr(tools, "_wait_until_free", turn_starts)
+        monkeypatch.setattr(snd, "wait_until_free", turn_starts)
         res = await send(name="proj", prompt=JOIN, conversation_id="c1", deliver="join")
         assert res["data"]["status"] == "joined_turn" and self.pasted == [JOIN_SENT]
 
@@ -1202,25 +1441,25 @@ class TestSendDeliverJoin:
         send = self._setup(session, monkeypatch)
         res = await send(name="proj", prompt=JOIN, conversation_id="c1", deliver="now")
         assert res["ok"] is False and res["error_code"] == "invalid_argument"
-        assert self.pasted == [] and "proj" not in tools._pending_sends
+        assert self.pasted == [] and "proj" not in ss.pending_sends
 
     async def test_join_holds_for_an_interrupt_not_reported_yet(self):
         """The watcher reports an Esc pressed before Claude wrote anything from the
         transcript's tail; a prompt pasted on top would bury that report."""
-        state = tools.SessionState(True, classify(_screen("idle-empty")), tools.TURN_RUNNING,
+        state = tn.SessionState(True, classify(_screen("idle-empty")), tn.TURN_RUNNING,
                                    "interrupt_not_reported_yet")
-        assert tools._join_refusal("proj", state) == "interrupt_not_reported_yet"
-        busy = tools.SessionState(True, classify(_screen("busy-tool-empty-box")),
-                                  tools.TURN_RUNNING, "log_growing")
-        assert tools._join_refusal("proj", busy) == ""
+        assert snd._join_refusal("proj", state) == "interrupt_not_reported_yet"
+        busy = tn.SessionState(True, classify(_screen("busy-tool-empty-box")),
+                                  tn.TURN_RUNNING, "log_growing")
+        assert snd._join_refusal("proj", busy) == ""
 
     async def test_join_holds_a_session_tainted_under_the_lock(self, session, monkeypatch):
         self._setup(session, monkeypatch)
 
         async def tainted(name):
             return {"at": "2026-10-22T00:00:00Z", "trigger": "blocklist", "domain": "x"}
-        monkeypatch.setattr(tools.sf, "taint_or_none", tainted)
-        assert await tools._join_running_turn(
+        monkeypatch.setattr(sf, "taint_or_none", tainted)
+        assert await snd.join_running_turn(
             "aidc-proj-dev", "proj", ts.QueuedPrompt(JOIN, ts.now_iso())) == (
             "session_tainted")
         assert self.pasted == []
@@ -1231,14 +1470,14 @@ class TestPromptHeldByClaudeCode:
         """A prompt pasted as a turn ended is held by Claude Code and run next as a line
         marked promptSource "queued", which no turn attributes to anyone, so the record
         would otherwise wait out its 24 h."""
-        ts.record_sent_prompt(tools._WATCHER_STATE_DIR, "proj", JOIN)
+        ts.record_sent_prompt(ss.WATCHER_STATE_DIR, "proj", JOIN)
         session.write([*FINISHED, {"type": "user", "uuid": "q1", "timestamp": ISO_NOW,
                                    "promptSource": "queued", "origin": {"kind": "human"},
                                    "message": {"role": "user", "content": JOIN}}], age=1.0)
-        tools._sent_awaiting_echo["proj"] = (JOIN, NOW - 1)
-        await tools._watch_for_echo("proj", JOIN, NOW - 1)
-        assert "proj" not in tools._sent_awaiting_echo
-        assert ts.sent_prompts_remaining(tools._WATCHER_STATE_DIR, "proj") == 0
+        ss.sent_awaiting_echo["proj"] = (JOIN, NOW - 1)
+        await tn.watch_for_echo("proj", JOIN, NOW - 1)
+        assert "proj" not in ss.sent_awaiting_echo
+        assert ts.sent_prompts_remaining(ss.WATCHER_STATE_DIR, "proj") == 0
 
 
 class TestSendDescribesATurnOnlyWhileOneRuns:
@@ -1262,3 +1501,77 @@ class TestSendDescribesATurnOnlyWhileOneRuns:
         assert d["status"] == "queued" and d["waiting_reason"] == "input_has_text"
         assert (d["working_on"], d["started_by"], d["turn_started_at"], d["last_activity"]) == (
             "", None, None, None)
+
+
+class TestSessionsFromBeforeHookEvents:
+    """A session whose Claude reports no hook events and whose settings lack aidc's hook
+    predates 2.0 (MCP-47): reported, refused, never guessed at from the screen."""
+
+    @pytest.mark.real_hooks_probe
+    @pytest.mark.parametrize("printed,answer", [
+        ("grep:0\n", True), ("grep:1\n", False), ("grep:2\n", False),
+        ("", None),                                 # the exec failed: nothing was asked
+        ("Error: container is not running\n", None),
+    ])
+    async def test_the_probe_reads_greps_own_status_not_the_execs(self, monkeypatch, printed,
+                                                                  answer):
+        """docker or kubectl exec fails with exit 1 too: only grep's printed status says
+        whether the hook is there, so a session that could not be asked is never called
+        outdated (and cached as such for its instance)."""
+        seen = {}
+
+        class Proc:
+            async def communicate(self):
+                return printed.encode(), b""
+
+        async def exec_(*argv, **kw):
+            seen["argv"] = argv
+            return Proc()
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", exec_)
+        assert await tmx.hooks_installed("aidc-proj-dev") is answer
+        assert tmx.MANAGED_SETTINGS in seen["argv"] and tmx.HOOK_COMMAND in seen["argv"]
+
+    @pytest.fixture
+    def outdated(self, session, monkeypatch):
+        for f in (session.base / "proj" / "hook-events").iterdir():
+            f.unlink()
+        ss.hook_events_read.clear()
+        ss.hook_turn_event.clear()
+
+        async def not_installed(container):
+            return False
+        monkeypatch.setattr(tmx, "hooks_installed", not_installed)
+        session.write(FINISHED, hooks=False)
+        return session
+
+    async def test_session_send_refuses_it_queues_nothing_and_logs_why(self, outdated,
+                                                                      monkeypatch):
+        logged = []
+        patch_log_event(monkeypatch, lambda kind, **f: logged.append((kind, f)))
+
+        async def must_not_paste(*a, **k):
+            raise AssertionError("pasted into an outdated session")
+        monkeypatch.setattr(tmx, "load_and_paste", must_not_paste)
+        res = await toolcall.call("session_send", name="proj", prompt="hello",
+                                  conversation_id="c1")
+        assert res["ok"] is False and res["error_code"] == "session_outdated"
+        assert "Kill it and create it again" in res["error"]
+        assert "proj" not in ss.pending_sends
+        assert ("tool_call", {"tool": "session_send_failed", "session": "proj",
+                              "prompt_len": 5, "reason": "session_outdated"}) in logged
+
+    def test_the_git_agent_is_told_its_own_remedy(self):
+        """`aidc kill` refuses the git agent, so recreating it is no remedy: its image is
+        rebuilt and set up again."""
+        assert "aidc git setup" in tn.outdated_remedy("git")
+        assert "aidc kill" not in tn.outdated_remedy("git")
+        assert "aidc kill, then aidc create" in tn.outdated_remedy("proj")
+
+    async def test_session_status_says_so_and_what_to_do(self, outdated, monkeypatch):
+        from aidc_mcp.service import common as com
+        monkeypatch.setattr(com, "run_cli", lambda args, timeout=60.0: {
+            "exit": 0, "stdout": "ok", "stderr": ""})
+        d = (await toolcall.call("session_status", name="proj"))["data"]
+        assert (d["turn"], d["why"], d["working"]) == (
+            tn.TURN_UNKNOWN, tn.PREDATES_HOOK_EVENTS, False)
+        assert "Kill it and create it again" in d["note"]

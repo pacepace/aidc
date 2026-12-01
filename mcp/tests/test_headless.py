@@ -1,7 +1,7 @@
 """Headless runs (session_invoke, session_invoke_async): fresh, one at a time per
 session, visible, and stopped in the container when nobody waits on them.
 
-2026-10-22, metallm: two `claude --print` runs were still going 23 and 9 minutes after
+2026-10-22, the orchestrator: two `claude --print` runs were still going 23 and 9 minutes after
 their callers gave up, both editing the same spec, each resuming the resident agent's
 whole conversation, and nothing an orchestrator could call showed them. Pace's rulings
 that night: no timeout on session_invoke; one headless run at a time per dev
@@ -17,19 +17,24 @@ import subprocess
 import sys
 import time
 
+import httpx
 import pytest
-from mcp.server.mcpserver import MCPServer
 
-from aidc_mcp import headless, tools
+from aidc_mcp import audit, auth, headless, server
+from aidc_mcp.service import common as com
+from aidc_mcp.service import config as orc
+from aidc_mcp.service import invoke as inv
+from aidc_mcp.service import repos as rps
+from aidc_mcp.service import state as ss
+from tests import toolcall
+from tests.logs import patch_log_event
 
 # The real listing: conftest stands it in for every test, and this one needs it.
 _REAL_CONTAINER_RUNS = headless.container_runs
 
 
 def _tool(name):
-    app = MCPServer("t")
-    tools.register(app)
-    return app._tool_manager._tools[name].fn
+    return toolcall.tool(name)
 
 
 # --- the in-container scripts, on real processes ------------------------------------
@@ -226,18 +231,18 @@ def docker(monkeypatch):
         state["stopped"].append(("pid", pid))
         return [pid]
 
-    real_log = tools.log_event
+    real_log = audit.log_event
 
     def log(kind, **fields):
         state["events"].append((kind, fields))
         real_log(kind, **fields)
 
-    monkeypatch.setattr(tools.asyncio, "create_subprocess_exec", create)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", create)
     monkeypatch.setattr(headless, "container_runs", found)
     monkeypatch.setattr(headless, "stop", stop)
     monkeypatch.setattr(headless, "stop_tagged", stop_tagged)
     monkeypatch.setattr(headless, "stop_tree", stop_tree)
-    monkeypatch.setattr(tools, "log_event", log)
+    patch_log_event(monkeypatch, log)
     return state
 
 
@@ -250,7 +255,7 @@ async def test_an_invoke_runs_fresh_and_says_how_long_it_took(docker):
 
 
 async def test_a_long_invoke_is_told_that_long_work_belongs_to_session_send(docker, monkeypatch):
-    monkeypatch.setattr(tools, "_INVOKE_LONG_S", -1.0)
+    monkeypatch.setattr(inv, "INVOKE_LONG_S", -1.0)
     res = await _tool("session_invoke")(name="proj", prompt="q")
     assert "session_send" in res["data"]["warning"]
 
@@ -274,7 +279,7 @@ async def test_a_second_invoke_while_one_runs_is_refused_with_what_runs(docker):
 
 
 async def test_an_orphan_left_from_before_a_restart_holds_the_session(docker, monkeypatch):
-    monkeypatch.setattr(tools, "_metallm_callback_url", lambda: "http://cb")
+    monkeypatch.setattr(orc, "orchestrator_callback_url", lambda: "http://cb")
     docker["found"] = [{"pid": 77, "started_at": time.time() - 600, "run_id": "",
                         "prompt": "edit the spec"}]
     for tool, args in (("session_invoke", {}), ("session_invoke_async",
@@ -303,9 +308,9 @@ async def test_another_sessions_run_does_not_hold_this_one(docker):
 
 
 async def test_an_async_invoke_claims_the_session_before_it_returns(docker, monkeypatch):
-    monkeypatch.setattr(tools, "_metallm_callback_url", lambda: "http://cb")
+    monkeypatch.setattr(orc, "orchestrator_callback_url", lambda: "http://cb")
     fired = []
-    monkeypatch.setattr(tools, "fire", lambda coro: (fired.append(coro), coro.close()))
+    monkeypatch.setattr(com, "fire", lambda coro: (fired.append(coro), coro.close()))
     res = await _tool("session_invoke_async")(name="proj", prompt="q", conversation_id="c1")
     assert res["ok"] is True
     again = await _tool("session_invoke")(name="proj", prompt="q2")
@@ -330,12 +335,12 @@ async def test_a_cancelled_invoke_is_stopped_in_the_container(docker):
 
 
 async def test_an_async_invoke_past_its_limit_is_stopped_in_the_container(docker, monkeypatch):
-    monkeypatch.setattr(tools, "_metallm_callback_url", lambda: "http://cb")
-    monkeypatch.setattr(tools, "_ASYNC_INVOKE_TIMEOUT_S", 0.05)
-    monkeypatch.setattr(tools, "_load_token", lambda: "t")
+    monkeypatch.setattr(orc, "orchestrator_callback_url", lambda: "http://cb")
+    monkeypatch.setattr(inv, "ASYNC_INVOKE_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(auth, "load_token", lambda: "t")
     docker["release_now"] = False
     jobs = []
-    monkeypatch.setattr(tools, "fire", lambda coro: jobs.append(coro))
+    monkeypatch.setattr(com, "fire", lambda coro: jobs.append(coro))
 
     class _Http:
         def __init__(self, *a, **k):
@@ -351,7 +356,7 @@ async def test_an_async_invoke_past_its_limit_is_stopped_in_the_container(docker
             docker["posted"] = json
             return type("R", (), {"is_success": True, "status_code": 202, "text": ""})()
 
-    monkeypatch.setattr(tools.httpx, "AsyncClient", _Http)
+    monkeypatch.setattr(httpx, "AsyncClient", _Http)
     await _tool("session_invoke_async")(name="proj", prompt="q", conversation_id="c1")
     await jobs[0]
     assert docker["stopped"][0][0] == "run"
@@ -361,7 +366,7 @@ async def test_an_async_invoke_past_its_limit_is_stopped_in_the_container(docker
 
 
 async def test_status_lists_the_headless_runs(docker, monkeypatch, idle_session):
-    monkeypatch.setattr(tools, "_run_cli", lambda args, timeout=60.0: {
+    monkeypatch.setattr(com, "run_cli", lambda args, timeout=60.0: {
         "exit": 0, "stdout": "ok", "stderr": ""})
     docker["found"] = [{"pid": 77, "started_at": 1_800_000_000.0, "run_id": "",
                         "prompt": "edit the spec"}]
@@ -374,10 +379,10 @@ async def test_status_lists_the_headless_runs(docker, monkeypatch, idle_session)
 async def test_interrupting_the_headless_run_stops_a_call_still_waiting(docker, monkeypatch):
     async def tree(name):
         return None
-    monkeypatch.setattr(tools, "_tree", tree)
+    monkeypatch.setattr(rps, "tree", tree)
     docker["release_now"] = False
-    ctx = type("Ctx", (), {"headers": {"mcp-session-id": "s1"}, "request_id": "7",
-                           "info": staticmethod(lambda chunk: asyncio.sleep(0))})()
+    ctx = type("Ctx", (), {"log": staticmethod(
+        lambda level, data, logger=None: asyncio.sleep(0))})()
     call = asyncio.create_task(_tool("session_invoke")(name="proj", prompt="edit", ctx=ctx))
     for _ in range(20):
         await asyncio.sleep(0)
@@ -393,7 +398,7 @@ async def test_interrupting_the_headless_run_stops_a_call_still_waiting(docker, 
 async def test_interrupting_an_orphan_finds_it_in_the_container(docker, monkeypatch):
     async def tree(name):
         return None
-    monkeypatch.setattr(tools, "_tree", tree)
+    monkeypatch.setattr(rps, "tree", tree)
     docker["found"] = [{"pid": 77, "started_at": 1.0, "run_id": "session_invoke-aa",
                         "prompt": "x"},
                        {"pid": 78, "started_at": 2.0, "run_id": "", "prompt": "y"}]
@@ -405,10 +410,25 @@ async def test_interrupting_an_orphan_finds_it_in_the_container(docker, monkeypa
 async def test_interrupting_with_no_headless_run_does_nothing(docker, monkeypatch):
     async def tree(name):
         return None
-    monkeypatch.setattr(tools, "_tree", tree)
+    monkeypatch.setattr(rps, "tree", tree)
     d = (await _tool("session_interrupt")(name="proj", target="headless"))["data"]
     assert d["interrupted"] is False and d["note"] == "no headless run was going"
     assert d["stopped"] == [] and docker["stopped"] == []
+
+
+async def test_stopping_a_headless_run_reports_the_session_changed_and_nothing_does_not(
+        docker, monkeypatch):
+    async def tree(name):
+        return None
+    monkeypatch.setattr(rps, "tree", tree)
+    seen = []
+    monkeypatch.setattr(ss, "session_change_listeners", [seen.append])
+    await _tool("session_interrupt")(name="proj", target="headless")
+    assert seen == []                                   # no run was going
+    docker["found"] = [{"pid": 77, "started_at": 1.0, "run_id": "session_invoke-aa",
+                        "prompt": "x"}]
+    await _tool("session_interrupt")(name="proj", target="headless")
+    assert seen == ["proj"]
 
 
 async def test_an_unknown_interrupt_target_is_refused(docker):
@@ -419,9 +439,7 @@ async def test_an_unknown_interrupt_target_is_refused(docker):
 def test_the_descriptions_lead_with_the_rule():
     """A model skimming the first line must get it: invoke is for short, single-shot
     questions, and long work goes to session_send (Pace, 2026-10-22)."""
-    app = MCPServer("t")
-    tools.register(app)
-    t = app._tool_manager._tools
+    t = {tool.name: tool for tool in server.Face().listing()}
     for name in ("session_invoke", "session_invoke_async"):
         first = t[name].description.splitlines()[0]
         assert "SHORT, single-shot" in first and "session_send" in first, name
@@ -436,15 +454,15 @@ def test_the_descriptions_lead_with_the_rule():
 
 
 async def test_docker_failing_is_an_error_not_an_empty_answer(monkeypatch):
-    async def no_docker(*args, **kwargs):
+    async def no_backend(*args, **kwargs):
         raise FileNotFoundError("docker")
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", no_docker)
-    with pytest.raises(headless.DockerFailed):
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", no_backend)
+    with pytest.raises(headless.BackendFailed):
         await headless.stop_tagged("aidc-proj-dev", "session_invoke-aa")
-    with pytest.raises(headless.DockerFailed):
+    with pytest.raises(headless.BackendFailed):
         await headless.stop_tree("aidc-proj-dev", 77)
     run = headless.new_run("proj", "session_invoke", "q")
-    with pytest.raises(headless.DockerFailed):
+    with pytest.raises(headless.BackendFailed):
         await headless.stop("aidc-proj-dev", run)
     assert run.stopped   # so a run not started yet never starts
 
@@ -453,18 +471,18 @@ async def test_a_paused_or_gone_container_lists_as_unknown_not_as_empty(monkeypa
     """A tainted session's container is paused: nothing can be listed in it, which is
     not the same as nothing running."""
     async def failing(*args, **kwargs):
-        raise headless.DockerFailed("docker exited 1: container is paused")
-    monkeypatch.setattr(headless, "_docker", failing)
+        raise headless.BackendFailed("docker exited 1: container is paused")
+    monkeypatch.setattr(headless, "_backend", failing)
     assert await _REAL_CONTAINER_RUNS("aidc-proj-dev") is None
 
 
 async def test_an_interrupt_whose_stop_fails_says_it_did_not_interrupt(docker, monkeypatch):
     async def tree(name):
         return None
-    monkeypatch.setattr(tools, "_tree", tree)
+    monkeypatch.setattr(rps, "tree", tree)
 
     async def failing(container, run_id):
-        raise headless.DockerFailed("docker exited 1: container is paused")
+        raise headless.BackendFailed("docker exited 1: container is paused")
     monkeypatch.setattr(headless, "stop_tagged", failing)
     docker["found"] = [{"pid": 77, "started_at": 1.0, "run_id": "session_invoke-aa",
                         "prompt": "x"}]
@@ -477,7 +495,7 @@ async def test_an_interrupt_whose_stop_fails_says_it_did_not_interrupt(docker, m
 async def test_an_interrupt_that_cannot_read_the_container_says_so(docker, monkeypatch):
     async def tree(name):
         return None
-    monkeypatch.setattr(tools, "_tree", tree)
+    monkeypatch.setattr(rps, "tree", tree)
 
     async def unreadable(container):
         return None
@@ -488,7 +506,7 @@ async def test_an_interrupt_that_cannot_read_the_container_says_so(docker, monke
 
 async def test_a_cancelled_invoke_whose_stop_fails_is_logged_as_failed(docker, monkeypatch):
     async def failing(container, run):
-        raise headless.DockerFailed("docker did not answer within 23 s")
+        raise headless.BackendFailed("docker did not answer within 23 s")
     monkeypatch.setattr(headless, "stop", failing)
     docker["release_now"] = False
     task = asyncio.create_task(_tool("session_invoke")(name="proj", prompt="edit"))
@@ -513,14 +531,14 @@ async def test_a_claim_made_without_a_container_listing_is_logged(docker, monkey
 
 
 async def test_an_async_run_stopped_before_it_started_never_starts(docker, monkeypatch):
-    monkeypatch.setattr(tools, "_metallm_callback_url", lambda: "http://cb")
-    monkeypatch.setattr(tools, "_load_token", lambda: "t")
+    monkeypatch.setattr(orc, "orchestrator_callback_url", lambda: "http://cb")
+    monkeypatch.setattr(auth, "load_token", lambda: "t")
 
     async def tree(name):
         return None
-    monkeypatch.setattr(tools, "_tree", tree)
+    monkeypatch.setattr(rps, "tree", tree)
     jobs = []
-    monkeypatch.setattr(tools, "fire", lambda coro: jobs.append(coro))
+    monkeypatch.setattr(com, "fire", lambda coro: jobs.append(coro))
 
     class _Http:
         def __init__(self, *a, **k):
@@ -536,7 +554,7 @@ async def test_an_async_run_stopped_before_it_started_never_starts(docker, monke
             docker["posted"] = json
             return type("R", (), {"is_success": True, "status_code": 202, "text": ""})()
 
-    monkeypatch.setattr(tools.httpx, "AsyncClient", _Http)
+    monkeypatch.setattr(httpx, "AsyncClient", _Http)
     await _tool("session_invoke_async")(name="proj", prompt="q", conversation_id="c1")
     d = (await _tool("session_interrupt")(name="proj", target="headless"))["data"]
     assert d["interrupted"] is True
@@ -571,10 +589,10 @@ async def test_an_invoke_stopped_on_request_says_so(docker, monkeypatch):
     returned "claude failed", which reads as a crash."""
     async def tree(name):
         return None
-    monkeypatch.setattr(tools, "_tree", tree)
+    monkeypatch.setattr(rps, "tree", tree)
     docker["release_now"] = False
-    ctx = type("Ctx", (), {"headers": {"mcp-session-id": "s1"}, "request_id": "9",
-                           "info": staticmethod(lambda chunk: asyncio.sleep(0))})()
+    ctx = type("Ctx", (), {"log": staticmethod(
+        lambda level, data, logger=None: asyncio.sleep(0))})()
     call = asyncio.create_task(_tool("session_invoke")(name="proj", prompt="edit", ctx=ctx))
     for _ in range(20):
         await asyncio.sleep(0)

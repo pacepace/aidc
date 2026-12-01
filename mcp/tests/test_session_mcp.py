@@ -10,9 +10,13 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from mcp.server.mcpserver import MCPServer
 
-from aidc_mcp import scope, session_mcp, tools
+from aidc_mcp import backend, scope, session_mcp
+from aidc_mcp.service import common as com
+from aidc_mcp.service import config as orc
+from aidc_mcp.service import sessions as ses
+from aidc_mcp.service import tmux as tmx
+from tests import toolcall
 
 REPO = Path(__file__).resolve().parents[2]
 TOKEN = "tok-A1b2_C3d4.e5f6~g7h8+i9j0/k1l2=m3n4"
@@ -202,6 +206,39 @@ class TestTheTokenStaysOutOfSight:
         assert json.loads(seen["kwargs"]["input"]) == {"server": "project", "url": BASE + PATH,
                                                        "bearer": TOKEN}
 
+    def test_on_a_cluster_server_it_goes_in_by_kubectl_exec_on_stdin(self, monkeypatch):
+        """The same install, in the session's dev pod as its user (kubectl exec cannot choose
+        one: sudo does), the token on standard input, never in the command line."""
+        monkeypatch.setenv(backend.KIND_ENV, "kubernetes")
+        monkeypatch.setenv(backend.NAMESPACE_ENV, "aidc-u-alice")
+        seen = {}
+
+        def fake_run(argv, **kwargs):
+            seen["argv"], seen["kwargs"] = argv, kwargs
+            return subprocess.CompletedProcess(argv, 0, stdout="added\n", stderr="")
+
+        monkeypatch.setattr(session_mcp.subprocess, "run", fake_run)
+        session_mcp.hand("sandbox", server="project", path=PATH, bearer=TOKEN, base_url=BASE)
+        assert seen["argv"][:14] == ["kubectl", "-n", "aidc-u-alice", "exec", "-i",
+                                     "--pod-running-timeout=10s", "pod/sandbox-dev-0", "-c", "dev",
+                                     "--", "sudo", "-E", "-H", "-u"]
+        assert seen["argv"][14:17] == ["vscode", "--", "bash"]
+        assert not any(TOKEN in part for part in seen["argv"]), "the token is in the command line"
+        assert json.loads(seen["kwargs"]["input"])["bearer"] == TOKEN
+
+    def test_a_cluster_session_that_is_gone_is_said_so(self, monkeypatch):
+        monkeypatch.setenv(backend.KIND_ENV, "kubernetes")
+        monkeypatch.setenv(backend.NAMESPACE_ENV, "aidc-u-alice")
+
+        def run(container, payload, timeout):
+            return subprocess.CompletedProcess(
+                [], 1, stdout="", stderr='Error from server (NotFound): pods "gone-dev-0" not found')
+
+        with pytest.raises(session_mcp.SessionMcpError) as failed:
+            session_mcp.hand("gone", server="project", path=PATH, bearer=TOKEN, base_url=BASE,
+                             run=run)
+        assert failed.value.code == "no_such_session"
+
     def test_an_error_that_quotes_it_is_given_back_without_it(self):
         def run(container, payload, timeout):
             return subprocess.CompletedProcess([], 1, stdout="",
@@ -263,9 +300,7 @@ class TestWhatIsRefused:
 # --- the tool ------------------------------------------------------------------
 
 def _tool(name):
-    app = MCPServer("t")
-    tools.register(app)
-    return app._tool_manager._tools[name].fn
+    return toolcall.tool(name)
 
 
 def _audit_log(tmp_path) -> str:
@@ -278,7 +313,7 @@ def wired(box, monkeypatch):
     """The tool over the box: the real script, a configured callback address, Claude running."""
     box.installed()
     box.claude_running = True
-    monkeypatch.setattr(tools, "_metallm_callback_url", lambda: BASE)
+    monkeypatch.setattr(orc, "orchestrator_callback_url", lambda: BASE)
     real_hand = session_mcp.hand
 
     def hand(name, **kwargs):
@@ -288,7 +323,7 @@ def wired(box, monkeypatch):
         return box.claude_running
 
     monkeypatch.setattr(session_mcp, "hand", hand)
-    monkeypatch.setattr(tools, "_is_claude_running", running)
+    monkeypatch.setattr(tmx, "is_claude_running", running)
     return box
 
 
@@ -299,7 +334,7 @@ class TestTheTool:
         assert res == {"ok": True, "data": {
             "session": "sandbox", "server": "project", "url": BASE + PATH, "entry": "added",
             "needs_claude_restart": True,
-            "applies": tools._MCP_NEEDS_RESTART.format(name="sandbox"),
+            "applies": ses._MCP_NEEDS_RESTART.format(name="sandbox"),
         }}
         assert TOKEN not in json.dumps(res)
         logged = _audit_log(tmp_path)
@@ -311,7 +346,7 @@ class TestTheTool:
         res = await _tool("session_mcp_set")(name="sandbox", server="project", path=PATH, bearer=OTHER)
 
         assert (res["data"]["entry"], res["data"]["needs_claude_restart"]) == ("unchanged", False)
-        assert res["data"]["applies"] == tools._MCP_LIVE
+        assert res["data"]["applies"] == ses._MCP_LIVE
         assert OTHER not in json.dumps(res)
 
     async def test_a_new_server_with_claude_not_running_needs_no_restart(self, wired):
@@ -320,7 +355,7 @@ class TestTheTool:
         res = await _tool("session_mcp_set")(name="sandbox", server="project", path=PATH, bearer=TOKEN)
 
         assert (res["data"]["entry"], res["data"]["needs_claude_restart"]) == ("added", False)
-        assert res["data"]["applies"] == tools._MCP_ON_START
+        assert res["data"]["applies"] == ses._MCP_ON_START
 
     async def test_a_refusal_logs_nothing_the_caller_gave(self, wired, tmp_path):
         """An argument in the wrong place could be the token."""
@@ -345,7 +380,7 @@ class TestTheTool:
     async def test_no_other_tools_result_or_file_holds_the_token(self, wired, tmp_path, monkeypatch):
         """Status and the listing read the CLI; neither reads the session's Claude config."""
         await _tool("session_mcp_set")(name="sandbox", server="project", path=PATH, bearer=TOKEN)
-        monkeypatch.setattr(tools, "_run_cli", lambda args, timeout=60.0: {
+        monkeypatch.setattr(com, "run_cli", lambda args, timeout=60.0: {
             "exit": 0, "stdout": "NAME STATUS\nsandbox running\n", "stderr": ""})
 
         status = await _tool("session_status")(name="sandbox")
@@ -382,7 +417,7 @@ class TestAtCreate:
             return real_run(container, payload, timeout)
 
         wired.run = run
-        monkeypatch.setattr(tools, "_run_cli", cli)
+        monkeypatch.setattr(com, "run_cli", cli)
         wired.order = order
         return wired
 
@@ -408,6 +443,25 @@ class TestAtCreate:
             mcp_bearer=TOKEN)
 
         assert (res["ok"], res["error_code"]) == (False, "invalid_argument")
+        assert created.order == []
+
+    async def test_a_refusal_for_a_missing_callback_url_names_the_section_to_rename(
+            self, created, monkeypatch, tmp_path):
+        """The session's server needs the callback URL's host. Unset, session_create
+        refuses before creating anything, and says which section to rename when the URL
+        sits under another one."""
+        cfg = tmp_path / "config.yaml"
+        cfg.write_text("previous_name:\n  callback_url: https://old.example.com\n", encoding="utf-8")
+        monkeypatch.setattr(orc, "_CONFIG_PATH", cfg)
+        monkeypatch.setattr(orc, "orchestrator_callback_url", lambda: "")
+
+        res = await _tool("session_create")(
+            name="sandbox", repo="/code/app", mcp_server="project", mcp_path=PATH, mcp_bearer=TOKEN)
+
+        assert (res["ok"], res["error_code"]) == (False, "not_configured")
+        assert "orchestrator.callback_url not set" in res["error"]
+        assert "`previous_name:`" in res["error"]
+        assert "rename that section to `orchestrator:`" in res["error"]
         assert created.order == []
 
     async def test_without_the_option_nothing_is_handed(self, created):

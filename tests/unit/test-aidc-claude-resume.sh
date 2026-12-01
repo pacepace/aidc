@@ -2,7 +2,7 @@
 # Unit test for when the dev image's aidc-claude wrapper resumes the project's
 # conversation (--continue). The interactive agent resumes; a headless run
 # (--print / -p, which is how session_invoke and session_invoke_async start Claude)
-# never does. metallm, 2026-10-22: every session_invoke resumed the resident agent's
+# never does. The orchestrator, 2026-10-22: every session_invoke resumed the resident agent's
 # conversation, a huge context, and could act on its work, while the tool promised a
 # fresh Claude.
 #
@@ -37,7 +37,8 @@ WRAPPER="$SCRATCH/aidc-claude"
 # The heredoc body between `RUN cat > /usr/local/bin/aidc-claude <<'EOF'` and EOF.
 awk '/^RUN cat > \/usr\/local\/bin\/aidc-claude <<.EOF./ {on = 1; getline; next}
      on && /^EOF$/ {exit} on {print}' "$AIDC_ROOT/.devcontainer/Dockerfile" \
-    | sed "s#/usr/local/bin/aidc-claude-state-install.sh#$AIDC_ROOT/.devcontainer/claude-state-install.sh#" \
+    | sed -e "s#/usr/local/bin/aidc-claude-state-install.sh#$AIDC_ROOT/.devcontainer/claude-state-install.sh#" \
+          -e "s#/usr/local/bin/aidc-claude-lease#$AIDC_ROOT/.devcontainer/claude-lease.sh#" \
     > "$WRAPPER"
 assert "the wrapper body was found in the Dockerfile" "grep -q 'exec \"\${HOME}/.local/bin/claude\"' '$WRAPPER'"
 SEEN="$SCRATCH/seen"
@@ -70,6 +71,30 @@ assert "-p gets no --continue" "! grep -qx -- --continue '$SEEN'"
 ARGS=(--print "x")
 run env AIDC_CLAUDE_RESUME=true
 assert "not even with AIDC_CLAUDE_RESUME=true" "! grep -qx -- --continue '$SEEN'"
+echo
+
+echo "[3/3] a cluster session resumes only its own conversation (the history folder is shared)"
+OUT="$SCRATCH/transcript-out"; mkdir -p "$OUT"
+printf '{"type":"user","message":{"role":"user","content":"theirs"}}\n' > "$CONV/other.jsonl"
+touch -d '2 minutes ago' "$CONV/s1.jsonl"
+ARGS=()
+run env AIDC_BACKEND=kubernetes AIDC_TRANSCRIPT_OUT="$OUT"
+assert "a new session (nothing of its own yet) starts a new conversation: no --continue, no --resume" \
+    "! grep -qx -- --continue '$SEEN' && ! grep -qx -- --resume '$SEEN'"
+echo s1.jsonl > "$OUT/own-transcripts"
+run env AIDC_BACKEND=kubernetes AIDC_TRANSCRIPT_OUT="$OUT"
+assert "its own newest conversation is resumed by id, though another session's is newer" \
+    "grep -qx -- --resume '$SEEN' && grep -qx s1 '$SEEN' && ! grep -qx -- --continue '$SEEN'"
+printf '{"cost":1}\n' > "$CONV/s2.jsonl"; echo s2.jsonl >> "$OUT/own-transcripts"
+run env AIDC_BACKEND=kubernetes AIDC_TRANSCRIPT_OUT="$OUT"
+assert "a newer one of its own with no message is skipped" "grep -qx s1 '$SEEN'"
+printf '{"machine":"mac","until_s":%s}' "$(( $(date +%s) + 600 ))" > "$CONV/s1.aidc-lease"
+run env AIDC_BACKEND=kubernetes AIDC_TRANSCRIPT_OUT="$OUT" AIDC_LEASE_MACHINE=cluster/s
+assert "its own conversation open on another machine right now (its lease) is not resumed" "! grep -qx -- --resume '$SEEN'"
+rm -f "$CONV/s1.aidc-lease"
+ARGS=(--print x)
+run env AIDC_BACKEND=kubernetes AIDC_TRANSCRIPT_OUT="$OUT"
+assert "a headless run still resumes nothing" "! grep -qx -- --resume '$SEEN'"
 echo
 
 echo "Results: $PASS passed, $FAIL failed"

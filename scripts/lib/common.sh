@@ -21,19 +21,36 @@ err()  { printf '[aidc] error: %s\n' "$*" >&2; }
 info() { printf '[aidc] %s\n' "$*" >&2; }
 die()  { err "$*"; exit 1; }
 
+# The line a dev container's (or dev pod's) user-main logs once tmux and Claude are up
+# (.devcontainer/user-main.sh: its log prefix plus "ready"). Every wait for a ready session
+# (Docker's wait_for_dev_ready; Kubernetes' create, restart and upgrade) looks for this, so a
+# reworded log line fails in one place (tests/unit/test-dev-ready.sh checks the producer).
+# shellcheck disable=SC2034  # read by scripts/k8s/lib.sh
+AIDC_DEV_READY_MARKER='[aidc-user-main] ready'
+
 # ---- session name validation -------------------------------------------------
 #
 # Session names are interpolated into Docker container names, volume names,
 # and network names. Restrict to a conservative subset to avoid breaking
 # Docker's own resource-name rules.
 
+# The one rule for a session name: validate_session_name dies by it, and session_name_ok (which
+# never dies) lets scripts/k8s/session-where.sh say "no such session" for a name no session can
+# have without asking the cluster.
+AIDC_SESSION_NAME_RE='^[a-z0-9][a-z0-9-]{0,30}$'
+
+# session_name_ok <name>: 0 when <name> is a valid session name. Prints nothing.
+session_name_ok() {
+    [ -n "${1:-}" ] && printf '%s' "$1" | grep -Eq "$AIDC_SESSION_NAME_RE"
+}
+
 validate_session_name() {
     local name="${1:-}"
     if [ -z "$name" ]; then
         die "validation: session name is required (got empty string)"
     fi
-    if ! printf '%s' "$name" | grep -Eq '^[a-z0-9][a-z0-9-]{0,30}$'; then
-        die "validation: invalid session name '$name' (must match ^[a-z0-9][a-z0-9-]{0,30}$)"
+    if ! session_name_ok "$name"; then
+        die "validation: invalid session name '$name' (must match ${AIDC_SESSION_NAME_RE})"
     fi
 }
 
@@ -212,12 +229,17 @@ require_cmd() {
 
 # ---- aidc image inventory ----------------------------------------------------
 #
-# Single source of truth for the seven aidc/* images. Emits lines of:
+# Single source of truth for the aidc/* images. Emits lines of:
 #   <image-tag>|<build-context-dir>|<dockerfile-path>
 #
 # Order matters: small images first (fail-fast on the cheap ones), dev-base
-# last (the slowest). Used by:
-#   - cmd-rebuild.sh (iterates every row; force rebuild of each)
+# the slowest. broker (the user's Claude account broker) is built by `aidc k8s build` for a
+# cluster, and on Docker by `aidc claude account add|broker start` when missing; `aidc rebuild`
+# builds it only where the broker is set up here (its accounts' volume exists). gitctl (the git container) is built by `aidc k8s build` for a
+# cluster, and on Docker by `aidc git setup` when missing; `aidc rebuild` builds it
+# only where a Docker git container is set up. Used by:
+#   - cmd-rebuild.sh (iterates every Docker row; force rebuild of each)
+#   - k8s/k8s-build.sh (builds every row in the cluster)
 #   - ensure_image() below (looks up one row by role, build-if-missing)
 #
 # Requires AIDC_ROOT and AIDC_VERSION_TAG to be set in env. The dispatcher
@@ -233,12 +255,86 @@ aidc/audit:${AIDC_VERSION_TAG}|${AIDC_ROOT}/proxy/audit|${AIDC_ROOT}/proxy/audit
 aidc/forwarder:${AIDC_VERSION_TAG}|${AIDC_ROOT}/proxy/forwarder|${AIDC_ROOT}/proxy/forwarder/Dockerfile
 aidc/mcp:${AIDC_VERSION_TAG}|${AIDC_ROOT}/mcp|${AIDC_ROOT}/mcp/Dockerfile
 aidc/dev-base:${AIDC_VERSION_TAG}|${AIDC_ROOT}/.devcontainer|${AIDC_ROOT}/.devcontainer/Dockerfile
+aidc/gitctl:${AIDC_VERSION_TAG}|${AIDC_ROOT}/gitctl|${AIDC_ROOT}/gitctl/Dockerfile
+aidc/broker:${AIDC_VERSION_TAG}|${AIDC_ROOT}/broker|${AIDC_ROOT}/broker/Dockerfile
 EOF
+}
+
+# aidc_build_context <tag> <context>: the folder to build <tag> from, in AIDC_BUILD_CONTEXT, and
+# a folder for the caller to remove when the build is done, in AIDC_BUILD_STAGE ("" for none).
+# dev-base builds from a copy of its context with testament's newest wheel beside it when the
+# config names testament's repo (lib/testament.sh: optional, never fails a build); gitctl from a
+# copy of its context with the scripts it shares with the sessions' image beside it
+# (AIDC_GITCTL_SHARED, from .devcontainer/), so the git agent runs the one copy every session
+# runs, never a second one kept in the tree; mcp from a copy of its context with the CLI
+# (scripts/ and VERSION) beside it as aidc/; every other image from its own context. One rule for every builder: aidc rebuild, ensure_image and
+# aidc k8s build. Returns 1 only when the copy could not be made.
+# The scripts the git image takes from .devcontainer/, the sessions' own (gitctl/Dockerfile
+# copies each from its staged context): the Claude Code hook writer, the gh stand-in that
+# writes requests, and the transcript copy-forward. AIDC_GITCTL_SHARED_LIB: the ones it takes
+# from scripts/lib/, the CLI's: the writer of Claude's first-launch keys (git-claude.sh).
+AIDC_GITCTL_SHARED="hook-event.sh gh-standin.sh transcript-mirror.sh claude-usage.sh"
+AIDC_GITCTL_SHARED_LIB="claude-state.sh"
+aidc_build_context() {
+    local lib
+    AIDC_BUILD_CONTEXT="$2" AIDC_BUILD_STAGE=""
+    case "$1" in
+        aidc/dev-base:*) ;;
+        aidc/gitctl:*)
+            local shared ok=1
+            AIDC_BUILD_STAGE=$(mktemp -d) || return 1
+            cp -a "$2" "${AIDC_BUILD_STAGE}/context" || ok=0
+            for shared in $AIDC_GITCTL_SHARED; do
+                [ "$ok" = 1 ] || break
+                cp "$2/../.devcontainer/${shared}" "${AIDC_BUILD_STAGE}/context/${shared}" || ok=0
+            done
+            for shared in $AIDC_GITCTL_SHARED_LIB; do
+                [ "$ok" = 1 ] || break
+                cp "$2/../scripts/lib/${shared}" "${AIDC_BUILD_STAGE}/context/${shared}" || ok=0
+            done
+            if [ "$ok" != 1 ]; then
+                echo "cannot stage the gitctl build context with the sessions' scripts" >&2
+                rm -rf "$AIDC_BUILD_STAGE"; AIDC_BUILD_STAGE=""
+                return 1
+            fi
+            AIDC_BUILD_CONTEXT="${AIDC_BUILD_STAGE}/context"
+            return 0 ;;
+        aidc/mcp:*)
+            # The CLI, which the server runs in the cluster (MCP-13): the scripts and the
+            # version the dispatcher reads, beside the server's own context as aidc/. Only what
+            # the image takes is copied (not a local .venv).
+            local f ok=1
+            AIDC_BUILD_STAGE=$(mktemp -d) || return 1
+            mkdir -p "${AIDC_BUILD_STAGE}/context/aidc" || ok=0
+            for f in Dockerfile .dockerignore pyproject.toml uv.lock src; do
+                [ "$ok" = 1 ] || break
+                cp -a "$2/$f" "${AIDC_BUILD_STAGE}/context/$f" || ok=0
+            done
+            [ "$ok" = 1 ] && { cp -a "$2/../scripts" "${AIDC_BUILD_STAGE}/context/aidc/scripts" || ok=0; }
+            [ "$ok" = 1 ] && { cp "$2/../VERSION" "${AIDC_BUILD_STAGE}/context/aidc/VERSION" || ok=0; }
+            if [ "$ok" != 1 ]; then
+                echo "cannot stage the mcp build context with the aidc CLI" >&2
+                rm -rf "$AIDC_BUILD_STAGE"; AIDC_BUILD_STAGE=""
+                return 1
+            fi
+            AIDC_BUILD_CONTEXT="${AIDC_BUILD_STAGE}/context"
+            return 0 ;;
+        *) return 0 ;;
+    esac
+    lib="$(dirname "${BASH_SOURCE[0]}")"
+    declare -F _aidc_global_config_file >/dev/null || . "${lib}/config.sh"
+    declare -F aidc_testament_stage >/dev/null || . "${lib}/testament.sh"
+    AIDC_BUILD_STAGE=$(mktemp -d) || return 1
+    if ! aidc_testament_stage "$2" "${AIDC_BUILD_STAGE}/context"; then
+        rm -rf "$AIDC_BUILD_STAGE"; AIDC_BUILD_STAGE=""
+        return 1
+    fi
+    AIDC_BUILD_CONTEXT="${AIDC_BUILD_STAGE}/context"
 }
 
 # Ensure the aidc/<role> image exists locally, building it from the canonical
 # inventory when the tag is absent. Idempotent: a present image short-circuits.
-#   ensure_image <role>   role in: squid|refresher|policy|audit|forwarder|mcp|dev-base
+#   ensure_image <role>   role in: squid|refresher|policy|audit|forwarder|mcp|dev-base|gitctl|broker
 #
 # Single home for the "build if missing" pattern: cmd-create (proxy stack +
 # dev-base, eagerly), cmd-mcp (mcp, lazy), cmd-proxy (forwarder, lazy).
@@ -247,7 +343,7 @@ ensure_image() {
     local role="$1"
     local row tag context dockerfile
     row=$(aidc_image_inventory | grep -E "^aidc/${role}:" || true)
-    [ -n "$row" ] || die "ensure_image: unknown role '${role}' (expected: squid, refresher, policy, audit, forwarder, mcp, dev-base)"
+    [ -n "$row" ] || die "ensure_image: unknown role '${role}' (expected: squid, refresher, policy, audit, forwarder, mcp, dev-base, gitctl, broker)"
     IFS='|' read -r tag context dockerfile <<EOF
 $row
 EOF
@@ -256,7 +352,11 @@ EOF
     fi
     [ -f "$dockerfile" ] || die "ensure_image: Dockerfile not found for ${tag}: ${dockerfile}"
     info "building ${tag} (missing locally)"
-    docker build -t "$tag" -f "$dockerfile" "$context"
+    aidc_build_context "$tag" "$context" || die "cannot prepare the build context for ${tag}"
+    local rc=0
+    docker build -t "$tag" -f "$dockerfile" "$AIDC_BUILD_CONTEXT" || rc=$?
+    [ -z "$AIDC_BUILD_STAGE" ] || rm -rf "$AIDC_BUILD_STAGE"
+    return "$rc"
 }
 
 # Retire the host-side auth-bridge watcher that aidc < 1.5.0 left running on
@@ -411,6 +511,19 @@ list_adhoc_forwards() {
               --format '{{.Names}}|{{.Ports}}' 2>/dev/null
 }
 
+# aidc_declared_forwards <session>: the session's declared port forwards (aidc create --port,
+# ports:), "<host port>:<container port>" per line, from its aidc-<s>-dfwd-<host port> sidecars.
+# The container port is the one the sidecar publishes the host port to (it listens on the same
+# port it forwards to). A stopped sidecar has no published port and is left out.
+aidc_declared_forwards() {
+    docker ps --filter "name=^aidc-${1}-dfwd-[0-9]+\$" --format '{{.Names}}|{{.Ports}}' 2>/dev/null \
+        | while IFS='|' read -r ct ports; do
+            [ -n "$ct" ] || continue
+            c=$(printf '%s' "$ports" | sed -nE 's/.*:([0-9]+)->([0-9]+)\/tcp.*/\2/p' | head -n1)
+            [ -n "$c" ] && printf '%s:%s\n' "${ct##*-dfwd-}" "$c"
+        done | sort -n
+}
+
 # Remove ALL adhoc forwarders for a session (running or stopped). Prints the
 # optional note only when there was something to remove. Best-effort: never
 # fails the caller.
@@ -490,7 +603,7 @@ wait_for_dev_ready() {
     local i=0 last_msg="" logs msg
     while [ "$i" -lt "$max_seconds" ]; do
         logs=$(docker logs "$dev_ct" 2>&1 || true)
-        if printf '%s' "$logs" | grep -q '\[aidc-user-main\] ready'; then
+        if printf '%s' "$logs" | grep -qF "$AIDC_DEV_READY_MARKER"; then
             info "$dev_ct ready (user-main reported ready)"
             relay_transcript_warnings "$logs"
             return 0

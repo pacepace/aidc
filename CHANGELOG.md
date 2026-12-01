@@ -13,10 +13,401 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+### Upgrading: Claude accounts on Docker (aidc 2.0)
+The Claude account broker now runs on Docker too. Nothing changes until you add an account:
+sessions keep their own `/login` or your long-lived token. To use it:
+1. `aidc rebuild` (the dev image gains the broker's status line and rate-limit hook; the git
+   image the amended limit report).
+2. `aidc claude account add <name>` for each account: it builds `aidc/broker` and starts the
+   broker container `aidc-claude-broker` the first time.
+3. New sessions use it; existing ones keep their login until `aidc kill` + `aidc create`.
+   `aidc git setup` moves the git agent to it.
+On Kubernetes rebuild the broker and dev images (`aidc k8s build`) for the fixes below, then
+`aidc claude broker start` and upgrade sessions.
+
+### Upgrading: git approvals out of the git agent's reach (aidc 2.0)
+Requests are now held and decided by a user of their own in the git container, `gitreq`; the
+git agent can no longer approve, deny, push, open or merge a pull request, log the container
+out, or change a mode. To upgrade:
+1. Build the new git image: `aidc rebuild` on Docker, `aidc k8s build --only gitctl` on
+   Kubernetes.
+2. Run `aidc git setup` on each backend. It restarts the git container with its settings file
+   (Docker) or adds the `gitreq` container and the `git-settings` ConfigMap (Kubernetes), and
+   hands the existing request folder to `gitreq` with what is in it.
+3. Create your sessions again (`aidc kill <name>`, `aidc create <name>`): a session's `gh`
+   checks that the request folder is `gitreq`'s, so an older session's `gh pr create` says the
+   folder is not set up.
+4. Give sessions their own git mode again if you had (`aidc git mode <session> rules|ask`):
+   per-session modes start again from your mode.
+What changes in use:
+- Answering the git agent's question in its terminal no longer approves. Once its question is
+  answered, the agent reports the request's actual result (`git-requests show`, which now
+  prints the holder's result). A decided request it reports as shown, naming no command; a
+  request still waiting it reports as waiting for your `aidc git approve <id>` or
+  `aidc git deny <id> "<why>"`, run on your machine. It
+  checks the repo's protections for every request, never reusing an earlier check.
+- On Docker an orchestrator approves by answering the git agent's question: `session_send git
+  "Approve"` (or `"Deny: <why>"`) decides the waiting request the question names, as `gitreq`,
+  and the result's `git_request` says what happened. Any other answer to such a question is
+  refused unsent (`git_answer_unclear`), as is one to a question naming several requests
+  (`git_request_ambiguous`), and a plain Approve or Deny sent while the agent has no question
+  open (`git_request_not_waiting`): no request waits for it. When neither the agent's
+  transcript nor its screen can be read, whether a question is open cannot be told, and the
+  answer is refused as `git_transcript_unreadable`, retryable. A request already decided (by
+  you, or by another answer that reached it first) is `git_request.already_decided` in the
+  successful result, not an error. An approval the git container ran that failed (a push
+  refused, not logged in to GitHub) is reported as a failure, `git_request.code`
+  `git_request_not_decided` with `failed: true` and the container's reason, never as already
+  decided: `git-requests approve|deny` now exit 3 when they decided nothing because the
+  request was not waiting, and 1 only for a run that failed. A plain Approve or Deny sent while
+  the agent's question names no request id aidc can read is refused,
+  `git_request_not_named`, never queued as a prompt behind the menu. When another dialog
+  (a permission prompt) replaces the question after Enter, the result names it (status
+  `dialog_open`, `question_answered: true`, `dialog`) rather than saying the screen could not
+  be read or that the question is still open. When the git container's answer cannot be
+  confirmed either way (it did not say it was done, and neither the request's result nor
+  the waiting list could be read after), the result is `git_request_outcome_unknown` and
+  says to check the request before answering again, never to send the answer again. Two
+  answers sent together (from two orchestrator sessions) are decided and put to the question
+  menu one at a time; a second answer for the same request returns at once, status
+  `answer_in_progress` (`git_request.in_progress`), having done nothing, rather than wait out
+  the first one's push. A request decided (by this answer or another) whose question was
+  already answered, with no menu left on screen or one about another request, is status
+  `decided_no_question` and says not to re-send, never that the question is still open in
+  the git agent's terminal; another request's menu is never touched. A permission prompt in
+  the menu's place before anything was chosen is status `dialog_open` with
+  `question_answered: false` (`dialog_on_screen`). Each tmux command of the menu answer is
+  stopped after 15 s (`menu_timed_out`: whether the option was chosen is not known), so a
+  hung exec cannot hold up later answers. On Kubernetes this comes with the per-user MCP
+  server.
+- The git image's build context now takes the sessions' own `gh` stand-in, transcript mirror and
+  hook writer from `.devcontainer/`; build it with `aidc rebuild` or `aidc k8s build`, not with a
+  bare `docker build gitctl/`.
+- Asking the git agent to push, open or merge a pull request makes a request too, which waits
+  for your `aidc git approve`.
+- `gh issue list|view|create|edit|comment|close|reopen` and `gh api` on the issue endpoints work
+  in sessions and in the git agent, through the git container. They run at once, on repos you
+  added only, with no AI attribution, and never delete, transfer or lock an issue.
+- `aidc logs git --component gitreq` shows the request holder's log on Kubernetes.
+- The `gh` stand-in takes `-C <dir>`, as `git -C` does: `gh -C <working copy> pr create ...`
+  (also right after the subcommand, and anywhere in a `gh issue` call). Real gh has no `-C`. The
+  git agent must not `cd` (Claude Code asks before a cd followed by git, and nobody answers in
+  the git container), and the stand-in finds its working copy from a folder, so the agent names
+  the folder instead. Sessions have it too, because the stand-in is the same file. It gives no
+  new access: the holder still checks every request, whatever folder it came from.
+- The git agent never changes folder: its hook refuses `cd`, `pushd` and `popd`, and, with a
+  reason saying what to write instead, any call Claude Code would stop at its own safety prompt
+  for (unquoted globs, redirects outside `/dev/null` and `/tmp`, writes to protected paths,
+  commands it cannot parse), which nobody is there to answer.
+- The git agent no longer stops at a "Do you want to proceed?" prompt for a call its allow list
+  allows, such as `git -C <worktree> log` reading a working copy outside its own folder. Its
+  hook now allows explicitly each call that is on the list and passes its checks, instead of
+  leaving it to Claude Code's own check, which asked with nobody there (three times in live
+  runs). Calls off the list are still refused, and so are the safety shapes the hook knows; its
+  question tool is left alone, so the question still opens. This is wider than before: a listed
+  call that trips a Claude Code safety prompt the hook does not know (one a later Claude Code
+  adds, say) now runs, where it used to be refused. So the hook logs every call it allows, with
+  the rule that matched, to `~/.cache/gitctl/hook-allow.log` in the git container, and records
+  the Claude Code version its known shapes were checked against (2.1.332), to check again on
+  each upgrade. The agent's security does not rest on the list (`git` alone can run any
+  command): it holds no credential, and gitctl checks every request.
+- `session_exec` answers `timeout` when a command that left a child running in the background
+  times out, instead of failing with `PermissionError` from killing it; the failed kill is
+  logged.
+- The git agent's Claude runs in `~/work` in the git container, not in its home. Claude Code
+  trusts a home folder for one run only, so after every restart the agent stopped at the
+  folder-trust prompt with no one there to answer it. Each start now marks `~/work` trusted and
+  onboarding done in the agent's `~/.claude.json`, keeping its login and the rest of the file;
+  when it cannot, one line in the agent's claude window names the file and the step that failed.
+  The first start after the upgrade begins a new conversation (the old one stays in the home's
+  project folder); restarts after that resume it as before.
+- `session_status` no longer calls a session's Claude `starting` while it waits at the
+  folder-trust prompt or at the prompt for a folder added with `--add-dir` ("Adding a new
+  directory"): it shows `turn: "idle"`, `why: "claude_not_at_prompt"`, and the new `dialog`
+  field is `trust_prompt` or `add_dir_prompt` (it is absent otherwise). A hook that says a turn is running
+  still decides. `session_interrupt` no longer sends Esc to that screen, which would exit Claude.
+
+### Upgrading: the MCP server on 3tears (aidc 2.0)
+The MCP server is now served by 3tears-mcp (design 13). Tool names, arguments, descriptions
+and the envelope are unchanged; what an MCP caller sees differently:
+- **A failed call is now an MCP error result.** The envelope `{ok: false, error, error_code,
+  data?}` is still the content (as text and as `structuredContent`), and the result now has
+  `isError: true` with the same code under `_meta["threetears.mcp/error"]`
+  (`{code, message, retryable, argument?}`). `retryable` is design 10 D6's new Retryable column:
+  `cli_failed` and `invoke_busy`. A caller that branches on the envelope keeps working; one
+  that treats `isError` as a transport failure should read the envelope first.
+- **Input schemas are self-contained.** An optional parameter is listed as `type: [<type>,
+  "null"]` rather than `anyOf: [<type>, null]`, and schema titles are gone. Null for an optional
+  argument and a whole number sent as text (`"5"`) are still accepted, as before; leaving the
+  argument out and sending a real number are the forms to use. Other arguments a schema refuses
+  answer `INVALID_ARGUMENTS`, naming the argument, before the tool runs.
+- **`published-tools.json` gives each tool's `mesh_name`** (`aidc.<tool>`), its name on a
+  3tears mesh; the local names are unchanged.
+- **Progress**: with a `progressToken`, `session_create` and `session_invoke` send
+  `notifications/progress` for each phase, beside the log line each phase already sent.
+- **Live resources**: a client subscribed to `aidc://sessions/<name>/status` (or
+  `aidc://sessions`) on its MCP session is sent `notifications/resources/updated` when a prompt
+  goes in, a reply is delivered, or the session is created or interrupted (a scoped server
+  reports only the sessions in its scope).
+- **Scoped servers**: a resource of a session outside the scope is refused as a JSON-RPC error
+  rather than read as a JSON body holding `error`; `aidc://config` is not listed there.
+- **Logs go through 3tears-observe**, each tool call's lines carrying a correlation id; the
+  access log is unchanged. Tracing export (`AIDC_MCP_OTEL_ENDPOINT`) and metrics
+  (`AIDC_MCP_METRICS=true`, at `/metrics`) are off unless configured.
+- **Kill and create every session again after upgrading.** A 2.0 session's Claude reports its
+  state through Claude Code hooks (busy, idle, waiting on a permission prompt); aidc no longer
+  reads the screen for it. A session created before 2.0 reports nothing: `session_status` shows
+  `turn: "unknown"` (`why: "session_predates_hook_events"`) and `session_send` refuses it with
+  the new error code `session_outdated`. The git agent is not killed and created: rebuild its
+  image and set it up again (`aidc rebuild`, then `aidc git setup`).
+- **Three error codes are retired**: `claude_not_running`, `paste_failed` and
+  `turn_not_finished`. Only the synchronous `session_run` returned them, and it is no longer
+  offered; `session_send` queues a prompt Claude cannot take yet and says why in
+  `waiting_reason` (where `claude_not_running` stays a reason). A caller that branches on them
+  can drop those branches; nothing sends them.
+- **Only the session's own Claude reports its state**: the one in tmux window `main:claude`. A
+  headless `session_invoke` run, or a `claude` started in another window of the session, no
+  longer moves its busy and idle state. A session whose Claude runs aidc's hooks but writes no
+  event (its transcript mirror missing or not writable) reports `why: "hook_events_missing"`
+  after two minutes and logs it once.
+- **One process per state dir**: `aidc-mcp`'s state is a SQLite file (`aidc-state.sqlite`) in
+  its state dir, read in from 1.x's files on the first start (they move to `migrated-1x/`; a file
+  that cannot be read is named in the log). A second server on the same dir stops at start
+  with `state_store_unavailable` in its log.
+- **A rotated token** (`aidc mcp token rotate`) refuses an MCP session opened with the old
+  token on its next message.
+- **`file_put` overwrites an existing file** (#76: it failed on every overwrite in sessions on
+  the current image).
+- **The audit resources work**: `aidc://sessions/<name>/audit` and `.../audit/<file>` read the
+  session's audit trail in its audit sidecar. They looked for an `audit:` line `aidc status`
+  does not print, and for a host folder the `aidc-mcp` container does not mount, so they
+  answered "audit dir not found" for every session. The listing's `audit_dir` is the trail's
+  host folder (on Kubernetes `pvc:<namespace>/<claim>`), and a file's `path` its place in the
+  sidecar (`/var/aidc/audit/<file>`).
+
+### Upgrading: your MCP server in the cluster (aidc 2.0, Kubernetes)
+- **Each session's transcripts and Claude Code hook events reach your MCP server** through a
+  claim of yours, `transcripts`, made by the first `aidc create` or `aidc git setup` that needs
+  it (`kubernetes.transcripts_size`, default 10Gi, on the session class). Each session mounts only
+  its own folder of it, at `/var/aidc/transcript-out` as on Docker. Sessions created before this
+  have no mirror: kill and create them again, and run `aidc git setup` for the git agent.
+- **`aidc mcp` runs your own server in the cluster** when your config's backend is kubernetes
+  (or with `--backend kubernetes`): start, stop, status, logs, token rotate and token show, as
+  on Docker. Before the first start: an admin runs `aidc user add <you>` again (your Role may now
+  read your MCP token's Secret, by name), and `aidc k8s build` builds the `aidc/mcp` image, which
+  now carries the aidc CLI, kubectl and yq. Your token is kept in that Secret and copied to
+  `~/.config/aidc/mcp-token`. New settings: `kubernetes.mcp_state_size` and
+  `kubernetes.api_endpoints` (README, Kubernetes backend). Start asks the running server's
+  pod which allowed API server address it reaches (your kubeconfig's, and every control-plane
+  node's when that is one of them) and uses that one, restarting the server only when that
+  address changed; when it reaches none, start says to set `kubernetes.api_endpoints`, with the
+  error it met. With that control-plane node down, run `aidc mcp start` again.
+- **Reaching it:** in the cluster at `http://aidc-mcp.aidc-u-<user>.svc:7878/mcp`, from any
+  namespace but yours; on your network with `mcp.kubernetes.expose: ingress` at
+  `https://mcp-<user>.<kubernetes.ingress.domain>/mcp`, on your pages' class and certificate,
+  only where that name resolves to a private (VPN/LAN) address.
+  Always with the token. It may post only to your `orchestrator.callback_url` host and port
+  (`mcp.kubernetes.callback_address` when the cluster reaches it at another address). A session
+  may no longer be named `mcp` on Kubernetes.
+- **A tainted cluster session is frozen by your MCP server** (taint response `freeze`, the
+  default): its policy sidecar tells the server on its own port, and the server, which also
+  looks at every session's flag each minute, cuts every way out of the session and marks it.
+  `aidc status` says `freeze: FROZEN`, or `PENDING` while your server is not running.
+  `aidc egress add` and `aidc network add` refuse a tainted session. The first `aidc create`
+  makes your MCP server's Service (its address is the webhook's), and `aidc mcp stop` keeps
+  it. Create sessions again to give them the webhook.
+- **`session_create` and `session_mcp_set` through your cluster server** (with
+  `mcp.session_create: true`): a session made there needs no repo (it starts at your disk's top,
+  `/home/<user>`), keeps running and answering with your machines off, and reports the cluster
+  create's steps as progress. Its git identity is not bridged from a machine: set it in the
+  session.
+- **A session's hook events are pruned by the session's own hook writer** (the newest 200 are
+  kept), no longer by the MCP server, which only reads them; on both backends.
+- **Build the `aidc/mcp` image through aidc** (`aidc rebuild`, `aidc k8s build`): its build
+  context now stages the CLI beside it, so a bare `docker build mcp/` fails.
+- **Your Claude accounts, set up once for every cluster session.** `aidc claude account add
+  <name>` starts your Claude account broker (`claude-broker`, in your namespace) and runs
+  Claude's own login in it; every session created after that starts logged in, with the active
+  account. `aidc claude account list|use|remove` and `aidc claude broker
+  start|stop|status|logs`. With several accounts the broker moves on to the next one as each
+  reaches its weekly threshold, or a session hits its rate limit (`claude_accounts`,
+  `claude_account_switch: auto|wait`), and a session keeps its conversation. Build its image
+  first: `aidc k8s build` (it builds `aidc/broker`). No admin step is needed.
+- **A cluster session's Claude config dir moved** to its own folder of a new claim of yours,
+  `claude-config` (`kubernetes.claude_config_size`, default 20Gi, on the session class), which
+  the broker writes credentials into; a session's conversations and memory are now your disk's
+  `.claude/projects`, shared by all your sessions (one history per repo); each session's
+  transcript mirror (what your MCP server delivers from) and audit trail still hold only its own
+  conversations, the ones its Claude's hooks named. A new cluster session starts a new
+  conversation; a restarted or upgraded one resumes its own newest (by id), never another
+  session's in the same repo. Create sessions again
+  to move them: a new session's Claude config is filled once from the old home's (login and
+  settings kept); conversations stay in the old home claim until the session is killed. `aidc
+  git setup` moves the git agent's Claude config, its own history included. Kill also removes a
+  session's Claude config dir.
+- **Until you add an account**, a cluster session logs in itself (`aidc attach`, `/login`), or
+  gets the one-year inference token `aidc claude-token setup` stores (from `claude setup-token`)
+  as `CLAUDE_CODE_OAUTH_TOKEN`, from a Secret of its own, when no broker runs.
+- **One Claude history per repo across the cluster and your machines** (`aidc sync`): a
+  Syncthing pod in your namespace (`aidc sync start|stop|status|logs`, image
+  `docker.io/syncthing/syncthing`, pinned) syncs your disk's `.claude/projects` with each
+  machine's `~/.claude/projects` both ways (`aidc-claude-projects`), and takes each machine's
+  shared Claude files from `~/.claude` one way (`aidc-claude-shared`), reaching only the machines under `sync.peers`, over your LAN or VPN; `aidc sync
+  setup --hooks` on each machine (ignore list, the conversation lease hooks, a Mac's alias
+  folders), `aidc sync reconcile`, `aidc sync push-settings`. Cluster sessions link the synced
+  `CLAUDE.md`, `rules/`, `skills/`, `agents/`, `commands/` and `keybindings.json`, take a
+  conversation's lease, and start a new conversation rather than continue one open elsewhere.
+  A prompt sent to a cluster session whose conversation is open on another of your machines
+  waits, `waiting_reason: "conversation_held_elsewhere"`, tried again each minute until that
+  machine has let it go. Two Syncthing folders: `aidc-claude-projects` (conversations and
+  memory, both ways) and `aidc-claude-shared` (CLAUDE.md, rules, skills, agents, commands,
+  keybindings: from your machines to the cluster only, read-only in sessions). Run `aidc sync
+  setup --hooks` again on each machine: the hooks now call the `aidc` on your PATH.
+  Create sessions again for these.
+- **`session_status` and `session_list` give `claude_account`** for a cluster session whose
+  login is your broker's: `{account, notice, at}`, the notice saying what needs you (a switch
+  waiting, a failing renewal, no account that can be used); null otherwise.
+- **A prompt refused at an account's usage limit is sent again on the next account.** Claude
+  Code's limit menu ("What do you want to do?") used to stay up after the broker had moved the
+  session to another account, holding every queued prompt, and the refused prompt was never
+  run. Once the session's account has changed since the limit, aidc closes the menu and puts
+  the refused prompt back at the head of the session's queue, on both backends, with no one at
+  the keyboard; nothing queued after it goes in first, even when the menu is slow to close. Where it has not (`claude_account_switch: wait`, or every account spent) the
+  menu stays for you, and `session_status` and `session_list` name it (`dialog:
+  "limit_menu"`).
+- **A cluster session's status line** runs through aidc (it reports the weekly usage to the
+  broker), and still shows your own (`settings.json` statusLine) with the account's name.
+
 ### Upgrading
-- **Takes effect when `aidc-mcp` is updated and restarted.** Sessions need no kill or create.
-  A prompt queued by the earlier `aidc-mcp` gets its header when the queue is loaded, unless it
+- **The orchestrator's config section is now `orchestrator:`.** In `~/.config/aidc/config.yaml`,
+  rename the top-level section holding `callback_url` (and `send_speaker`,
+  `turn_settle_seconds`) to `orchestrator:`, keys unchanged, before restarting `aidc-mcp`, or callbacks stop with an error naming `orchestrator.callback_url`
+  and the section still to rename; `aidc mcp start` warns about it too.
+- **The sender header takes effect when `aidc-mcp` is updated and restarted**, with no session
+  kill or create of its own. A prompt queued by the earlier `aidc-mcp` gets its header when the queue is loaded, unless it
   is already in a session's input box.
+
+### Fixed
+- **The git agent gets the broker's login the first time it moves to the broker.** Filling its
+  new Claude folder from its old one copied the old folder's 0755 over the 0770 aidc gave it, so
+  the broker could not write the agent's credentials ("could not write git's credentials") until
+  the next `aidc git setup` (Docker) or pod start (Kubernetes). The fill now leaves the folder's
+  owner and mode as made.
+- **`aidc mcp start` finds the image build made on this machine when your kubeconfig names
+  another address for the cluster.** `aidc k8s build` recorded the digests it pushed under the
+  builder kubeconfig's API server URL only, so a user kubeconfig that reaches the same API
+  server through a load balancer, a tunnel or 127.0.0.1 got "no record here of the ... image's
+  last build" and a running server kept its old image. The digests are now recorded under the
+  cluster's CA certificate too, and start finds them under either. Run `aidc k8s build` once
+  more for the record to carry the CA.
+- **An answer to the git agent that lost a race to another answer is not reported as failed
+  when the git container is older than the MCP server.** A git container from before the
+  not-waiting exit status exits 1 when another answer decided the request first, and the MCP
+  server reported "carried out and FAILED". On exit 1 the server now reads the request's
+  recorded result: done or denied by the other answer is `already_decided`; only a failed one
+  is a failure.
+- **`--help` on a session verb is its help, and nothing else.** `aidc kill --help` (and
+  `-h`, and the same for attach, logs, status, restart, upgrade, proxy, network, egress and
+  refresh) asked the configured cluster for a session named `--help`, said "the configured
+  cluster did not answer" when kubectl refused that name, and printed the Docker help. A
+  `--help` after a session's name, as in `aidc kill demo --help`, was ignored by the verb, which
+  ran on the session. Now `-h` or `--help` anywhere on the line prints the help of the backend
+  `--backend` names, else your default backend's and then the other's, and asks no backend.
+  A cluster that answers the lookup with an error (Forbidden, say) is now said to have
+  answered with that error, not to have not answered.
+- **A usage report is credited only to the account that produced it.** After a session's first
+  call hit one account's weekly limit and the broker switched it, its status line reported that
+  account's week under the new account's name, and the broker marked the new account at its
+  threshold. The status line now skips numbers from a call older than the switch, and the
+  broker counts no report carrying another account's week. A report whose call answered after
+  the switch is the named account's even when another account's week resets at the same hour
+  (Claude rounds reset times to the hour), so two such accounts each keep their own usage and
+  threshold; only a report the status line could not judge, carrying another account's usage
+  and reset time both, is left out.
+- **The status line no longer shows the old account's week under the new account's name**
+  right after a switch (`week 100% [second]`). It leaves the number out until the new
+  account's first call, the user's own status line included.
+- **A session's limit event is authoritative.** A weekly limit hit in a session makes that
+  account's usage 100% until its week resets; `aidc claude account list` shows each usage
+  number's source and age, so an hours-old 70% is not trusted blindly.
+- **Renewal no longer runs a prompt every minute for an hour.** Claude Code refreshes only in
+  its last minutes before expiry; a prompt that found the token not due yet is now logged once
+  as such and tried again in that window, never as `could not renew ...: ok`. A real failure is
+  still recorded and shown.
+- **Renewal of an account at its weekly limit is no longer a failure every minute.** Claude
+  refuses the renewal prompt then. The broker now judges a renewal by the stored token (Claude
+  Code refreshes before the call it refuses), takes a limit refusal before Claude's own refresh
+  window as not due yet, waits for that window after any other early failure, and clears a
+  recorded failure when the token is found renewed already. A renewal that fails inside the
+  window is still shown as RENEWAL FAILING.
+- **`aidc mcp start` puts a running cluster MCP server on an mcp image rebuilt under the same
+  tag.** It restarted the server only when its API address changed, so an image from `aidc k8s
+  build --force` was taken only by a stop and a start. The build now records the digest of each
+  image it pushes in `~/.local/state/aidc/k8s-images`, and start puts that digest on the
+  server's pod template: a new one replaces the pod, the same one leaves a running server
+  alone. Without a record on this machine (the image was built elsewhere) start keeps the
+  server as it is and says so.
+- **`aidc claude broker start` runs a broker image rebuilt under the same tag.** It said
+  "deployment unchanged" and kept the old pod; now it restarts the broker then, as `aidc git
+  setup` does the git container. Its accounts are kept.
+- **`aidc claude account use --help`** (and every other `aidc claude` verb with `--help` or
+  `-h`) prints the help instead of passing `--help` to the broker as an account name.
+- **A turn nobody sent is no longer credited to the orchestrator's last prompt.** A prompt
+  Claude Code held while it worked and ran next (a person typing then, or the git container
+  pasting a new request's notice) opened a turn delivered with `prompt_origin`
+  `"orchestrator"` and the id of the orchestrator's earlier prompt. It is now delivered as
+  typed at the terminal (`"terminal"`, the prompt quoted), as when Claude is idle; a held
+  prompt the MCP pasted still answers its own prompt id.
+- **A new cluster session starts at Claude's prompt.** Its first `~/.claude.json` is seeded as
+  on Docker, from this machine's minus its account and every other project's state (an empty one
+  when there is none, as for a session your MCP server makes), with onboarding marked done and
+  the session's start folder trusted. This project's state is found under this machine's path
+  (a Mac's `/Users/<you>/...` too) and carried to the session's `/home/<user>/...`. A session
+  launched with bypassed permissions (claude_mode `yolo`, the default, or `bypassPermissions`)
+  skips the bypass-permissions warning too (`skipDangerousModePermissionPrompt`, in its managed
+  settings). It used to open on the theme picker, the security notes, the folder-trust prompt
+  and that warning.
+- **The git agent's question reaches the orchestrator in ask mode** (Docker and Kubernetes).
+  Its Claude ran in `dontAsk`, which refuses AskUserQuestion, so the question came out as plain
+  text and an orchestrator's Approve or Deny decided nothing. It now runs in the default mode,
+  and its managed PreToolUse hook denies whatever the managed allow list does not allow, so
+  it may do what it could before, plus one thing the list always meant to allow: writing its
+  pull request texts under `/tmp`. The list said `Write(//tmp/**)`, a rule Claude Code accepts
+  but matches nothing against, so every write there was refused; it now says `Edit(//tmp/**)`,
+  which covers Write, Edit and NotebookEdit. A Bash command using `$'...'` or `$"..."` quoting,
+  or a `#` comment, is refused, as a command substitution is. Rebuild the gitctl image.
+- **An orchestrator's answer to the git agent's question lets the agent go on.** The answer
+  decided the git request, but its text waited to be pasted behind Claude's question menu, which
+  takes no typed text, so the agent sat on its question and could ask about nothing else. Now
+  the MCP server also chooses the same option in that menu (arrow keys, the pointer read back,
+  then Enter) and pastes nothing: `session_send` says status `answered_question`. When the menu
+  cannot be answered, the decision still stands and the result says so (status
+  `question_open`, `question_answered: false`, `question_not_answered`: why). It counts the
+  question answered only when the screen, read again after Enter, shows Claude's input box or
+  a question about another request: an empty or unreadable capture is `screen_unread`, and a
+  failed key press `keys_not_sent`. Which question is open is decided in one place for the
+  answer, the menu and session_status: the menu on screen when the screen can be read (the
+  transcript copy lags it), else the question the agent's current turn waits on, never one a
+  cut-off turn left unanswered. The question's
+  options suit both readers: Approve reads "Carry out this request (decided outside the
+  agent: by the orchestrator, or with aidc git approve)", and the agent names the approve or
+  deny command only when `git-requests show` says the request is still pending after its
+  question. A full send queue no longer refuses such an
+  answer (it is not queued). Rebuild the gitctl image.
+- **session_status tells a question from a permission prompt.** Claude Code raises the same
+  notification for both; a session on its question menu now says why `waiting_on_question`
+  (and dialog `question`), and `waiting_on_permission` is kept for permission prompts. A prompt
+  queued behind the question waits as `claude_asking_question`, and one behind another dialog
+  no longer claims session_status names a first-launch screen.
+- **A watch no longer delivers a turn that ended before it started.** A turn cut off in an
+  earlier Claude run is closed by Claude Code's own "No response requested." line only when the
+  next prompt comes; the watcher delivered that as a fresh reply. It is history, and skipped:
+  any such turn whose last line is older than the watch's anchor (set when the watch starts,
+  and again when it is registered after an MCP restart) by more than 30 seconds, the slack for
+  the session's clock and the MCP server's, is not delivered.
+- **A prompt is no longer held behind Claude's startup hint.** With the cursor drawn over the
+  hint's first letter (Claude Code 2.1.332), the MCP server read the hint as unsent text and held
+  every prompt to a new session as `input_has_text`.
 
 ### Changed
 - **A pasted prompt says who sent it.** Every prompt `session_send` pastes opens with
@@ -29,6 +420,14 @@ Each release also has full notes on the [GitHub releases page](https://github.co
   header. Design 10 S8.
 
 ### Added
+- **The Claude account broker on Docker** (`aidc claude account add|remove|list|use`,
+  `aidc claude broker start|stop|status|logs`), the same broker and switching as on Kubernetes:
+  accounts on a volume only the broker mounts, the active account's credentials without the
+  refresh token in each broker session's own Claude config dir, switches reaching running
+  sessions with the conversation kept, renewal by Claude Code itself, the git agent included.
+  A broker session's audit trail holds its Claude conversations as any other session's does:
+  its audit sidecar mounts the session's folder read-only and copies them from its `projects/`
+  (they are no longer on dev-home, where it reads them for other sessions).
 - **`sender_label` on `session_send`**: optional, names the sender in the header (one line,
   brackets removed, at most 120 characters). Declared in the input schema.
 

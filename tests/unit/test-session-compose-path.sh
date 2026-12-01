@@ -30,6 +30,11 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 mkdir -p "$SCRATCH/home"
+# docker and kubectl are stubs first on PATH, or the test refuses to run (the cases below write
+# their own docker stub into the same folder).
+# shellcheck source=lib/stub-tools.sh
+. "$SCRIPT_DIR/lib/stub-tools.sh"
+stub_tools "$SCRATCH/bin"
 
 assert() {
     local desc="$1" cmd="$2"
@@ -116,6 +121,13 @@ esac
 exit 0
 STUB
 chmod +x "$SCRATCH/bin/docker"
+# kubectl answers nothing. Both are the stubs on the PATH the cases below run with (env -i, so
+# stub_tools' own check does not cover it), or the test refuses to run: nothing here may reach
+# this machine's daemon or a cluster.
+printf '#!/bin/sh\necho "kubectl stub: no cluster here" >&2\nexit 1\n' > "$SCRATCH/bin/kubectl"; chmod +x "$SCRATCH/bin/kubectl"
+[ "$(env -i PATH="$SCRATCH/bin:/usr/bin:/bin" sh -c 'command -v docker')" = "$SCRATCH/bin/docker" ] \
+    && [ "$(env -i PATH="$SCRATCH/bin:/usr/bin:/bin" sh -c 'command -v kubectl')" = "$SCRATCH/bin/kubectl" ] \
+    || { echo "FAIL: docker or kubectl is not the stub; refusing to run"; exit 1; }
 run_kill() {
     env -i PATH="$SCRATCH/bin:/usr/bin:/bin" HOME="$SCRATCH/home" \
         AIDC_HOST_HOME="$SCRATCH/home" AIDC_SCRIPTS="$AIDC_ROOT/scripts" \
@@ -142,6 +154,7 @@ case "$1" in
 esac
 exit 0
 STUB
+# shellcheck disable=SC2034  # read inside the assert strings below (evaluated)
 out=$(env -i PATH="$SCRATCH/bin:/usr/bin:/bin" HOME="$SCRATCH/home" \
     AIDC_HOST_HOME="$SCRATCH/home" AIDC_SCRIPTS="$AIDC_ROOT/scripts" AIDC_ROOT="$AIDC_ROOT" \
     bash "$AIDC_ROOT/scripts/cmd-upgrade.sh" "$N3" --yes 2>&1); rc=$?

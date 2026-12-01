@@ -7,7 +7,7 @@
 # destination mid-write, see a torn/truncated file, and rewind its delivery
 # watermark backward. The next drain then replayed already-delivered turns to
 # the orchestrator. See docs/done/design-09-callback-delivery.md and
-# mcp/src/aidc_mcp/tools.py's _baseline_watermark for the downstream defense;
+# mcp/src/aidc_mcp/service/delivery.py's _baseline_watermark for the downstream defense;
 # this test verifies the fix at the source -- the mirror itself never exposes
 # a partial file to a reader.
 #
@@ -148,6 +148,34 @@ assert "zero torn reads observed by a concurrent reader (got: $torn_count)" \
     "[ '$torn_count' = '0' ]"
 assert "final destination matches final source" \
     "diff -q '$SRC/sess.jsonl' '$DEST/sess.jsonl'"
+echo
+
+# --- a Claude history folder shared by two sessions (a cluster user's disk) ----------
+echo "=== two sessions on one repo: each mirror holds only its own conversations ==="
+SH="$SCRATCH/shared"; A="$SCRATCH/mirror-a"; B="$SCRATCH/mirror-b"
+mkdir -p "$SH" "$A" "$B"
+echo '{"uuid":"a"}' > "$SH/aaaa.jsonl"; echo '{"uuid":"b"}' > "$SH/bbbb.jsonl"
+echo 'aaaa.jsonl' > "$A/own-transcripts"; echo 'bbbb.jsonl' > "$B/own-transcripts"
+aidc_mirror_copy_forward_pass "$SH" "$A" "$A/own-transcripts"
+aidc_mirror_copy_forward_pass "$SH" "$B" "$B/own-transcripts"
+assert "session A's mirror holds A's conversation only" "test -f '$A/aaaa.jsonl' && ! test -e '$A/bbbb.jsonl'"
+assert "session B's mirror holds B's conversation only" "test -f '$B/bbbb.jsonl' && ! test -e '$B/aaaa.jsonl'"
+C="$SCRATCH/mirror-c"; mkdir -p "$C"
+aidc_mirror_copy_forward_pass "$SH" "$C" "$C/own-transcripts"
+assert "a session whose Claude has named nothing yet mirrors nothing" "[ -z \"\$(ls -A '$C')\" ]"
+assert "the session's start mirrors with its own list on Kubernetes only" \
+    "grep -q '\[ \"\${AIDC_BACKEND:-}\" = kubernetes \] && _own=\"\${TRANSCRIPT_OUT}/own-transcripts\"' '$AIDC_ROOT/.devcontainer/user-main.sh' \
+        && grep -q 'aidc_mirror_copy_forward_pass \"\$_src\" \"\$TRANSCRIPT_OUT\" \"\$_own\"' '$AIDC_ROOT/.devcontainer/user-main.sh'"
+echo
+
+# --- the git container's copy ---------------------------------------------
+# The git agent's transcript is mirrored by the same function (gitctl/gitctl-main.sh): its image
+# is built from a staged context holding this file (aidc_build_context), never a copy in gitctl/.
+echo "=== the git container runs this file ==="
+assert "no second copy in gitctl/" "[ ! -e '$AIDC_ROOT/gitctl/transcript-mirror.sh' ]"
+assert "gitctl-main.sh runs it into the MCP surface when that is mounted" \
+    "grep -q 'aidc_mirror_copy_forward_pass \"\$proj\" \"\$OUT\"' '$AIDC_ROOT/gitctl/gitctl-main.sh' \
+        && grep -q 'OUT=\"\${AIDC_TRANSCRIPT_OUT:-/var/aidc/transcript-out}\"' '$AIDC_ROOT/gitctl/gitctl-main.sh'"
 echo
 
 # --- summary ------------------------------------------------------------

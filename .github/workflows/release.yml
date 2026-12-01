@@ -2,13 +2,17 @@
 #
 # Flow (docs/done/task-14-release-and-brew-tap.md, docs/release-process.md):
 #   The operator tags main, pushes the tag, then publishes a GitHub Release for
-#   it with hand-written notes. Publishing fires this workflow:
-#   1. release    - verifies tag<->commit<->VERSION, verifies the tagged commit
-#                   is on main (releases ship released code only), downloads the
+#   it with hand-written notes (a beta: tags develop, publishes a prerelease).
+#   Publishing fires this workflow:
+#   1. release    - verifies tag<->commit<->VERSION and tag<->prerelease flag,
+#                   verifies the tagged commit is on main (releases ship released
+#                   code only; a pre-release may be on develop), downloads the
 #                   *published* source tarball (same bytes brew users get), and
 #                   audits it.
-#   2. update-tap - renders Formula/aidc.rb (+ Formula/aidc@MAJOR.MINOR.rb) and
-#                   commits them to the separate pacepace/homebrew-aidc tap repo.
+#   2. update-tap - renders Formula/aidc@MAJOR.MINOR.rb and, for a release (never
+#                   a pre-release), Formula/aidc.rb, and commits them to the
+#                   separate pacepace/homebrew-aidc tap repo. The tag decisions
+#                   live in release/release-lib.sh (tests/unit/test-release-lib.sh).
 #
 # Full-stack smoke is deliberately NOT run here. Since 0.6.1, smoke does not run
 # on hosted GitHub runners at all (smoke.yml is workflow_call-only); the
@@ -66,6 +70,7 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     outputs:
       version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
       sha256: ${{ steps.sha.outputs.sha256 }}
       tap_enabled: ${{ steps.tapcheck.outputs.tap_enabled }}
     steps:
@@ -80,6 +85,8 @@ jobs:
         id: meta
         env:
           RAW_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+          # "true"/"false" on a published release; empty on a dry run.
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
           TAG="$RAW_TAG"
           case "$TAG" in
@@ -90,8 +97,17 @@ jobs:
             echo "::error::tag '${TAG}' does not match canonical v[MAJOR].[MINOR].[PATCH][pre][+build]"
             exit 1
           fi
+          # A beta ships only as a GitHub prerelease, and a prerelease only as a
+          # beta's tag: the two must agree, because a pre-release may be cut from
+          # develop and never moves the unversioned formula (release/release-lib.sh).
+          . release/release-lib.sh
+          release_check_prerelease_flag "$TAG" "$RELEASE_PRERELEASE" \
+            || { echo "::error::the tag and the release's prerelease flag disagree (above)"; exit 1; }
+          if release_is_prerelease "$TAG"; then PRERELEASE=1; else PRERELEASE=0; fi
           echo "TAG=${TAG}" >> "$GITHUB_ENV"
+          echo "PRERELEASE=${PRERELEASE}" >> "$GITHUB_ENV"
           echo "version=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
 
       - name: Tag <-> VERSION sync check
         run: |
@@ -116,18 +132,25 @@ jobs:
           fi
 
       # Releases ship released code only: the tagged commit must be on main.
-      # compare/main...TAG: "identical" (tag == main head) or "behind" (tag is
-      # an ancestor of main) both mean on-main; "ahead"/"diverged" mean the tag
-      # points at unreleased work -- refuse to ship it.
-      - name: Verify tag commit is on main
+      # compare/<branch>...TAG: "identical" (tag == branch head) or "behind" (tag
+      # is an ancestor of it) both mean on the branch; "ahead"/"diverged" mean the
+      # tag points at unreleased work -- refuse to ship it. A pre-release (a beta)
+      # may instead be on develop, the integration branch: merged, reviewed work
+      # not yet released, which is what a beta is (release/release-lib.sh).
+      - name: Verify tag commit is on main (or, for a pre-release, develop)
         run: |
-          STATUS="$(gh api "repos/${GITHUB_REPOSITORY}/compare/main...${TAG}" --jq '.status')"
-          case "$STATUS" in
-            identical|behind) : ;;
-            *)
-              echo "::error::tag ${TAG} is not on main (compare status: '${STATUS}'); releases are cut from main only"
-              exit 1 ;;
-          esac
+          . release/release-lib.sh
+          SEEN=""
+          for BRANCH in $(release_allowed_branches "$TAG"); do
+            if ! STATUS="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BRANCH}...${TAG}" --jq '.status')"; then
+              echo "::error::could not compare ${TAG} with ${BRANCH} (the GitHub API call failed)"
+              exit 1
+            fi
+            case "$STATUS" in identical|behind) exit 0 ;; esac
+            SEEN="${SEEN} ${BRANCH}: ${STATUS};"
+          done
+          echo "::error::tag ${TAG} is on none of the branches it may be cut from (${SEEN# })"
+          exit 1
 
       # Download the published tarball (not `actions/checkout`) so our sha256 is
       # over the exact bytes GitHub serves for the tag. The formula's `url` is
@@ -258,20 +281,19 @@ jobs:
             esac
           done
 
-          # Update the unversioned formula only if this tag is >= the currently
-          # published one (never downgrade users on a newer line via a hotfix to
-          # an older line). sort -V semantics are GNU/ubuntu-latest specific.
-          UPDATE_UNVERSIONED=1
-          if [ -f tap/Formula/aidc.rb ]; then
-            CURRENT="$(grep -E '^\s+url\s+' tap/Formula/aidc.rb | sed -E 's/.*archive\/refs\/tags\/([^"]+)\.tar\.gz.*/\1/')"
-            HIGHEST="$(printf '%s\n%s\n' "$CURRENT" "$VERSION" | sort -V | tail -1)"
-            if [ "$HIGHEST" != "$VERSION" ]; then
-              UPDATE_UNVERSIONED=0
-            fi
-          fi
-          if [ "${SKIP_UNVERSIONED}" = "1" ]; then
-            UPDATE_UNVERSIONED=0
-          fi
+          # Which formulae move (release/release-lib.sh release_formula_plan):
+          # aidc.rb only for a release at least as new as the one it pins (never
+          # downgrade users on a newer line via a hotfix to an older line) and
+          # never for a pre-release; aidc@MAJOR.MINOR for every release, and for a
+          # pre-release only while it pins no release.
+          . src/release/release-lib.sh
+          PLAN="$(release_formula_plan "$VERSION" \
+            "$(release_formula_tag tap/Formula/aidc.rb)" \
+            "$(release_formula_tag "tap/Formula/aidc@${MAJOR_MINOR}.rb")" \
+            "$SKIP_UNVERSIONED")"
+          echo "formula plan for ${VERSION}: ${PLAN}"
+          case "$PLAN" in *unversioned=1*) UPDATE_UNVERSIONED=1 ;; *) UPDATE_UNVERSIONED=0 ;; esac
+          case "$PLAN" in *" versioned=1"*) UPDATE_VERSIONED=1 ;; *) UPDATE_VERSIONED=0 ;; esac
 
           render() { # template dest
             sed -e "s/__VERSION__/${VERSION}/g" \
@@ -286,9 +308,13 @@ jobs:
           if [ "$UPDATE_UNVERSIONED" = "1" ]; then
             render src/release/Formula/aidc.rb.tmpl "tap/Formula/aidc.rb"
           else
-            echo "::notice::tag ${VERSION} is older than the published line; leaving unversioned Formula/aidc.rb unchanged."
+            echo "::notice::${VERSION} does not move the unversioned Formula/aidc.rb (${PLAN})."
           fi
-          render "src/release/Formula/aidc@version.rb.tmpl" "tap/Formula/aidc@${MAJOR_MINOR}.rb"
+          if [ "$UPDATE_VERSIONED" = "1" ]; then
+            render "src/release/Formula/aidc@version.rb.tmpl" "tap/Formula/aidc@${MAJOR_MINOR}.rb"
+          else
+            echo "::notice::aidc@${MAJOR_MINOR} pins a release; pre-release ${VERSION} leaves it."
+          fi
 
       - name: Commit to tap
         run: |

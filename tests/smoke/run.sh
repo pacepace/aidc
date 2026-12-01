@@ -932,7 +932,10 @@ MCP_TOOLS=$(mcp_rpc '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
 MCP_LIST=$(mcp_tool session_list '{}' || true)
 # shellcheck disable=SC2034
 MCP_STATUS=$(mcp_tool session_status "{\"name\":\"${SESSION}\"}" || true)
-MCP_VERSION="$(sed 's/^v//' "$AIDC_ROOT/VERSION")"
+# The server reports its Python package version, PEP 440's spelling of VERSION (v2.0.0-beta.1
+# is 2.0.0b1): the same mapping tests/unit/test-release-lib.sh pins against the version files.
+# shellcheck source=../../release/release-lib.sh
+MCP_VERSION="$(. "$AIDC_ROOT/release/release-lib.sh" && release_python_version "$(head -n1 "$AIDC_ROOT/VERSION")")"
 assert "aidc-mcp answers initialize as aidc ${MCP_VERSION} (image ${MCP_IMAGE})" \
     "printf '%s' \"\$MCP_INIT\" | jq -e --arg v '${MCP_VERSION}' '.result.serverInfo == {name: \"aidc\", version: \$v}'"
 assert "aidc-mcp names an MCP session" "[ -n \"\$MCP_SID\" ]"

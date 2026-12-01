@@ -13,6 +13,13 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.1] - 2026-12-01
+
+A beta of 2.0, published as a GitHub prerelease: the latest release stays 1.9.10. Install it with
+`aidc update --version v2.0.0-beta.1` (or `install.sh --version v2.0.0-beta.1`), and go back
+with `aidc update --version v1.9.10`; Homebrew users get it only from `aidc@2.0`. A 2.0 beta
+runs against an unreleased 3tears commit, pinned in `mcp/pyproject.toml`.
+
 ### Upgrading: Claude accounts on Docker (aidc 2.0)
 The Claude account broker now runs on Docker too. Nothing changes until you add an account:
 sessions keep their own `/login` or your long-lived token. To use it:
@@ -1984,7 +1991,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v1.9.10...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.1...HEAD
+[2.0.0-beta.1]: https://github.com/pacepace/aidc/compare/v1.9.10...v2.0.0-beta.1
 [1.9.10]: https://github.com/pacepace/aidc/compare/v1.9.9...v1.9.10
 [1.9.9]: https://github.com/pacepace/aidc/compare/v1.9.8...v1.9.9
 [1.9.8]: https://github.com/pacepace/aidc/compare/v1.9.7...v1.9.8

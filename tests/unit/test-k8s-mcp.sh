@@ -679,6 +679,23 @@ assert_has "with no token file, token show prints the Secret's token" "shown-tok
 out=$(run token show)
 assert_has "token show with none says to start first" "run 'aidc mcp start' first" "$out"
 mv "$SCRATCH/token.keep" "$TOKEN_FILE"
+# Both backends' token show read the file through one library (lib/mcp-token.sh): the same bytes.
+cp "$TOKEN_FILE" "$SCRATCH/token.keep"
+printf '  Spaced-Token-0123456789abcdefghijklmnopqrstu  \n\n' > "$TOKEN_FILE"
+k_show=$(run token show) d_show=$(run token show --backend docker)
+assert_eq "token show on the cluster: the file's token, without the white space around it" \
+    "Spaced-Token-0123456789abcdefghijklmnopqrstu
+exit=0" "$k_show"
+assert_eq "...and on Docker the same bytes" "$k_show" "$d_show"
+printf 'not a token; rm -rf /\n' > "$TOKEN_FILE"
+out=$(run token show --backend docker)
+assert_has "Docker's token show refuses a file that holds no token, as the cluster's start does" \
+    "holds something that is not a token" "$out"
+assert_has "...exit 1" "exit=1" "$out"
+: > "$TOKEN_FILE"
+out=$(run token show --backend docker)
+assert_has "Docker's token show with an empty file says to start first" "run 'aidc mcp start' first" "$out"
+cp "$SCRATCH/token.keep" "$TOKEN_FILE"
 out=$(K_RUNNING=1 K_DELETE_FAIL=1 run token rotate)
 assert_has "an old token the cluster does not remove: nothing changes, and it says so" "could not remove the old token" "$out"
 assert_not_has "...no new token is made" "create -f -" "$(cat "$K_LOG")"
@@ -804,6 +821,9 @@ export K_DOCKER_RUN="$SCRATCH/docker-run"
 rm -f "$TOKEN_FILE"
 out=$(K_DOCKER_OK=1 run start --backend docker)
 assert_has "Docker first: its start makes the token file" "generated new MCP bearer token" "$out"
+assert_eq "...mode 0600" 600 "$(stat -c %a "$TOKEN_FILE" 2>/dev/null || stat -f %Lp "$TOKEN_FILE")"
+assert_eq "...holding 32 random bytes, base64url without padding (the cluster's form)" yes \
+    "$(grep -Eqx '[A-Za-z0-9_-]{43}' "$TOKEN_FILE" && echo yes || echo no)"
 assert_has "...and starts the server, which reads it from the mounted config folder" \
     "$HOME/.config/aidc:/aidc-config:ro" "$(cat "$K_DOCKER_RUN")"
 docker_tok=$(cat "$TOKEN_FILE")
@@ -839,6 +859,10 @@ assert_eq "...nor of the file" "$before" "$(cksum < "$TOKEN_FILE")"
 out=$(K_DOCKER_OK=1 run token rotate --backend docker)
 assert_has "a Docker rotate says the cluster's server takes the new token on its next start" \
     "takes it on its next 'aidc mcp start --backend kubernetes'" "$out"
+assert_has "...prints the new token, the file's" "$(cat "$TOKEN_FILE")" "$out"
+assert_eq "...a new one" yes "$([ "$(cat "$TOKEN_FILE")" != "$cluster_tok" ] && echo yes || echo no)"
+assert_eq "...mode 0600" 600 "$(stat -c %a "$TOKEN_FILE" 2>/dev/null || stat -f %Lp "$TOKEN_FILE")"
+assert_eq "...and the token show of both backends prints it" "$(run token show)" "$(run token show --backend docker)"
 printf 'kept-token\n' > "$TOKEN_FILE"
 
 echo "=== routing: aidc mcp goes to the configured backend ==="

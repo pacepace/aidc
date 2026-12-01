@@ -100,8 +100,8 @@ jobs:
       # adds them to mcp/pyproject.toml's `dev` extra). They are blocking by
       # design once that lands: a lint/type regression should fail CI.
       - name: pytest
-        run: uv run --extra dev pytest -q
+        run: uv run --extra dev --extra mesh pytest -q
       - name: ruff
-        run: uv run --extra dev ruff check .
+        run: uv run --extra dev --extra mesh ruff check .
       - name: mypy
-        run: uv run --extra dev mypy src
+        run: uv run --extra dev --extra mesh mypy src

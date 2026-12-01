@@ -95,6 +95,21 @@ eq "no other build carries the refresh arg" "1" \
 eq "every build is tagged at the version" "7" \
    "$(grep -c -- '-t aidc/[a-z-]*:vtest ' "$TMP/builds.log")"
 
+echo
+echo "-- every build carries aidc's label, naming its role (aidc images prune finds untagged ones by it) --"
+eq "every build is labelled org.aidc.image=<its role>" "7" \
+   "$(grep -cE -- '--label org\.aidc\.image=([a-z-]+) -t aidc/\1:vtest ' "$TMP/builds.log")"
+eq "...dev-base's as dev-base" "1" \
+   "$(grep -c -- '--label org.aidc.image=dev-base -t aidc/dev-base:vtest ' "$TMP/builds.log")"
+
+echo
+echo "-- ensure_image builds a missing image with the same label --"
+: > "$TMP/builds.log"
+( HOME="$TMP/home"; . "$AIDC_SCRIPTS/lib/common.sh"; ensure_image mcp ) >"$TMP/ensure.log" 2>&1
+eq "ensure_image exits 0 with the stub docker (the image is missing: it builds)" "0" "$?"
+eq "...one build, labelled org.aidc.image=mcp, tagged at the version" "1" \
+   "$(grep -c -- '^build --label org.aidc.image=mcp -t aidc/mcp:vtest -f ' "$TMP/builds.log")"
+
 
 echo
 echo "-- dev-base builds from a staged copy of its context (testament, K8S-25) --"

@@ -805,7 +805,7 @@ with `aidc git approve|deny`.
 | `aidc restart <name>` | Restart the dev container in place from its existing image (proxy stack stays; adhoc forwards do NOT survive). Does **not** pick up image rebuilds — use `upgrade` for that. |
 | `aidc rebuild` | Rebuild all `aidc/*` images at the current VERSION, always fetching the current Claude Code release into `dev-base`. Does NOT touch any running session. Pair with `aidc upgrade`. |
 | `aidc update [--check]` | Update the aidc CLI itself to the latest release, by whichever method installed it (install.sh, Homebrew, or git). Then `aidc rebuild`. |
-| `aidc images prune [--dry-run] [--backend docker\|kubernetes]` | Remove aidc's images of older versions (and of no version), keeping this version's, any newer version's and any a container or pod uses. On Docker, `docker rmi`; on a cluster, the old tags and builds in the shared registry, then its garbage collection and a restart (it waits for no build to be running, and needs the cluster credentials `aidc k8s build` uses). `--dry-run` only says what would go. |
+| `aidc images prune [--dry-run] [--backend docker\|kubernetes]` | Remove aidc's images of older versions (and of no version), keeping this version's, any newer version's and any a container or pod uses. On Docker, `docker rmi`, aidc's untagged images too (a rebuild under the same version leaves the old one untagged; aidc labels its builds `org.aidc.image`, and a one-time `docker image prune` clears untagged ones built before that label); on a cluster, the old tags and builds in the shared registry, then its garbage collection and a restart (it waits for no build to be running, and needs the cluster credentials `aidc k8s build` uses). `--dry-run` only says what would go. |
 | `aidc upgrade <name> [--yes]` | Swap a session's dev container onto the freshly-rebuilt image. Proxy stack untouched; adhoc forwards removed. Recreates from the compose file rendered at create time, kept in `~/.local/state/aidc/sessions/<name>.yaml`. A session made before v1.9.9 kept it in `/tmp`: if that copy is still there it is moved into place and the upgrade goes ahead; if a reboot or a cleanup took it, the session can only be recreated. Does **not** replace the session's Claude Code: it lives in the dev-home volume and auto-updates in-session. Prompts before interrupting an in-flight claude conversation. |
 | `aidc kill <name>` | Tear down. Audit dir preserved. Overlay volumes (container-only paths) removed. |
 | `aidc audit list` / `aidc audit trim [--older-than <age>] [<name>...] [--yes] [--dry-run]` | List kept audit trails (both backends), or remove old or named ones; never a running session's (see "Kept audit trails"). |
@@ -1294,8 +1294,10 @@ aidc mcp stop               # tear down
 
 **On Kubernetes** (`backend: kubernetes` in your config, or `--backend kubernetes`) the same
 verbs run your own server in your namespace, so your sessions keep answering while your
-machines are off. `aidc mcp start` makes its token (a Secret in your namespace, copied to
-`~/.config/aidc/mcp-token` on this machine, mode 0600), its state claim (`aidc-mcp-state`, on
+machines are off. `aidc mcp start` puts its token in a Secret in your namespace: the one in
+`~/.config/aidc/mcp-token` on this machine (mode 0600), the same the Docker server takes, made
+when there is none and never written over by a start (a Secret holding another is replaced,
+and a running server restarted). It makes its state claim (`aidc-mcp-state`, on
 your disk's class; `kubernetes.mcp_state_size`, default 5Gi) and its config (yours, for the
 cluster), then the server: one replica of the `aidc/mcp` image from the cluster's registry
 (`aidc k8s build`), under the `aidc-mcp` ServiceAccount `aidc user add` made. It reads every

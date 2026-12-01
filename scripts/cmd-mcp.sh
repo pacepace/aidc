@@ -53,6 +53,8 @@ mcp_token_generate() {
     chmod 0600 "$TOKEN_FILE"
 }
 
+# The file is the one token of both servers: the cluster's start puts it in its Secret and never
+# writes over it (scripts/k8s/mcp.sh), so it is made here only when there is none yet.
 mcp_ensure_token() {
     if [ ! -s "$TOKEN_FILE" ]; then
         mcp_token_generate
@@ -223,6 +225,8 @@ mcp_token() {
                 info "restarting $CONTAINER to pick up the new token"
                 docker restart "$CONTAINER" >/dev/null
             fi
+            # One token for both servers: the cluster's takes the file's on its next start.
+            info "a server in the cluster takes it on its next 'aidc mcp start --backend kubernetes'"
             printf '%s\n' "$(cat "$TOKEN_FILE")"
             ;;
         show)

@@ -30,9 +30,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Mesh mode's dependencies (TRS-17): the 3tears ToolServer, registry and audit. Empty until
-# the mesh face is built.
-mesh = []
+# Mesh mode's dependencies (TRS-17): the 3tears ToolServer, the registry's caller client and
+# agent-audit, with the NATS client and the platform they bring. Behind an extra, so an install
+# of local mode alone resolves none of them (tests/test_dependencies.py walks the lock); the
+# image installs it (design-13 Q3, ruled 2026-12-01: one image, its faces chosen by config).
+mesh = [
+    "3tears-agent-tools>=0.96,<0.97",
+    "3tears-registry>=0.96,<0.97",
+    "3tears-agent-audit>=0.96,<0.97",
+]
 # Tracing export (AIDC_MCP_OTEL_ENDPOINT, OTLP/HTTP) and metrics (AIDC_MCP_METRICS); both off
 # unless configured, and not in the default image (TRS-14).
 otel = ["3tears-observe[otel-http]>=0.96,<0.97"]
@@ -104,3 +110,11 @@ constraint-dependencies = [
 3tears = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/core" }
 3tears-interfaces = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/interfaces" }
 3tears-nats = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/nats" }
+3tears-agent-tools = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/agent/tools" }
+3tears-agent-audit = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/agent/audit" }
+3tears-agent-acl = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/agent/acl" }
+3tears-agent-memory = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/agent/memory" }
+3tears-registry = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/registry" }
+3tears-epoch = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/epoch" }
+3tears-langgraph = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/langgraph" }
+3tears-search = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/search" }

@@ -12,7 +12,8 @@ mesh's hub can publish them as MCP and HTTP API endpoints. Observability moves t
 where it falls short, starting with `3tears-mcp`; local mode or mesh; use `3tears-observe`) and
 2026-11-25 (drop SDK 1.x first); MCP-01..45 constrain what must be preserved.
 
-**Status:** plan, 2026-11-24. Built after the Kubernetes backend work is finished (design-12;
+**Status:** plan, 2026-11-24; the local face built in chunks 01-07, the mesh face in chunk 20
+("The mesh face (built)" below). Built after the Kubernetes backend work is finished (design-12;
 owner ruling). Read against 3tears 0.95.0 (all packages alpha, version-locked to one minor) and
 aidc 1.9.10. Decisions marked **open** await the owner.
 
@@ -216,6 +217,54 @@ agreed.
    the mesh delivery channel if agreed; the per-user server on Kubernetes (K8S-07) runs in this
    mode or locally.
 6. **aidc 2.0**: `published-tools.json` regenerated, CHANGELOG with the upgrade notes, README.
+
+## The mesh face (built)
+
+`mcp/src/aidc_mcp/mesh.py`, started by the server's lifespan when `AIDC_MCP_FACES` names it
+(`faces.py`; `aidc mcp start` sets it from `mcp.faces`). Read against 3tears at the pinned
+rev (verify-api, chunk 20):
+
+- **One process.** `local`, `mesh` or `both` serve the one service: the local face is the MCP
+  endpoint (3tears-mcp), the mesh face a `ToolServer` task in the same event loop. A mesh
+  face that stops on an error is started again with a backoff, and the local face keeps
+  serving meanwhile. A server asked for a face it cannot start (bad `AIDC_MCP_FACES`, missing
+  mesh settings, a key that is not Ed25519) refuses to start.
+- **Identity.** The server mints its identity token from its Ed25519 key (`IdentityMinter`,
+  kid = pod id, the configured issuer), presents it on its NATS connection (callout auth) and
+  registration, and declares its registration key, so the registry sends each call a
+  delegated token the pod proves. The caller's identity, conversation included, then arrives
+  signed by the registry. This mirrors 3tears' own tool-pod entry point
+  (`threetears.agent.tools.serve`).
+- **Fail-closed.** 3tears' `ToolServer` verifies the hub identity (or the delegation) and
+  the proxy assertion on every call, and refuses anything else. The registry's per-tool
+  grants decide before forwarding, and refuse an ungranted caller `TOOL_NOT_AUTHORIZED`.
+  aidc then applies the scope and the taint gate (`authz.refusal_of`, the local face's
+  checks) inside the tool, since the ToolServer has no authorizer hook.
+- **The tools.** `MeshTool` adapts each of the local face's instances, as 3tears-mcp's bridge
+  does for the local face:
+  - the schema leaves out `conversation_id`, filled from the verified call scope; one sent as
+    an argument is refused `invalid_argument`;
+  - the description leaves out the list of watched sessions, because the registry keeps a
+    tool's definition and the mesh has no `list_changed`;
+  - `execute` takes the call context, so 3tears' mesh progress (U13) reaches the tool as on
+    MCP.
+  Blocking `session_invoke` is not registered. `published-tools.json` gives it a null
+  `mesh_name`.
+- **Audit.** The ToolServer publishes a `tool.call` agent-audit event for every dispatch.
+  `AidcToolServer` writes each dispatch to the access log (`mesh_call`) first, refusals at the
+  pod included, so the record of truth never depends on the publish. agent-audit counts failed
+  publishes (`audit_publish_failure_count`, U12); the server's `/status` shows the count, and
+  `aidc mcp status` prints it.
+- **Tests** (`mcp/tests/test_mesh.py`, over `tests/meshcall.py`): a mesh in one process with
+  the real 3tears registry `CallProxy` (per-tool grants, a delegated-token signer and a
+  proxy-assertion signer) in front of aidc's tool server. Calls are made through 3tears'
+  `ToolCallClient` with a hub-signed caller token. They check:
+  - an ungranted caller is refused by the registry and never forwarded;
+  - a granted caller outside the scope is refused `out_of_scope`;
+  - a granted call runs in the caller's signed conversation and is audited in both places;
+  - an unproxied call is refused at the pod and logged;
+  - a failed audit publish is counted;
+  - each tool answers the same on either face (TRS-19).
 
 ## Open questions for the owner
 

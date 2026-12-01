@@ -91,23 +91,64 @@ def test_the_git_sources_name_one_full_commit():
 
 def test_the_mesh_extra_is_declared():
     # TRS-17: mesh mode's dependencies live behind an extra, so local mode stays light
-    assert "mesh" in _pyproject()["project"]["optional-dependencies"]
+    mesh = _pyproject()["project"]["optional-dependencies"]["mesh"]
+    names = {re.match(r"[\w-]+", d).group(0) for d in mesh}
+    assert {"3tears-agent-tools", "3tears-registry", "3tears-agent-audit"} <= names
+
+
+def test_the_mesh_extra_is_pinned_to_the_same_minor_as_the_rest():
+    deps = _pyproject()["project"]["optional-dependencies"]["mesh"]
+    base = [d for d in _pyproject()["project"]["dependencies"] if d.startswith("3tears")]
+    minor = {re.search(r">=0\.(\d+),<", d.replace(" ", "")).group(1) for d in [*deps, *base]}
+    assert len(minor) == 1, f"the mesh extra is on another minor: {deps}"
+
+
+def _resolved(lock, extras: frozenset[str]) -> set[str]:
+    """Every package an install of aidc-mcp with `extras` resolves, read from the lock: its
+    base dependencies, the extras named, and each dependency's own (with the extras each
+    edge asks for), transitively."""
+    packages = _packages(lock)
+    seen: set[str] = set()
+    todo: list[tuple[str, tuple[str, ...]]] = [("aidc-mcp", tuple(extras))]
+    while todo:
+        name, wanted = todo.pop()
+        package = packages[name]
+        key_new = name not in seen
+        seen.add(name)
+        edges = list(package.get("dependencies", [])) if key_new else []
+        for extra in wanted:
+            edges += package.get("optional-dependencies", {}).get(extra, [])
+        for edge in edges:
+            todo.append((edge["name"], tuple(edge.get("extra", ()))))
+    return seen
+
+
+_PLATFORM = {"nats-py", "psycopg", "psycopg2", "psycopg-binary", "3tears-agent-tools",
+             "3tears-registry", "3tears-agent-audit"}
+
+
+def _platform(names: set[str]) -> set[str]:
+    return {n for n in names if n in _PLATFORM or n.startswith(("langgraph", "langchain"))}
 
 
 def test_local_mode_resolves_none_of_the_platform():
-    # TRS-17 (amended 2026-11-26): the local server needs no NATS client, LangGraph or
-    # LangChain, and no Postgres driver but asyncpg, which 3tears core's SQLite L3 raises the
-    # errors of (aidc's state store). A 3tears package that started pulling one in would make
-    # every aidc install carry it.
-    names = set(_packages(_lock()))
-    heavy = {n for n in names
-             if n in {"nats-py", "psycopg", "psycopg2", "psycopg-binary",
-                      "3tears-agent-tools", "3tears-registry"}
-             or n.startswith(("langgraph", "langchain"))}
-    assert not heavy, f"the lock resolves platform packages: {sorted(heavy)}"
+    # TRS-17 (amended 2026-11-26): an install of local mode (no extra) needs no NATS client,
+    # LangGraph or LangChain, and no Postgres driver but asyncpg, which 3tears core's SQLite
+    # L3 raises the errors of (aidc's state store). Read from the lock's graph, since the
+    # image installs the mesh extra too (design-13 Q3): a 3tears package that started pulling
+    # one in would make every local install carry it.
+    heavy = _platform(_resolved(_lock(), frozenset()))
+    assert not heavy, f"local mode resolves platform packages: {sorted(heavy)}"
+
+
+def test_the_mesh_extra_brings_the_platform_the_mesh_face_needs():
+    # the guard above must be able to fail: the same walk with the extra finds them
+    found = _resolved(_lock(), frozenset({"mesh"}))
+    assert {"nats-py", "3tears-agent-tools", "3tears-registry", "3tears-agent-audit"} <= found
 
 
 def test_the_state_store_comes_from_3tears_core_on_the_same_commit():
     # TRS-25: the SQLite L3 is 3tears core's, pinned like the rest of the family
     names = set(_packages(_lock()))
     assert {"3tears", "asyncpg", "sqlalchemy"} <= names
+

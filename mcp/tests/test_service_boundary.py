@@ -16,10 +16,13 @@ import aidc_mcp.service as service
 FORBIDDEN_PACKAGES = {"mcp", "fastmcp"}
 # The 3tears face types (TRS-13): the MCP server and the tool contract. 3tears-observe, the
 # logging every module shares, is allowed.
-FORBIDDEN_PREFIXES = ("threetears.mcp", "threetears.tool_contract")
+FORBIDDEN_PREFIXES = ("threetears.mcp", "threetears.tool_contract",
+                      # the mesh face's: the tool server, the registry, agent-audit
+                      "threetears.agent", "threetears.registry")
 # aidc's tools and faces: the service must not reach back into them (TRS-13).
 ADAPTER_MODULES = {"aidc_mcp.server", "aidc_mcp.resources", "aidc_mcp.publish",
-                   "aidc_mcp.authz", "aidc_mcp.tearstools"}
+                   "aidc_mcp.authz", "aidc_mcp.tearstools", "aidc_mcp.mesh",
+                   "aidc_mcp.faces"}
 
 
 def _service_modules():

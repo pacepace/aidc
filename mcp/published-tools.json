@@ -368,7 +368,7 @@
       ],
       "type": "object"
     },
-    "mesh_name": "aidc.session_invoke",
+    "mesh_name": null,
     "name": "session_invoke"
   },
   {

@@ -1193,6 +1193,12 @@ mcp:
   session_create: false               # offer the session_create tool. Creating a session means reading a repo and
                                       # writing Claude's per-project memory on the HOST, so turning this on mounts
                                       # your home dir into the aidc-mcp container. Off, the tool is not offered at all.
+  faces: local                        # local (the MCP endpoint), mesh (a 3tears mesh) or both, from one server
+  mesh_nats_url: ""                   # mesh: the mesh's NATS, nats://<host>:<port>
+  mesh_namespace: ""                  # mesh: its subject namespace (3tears when empty)
+  mesh_pod_id: ""                     # mesh: the tool pod id the mesh registered for this server
+  mesh_issuer: ""                     # mesh: the issuer the hub verifies that pod's identity with
+  mesh_key_file: ""                   # mesh: this server's Ed25519 identity key (PKCS#8 PEM), mounted read-only
   kubernetes:                         # your MCP server in the cluster (backend: kubernetes)
     expose: none                      # ingress: also at https://mcp-<user>.<kubernetes.ingress.domain>/mcp on your
                                       # network, on the pages' class and certificate (none: in the cluster only)
@@ -1252,6 +1258,8 @@ When `aidc mcp` is running, an external AI orchestrator on your overlay network 
 **Resources** (read-only data): `aidc://sessions`, `aidc://sessions/{name}/status`, `aidc://sessions/{name}/audit`, `aidc://sessions/{name}/audit/{filename}`, `aidc://config`. A client may subscribe to a session's status or the session list and is told when it changes.
 
 **Progress:** with a `progressToken`, `session_create` and `session_invoke` report each phase as progress and as a log line before the result.
+
+**On a 3tears mesh** (`mcp.faces: mesh` or `both`): the same tools as `aidc.<tool>` (each tool's `mesh_name`), behind the mesh registry's per-tool grants, with `AIDC_MCP_ALLOWED_SESSIONS` and the taint gate on top. Blocking `session_invoke` is not offered there (`mesh_name` null), and `conversation_id` is never an argument: it is the caller's, from the identity the hub signed. Every mesh call is in the access log and published as a 3tears audit event; `aidc mcp status` shows the faces, whether the mesh face is registered, and how many audit publishes failed. See design 13, "The mesh face (built)".
 
 **Lifecycle:**
 

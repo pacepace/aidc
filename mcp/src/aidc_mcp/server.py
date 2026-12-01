@@ -41,7 +41,17 @@ from threetears.mcp import (
 )
 from threetears.tool_contract.mcp_face import mcp_tool
 
-from aidc_mcp import __version__, audit, auth, authz, backend, observability, resources, scope
+from aidc_mcp import (
+    __version__,
+    audit,
+    auth,
+    authz,
+    backend,
+    faces,
+    observability,
+    resources,
+    scope,
+)
 from aidc_mcp import store as state_store
 from aidc_mcp.authz import PERMISSION, AidcAuthorizer
 from aidc_mcp.service import common as com
@@ -85,6 +95,9 @@ class Face:
     """
 
     def __init__(self, *, include_create: bool | None = None) -> None:
+        #: whether the MCP endpoint is served (TRS-19); the tools are built either way, since
+        #: the mesh face serves these same instances
+        self.serving = False
         if include_create is None:
             # session_create is registered only where the operator turned it on (MCP-38)
             include_create = scope.session_create_enabled()
@@ -117,6 +130,8 @@ class Face:
 
     async def announce(self) -> None:
         """Tell every connected client the tool list changed (the watched sessions did)."""
+        if not self.serving:
+            return
         try:
             await self.server.notify_tools_changed()
         except Exception as exc:  # prawduct:allow prawduct/broad-except -- best-effort notify
@@ -128,7 +143,7 @@ class Face:
         subscribed to its status resource, or to the session list, are told to read it
         again (MCP-09). Only the URIs go out; a read is a request of its own. A scoped
         server says nothing of a session outside its scope, not even that it changed."""
-        if scope.refusal(name) is not None:
+        if scope.refusal(name) is not None or not self.serving:
             return
         com.fire(self.server.notify_resource_updated(f"aidc://sessions/{name}/status"))
         com.fire(self.server.notify_resource_updated("aidc://sessions"))
@@ -172,34 +187,62 @@ class _LazyEndpoint:
         await self.transport.endpoint(scope, receive, send)
 
 
-def build_app(face: Face | None = None) -> Any:
-    """The ASGI app main() serves: the MCP endpoint behind the bearer gate. Its lifespan
-    starts the server and the transport, then resumes persisted queues and webhooks: a
-    prompt queued before a restart is pasted without waiting for a later tool call, and
-    its reply still reaches the conversation."""
+#: what the server says of itself: its faces and the mesh face's state (`aidc mcp status`);
+#: behind the same bearer as the MCP endpoint
+STATUS_PATH = "/status"
+
+
+def build_app(face: Face | None = None, *, served: frozenset[str] | None = None,
+              mesh_face: Any = None) -> Any:
+    """The ASGI app main() serves, behind the bearer gate. Its lifespan starts the faces the
+    config names (TRS-19): the MCP endpoint (local), the tool server on the mesh, or both,
+    over one service in this one process. Then it resumes persisted queues and webhooks: a
+    prompt queued before a restart is pasted without waiting for a later tool call, and its
+    reply still reaches the conversation."""
     face = face if face is not None else Face()
+    served = served if served is not None else faces.configured()
+    if faces.MESH in served and mesh_face is None:
+        # imported only when the mesh is served, so local mode loads none of it (TRS-01)
+        from aidc_mcp import mesh
+        mesh_face = mesh.MeshFace(mesh.MeshConfig.from_env(), face.tools)
     endpoint = _LazyEndpoint()
+    local = faces.LOCAL in served
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: Starlette) -> AsyncIterator[None]:
-        await face.server.start()
-        endpoint.transport = face.server.build_http_transport(
-            path=MCP_PATH, stateless=False, json_response=False)
-        ss.session_change_listeners.append(face.session_changed)
-        try:
-            async with endpoint.transport.lifespan():
-                com.fire(face.resume())
-                if backend.server_freezes():
-                    # A tainted session's freeze is this server's on Kubernetes: every
-                    # session's flag is looked at now and then, for a poke that never came.
-                    com.fire(tnt.watch())
+        async with contextlib.AsyncExitStack() as stack:
+            if local:
+                await face.server.start()
+                stack.push_async_callback(face.server.stop)
+                endpoint.transport = face.server.build_http_transport(
+                    path=MCP_PATH, stateless=False, json_response=False)
+                ss.session_change_listeners.append(face.session_changed)
+                stack.callback(ss.session_change_listeners.remove, face.session_changed)
+                await stack.enter_async_context(endpoint.transport.lifespan())
+                face.serving = True
+            if mesh_face is not None:
+                await mesh_face.start()
+                stack.push_async_callback(mesh_face.stop)
+            audit.log_event("server_faces", faces=faces.label(served))
+            com.fire(face.resume())
+            if backend.server_freezes():
+                # A tainted session's freeze is this server's on Kubernetes: every
+                # session's flag is looked at now and then, for a poke that never came.
+                com.fire(tnt.watch())
+            try:
                 yield
-        finally:
-            ss.session_change_listeners.remove(face.session_changed)
-            await face.server.stop()
+            finally:
+                face.serving = False
 
-    app = Starlette(routes=[Route(MCP_PATH, endpoint=endpoint),
-                            Route(METRICS_PATH, endpoint=_metrics)], lifespan=lifespan)
+    async def status(_request: Request) -> Response:
+        return JSONResponse({
+            "version": __version__, "faces": faces.label(served),
+            "mesh": mesh_face.status() if mesh_face is not None else None})
+
+    routes = [Route(METRICS_PATH, endpoint=_metrics), Route(STATUS_PATH, endpoint=status)]
+    if local:
+        routes.insert(0, Route(MCP_PATH, endpoint=endpoint))
+    app = Starlette(routes=routes, lifespan=lifespan)
     return auth.BearerAuthMiddleware(app)
 
 
@@ -269,10 +312,19 @@ def main() -> int:
     except backend.BackendConfigError as exc:
         audit.log_event("server_start_refused", reason="backend_config", error=str(exc))
         return 1
-    audit.log_event("server_start", port=port, backend=kind)
+    try:
+        served = faces.configured()
+    except faces.FacesConfigError as exc:
+        audit.log_event("server_start_refused", reason="faces_config", error=str(exc))
+        return 1
+    audit.log_event("server_start", port=port, backend=kind, faces=faces.label(served))
     if not open_state_store():
         return 1
-    wrapped = build_app()
+    try:
+        wrapped = build_app(served=served)
+    except ValueError as exc:   # the mesh face's settings (mesh.MeshConfigError)
+        audit.log_event("server_start_refused", reason="mesh_config", error=str(exc)[:500])
+        return 1
 
     import asyncio
 

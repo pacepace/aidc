@@ -185,6 +185,54 @@ and the envelope are unchanged; what an MCP caller sees differently:
   host folder (on Kubernetes `pvc:<namespace>/<claim>`), and a file's `path` its place in the
   sidecar (`/var/aidc/audit/<file>`).
 
+### Upgrading: the MCP server on a 3tears mesh (aidc 2.0)
+The MCP server can now also serve its tools on a 3tears mesh, as a tool server on NATS, beside
+its MCP endpoint or instead of it (design 13). Nothing changes until you turn it on: the
+default is the MCP endpoint alone.
+- **`mcp.faces`** in the aidc config: `local` (the default, the MCP endpoint), `mesh`, or
+  `both`, served by one server over one service (one set of queues, webhooks and deliveries).
+  `aidc mcp start` passes it to the server as `AIDC_MCP_FACES`, and refuses a value it cannot
+  serve before anything changes.
+- **The mesh face's settings**, read only when `mcp.faces` is `mesh` or `both`:
+  - `mcp.mesh_nats_url`: the mesh's NATS, `nats://<host>:<port>` (or `tls://`).
+  - `mcp.mesh_namespace`: its subject namespace (`3tears` when empty).
+  - `mcp.mesh_pod_id`: the tool pod id the mesh registered for this server.
+  - `mcp.mesh_issuer`: the issuer the hub verifies that pod's identity with.
+  - `mcp.mesh_key_file`: this server's Ed25519 identity key, a PKCS#8 PEM file (`~` expands).
+    It is mounted read-only into the server, at `/aidc-mesh/identity-key.pem`.
+  - `mcp.mesh_customer_id`: optional; the customer claim of the server's own identity token
+    (3tears' platform-pod value when empty).
+  The server mints its own identity token from the key, presents it to NATS (callout auth)
+  and on its registration, and answers only calls the mesh's registry forwarded with a
+  hub-signed caller identity and a proxy assertion for that call (3tears' rule: no other way
+  in).
+- **On the mesh a tool is `aidc.<tool>`** (`published-tools.json`'s `mesh_name`). The
+  registry's per-tool grants decide who may call each one; a caller without a grant is refused
+  by the registry (`TOOL_NOT_AUTHORIZED`) and never reaches aidc. `AIDC_MCP_ALLOWED_SESSIONS`
+  still limits the server's sessions on top of the grants, and the taint gate holds, as on
+  the MCP endpoint.
+- **Blocking `session_invoke` is not on the mesh**: it cannot be cancelled from there, and it
+  would sit inside the registry's call deadline. `published-tools.json` gives it a null
+  `mesh_name`. Use `session_invoke_async`, and `session_interrupt` with `target: "headless"`.
+- **`conversation_id` is not an argument on the mesh.** It is the caller's conversation, as
+  the hub signed it into the call's identity: the mesh's schemas leave it out, and a call that
+  sends one is refused with `invalid_argument`. A tool that reports back to a conversation
+  (`session_invoke_async`) is refused the same way when the call carries none.
+- **Progress and log lines** of `session_create` reach a mesh caller that asks for them, as
+  they reach an MCP caller.
+- **Every mesh call is in the access log** (`mesh_call`: the tool, the outcome, the verified
+  caller, its conversation, why a refused call was refused), including calls refused before
+  any tool ran. Each one is also published as a 3tears agent-audit event (`tool.call`). The
+  access log stays the record. A publish that fails is counted, and `aidc mcp status` shows
+  the count.
+- **`aidc mcp status`** reads the server's own `/status` (behind the bearer). It shows the
+  faces, and with the mesh face on: whether the face is connected and registered, its tools,
+  any the registry refused, and its failed audit publishes.
+- **One image**: `aidc/mcp` now carries the mesh face's packages (the NATS client, the
+  3tears tool server, registry client and agent-audit), so it is larger. A server serving
+  only its MCP endpoint loads none of them except the modules of the NATS client and 3tears-epoch,
+  which 3tears-mcp imports when they are installed, and it connects nowhere.
+
 ### Upgrading: your MCP server in the cluster (aidc 2.0, Kubernetes)
 - **Each session's transcripts and Claude Code hook events reach your MCP server** through a
   claim of yours, `transcripts`, made by the first `aidc create` or `aidc git setup` that needs

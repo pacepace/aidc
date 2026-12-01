@@ -1,0 +1,327 @@
+"""The mesh face (TRS-19..22): aidc's tools on a 3tears mesh, behind the registry's grants.
+
+The calls go through a mesh in one process (tests/meshcall.py): a caller with a hub-signed
+identity, the real 3tears registry proxy with per-tool grants, and aidc's tool server with
+3tears' own identity and proxy-assertion checks.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+from typing import Any
+
+import pytest
+from threetears.agent.audit import audit_publish_failure_count
+from threetears.agent.tools.call_scope import ToolCallScope, enter_call_scope
+from threetears.core.tool_wire import CallContext
+from threetears.nats import IncomingMessage
+from threetears.tool_contract.mcp_face import mesh_call_context, mesh_context_parameter
+
+from aidc_mcp import mesh, scope
+from aidc_mcp.service import config as orc
+from aidc_mcp.service import delivery as dlv
+from aidc_mcp.service import state as ss
+from aidc_mcp.tearstools import build_tools, sessions
+from tests import meshcall, toolcall
+
+
+def events(log, kind: str) -> list[dict[str, Any]]:
+    """The access log's events of `kind`, oldest first."""
+    if not log.exists():
+        return []
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line]
+    return [r for r in rows if r.get("kind") == kind]
+
+
+@pytest.fixture
+def watch_stubs(monkeypatch):
+    """session_watch with a callback URL and no transcript watcher behind it."""
+    async def baseline(name, conversation_id):
+        return None
+
+    async def fake_watcher(*a, **k):
+        await asyncio.Event().wait()
+    monkeypatch.setattr(orc, "orchestrator_callback_url", lambda: "http://cb")
+    monkeypatch.setattr(dlv, "_baseline_watermark", baseline)
+    monkeypatch.setattr(dlv, "_run_transcript_watcher", fake_watcher)
+
+
+@pytest.fixture
+async def the_mesh(tmp_path):
+    return await meshcall.build(tmp_path, mesh.mesh_tools(build_tools()))
+
+
+def _envelope(reply) -> dict[str, Any]:
+    return json.loads(reply.content)
+
+
+# --- what the mesh is offered -------------------------------------------------------------------
+
+def test_the_mesh_offers_every_tool_but_the_blocking_invoke_under_its_mesh_name():
+    tools = {t.mcp_name() for t in mesh.mesh_tools(build_tools())}
+    local = {t.local_name for t in build_tools()}
+    assert tools == {f"aidc.{n}" for n in local - {"session_invoke"}}
+    assert "aidc.session_invoke_async" in tools and "aidc.session_interrupt" in tools
+
+
+def test_no_mesh_tool_takes_conversation_id_as_an_argument():
+    for tool in mesh.mesh_tools(build_tools()):
+        schema = tool.mcp_schema().input_schema
+        assert "conversation_id" not in schema.get("properties", {}), tool.mcp_name()
+        assert "conversation_id" not in schema.get("required", []), tool.mcp_name()
+    # and the local face's tools still do (the guard above reaches a real argument)
+    assert "conversation_id" in toolcall.instance("session_watch").mcp_schema().input_schema[
+        "properties"]
+
+
+def test_a_mesh_tool_is_the_local_face_instance_underneath():
+    local = build_tools()
+    assert all(m.tool in local for m in mesh.mesh_tools(local))
+
+
+def test_3tears_finds_the_call_context_a_mesh_tool_takes():
+    # the ToolServer hands progress and log senders only to a tool whose execute declares the
+    # context the way 3tears' MCP face reads it (U13)
+    for tool in mesh.mesh_tools(build_tools()):
+        assert mesh_context_parameter(tool) == "ctx", tool.mcp_name()
+
+
+# --- the registry decides who may call (TRS-21) ------------------------------------------------
+
+async def test_an_ungranted_caller_is_refused_by_the_registry_and_never_reaches_aidc(
+        the_mesh, tmp_path):
+    m = the_mesh
+    _caller, client = m.caller()
+    reply = await m.call(client, "aidc.session_list", {})
+    # 3tears' registry refuses an ungranted principal with this code, before forwarding
+    assert reply.success is False and reply.error_code == "TOOL_NOT_AUTHORIZED"
+    assert m.hop.forwarded == []
+    assert events(tmp_path / "access.log", "mesh_call") == []
+
+
+async def test_a_grant_for_one_tool_is_not_a_grant_for_another(the_mesh):
+    m = the_mesh
+    caller, client = m.caller()
+    m.grant(caller, "aidc.session_list")
+    reply = await m.call(client, "aidc.file_put", {"name": "proj", "path": "x", "content": ""})
+    assert reply.error_code == "TOOL_NOT_AUTHORIZED"
+    assert m.hop.forwarded == []
+
+
+async def test_a_granted_caller_outside_the_scope_is_refused_out_of_scope(
+        the_mesh, monkeypatch, tmp_path):
+    m = the_mesh
+    monkeypatch.setenv(scope.ENV, "other")
+    caller, client = m.caller(uuid.uuid4())
+    m.grant(caller, "aidc.session_status")
+    reply = await m.call(client, "aidc.session_status", {"name": "proj"})
+    assert len(m.hop.forwarded) == 1               # the registry let it through: granted
+    assert reply.success is False
+    assert reply.metadata == {"error_code": "out_of_scope"}
+    assert _envelope(reply)["error_code"] == "out_of_scope"
+    refused = events(tmp_path / "access.log", "tool_call")
+    assert refused and refused[-1]["refused"] == "out_of_scope"
+    assert events(tmp_path / "access.log", "mesh_call")[-1]["outcome"] == "failure"
+
+
+# --- a granted call: delivered, the conversation from the identity, audited twice ------------------
+
+async def test_a_granted_call_runs_in_the_callers_conversation_and_is_audited_in_both_places(
+        the_mesh, watch_stubs, tmp_path):
+    m = the_mesh
+    conversation = uuid.uuid4()
+    caller, client = m.caller(conversation)
+    m.grant(caller, "aidc.session_watch")
+    reply = await m.call(client, "aidc.session_watch", {"name": "proj"})
+    assert reply.success is True, reply
+    assert _envelope(reply)["data"]["status"] == "watching"
+    # the webhook goes to the conversation the registry signed into the call's identity
+    assert dlv.watched_conversation("proj") == str(conversation)
+    assert "proj" in ss.session_watchers
+    # the mesh's audit event, published by the tool server
+    (event,) = [e for e in m.pod.audit_events() if e["event_type"] == "tool.call"]
+    assert event["outcome"] == "success"
+    assert event["calling_agent_id"] == str(caller)
+    assert event["conversation_id"] == str(conversation)
+    assert event["details"]["tool_name"] == "aidc.session_watch"
+    # and the access log, the record of truth
+    (logged,) = events(tmp_path / "access.log", "mesh_call")
+    assert logged["tool"] == "aidc.session_watch" and logged["outcome"] == "success"
+    assert logged["caller"] == str(caller) and logged["conversation_id"] == str(conversation)
+
+
+async def test_conversation_id_in_the_arguments_is_refused_on_the_mesh(
+        the_mesh, watch_stubs):
+    m = the_mesh
+    caller, client = m.caller(uuid.uuid4())
+    m.grant(caller, "aidc.session_watch")
+    reply = await m.call(client, "aidc.session_watch",
+                         {"name": "proj", "conversation_id": "someone-elses"})
+    assert reply.success is False
+    assert _envelope(reply)["error_code"] == "invalid_argument"
+    assert "proj" not in ss.session_watchers
+
+
+async def test_a_call_that_needs_a_conversation_and_has_none_is_refused(the_mesh, watch_stubs):
+    m = the_mesh
+    caller, client = m.caller(None)
+    m.grant(caller, "aidc.session_invoke_async")
+    reply = await m.call(client, "aidc.session_invoke_async", {"name": "proj", "prompt": "hi"})
+    assert reply.success is False
+    assert _envelope(reply)["error_code"] == "invalid_argument"
+    assert "conversation" in _envelope(reply)["error"]
+
+
+# --- fail-closed at the pod, and audit failures counted (TRS-20, TRS-22) ------------------------
+
+async def test_a_call_that_did_not_come_through_the_registry_is_refused_and_still_logged(
+        the_mesh, tmp_path):
+    m = the_mesh
+    # a body published straight to the pod's subject: no hub token, no proxy assertion
+    body = {"tool_name": "aidc.session_list", "tool_version": m.server_version,
+            "arguments": {}, "context": {"correlation_id": str(uuid.uuid4())}}
+    await m.server.handle_call(IncomingMessage(
+        data=json.dumps(body).encode(), reply_subject="_INBOX.x",
+        subject=f"{meshcall.NAMESPACE}.tools.internal.{meshcall.POD_ID}"))
+    assert m.pod.replies[-1].success is False
+    assert m.pod.replies[-1].error_code == "IDENTITY_REFUSED"
+    (logged,) = events(tmp_path / "access.log", "mesh_call")
+    assert logged["outcome"] == "failure" and "identity" in logged["refused"]
+
+
+async def test_a_failed_audit_publish_is_counted_and_the_call_is_in_the_access_log(
+        the_mesh, tmp_path, watch_stubs):
+    m = the_mesh
+    caller, client = m.caller()
+    m.grant(caller, "aidc.session_unwatch")
+    m.pod.fail_jetstream = RuntimeError("no audit stream")
+    before = audit_publish_failure_count()
+    reply = await m.call(client, "aidc.session_unwatch", {"name": "proj"})
+    assert reply.success is True                       # the call itself is not affected
+    assert audit_publish_failure_count() == before + 1
+    assert events(tmp_path / "access.log", "mesh_call")[-1]["outcome"] == "success"
+
+
+# --- progress over the mesh (U13) ----------------------------------------------------------------
+
+async def test_a_mesh_call_reports_its_progress_through_the_context_3tears_hands_it(monkeypatch):
+    phases: list[tuple[str, Any]] = []
+
+    async def create(*, progress=None, **kwargs):
+        await progress("creating the network")
+        await progress("starting the session")
+        return {"ok": True, "data": {"created": kwargs["name"]}}
+    monkeypatch.setattr(sessions.ses, "create", create)
+    monkeypatch.setattr(scope, "session_create_enabled", lambda: True)
+
+    async def progress_sender(progress, total, message):
+        phases.append(("progress", message))
+
+    async def log_sender(level, data, logger):
+        phases.append(("log", data))
+    tool = next(t for t in mesh.mesh_tools(build_tools()) if t.mcp_name() == "aidc.session_create")
+    ctx = mesh_call_context(tool_name=tool.mcp_name(), progress_token="p1",
+                            progress_sender=progress_sender, log_sender=log_sender,
+                            log_levels=frozenset({"info"}), cancelled=asyncio.Event())
+    result = await tool.run(ctx=ctx, name="newsess")
+    assert result.success, result.content
+    assert phases == [("progress", "creating the network"), ("log", "creating the network"),
+                      ("progress", "starting the session"), ("log", "starting the session")]
+
+
+# --- one suite of tool behaviour, either face (TRS-19) -------------------------------------------
+
+_SAME = [
+    ("session_status", {"name": "ghost-session"}),
+    ("repo_status", {"name": "ghost-session"}),
+    ("file_get", {"name": "ghost-session", "path": "../etc/passwd"}),
+    ("session_watch", {"name": "proj"}),
+    ("session_unwatch", {"name": "proj"}),
+    ("session_queue_cancel", {"name": "proj", "prompt_id": "p-none"}),
+]
+
+
+@pytest.mark.parametrize(("tool_name", "arguments"), _SAME, ids=[t for t, _ in _SAME])
+@pytest.mark.parametrize("scoped", [False, True], ids=["unscoped", "scoped"])
+async def test_a_tool_answers_the_same_on_either_face(tool_name, arguments, scoped,
+                                                      watch_stubs, monkeypatch):
+    if scoped:
+        monkeypatch.setenv(scope.ENV, "proj")
+    conversation = str(uuid.uuid4())
+    local_arguments = dict(arguments)
+    if "conversation_id" in toolcall.instance(tool_name).mcp_schema().input_schema["properties"]:
+        local_arguments["conversation_id"] = conversation
+    local = await toolcall.call(tool_name, **local_arguments)
+    ss.session_watchers.clear()
+    tool = next(t for t in mesh.mesh_tools(build_tools()) if t.tool.local_name == tool_name)
+    async with enter_call_scope(ToolCallScope(context=CallContext(
+            conversation_id=uuid.UUID(conversation)))):
+        on_mesh = json.loads((await tool.run(**arguments)).content)
+    assert on_mesh == local
+
+
+# --- the face's settings and its life in the server ----------------------------------------------
+
+def _env(tmp_path, **over):
+    key = tmp_path / "k.pem"
+    meshcall.write_key(key)
+    env = {"AIDC_MCP_MESH_NATS_URL": "nats://nats.mesh:4222", "AIDC_MCP_MESH_POD_ID": "pod-7",
+           "AIDC_MCP_MESH_ISSUER": "the-hub", "AIDC_MCP_MESH_KEY_FILE": str(key)}
+    env.update(over)
+    return {k: v for k, v in env.items() if v is not None}
+
+
+def test_the_mesh_settings_name_what_is_missing(tmp_path):
+    with pytest.raises(mesh.MeshConfigError) as err:
+        mesh.MeshConfig.from_env(_env(tmp_path, AIDC_MCP_MESH_POD_ID=None))
+    assert "AIDC_MCP_MESH_POD_ID" in str(err.value)
+    with pytest.raises(mesh.MeshConfigError):
+        mesh.MeshConfig.from_env(_env(tmp_path, AIDC_MCP_MESH_KEY_FILE=str(tmp_path / "none")))
+    config = mesh.MeshConfig.from_env(_env(tmp_path))
+    assert (config.namespace, config.customer_id) == ("3tears", "3tears-platform")
+
+
+def test_a_key_that_is_not_ed25519_is_refused_at_start(tmp_path):
+    bad = tmp_path / "bad.pem"
+    bad.write_text("-----BEGIN PRIVATE KEY-----\nnot a key\n-----END PRIVATE KEY-----\n")
+    config = mesh.MeshConfig.from_env(_env(tmp_path, AIDC_MCP_MESH_KEY_FILE=str(bad)))
+    with pytest.raises(mesh.MeshConfigError):
+        config.minter()
+
+
+async def test_the_face_starts_again_after_its_tool_server_stops_on_an_error(
+        tmp_path, monkeypatch):
+    face = mesh.MeshFace(mesh.MeshConfig.from_env(_env(tmp_path)), build_tools())
+    starts = []
+
+    class Server:
+        is_connected = False
+        is_ready = False
+        refused_tools = ()
+
+        def __init__(self):
+            self.stopped = asyncio.Event()
+
+        async def serve(self):
+            starts.append(1)
+            if len(starts) == 1:
+                raise ConnectionError("platform not ready")
+            await self.stopped.wait()
+
+        async def shutdown(self):
+            self.stopped.set()
+    monkeypatch.setattr(face, "new_server", Server)
+    monkeypatch.setattr(mesh, "_RESTART_PAUSE_MAX_S", 0.01)
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(mesh.asyncio, "sleep", lambda s: real_sleep(0))
+    await face.start()
+    for _ in range(50):
+        if len(starts) >= 2:
+            break
+        await real_sleep(0)
+    assert len(starts) == 2
+    status = face.status()
+    assert "platform not ready" in status["last_error"]
+    assert "audit_publish_failures" in status
+    await face.stop()

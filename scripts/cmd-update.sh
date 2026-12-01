@@ -166,8 +166,10 @@ case "$KIND" in
                 exit 1
             }
             brew install "pacepace/aidc/${target}" || put_back "brew could not install ${target}"
-            # An aidc@X.Y the tap published before 2.0.0-beta.2 is keg-only and links no
-            # command: link it, and never leave the user without an aidc command.
+            # An aidc@X.Y the tap published before 2.0.0-beta.2 is keg-only. Linking is tried,
+            # but it cannot give a formula a command it does not ship (the old template
+            # installed no bin/aidc); the bin/aidc check below is what protects the user: with
+            # no aidc command, the formula they had is put back.
             brew link --overwrite --force "$target" >/dev/null 2>&1 || true
             prefix="$(brew --prefix 2>/dev/null || true)"
             if [ -z "$prefix" ] || [ ! -x "${prefix}/bin/aidc" ]; then

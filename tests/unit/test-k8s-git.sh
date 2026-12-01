@@ -81,6 +81,7 @@ ARGS="$*"
 case "$*" in
     *"get runtimeclass"*"-o json"*) echo '{"scheduling":{"nodeSelector":{"kubernetes.io/hostname":"n1"}}}' ;;
     # aidc user add's kubeconfig (test-k8s-user.sh tests it): a token and the cluster's address.
+    # prawduct:allow prawduct/credential-shape -- a made-up token: {"alg":"RS256"}, {"exp":...}, "sig"
     *"create token"*) echo 'eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjE4OTM0NTYwMDB9.c2ln' ;;
     *"config view"*) echo '{"clusters":[{"name":"c","cluster":{"server":"https://k.example:6443"}}]}' ;;
     # A cluster with ValidatingAdmissionPolicy (aidc user add needs it).

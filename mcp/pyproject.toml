@@ -16,14 +16,14 @@ dependencies = [
     # The 3tears family (TRS-02, TRS-17): local mode is the MCP server, the tool schemas,
     # observability and the TearsTool contract with its MCP face, and nothing of the platform
     # (no NATS, Postgres driver, LangGraph or LangChain). Every 3tears package is one minor.
-    "3tears-mcp>=0.95,<0.96",
-    "3tears-tool-contract[mcp]>=0.95,<0.96",
-    "3tears-tool-schema>=0.95,<0.96",
-    "3tears-observe>=0.95,<0.96",
+    "3tears-mcp>=0.96,<0.97",
+    "3tears-tool-contract[mcp]>=0.96,<0.97",
+    "3tears-tool-schema>=0.96,<0.97",
+    "3tears-observe>=0.96,<0.97",
     # aidc-mcp's durable state on the 3tears SQLite L3 (TRS-25). 3tears core brings asyncpg
     # (the store's refusals are asyncpg's error types) and SQLAlchemy; nothing connects to
     # Postgres, and no NATS client is installed (owner ruling 2026-11-26, TRS-01/TRS-17).
-    "3tears>=0.95,<0.96",
+    "3tears>=0.96,<0.97",
     # store.py builds the L1's tables from the store's schemas with it (3tears core's own
     # dependency; named because aidc imports it)
     "sqlalchemy",
@@ -35,11 +35,11 @@ dependencies = [
 mesh = []
 # Tracing export (AIDC_MCP_OTEL_ENDPOINT, OTLP/HTTP) and metrics (AIDC_MCP_METRICS); both off
 # unless configured, and not in the default image (TRS-14).
-otel = ["3tears-observe[otel-http]>=0.95,<0.96"]
+otel = ["3tears-observe[otel-http]>=0.96,<0.97"]
 prometheus = ["prometheus-client>=0.20"]
 dev = [
     # the export paths are tested too
-    "3tears-observe[otel-http]>=0.95,<0.96",
+    "3tears-observe[otel-http]>=0.96,<0.97",
     "prometheus-client>=0.20",
     "pytest>=8",
     "pytest-asyncio>=0.24",
@@ -97,10 +97,10 @@ constraint-dependencies = [
 # included, names the same rev; tests/test_dependencies.py fails when they differ. These move
 # to released versions before aidc 2.0 ships.
 [tool.uv.sources]
-3tears-mcp = { git = "https://github.com/pacepace/3tears", rev = "1378d2e9a540cdef98b28c93dd03d40402054469", subdirectory = "packages/mcp" }
-3tears-tool-contract = { git = "https://github.com/pacepace/3tears", rev = "1378d2e9a540cdef98b28c93dd03d40402054469", subdirectory = "packages/tool-contract" }
-3tears-tool-schema = { git = "https://github.com/pacepace/3tears", rev = "1378d2e9a540cdef98b28c93dd03d40402054469", subdirectory = "packages/tool-schema" }
-3tears-observe = { git = "https://github.com/pacepace/3tears", rev = "1378d2e9a540cdef98b28c93dd03d40402054469", subdirectory = "packages/observe" }
-3tears = { git = "https://github.com/pacepace/3tears", rev = "1378d2e9a540cdef98b28c93dd03d40402054469", subdirectory = "packages/core" }
-3tears-interfaces = { git = "https://github.com/pacepace/3tears", rev = "1378d2e9a540cdef98b28c93dd03d40402054469", subdirectory = "packages/interfaces" }
-3tears-nats = { git = "https://github.com/pacepace/3tears", rev = "1378d2e9a540cdef98b28c93dd03d40402054469", subdirectory = "packages/nats" }
+3tears-mcp = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/mcp" }
+3tears-tool-contract = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/tool-contract" }
+3tears-tool-schema = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/tool-schema" }
+3tears-observe = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/observe" }
+3tears = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/core" }
+3tears-interfaces = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/interfaces" }
+3tears-nats = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/nats" }

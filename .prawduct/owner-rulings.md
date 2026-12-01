@@ -532,3 +532,8 @@ Owner ruling: "you get to own it I guess since no one else will". 3tears PR #129
 
 ## 2026-12-01 Skip the post-merge 3tears review check; finish the rest in the most efficient order
 Owner ruling: the owed 3tears verify-resolutions over 95c3a2017 (mesh progress) is skipped; the code is merged into 3tears develop and passed its full unit suite. The remaining aidc 2.0 work (chunks 14, 20, 21, 22 and the orchestrator live checks) is done in whatever order is most efficient: "we need all the work done before we can use this".
+
+## 2026-12-01 Mesh delivery, packaging and the test mesh (design-13 Q2, Q3; chunk 21)
+- Q2: both. A finished turn (and every other callback of design-10 D5) goes to the webhook as today AND is published on a mesh subject, with the same body. Each delivery gains a `delivery_id`, the same on both copies, so an orchestrator consuming both handles one and drops the other. The field is additive: today's orchestrator keeps working; consuming the subject is the orchestrator's own change, in its own repo. The owner: "I'm not looking for the quickest, I'm looking for the most efficient, proper, and quick route."
+- Q3: one aidc/mcp image with mesh support; local, mesh, or both by configuration.
+- The live check of chunk 21 runs against a throwaway 3tears mesh (NATS with callout auth, registry, hub) stood up for the test in a test namespace of the owner's cluster, and torn down after.

@@ -18,8 +18,8 @@ constraints = [
 
 [[package]]
 name = "3tears"
-version = "0.95.0"
-source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fcore&rev=1378d2e9a540cdef98b28c93dd03d40402054469#1378d2e9a540cdef98b28c93dd03d40402054469" }
+version = "0.96.0"
+source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fcore&rev=6a411494810cadd91397be90f6df07738330163f#6a411494810cadd91397be90f6df07738330163f" }
 dependencies = [
     { name = "3tears-interfaces" },
     { name = "3tears-nats" },
@@ -33,13 +33,13 @@ dependencies = [
 
 [[package]]
 name = "3tears-interfaces"
-version = "0.95.0"
-source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Finterfaces&rev=1378d2e9a540cdef98b28c93dd03d40402054469#1378d2e9a540cdef98b28c93dd03d40402054469" }
+version = "0.96.0"
+source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Finterfaces&rev=6a411494810cadd91397be90f6df07738330163f#6a411494810cadd91397be90f6df07738330163f" }
 
 [[package]]
 name = "3tears-mcp"
-version = "0.95.0"
-source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fmcp&rev=1378d2e9a540cdef98b28c93dd03d40402054469#1378d2e9a540cdef98b28c93dd03d40402054469" }
+version = "0.96.0"
+source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fmcp&rev=6a411494810cadd91397be90f6df07738330163f#6a411494810cadd91397be90f6df07738330163f" }
 dependencies = [
     { name = "3tears-observe" },
     { name = "httpx" },
@@ -51,8 +51,8 @@ dependencies = [
 
 [[package]]
 name = "3tears-nats"
-version = "0.95.0"
-source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fnats&rev=1378d2e9a540cdef98b28c93dd03d40402054469#1378d2e9a540cdef98b28c93dd03d40402054469" }
+version = "0.96.0"
+source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fnats&rev=6a411494810cadd91397be90f6df07738330163f#6a411494810cadd91397be90f6df07738330163f" }
 dependencies = [
     { name = "3tears-observe" },
     { name = "pydantic" },
@@ -60,8 +60,8 @@ dependencies = [
 
 [[package]]
 name = "3tears-observe"
-version = "0.95.0"
-source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fobserve&rev=1378d2e9a540cdef98b28c93dd03d40402054469#1378d2e9a540cdef98b28c93dd03d40402054469" }
+version = "0.96.0"
+source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fobserve&rev=6a411494810cadd91397be90f6df07738330163f#6a411494810cadd91397be90f6df07738330163f" }
 
 [package.optional-dependencies]
 otel-http = [
@@ -74,8 +74,8 @@ otel-http = [
 
 [[package]]
 name = "3tears-tool-contract"
-version = "0.95.0"
-source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Ftool-contract&rev=1378d2e9a540cdef98b28c93dd03d40402054469#1378d2e9a540cdef98b28c93dd03d40402054469" }
+version = "0.96.0"
+source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Ftool-contract&rev=6a411494810cadd91397be90f6df07738330163f#6a411494810cadd91397be90f6df07738330163f" }
 dependencies = [
     { name = "3tears-observe" },
     { name = "3tears-tool-schema" },
@@ -88,8 +88,8 @@ mcp = [
 
 [[package]]
 name = "3tears-tool-schema"
-version = "0.95.0"
-source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Ftool-schema&rev=1378d2e9a540cdef98b28c93dd03d40402054469#1378d2e9a540cdef98b28c93dd03d40402054469" }
+version = "0.96.0"
+source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Ftool-schema&rev=6a411494810cadd91397be90f6df07738330163f#6a411494810cadd91397be90f6df07738330163f" }
 
 [[package]]
 name = "aidc-mcp"
@@ -127,13 +127,13 @@ prometheus = [
 
 [package.metadata]
 requires-dist = [
-    { name = "3tears", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fcore&rev=1378d2e9a540cdef98b28c93dd03d40402054469" },
-    { name = "3tears-mcp", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fmcp&rev=1378d2e9a540cdef98b28c93dd03d40402054469" },
-    { name = "3tears-observe", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fobserve&rev=1378d2e9a540cdef98b28c93dd03d40402054469" },
-    { name = "3tears-observe", extras = ["otel-http"], marker = "extra == 'dev'", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fobserve&rev=1378d2e9a540cdef98b28c93dd03d40402054469" },
-    { name = "3tears-observe", extras = ["otel-http"], marker = "extra == 'otel'", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fobserve&rev=1378d2e9a540cdef98b28c93dd03d40402054469" },
-    { name = "3tears-tool-contract", extras = ["mcp"], git = "https://github.com/pacepace/3tears?subdirectory=packages%2Ftool-contract&rev=1378d2e9a540cdef98b28c93dd03d40402054469" },
-    { name = "3tears-tool-schema", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Ftool-schema&rev=1378d2e9a540cdef98b28c93dd03d40402054469" },
+    { name = "3tears", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fcore&rev=6a411494810cadd91397be90f6df07738330163f" },
+    { name = "3tears-mcp", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fmcp&rev=6a411494810cadd91397be90f6df07738330163f" },
+    { name = "3tears-observe", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fobserve&rev=6a411494810cadd91397be90f6df07738330163f" },
+    { name = "3tears-observe", extras = ["otel-http"], marker = "extra == 'dev'", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fobserve&rev=6a411494810cadd91397be90f6df07738330163f" },
+    { name = "3tears-observe", extras = ["otel-http"], marker = "extra == 'otel'", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fobserve&rev=6a411494810cadd91397be90f6df07738330163f" },
+    { name = "3tears-tool-contract", extras = ["mcp"], git = "https://github.com/pacepace/3tears?subdirectory=packages%2Ftool-contract&rev=6a411494810cadd91397be90f6df07738330163f" },
+    { name = "3tears-tool-schema", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Ftool-schema&rev=6a411494810cadd91397be90f6df07738330163f" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "mcp", specifier = ">=2.3,<3" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.11" },

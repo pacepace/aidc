@@ -540,3 +540,9 @@ Owner ruling: the owed 3tears verify-resolutions over 95c3a2017 (mesh progress) 
 
 ## 2026-12-01 The tool-pod event subjects and the agent's updates grant go into 3tears
 Owner ruling: option (a). The 3tears subject permissions (build_permissions) gain a per-tool-pod event subject family, published only by its own pod and subscribed only by agents granted that pod, and the agent pod's missing subscribe grant on its own tools.updates subtree. It is built from the spec in a 3tears branch and PR'd into 3tears develop, so every hub built from 3tears gets both and aidc's TRS-24 subject copy and mesh progress work on a real mesh. On telling the other agent preparing 0.97.0: "just get your work into develop".
+
+## 2026-12-01 Merge 3tears #1372 past its red checks; keep the dead-letter cap; retry the async result
+Owner approval ("yes, you are approved to do this") of the three recommendations put to them:
+1. 3tears PR #1372 is merged past branch protection: its failures are the expected minor-bump test and two existing 3tears develop problems it does not cause (test_bytecode_check's environment dependence; three ddl append-only tests refused as 'transaction older than 300 s' in GitHub's long core shard). The admin merge itself is the owner's to run: the permission classifier refuses a branch-protection override from the agent.
+2. The cap of the newest 1000 dead letters per reason, webhook replies included, is kept, the pruning logged.
+3. A finished session_invoke_async result is retried and dead-lettered like a reply, instead of sent once.

@@ -298,8 +298,15 @@ spelling, since every subject and grant 3tears renders names the pod that way.
 
 **The async invoke's result** (`session_invoke_async`) is not this body: it is
 `{"content", "ok", "delivery_id"}`, POSTed to the same callback URL, with the same body on the mesh
-subject. Its `delivery_id` is new for each run. It is sent once on each channel, not retried and
-not dead-lettered, as its webhook always was. An open item for the owner.
+subject. Its `delivery_id` is new for each run, and the same on every channel and every retry. It
+is delivered as a reply is (owner ruling 2026-12-01): the webhook POST is retried on the same
+bounded backoff and 30-minute budget, a permanent 4xx stops it at once, and a result the webhook
+never took is dead-lettered beside the replies' (reason `undelivered:async`, the body held once,
+the same 1000-per-reason cap). It survives an `aidc-mcp` restart: before its first attempt it is
+written to the channel outbox as a row of the pseudo-channel `webhook`, keyed by its
+`delivery_id`, and the server resumes it at start with what is left of its budget and the same
+`delivery_id`. Its subject copy is an ordinary channel copy (the outbox, its own retry and dead
+letter), so a broker that hangs never holds the webhook back.
 
 **A prompt that will never be pasted** (MCP-33). A queued prompt leaves the queue unpasted only
 when its session is gone: it no longer exists, or a session of the same name is a different

@@ -19,7 +19,7 @@ constraints = [
 [[package]]
 name = "3tears"
 version = "0.96.1"
-source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fcore&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0#86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" }
+source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fcore&rev=7352a6e554a068d95b8cddc849709b08fb687553#7352a6e554a068d95b8cddc849709b08fb687553" }
 dependencies = [
     { name = "3tears-interfaces" },
     { name = "3tears-nats" },
@@ -43,7 +43,7 @@ security = [
 [[package]]
 name = "3tears-agent-acl"
 version = "0.96.1"
-source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fagent%2Facl&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0#86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" }
+source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fagent%2Facl&rev=7352a6e554a068d95b8cddc849709b08fb687553#7352a6e554a068d95b8cddc849709b08fb687553" }
 dependencies = [
     { name = "3tears" },
     { name = "3tears-interfaces" },
@@ -55,7 +55,7 @@ dependencies = [
 [[package]]
 name = "3tears-agent-audit"
 version = "0.96.1"
-source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fagent%2Faudit&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0#86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" }
+source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fagent%2Faudit&rev=7352a6e554a068d95b8cddc849709b08fb687553#7352a6e554a068d95b8cddc849709b08fb687553" }
 dependencies = [
     { name = "3tears", extra = ["security"] },
     { name = "3tears-nats", extra = ["client"] },
@@ -66,7 +66,7 @@ dependencies = [
 [[package]]
 name = "3tears-agent-memory"
 version = "0.96.1"
-source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fagent%2Fmemory&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0#86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" }
+source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fagent%2Fmemory&rev=7352a6e554a068d95b8cddc849709b08fb687553#7352a6e554a068d95b8cddc849709b08fb687553" }
 dependencies = [
     { name = "3tears" },
     { name = "3tears-agent-acl" },
@@ -85,7 +85,7 @@ dependencies = [
 [[package]]
 name = "3tears-agent-tools"
 version = "0.96.1"
-source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fagent%2Ftools&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0#86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" }
+source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fagent%2Ftools&rev=7352a6e554a068d95b8cddc849709b08fb687553#7352a6e554a068d95b8cddc849709b08fb687553" }
 dependencies = [
     { name = "3tears", extra = ["http", "security"] },
     { name = "3tears-agent-audit" },
@@ -108,7 +108,7 @@ dependencies = [
 [[package]]
 name = "3tears-epoch"
 version = "0.96.1"
-source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fepoch&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0#86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" }
+source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fepoch&rev=7352a6e554a068d95b8cddc849709b08fb687553#7352a6e554a068d95b8cddc849709b08fb687553" }
 dependencies = [
     { name = "3tears" },
     { name = "3tears-nats", extra = ["client"] },
@@ -120,12 +120,12 @@ dependencies = [
 [[package]]
 name = "3tears-interfaces"
 version = "0.96.1"
-source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Finterfaces&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0#86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" }
+source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Finterfaces&rev=7352a6e554a068d95b8cddc849709b08fb687553#7352a6e554a068d95b8cddc849709b08fb687553" }
 
 [[package]]
 name = "3tears-langgraph"
 version = "0.96.1"
-source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Flanggraph&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0#86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" }
+source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Flanggraph&rev=7352a6e554a068d95b8cddc849709b08fb687553#7352a6e554a068d95b8cddc849709b08fb687553" }
 dependencies = [
     { name = "3tears" },
     { name = "3tears-interfaces" },
@@ -142,7 +142,7 @@ dependencies = [
 [[package]]
 name = "3tears-mcp"
 version = "0.96.1"
-source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fmcp&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0#86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" }
+source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fmcp&rev=7352a6e554a068d95b8cddc849709b08fb687553#7352a6e554a068d95b8cddc849709b08fb687553" }
 dependencies = [
     { name = "3tears-observe" },
     { name = "httpx" },
@@ -155,7 +155,7 @@ dependencies = [
 [[package]]
 name = "3tears-nats"
 version = "0.96.1"
-source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fnats&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0#86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" }
+source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fnats&rev=7352a6e554a068d95b8cddc849709b08fb687553#7352a6e554a068d95b8cddc849709b08fb687553" }
 dependencies = [
     { name = "3tears-observe" },
     { name = "pydantic" },
@@ -170,7 +170,7 @@ client = [
 [[package]]
 name = "3tears-observe"
 version = "0.96.1"
-source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fobserve&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0#86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" }
+source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fobserve&rev=7352a6e554a068d95b8cddc849709b08fb687553#7352a6e554a068d95b8cddc849709b08fb687553" }
 
 [package.optional-dependencies]
 otel-http = [
@@ -184,7 +184,7 @@ otel-http = [
 [[package]]
 name = "3tears-registry"
 version = "0.96.1"
-source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fregistry&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0#86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" }
+source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fregistry&rev=7352a6e554a068d95b8cddc849709b08fb687553#7352a6e554a068d95b8cddc849709b08fb687553" }
 dependencies = [
     { name = "3tears", extra = ["security"] },
     { name = "3tears-agent-acl" },
@@ -200,7 +200,7 @@ dependencies = [
 [[package]]
 name = "3tears-search"
 version = "0.96.1"
-source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fsearch&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0#86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" }
+source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fsearch&rev=7352a6e554a068d95b8cddc849709b08fb687553#7352a6e554a068d95b8cddc849709b08fb687553" }
 dependencies = [
     { name = "3tears-interfaces" },
     { name = "3tears-observe" },
@@ -217,7 +217,7 @@ standalone = [
 [[package]]
 name = "3tears-tool-contract"
 version = "0.96.1"
-source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Ftool-contract&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0#86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" }
+source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Ftool-contract&rev=7352a6e554a068d95b8cddc849709b08fb687553#7352a6e554a068d95b8cddc849709b08fb687553" }
 dependencies = [
     { name = "3tears-observe" },
     { name = "3tears-tool-schema" },
@@ -231,7 +231,7 @@ mcp = [
 [[package]]
 name = "3tears-tool-schema"
 version = "0.96.1"
-source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Ftool-schema&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0#86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" }
+source = { git = "https://github.com/pacepace/3tears?subdirectory=packages%2Ftool-schema&rev=7352a6e554a068d95b8cddc849709b08fb687553#7352a6e554a068d95b8cddc849709b08fb687553" }
 
 [[package]]
 name = "aidc-mcp"
@@ -274,16 +274,16 @@ prometheus = [
 
 [package.metadata]
 requires-dist = [
-    { name = "3tears", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fcore&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" },
-    { name = "3tears-agent-audit", marker = "extra == 'mesh'", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fagent%2Faudit&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" },
-    { name = "3tears-agent-tools", marker = "extra == 'mesh'", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fagent%2Ftools&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" },
-    { name = "3tears-mcp", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fmcp&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" },
-    { name = "3tears-observe", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fobserve&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" },
-    { name = "3tears-observe", extras = ["otel-http"], marker = "extra == 'dev'", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fobserve&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" },
-    { name = "3tears-observe", extras = ["otel-http"], marker = "extra == 'otel'", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fobserve&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" },
-    { name = "3tears-registry", marker = "extra == 'mesh'", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fregistry&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" },
-    { name = "3tears-tool-contract", extras = ["mcp"], git = "https://github.com/pacepace/3tears?subdirectory=packages%2Ftool-contract&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" },
-    { name = "3tears-tool-schema", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Ftool-schema&rev=86f6be5ed8b0fc2d5d58ee2ccf7dfa473bf65aa0" },
+    { name = "3tears", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fcore&rev=7352a6e554a068d95b8cddc849709b08fb687553" },
+    { name = "3tears-agent-audit", marker = "extra == 'mesh'", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fagent%2Faudit&rev=7352a6e554a068d95b8cddc849709b08fb687553" },
+    { name = "3tears-agent-tools", marker = "extra == 'mesh'", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fagent%2Ftools&rev=7352a6e554a068d95b8cddc849709b08fb687553" },
+    { name = "3tears-mcp", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fmcp&rev=7352a6e554a068d95b8cddc849709b08fb687553" },
+    { name = "3tears-observe", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fobserve&rev=7352a6e554a068d95b8cddc849709b08fb687553" },
+    { name = "3tears-observe", extras = ["otel-http"], marker = "extra == 'dev'", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fobserve&rev=7352a6e554a068d95b8cddc849709b08fb687553" },
+    { name = "3tears-observe", extras = ["otel-http"], marker = "extra == 'otel'", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fobserve&rev=7352a6e554a068d95b8cddc849709b08fb687553" },
+    { name = "3tears-registry", marker = "extra == 'mesh'", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Fregistry&rev=7352a6e554a068d95b8cddc849709b08fb687553" },
+    { name = "3tears-tool-contract", extras = ["mcp"], git = "https://github.com/pacepace/3tears?subdirectory=packages%2Ftool-contract&rev=7352a6e554a068d95b8cddc849709b08fb687553" },
+    { name = "3tears-tool-schema", git = "https://github.com/pacepace/3tears?subdirectory=packages%2Ftool-schema&rev=7352a6e554a068d95b8cddc849709b08fb687553" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "mcp", specifier = ">=2.3,<3" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.11" },

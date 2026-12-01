@@ -400,6 +400,13 @@ default is the MCP endpoint alone.
   is already in a session's input box.
 
 ### Fixed
+- **A `session_invoke_async` result is no longer lost when the webhook fails.** It was POSTed
+  once; it is now delivered as a reply is: retried on the same backoff and 30-minute budget with
+  the same `delivery_id`, stopped at once by a permanent 4xx, and, when it cannot be delivered,
+  kept as a dead letter of its own (reason `undelivered:async`, the body held once). A result
+  still being retried when `aidc-mcp` restarts is sent again after the restart, with the same
+  `delivery_id`. With the mesh face on, its copy on the mesh subject is retried and
+  dead-lettered as a reply's copy is, and never delays the webhook. The body is unchanged.
 - **`session_status` names a session that does not exist `no_such_session`**, as every other
   tool does, on both backends. It returned `cli_failed` whenever `aidc status` refused, so a
   caller could not tell a missing session from a CLI that failed. Any other failure, or one

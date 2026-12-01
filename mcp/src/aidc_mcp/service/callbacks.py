@@ -13,6 +13,12 @@ and dead-lettered on its own. So no channel's retry holds back the webhook, its 
 or the next reply, and a copy that a restart cut short is published again from the outbox
 (`resume_copies`) with the same delivery_id.
 
+An async invoke's result (`session_invoke_async`, its own body) goes to the webhook through the
+same outbox, as a row of the pseudo-channel `webhook` keyed by its delivery_id
+(`send_async_result`): retried and stopped as a reply is, dead-lettered under
+`undelivered:async`, and resumed after a restart. Its copies on the extra channels are
+ordinary copies (`send_copies`).
+
 No MCP types here (test_service_boundary): the tools in tearstools/ adapt it, and an extra
 channel is a plain object the face hands in.
 """
@@ -286,10 +292,24 @@ async def publish_once(channel: Channel, body: dict[str, Any], *, session: str,
     return True
 
 
-# --- the copies on the extra channels: the outbox ------------------------------------------
+# --- the outbox: the copies on the extra channels, and the async invoke's result -------------
 
 #: the state store's table of copies not yet published or given up on (data-model)
 OUTBOX = "channel_outbox"
+
+#: the outbox's name for an async invoke's result on the webhook (`send_async_result`). Not an
+#: extra channel (it is never in `channels()`): a row of the outbox all the same, so the result
+#: is retried and resumed after a restart as a copy is, and dead-lettered under its own reason
+ASYNC_WEBHOOK = "webhook"
+
+#: the dead letter reason of an async invoke's result the webhook never took
+ASYNC_UNDELIVERED = "undelivered:async"
+
+#: one attempt at an outbox row: True once it was taken, False on a failure worth retrying;
+#: it raises _PermanentDeliveryError on one that is not
+_Attempt = Callable[[dict[str, Any], int], Awaitable[bool]]
+#: what is done with an outbox row given up on: its dead letter, logged
+_GiveUp = Callable[[Path, dict[str, Any]], None]
 
 #: the copies being published by this process now, by outbox key: one task per copy
 _copies: dict[str, asyncio.Task[None]] = {}
@@ -308,8 +328,23 @@ def copy_pending(state_dir: Path, channel: Channel, delivery_id: str) -> bool:
 
 
 def copies_in_flight() -> tuple[asyncio.Task[None], ...]:
-    """The tasks publishing copies now."""
+    """The tasks publishing copies now (an async invoke's webhook result among them)."""
     return tuple(_copies.values())
+
+
+def _persist(state_dir: Path, key: str, copy: dict[str, Any]) -> None:
+    """Write a copy's outbox row before its first attempt, so a restart finds it."""
+    try:
+        state_store.for_dir(state_dir).put(OUTBOX, key, copy, channel=str(copy["channel"]),
+                                           session=str(copy["session"]),
+                                           conversation_id=str(copy["conversation_id"]))
+    except OSError as exc:
+        # the store failed: the copy is sent all the same, only not resumable, and the
+        # webhook's delivery never stops for it
+        audit.log_event("callback_channel_outbox_failed", channel=copy["channel"],
+                        session=copy["session"], conversation_id=copy["conversation_id"],
+                        delivery_id=copy["delivery_id"], error_type=type(exc).__name__,
+                        error=repr(exc)[:500])
 
 
 def send_copies(body: dict[str, Any], *, state_dir: Path, session: str, conversation_id: str,
@@ -330,23 +365,113 @@ def send_copies(body: dict[str, Any], *, state_dir: Path, session: str, conversa
                 "delivery_id": delivery_id,
                 "ledger_key": ledger_key(channel, fingerprint) if fingerprint else "",
                 "body": body, "since": time.time()}
-        try:
-            state_store.for_dir(state_dir).put(OUTBOX, key, copy, channel=channel.name,
-                                               session=session,
-                                               conversation_id=conversation_id)
-        except OSError as exc:
-            # the store failed: the copy is published all the same, only not resumable, and
-            # the webhook's delivery never stops for it
-            audit.log_event("callback_channel_outbox_failed", channel=channel.name,
+        _persist(state_dir, key, copy)
+        _start_copy(key, copy, state_dir, sleep_fn, _channel_route(channel))
+
+
+def send_async_result(body: dict[str, Any], *, state_dir: Path, session: str,
+                      conversation_id: str, run_id: str, url: str,
+                      sleep_fn: Callable[[float], Awaitable[Any]] = asyncio.sleep
+                      ) -> asyncio.Task[None]:
+    """Deliver an async invoke's result (`{content, ok, delivery_id}`) to the webhook at `url`
+    as a reply is delivered: retried on the same schedule and budget with the same
+    delivery_id, stopped at once by a permanent 4xx, dead-lettered (`undelivered:async`)
+    when it cannot be. It is written to the outbox before its first attempt and resumed from
+    there after a restart. Returns the task delivering it."""
+    delivery_id = str(body["delivery_id"])
+    key = outbox_key(ASYNC_WEBHOOK, delivery_id)
+    running = _copies.get(key)
+    if running is not None:
+        return running
+    copy = {"channel": ASYNC_WEBHOOK, "session": session, "conversation_id": conversation_id,
+            "turn_uuid": run_id, "delivery_id": delivery_id, "ledger_key": "", "url": url,
+            "body": body, "since": time.time()}
+    _persist(state_dir, key, copy)
+    return _start_copy(key, copy, state_dir, sleep_fn, _ASYNC_WEBHOOK_ROUTE)
+
+
+def _channel_route(channel: Channel) -> tuple[_Attempt, _GiveUp]:
+    """How a copy on an extra channel is attempted and given up on."""
+    async def attempt(copy: dict[str, Any], n: int) -> bool:
+        return await publish_once(channel, copy["body"], session=str(copy["session"]),
+                                  conversation_id=str(copy["conversation_id"]), attempt=n)
+
+    def give_up(state_dir: Path, copy: dict[str, Any]) -> None:
+        write_channel_dead_letter(state_dir, channel.name, copy)
+        audit.log_event("transcript_delivery_abandoned", session=copy["session"],
+                        conversation_id=copy["conversation_id"], turn_uuid=copy["turn_uuid"],
+                        channel=channel.name, delivery_id=copy["delivery_id"])
+    return attempt, give_up
+
+
+async def post_async_result(copy: dict[str, Any], attempt: int) -> bool:
+    """One POST of an async invoke's result to the webhook: True on 2xx, False on a transient
+    failure, _PermanentDeliveryError on a permanent 4xx, as `post_turn` for a reply. Each
+    outcome is logged (MCP-19) under the events it has always had."""
+    session = str(copy["session"])
+    conversation_id = str(copy["conversation_id"])
+    body = copy["body"]
+    content_len = len(str(body.get("content") or ""))
+    start = time.monotonic()
+    try:
+        bearer = auth.load_token()
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.post(str(copy["url"]), json=body,
+                                     headers={"Authorization": f"Bearer {bearer}"})
+        elapsed_s = round(time.monotonic() - start, 3)
+        if resp.is_success:
+            audit.log_event("tool_call", tool="session_invoke_async_callback_ok",
                             session=session, conversation_id=conversation_id,
-                            delivery_id=delivery_id, error_type=type(exc).__name__,
-                            error=repr(exc)[:500])
-        _start_copy(channel, key, copy, state_dir, sleep_fn)
+                            status=resp.status_code, elapsed_s=elapsed_s,
+                            content_len=content_len, attempt=attempt,
+                            delivery_id=copy["delivery_id"])
+            return True
+        retryable = _is_retryable_status(resp.status_code)
+        audit.log_event("tool_call", tool="session_invoke_async_callback_http_error",
+                        session=session, conversation_id=conversation_id,
+                        status=resp.status_code, elapsed_s=elapsed_s, content_len=content_len,
+                        body=resp.text[:500], attempt=attempt, retryable=retryable,
+                        delivery_id=copy["delivery_id"])
+        if not retryable:
+            raise _PermanentDeliveryError(resp.status_code)
+        return False
+    except _PermanentDeliveryError:
+        raise
+    except Exception as exc:  # prawduct:allow prawduct/broad-except -- log why + retry
+        audit.log_event("tool_call", tool="session_invoke_async_callback_failed",
+                        session=session, conversation_id=conversation_id,
+                        elapsed_s=round(time.monotonic() - start, 3), content_len=content_len,
+                        error_type=type(exc).__name__, error=repr(exc), attempt=attempt,
+                        delivery_id=copy["delivery_id"])
+        return False
 
 
-def _start_copy(channel: Channel, key: str, copy: dict[str, Any], state_dir: Path,
-                sleep_fn: Callable[[float], Awaitable[Any]]) -> None:
-    task = com.background_task(_deliver_copy(channel, key, copy, state_dir, sleep_fn),
+def write_async_dead_letter(state_dir: Path, copy: dict[str, Any]) -> None:
+    """An async invoke's result the webhook never took: a dead letter of its own reason
+    (`undelivered:async`) beside the replies', holding the body once."""
+    document = {"session": copy["session"], "conversation_id": copy["conversation_id"],
+                "run_id": copy["turn_uuid"], "delivery_id": copy["delivery_id"],
+                "body": copy["body"]}
+    state_store.for_dir(state_dir).add_dead_letter(
+        "reply", str(copy["session"]), str(copy["conversation_id"]), ASYNC_UNDELIVERED,
+        document, keep=DEAD_LETTERS_KEPT)
+
+
+def _give_up_async_result(state_dir: Path, copy: dict[str, Any]) -> None:
+    write_async_dead_letter(state_dir, copy)
+    audit.log_event("tool_call", tool="session_invoke_async_callback_dead_lettered",
+                    session=copy["session"], conversation_id=copy["conversation_id"],
+                    run_id=copy["turn_uuid"], delivery_id=copy["delivery_id"],
+                    reason=ASYNC_UNDELIVERED)
+
+
+_ASYNC_WEBHOOK_ROUTE: tuple[_Attempt, _GiveUp] = (post_async_result, _give_up_async_result)
+
+
+def _start_copy(key: str, copy: dict[str, Any], state_dir: Path,
+                sleep_fn: Callable[[float], Awaitable[Any]],
+                route: tuple[_Attempt, _GiveUp]) -> asyncio.Task[None]:
+    task = com.background_task(_deliver_copy(key, copy, state_dir, sleep_fn, route),
                                session=str(copy["session"]), task="channel_copy")
     _copies[key] = task
 
@@ -354,57 +479,64 @@ def _start_copy(channel: Channel, key: str, copy: dict[str, Any], state_dir: Pat
         if _copies.get(key) is t:
             del _copies[key]
     task.add_done_callback(done)
+    return task
 
 
-async def _deliver_copy(channel: Channel, key: str, copy: dict[str, Any], state_dir: Path,
-                        sleep_fn: Callable[[float], Awaitable[Any]]) -> None:
+async def _deliver_copy(key: str, copy: dict[str, Any], state_dir: Path,
+                        sleep_fn: Callable[[float], Awaitable[Any]],
+                        route: tuple[_Attempt, _GiveUp]) -> None:
     """One copy, retried on the webhook's schedule within what is left of its budget (a copy
     resumed after a restart has had some of it): recorded in the ledger once published, or
     dead-lettered, then taken out of the outbox. A cancel (the server stopping) leaves it in
     the outbox for the next start."""
+    attempt, give_up = route
     session = str(copy["session"])
     conversation_id = str(copy["conversation_id"])
     budget = max(0.0, _DELIVERY_BUDGET_S - (time.time() - float(copy.get("since") or 0)))
 
-    async def publish_fn(_turn: ts.Turn, attempt: int) -> bool:
-        return await publish_once(channel, copy["body"], session=session,
-                                  conversation_id=conversation_id, attempt=attempt)
+    async def post_fn(_turn: ts.Turn, n: int) -> bool:
+        return await attempt(copy, n)
     try:
-        ok = await deliver_with_retry(ts.Turn(str(copy["turn_uuid"]), ""), post_fn=publish_fn,
+        ok = await deliver_with_retry(ts.Turn(str(copy["turn_uuid"]), ""), post_fn=post_fn,
                                       sleep_fn=sleep_fn, budget=budget)
         if ok:
             if copy.get("ledger_key"):
                 ts.record_delivered(state_dir, session, conversation_id, copy["ledger_key"])
         else:
-            write_channel_dead_letter(state_dir, channel.name, copy)
-            audit.log_event("transcript_delivery_abandoned", session=session,
-                            conversation_id=conversation_id, turn_uuid=copy["turn_uuid"],
-                            channel=channel.name, delivery_id=copy["delivery_id"])
+            give_up(state_dir, copy)
         state_store.for_dir(state_dir).delete(OUTBOX, key)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # prawduct:allow prawduct/broad-except -- left in the outbox
-        audit.log_event("callback_channel_copy_failed", channel=channel.name, session=session,
-                        conversation_id=conversation_id, delivery_id=copy["delivery_id"],
-                        error_type=type(exc).__name__, error=repr(exc)[:500])
+        audit.log_event("callback_channel_copy_failed", channel=copy["channel"],
+                        session=session, conversation_id=conversation_id,
+                        delivery_id=copy["delivery_id"], error_type=type(exc).__name__,
+                        error=repr(exc)[:500])
 
 
 def resume_copies(state_dir: Path,
                   sleep_fn: Callable[[float], Awaitable[Any]] = asyncio.sleep) -> int:
-    """At start: publish every copy the outbox holds for a channel served now (a restart cut
-    it short), with what is left of its budget; the number resumed. A copy for a channel
-    not served now (the mesh face is off) stays in the outbox, untouched, for when it is."""
+    """At start: send every copy the outbox holds for a channel served now, and every async
+    invoke result for the webhook (a restart cut it short), with what is left of its budget;
+    the number resumed. A copy for a channel not served now (the mesh face is off) stays in
+    the outbox, untouched, for when it is."""
     by_name = {ch.name: ch for ch in channels()}
     resumed = 0
     waiting = 0
     for row in state_store.for_dir(state_dir).rows(OUTBOX):
         copy = row.document
-        channel = by_name.get(str(copy.get("channel")) if isinstance(copy, dict) else "")
-        if channel is None:
+        name = str(copy.get("channel")) if isinstance(copy, dict) else ""
+        route: tuple[_Attempt, _GiveUp] | None
+        if name == ASYNC_WEBHOOK:
+            route = _ASYNC_WEBHOOK_ROUTE
+        else:
+            channel = by_name.get(name)
+            route = _channel_route(channel) if channel is not None else None
+        if route is None:
             waiting += 1
             continue
         if row.key not in _copies:
-            _start_copy(channel, row.key, copy, state_dir, sleep_fn)
+            _start_copy(row.key, copy, state_dir, sleep_fn, route)
             resumed += 1
     if resumed or waiting:
         audit.log_event("callback_channel_copies_resumed", resumed=resumed,

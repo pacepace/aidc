@@ -245,32 +245,59 @@ async def test_a_resend_is_a_new_callback_with_a_new_id_on_both_channels(tmp_pat
     assert broker.attempts[-1]["msg_id"] == again["delivery_id"]
 
 
-async def test_an_async_invoke_result_carries_a_delivery_id_on_both_channels(
-        monkeypatch, subject):
-    """session_invoke_async's result: its own body ({content, ok}), with the delivery_id, on
-    the webhook and the subject, one attempt each (its webhook has never retried)."""
-    broker = FakeBroker(); subject.bind(broker)
-    posted: list[dict[str, Any]] = []
+# --- session_invoke_async's result: delivered as a reply is (owner ruling 2026-12-01) ----------------
+# On the real clock: the backoff is shortened (real sleeps of 20 ms), never stubbed out, so a
+# coupling between the webhook, its retry and a channel cannot hide.
 
-    class Resp:
-        is_success = True
-        status_code = 200
-        text = ""
+class _Resp:
+    def __init__(self, status: int) -> None:
+        self.status_code = status
+        self.is_success = 200 <= status < 300
+        self.text = "" if self.is_success else f"HTTP {status}"
 
-    class Client:
-        def __init__(self, *a, **k): ...
-        async def __aenter__(self): return self
-        async def __aexit__(self, *a): return None
-        async def post(self, url, json, headers):
-            posted.append(json)
-            return Resp()
 
-    monkeypatch.setattr(inv.httpx, "AsyncClient", Client)
+class AsyncWebhook:
+    """The orchestrator's webhook for an async invoke's result: answers each POST with the
+    next of `script` (a status, "raise" for a connection error, "hang" for no answer),
+    then with its last."""
+
+    def __init__(self, *script: Any) -> None:
+        self.script = list(script) or [200]
+        self.posted: list[dict[str, Any]] = []
+        self.taken: list[dict[str, Any]] = []
+
+    def client(self):
+        hook = self
+
+        class Client:
+            def __init__(self, *a, **k): ...
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): return None
+
+            async def post(self, url, json, headers):
+                hook.posted.append(json)
+                step = hook.script[min(len(hook.posted), len(hook.script)) - 1]
+                if step == "hang":
+                    await asyncio.Event().wait()
+                if step == "raise":
+                    raise ConnectionError("refused")
+                if 200 <= step < 300:
+                    hook.taken.append(json)
+                return _Resp(step)
+        return Client
+
+
+def _async_invoke_harness(monkeypatch, hook: AsyncWebhook) -> None:
+    """invoke_async with its docker exec answering "answer" at once, its webhook `hook`, and
+    the backoff shortened to 20 ms a step on the real clock."""
+    monkeypatch.setattr(cbk.httpx, "AsyncClient", hook.client())
     monkeypatch.setattr(inv.orc, "orchestrator_callback_url", lambda: "http://cb")
-    monkeypatch.setattr(inv.auth, "load_token", lambda: "t")
+    monkeypatch.setattr(cbk.auth, "load_token", lambda: "t")
+    monkeypatch.setattr(ts, "delay_for_attempt",
+                        lambda attempt, cap=60.0: 0.0 if attempt <= 0 else 0.02)
 
     async def claim(name, tool, prompt):
-        return type("Run", (), {"stopped": False})(), None
+        return type("Run", (), {"stopped": False, "run_id": "session_invoke_async-1"})(), None
     monkeypatch.setattr(inv, "claim_headless", claim)
     monkeypatch.setattr(inv.headless, "exec_argv", lambda c, r: ["true"])
     monkeypatch.setattr(inv.headless, "forget", lambda r: None)
@@ -282,15 +309,125 @@ async def test_an_async_invoke_result_carries_a_delivery_id_on_both_channels(
     async def spawn(*a, **k):
         return Proc()
     monkeypatch.setattr(inv.asyncio, "create_subprocess_exec", spawn)
+
+
+async def _invoke_async_and_finish():
+    """Call session_invoke_async and wait, on the real clock, for its background job (the run
+    and the webhook's delivery) to end."""
     res = await inv.invoke_async(name="proj", prompt="q", conversation_id="conv-9")
     assert res["ok"] is True
-    import asyncio
-    await asyncio.gather(*list(ss.background_tasks))
-    await asyncio.gather(*list(ss.background_tasks))
-    (body,) = posted
+    await asyncio.wait_for(asyncio.gather(*list(ss.background_tasks)), timeout=5)
+
+
+async def _until(predicate):
+    for _ in range(500):
+        if predicate():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("never happened")
+
+
+async def test_an_async_invoke_result_carries_a_delivery_id_on_both_channels(
+        monkeypatch, subject):
+    """session_invoke_async's result: its own body ({content, ok}), with the delivery_id, on
+    the webhook and the subject."""
+    broker = FakeBroker(); subject.bind(broker)
+    hook = AsyncWebhook(200)
+    _async_invoke_harness(monkeypatch, hook)
+    await _invoke_async_and_finish()
+    await _settled()
+    (body,) = hook.posted
     assert set(body) == {"content", "ok", "delivery_id"} and body["content"] == "answer"
     (attempt,) = broker.attempts
     assert attempt["body"] == body and attempt["msg_id"] == body["delivery_id"]
+
+
+async def test_an_async_result_the_webhook_refuses_twice_is_retried_with_one_delivery_id(
+        monkeypatch):
+    hook = AsyncWebhook(503, "raise", 200)
+    _async_invoke_harness(monkeypatch, hook)
+    await _invoke_async_and_finish()
+    assert len(hook.posted) == 3
+    assert len({b["delivery_id"] for b in hook.posted}) == 1
+    assert hook.taken == [hook.posted[0]]
+    state = ss.WATCHER_STATE_DIR
+    assert dead_letters(state) == []
+    assert store.for_dir(state).rows(cbk.OUTBOX) == []
+    logged = [json.loads(line) for line in (state.parent / "access.log").read_text().splitlines()]
+    outcomes = [e["tool"] for e in logged
+                if str(e.get("tool", "")).startswith("session_invoke_async_callback")]
+    assert outcomes == ["session_invoke_async_callback_http_error",
+                        "session_invoke_async_callback_failed",
+                        "session_invoke_async_callback_ok"]
+
+
+async def test_an_async_result_refused_for_good_is_dead_lettered_after_one_attempt(monkeypatch):
+    hook = AsyncWebhook(404)
+    _async_invoke_harness(monkeypatch, hook)
+    await _invoke_async_and_finish()
+    (body,) = hook.posted
+    state = ss.WATCHER_STATE_DIR
+    (row,) = store.for_dir(state).dead_letters(reason="undelivered:async")
+    assert (row["kind"], row["session"], row["conversation_id"]) == ("reply", "proj", "conv-9")
+    letter = row["document"]
+    assert letter["body"] == body and letter["delivery_id"] == body["delivery_id"]
+    assert "answer" not in json.dumps({k: v for k, v in letter.items() if k != "body"})
+    assert store.for_dir(state).rows(cbk.OUTBOX) == []
+    logged = [json.loads(line) for line in (state.parent / "access.log").read_text().splitlines()]
+    assert any(e.get("tool") == "session_invoke_async_callback_dead_lettered" for e in logged)
+
+
+async def test_an_async_result_past_its_budget_is_dead_lettered(monkeypatch):
+    monkeypatch.setattr(cbk, "_DELIVERY_BUDGET_S", 0.3)
+    hook = AsyncWebhook(503)
+    _async_invoke_harness(monkeypatch, hook)
+    store.for_dir(ss.WATCHER_STATE_DIR)       # opened first: its opening spends no budget
+    await _invoke_async_and_finish()
+    assert len(hook.posted) > 1 and hook.taken == []
+    (letter,) = dead_letters(ss.WATCHER_STATE_DIR)
+    assert letter["body"] == hook.posted[0]
+    assert store.for_dir(ss.WATCHER_STATE_DIR).rows(cbk.OUTBOX) == []
+
+
+async def test_a_restart_while_an_async_result_retries_delivers_it_once_with_its_id(
+        monkeypatch, tmp_path):
+    hook = AsyncWebhook("hang")
+    _async_invoke_harness(monkeypatch, hook)
+    res = await inv.invoke_async(name="proj", prompt="q", conversation_id="conv-9")
+    assert res["ok"] is True
+    await _until(lambda: hook.posted)
+    delivery_id = hook.posted[0]["delivery_id"]
+    state = ss.WATCHER_STATE_DIR
+    assert [r.key for r in store.for_dir(state).rows(cbk.OUTBOX)] == [
+        cbk.outbox_key("webhook", delivery_id)]
+    # the process ends: its tasks are cancelled and its store closed
+    await _stop_copies()
+    await asyncio.gather(*list(ss.background_tasks), return_exceptions=True)
+    store.close_all(within=[tmp_path])
+    # it starts again, with the webhook answering
+    hook.script = ["hang", 200]
+    assert cbk.resume_copies(state) == 1
+    await asyncio.wait_for(_settled(), timeout=5)
+    assert [b["delivery_id"] for b in hook.taken] == [delivery_id]
+    assert hook.taken[0] == hook.posted[0]
+    assert store.for_dir(state).rows(cbk.OUTBOX) == []
+    assert dead_letters(state) == []
+
+
+async def test_an_async_results_subject_copy_goes_through_the_outbox_and_never_holds_the_webhook(
+        monkeypatch, subject):
+    broker = HangingBroker(); subject.bind(broker)
+    hook = AsyncWebhook(200)
+    _async_invoke_harness(monkeypatch, hook)
+    # the run and its webhook delivery end on the real clock while the broker never answers
+    await _invoke_async_and_finish()
+    (body,) = hook.taken
+    rows = store.for_dir(ss.WATCHER_STATE_DIR).rows(cbk.OUTBOX)
+    assert [r.key for r in rows] == [cbk.outbox_key(subject.name, body["delivery_id"])]
+    assert rows[0].document["body"] == body
+    assert cbk.copies_in_flight()
+    await _until(lambda: broker.attempts)
+    assert broker.attempts[0]["msg_id"] == body["delivery_id"]
 
 
 # --- the webhook never waits for a channel (real time: no sleep is stubbed) ----------------------------

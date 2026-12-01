@@ -44,7 +44,8 @@ consumers and queries, then design).
    same); dead letters are kept for a person to read, the newest 1000 of each reason (a channel
    that refuses every copy would otherwise grow them without end), the oldest past that removed
    and the removal logged (`dead_letters_pruned`). A channel's outbox row lives until its copy is
-   published or dead-lettered. Nothing is evicted silently.
+   published or dead-lettered, and so does an async invoke result's webhook row. Nothing is
+   evicted silently.
 6. **Concurrency and lifetime.** One process per store (the SQLite store's file lock). On
    Docker each MCP has its own state dir (aidc-mcp and aidc-mcp-dev do). On Kubernetes the
    per-user server is one replica and must be replaced, not rolled (`Recreate`; chunk 10). A
@@ -78,8 +79,8 @@ All tables carry `date_created` (immutable) and `date_updated` (`datetimetz`).
 | `joined_batches` | session | `session` | the joined-batch list (`<s>.joined-batches.json`) |
 | `pasted_ids` | session | `session` | the pasted prompt ids (`<s>.pasted-prompts.json`) |
 | `markers` | session, kind | `session`, `kind` | the marker's content (`<s>.working-text-seen`, `<s>.interrupt-reported`) |
-| `channel_outbox` | channel, delivery_id | `channel`, `session`, `conversation_id` | none (new in 2.0): a callback's copy for an extra delivery channel until it is published or dead-lettered (design 10 D5) |
-| `dead_letters` | a UUID | `kind` (`reply`, `send`), `session`, `conversation_id`, `reason` | the dead letter as 1.x wrote it (`dead-letter/*.json`) |
+| `channel_outbox` | channel, delivery_id | `channel`, `session`, `conversation_id` | none (new in 2.0): a callback's copy for an extra delivery channel until it is published or dead-lettered (design 10 D5); also a `session_invoke_async` result for the webhook, as the pseudo-channel `webhook` keyed by its `delivery_id`, until the webhook takes it or it is dead-lettered |
+| `dead_letters` | a UUID | `kind` (`reply`, `send`), `session`, `conversation_id`, `reason` | the dead letter as 1.x wrote it (`dead-letter/*.json`). Reasons new in 2.0: `undelivered:<channel>` (a channel's copy given up on: `channel`, `delivery_id`, `body`), `undelivered:async` (a `session_invoke_async` result the webhook never took: `run_id`, `delivery_id`, `body`; kind `reply`) |
 
 The module is `mcp/src/aidc_mcp/store.py`; the functions that read and write each
 document keep their 1.x names and arguments in `transcript.py`, so their callers did not change.

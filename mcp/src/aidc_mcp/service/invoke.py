@@ -9,11 +9,10 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
-import httpx
-
-from aidc_mcp import audit, auth, backend, headless
+from aidc_mcp import audit, backend, headless
 from aidc_mcp.service import callbacks as cbk
 from aidc_mcp.service import common as com
 from aidc_mcp.service import config as orc
@@ -302,59 +301,20 @@ async def invoke_async(name: str, prompt: str, conversation_id: str) -> dict[str
             headless.forget(run)
 
         audit.log_event("tool_call", tool="session_invoke_async_complete", session=name, ok=ok)
-        # Same delivery path, same instrumentation rationale as the watcher:
-        # log the HTTP outcome (non-2xx included), timing, and the exception
-        # type + repr so a failed callback says *why*, not just that it failed.
-        content_len = len(content)
-        # Its own body, not design-10 D5's: the run's answer and whether it ran. With the
+        # Its own body, not design-10 D5's: the run's answer and whether it ran, with the
         # delivery_id every callback carries (TRS-24), the same on its copy on each extra
-        # channel (the mesh subject). One attempt on each, as the webhook has always had.
+        # channel (the mesh subject) and on every retry. The webhook gets it as a reply is
+        # delivered (retried, dead-lettered, resumed after a restart, through the outbox
+        # before its first attempt); each extra channel's copy goes out apart, so a channel
+        # never holds the webhook back.
         body = {"content": content, "ok": ok, "delivery_id": cbk.new_delivery_id()}
-        for channel in cbk.channels():
-            com.fire(cbk.publish_once(channel, body, session=name,
-                                      conversation_id=conversation_id, attempt=0))
-        start = time.monotonic()
-        try:
-            bearer = auth.load_token()
-            async with httpx.AsyncClient(timeout=30) as client:
-                resp = await client.post(
-                    callback_url,
-                    json=body,
-                    headers={"Authorization": f"Bearer {bearer}"},
-                )
-            elapsed_s = round(time.monotonic() - start, 3)
-            if resp.is_success:
-                audit.log_event(
-                    "tool_call",
-                    tool="session_invoke_async_callback_ok",
-                    session=name,
-                    conversation_id=conversation_id,
-                    status=resp.status_code,
-                    elapsed_s=elapsed_s,
-                    content_len=content_len,
-                )
-            else:
-                audit.log_event(
-                    "tool_call",
-                    tool="session_invoke_async_callback_http_error",
-                    session=name,
-                    conversation_id=conversation_id,
-                    status=resp.status_code,
-                    elapsed_s=elapsed_s,
-                    content_len=content_len,
-                    body=resp.text[:500],
-                )
-        except Exception as exc:  # prawduct:allow prawduct/broad-except -- log why, don't crash
-            audit.log_event(
-                "tool_call",
-                tool="session_invoke_async_callback_failed",
-                session=name,
-                conversation_id=conversation_id,
-                elapsed_s=round(time.monotonic() - start, 3),
-                content_len=content_len,
-                error_type=type(exc).__name__,
-                error=repr(exc),
-            )
+        state_dir = Path(ss.WATCHER_STATE_DIR)
+        delivery = cbk.send_async_result(body, state_dir=state_dir, session=name,
+                                         conversation_id=conversation_id, run_id=run.run_id,
+                                         url=callback_url)
+        cbk.send_copies(body, state_dir=state_dir, session=name,
+                        conversation_id=conversation_id, turn_uuid=run.run_id)
+        await delivery
 
     com.fire(_run_and_notify())
     return com.envelope_ok(

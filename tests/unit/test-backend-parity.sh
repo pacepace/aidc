@@ -75,6 +75,7 @@ exit 0
 EOF_C02_DOCKER
 # kubectl stub: one cluster session, demo, in aidc-u-alice. Every call is appended to $K_LOG.
 #   K_DOWN=1         the cluster does not answer
+#   K_FORBID=1       the cluster answers every call with a Forbidden error
 #   K_NO_SNAP=1      demo's audit-seed ConfigMap has no snapshot
 #   K_USERS="a b"    user namespaces aidc-u-a, aidc-u-b exist
 #   K_NO_SYSTEM=1    no aidc-system namespace and no volume claimed there
@@ -83,6 +84,7 @@ cat > "$SCRATCH/bin/kubectl" <<'EOF_C02_KUBECTL'
 #!/bin/sh
 printf '%s\n' "$*" >> "$K_LOG"
 [ "${K_DOWN:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
+[ "${K_FORBID:-}" = 1 ] && { echo 'Error from server (Forbidden): not allowed' >&2; exit 1; }
 case "$*" in
     *"get deployment,statefulset -l aidc/session=demo,"*) echo "statefulset.apps/demo-dev" ;;
     *"get deployment,statefulset -l"*) : ;;
@@ -194,6 +196,15 @@ assert_eq "...the cluster not asked" "" "$(cat "$K_LOG")"
 out=$(K_DOWN=1 run config alpha)
 assert_has "a cluster that does not answer: said, then Docker tried" "the configured cluster did not answer; trying Docker for 'alpha'" "$out"
 assert_has "...and Docker's snapshot shown" "profile: python" "$out"
+out=$(K_FORBID=1 run config alpha)
+assert_has "a cluster that answers with an error: said, with the error, then Docker tried" \
+    "the configured cluster answered with an error, not whether 'alpha' is there (Error from server (Forbidden): not allowed); trying Docker" "$out"
+assert_has "...and Docker's snapshot shown" "profile: python" "$out"
+out=$(K_FORBID=1 run status alpha 2>&1)
+assert_has "the dispatcher says the same, from the same rule (lib/git-common.sh, aidc_session_backend)" \
+    "the configured cluster answered with an error, not whether 'alpha' is there (Error from server (Forbidden): not allowed); trying Docker" "$out"
+out=$(run config alpha --backend bogus)
+assert_has "an unknown --backend is refused" "unknown backend: bogus" "$out"
 out=$(run config git --backend kubernetes)
 assert_has "the git agent has no snapshot, and is named" "is your git agent" "$out"
 

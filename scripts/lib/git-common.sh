@@ -30,6 +30,30 @@ aidc_default_backend() {
     esac
 }
 
+# aidc_session_backend <name>: the backend that holds session <name>, "docker" or "kubernetes".
+# The one rule for a command that names a session (the dispatcher's session verbs, `aidc config
+# <session>`): the --backend flag (AIDC_BACKEND_FLAG) decides; else the configured cluster is
+# asked first (k8s/session-where.sh: a quiet no when none is configured), and Docker otherwise. A
+# cluster that did not answer, or answered with an error rather than yes or no, is said on stderr
+# before Docker is tried, so a session in an unreachable cluster is never silently looked for on
+# Docker alone. Returns 1, saying why on stderr, for an unknown --backend name.
+aidc_session_backend() {
+    local name="${1:-}" where rc=0
+    case "${AIDC_BACKEND_FLAG:-}" in
+        "") ;;
+        docker) printf 'docker'; return 0 ;;
+        kubernetes|k8s) printf 'kubernetes'; return 0 ;;
+        *) printf '[aidc] error: unknown backend: %s; the backends are docker and kubernetes\n' "$AIDC_BACKEND_FLAG" >&2; return 1 ;;
+    esac
+    where=$(bash "${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}/k8s/session-where.sh" "$name") || rc=$?
+    case "$rc" in
+        0) printf 'kubernetes'; return 0 ;;
+        2) printf '[aidc] %s\n' "the configured cluster did not answer; trying Docker for '${name}' (--backend kubernetes to insist)" >&2 ;;
+        3) printf '[aidc] %s\n' "the configured cluster answered with an error, not whether '${name}' is there (${where}); trying Docker (--backend kubernetes to insist)" >&2 ;;
+    esac
+    printf 'docker'
+}
+
 # aidc_rebuild_advice: what to run after the CLI changed version, one line each ("<command>  #
 # <why>"): the builder for the user's default backend (aidc_default_backend), both builders when
 # Docker is the default and the global config has a `kubernetes:` block too, then aidc upgrade,

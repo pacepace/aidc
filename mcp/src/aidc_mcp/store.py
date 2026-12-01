@@ -14,6 +14,12 @@ file write before. Each write to a store is serialized there (one at a time); a 
 that reads a document and writes it back (a send record, the pasted ids) is not atomic
 across threads, as 1.x's read-then-rename was not, and relies on its own callers' order.
 
+The L3 is that SQLite file unless the server is given a Postgres one (`AIDC_MCP_STATE_L3_URL`,
+or the file `AIDC_MCP_STATE_L3_URL_FILE` names, holding a `postgresql://` DSN): the same
+collections over 3tears' Postgres L3 (TRS-25), its tables made when missing from the same
+schemas. That database (or the DSN's schema) is this server's alone: one process holds a store,
+which the SQLite file's lock enforces and, on Postgres, the per-user server's one replica.
+
 The first open of a state dir that holds 1.x files reads each one into the store, then moves
 them to `migrated-1x/` beside it, kept for a downgrade. Reading one in is idempotent (a
 document replaces its key's row, a ledger line or dead letter is keyed by what it is), so a
@@ -23,6 +29,7 @@ start killed half way reads the rest in on the next one.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import shutil
@@ -36,6 +43,7 @@ from typing import Any, TypeVar
 
 import sqlalchemy
 from threetears.core.backends import SqliteL3Backend
+from threetears.core.backends.l3_url import l3_store
 from threetears.core.cache import SQLiteBackend
 from threetears.core.collections import NO_L2
 from threetears.core.collections.registry import CollectionRegistry
@@ -120,6 +128,54 @@ TABLES: dict[str, TableSchema] = {
 
 _COLLECTION_CLASSES = {name: collection_for_schema(schema) for name, schema in TABLES.items()}
 
+#: a Postgres L3 for the store, instead of the SQLite file: its DSN, or a file holding it (a
+#: DSN carries a password, so the server is given it as a file it reads)
+L3_URL_ENV = "AIDC_MCP_STATE_L3_URL"
+L3_URL_FILE_ENV = "AIDC_MCP_STATE_L3_URL_FILE"
+
+_POSTGRES = ("postgresql://", "postgres://")
+
+
+def l3_url(env: dict[str, str] | None = None) -> str | None:
+    """The Postgres L3 the server's store is on, or None for the SQLite file in its state
+    dir. A URL that is not Postgres's, or a file that cannot be read, is a StoreError: the
+    server stops at start rather than keep its state somewhere nobody asked for."""
+    env = dict(os.environ) if env is None else env
+    url = env.get(L3_URL_ENV, "").strip()
+    named = env.get(L3_URL_FILE_ENV, "").strip()
+    if not url and named:
+        try:
+            url = Path(named).read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            raise StoreError(f"state store: {L3_URL_FILE_ENV} {named}: {exc}") from exc
+    if not url:
+        return None
+    if not url.startswith(_POSTGRES):
+        raise StoreError(f"state store: {L3_URL_ENV} must be a postgresql:// DSN "
+                         "(the SQLite file in the state dir is the default)")
+    return url
+
+
+def postgres_tables_ddl() -> dict[str, tuple[str, ...]]:
+    """Each table's DDL on Postgres (3tears' own rendering of the schema): the table, then its
+    indexes. The same schemas the SQLite L3 builds its tables from."""
+    return {name: schema.create_statements(yugabyte=False) for name, schema in TABLES.items()}
+
+
+async def ensure_postgres_tables(backend: Any) -> list[str]:
+    """Make each table the store needs that the database lacks, with its indexes; the names
+    made. A table that exists is left as it is."""
+    made = []
+    for name, statements in postgres_tables_ddl().items():
+        if await backend.fetchval("SELECT to_regclass($1) IS NOT NULL", name):
+            continue
+        # one transaction on one connection: a table is made with its indexes, or not at all
+        async with backend.transaction() as conn:
+            for statement in statements:
+                await conn.execute(statement)
+        made.append(name)
+    return made
+
 
 def key_of(*parts: str) -> str:
     return KEY_SEP.join(parts)
@@ -182,18 +238,32 @@ def _now() -> datetime:
 class StateStore:
     """The store of one state dir: its L3 file and a collection per table."""
 
-    def __init__(self, base_dir: Path) -> None:
+    def __init__(self, base_dir: Path, url: str | None = None) -> None:
         self.base_dir = Path(base_dir)
         self.path = self.base_dir / FILE_NAME
-        self._backend: SqliteL3Backend | None = None
+        #: the L3's URL (a postgresql:// DSN; a test names a sqlite:/// one to run the same
+        #: path), or None for the SQLite file in the state dir
+        self.url = url
+        self._backend: Any = None
+        self._stack: contextlib.AsyncExitStack | None = None
         self._collections: dict[str, Any] = {}
         self._lock: asyncio.Lock | None = None
 
     # opened and closed on the stores' loop
     async def _open(self) -> None:
         self.base_dir.mkdir(parents=True, exist_ok=True)
-        backend = SqliteL3Backend(self.path)
-        backend.open()
+        if self.url is None:
+            backend: Any = SqliteL3Backend(self.path)
+            backend.open()
+        else:
+            self._stack = contextlib.AsyncExitStack()
+            backend = await self._stack.enter_async_context(l3_store(self.url,
+                                                                     pool_name="aidc-state"))
+            if self.url.startswith(_POSTGRES):
+                # the SQLite L3 makes a table when its collection is built; Postgres's does not
+                made = await ensure_postgres_tables(backend)
+                if made:
+                    audit.log_event("state_store_tables_made", tables=made)
         # the L1 holds a table per collection, so reads are served from memory once read
         l1 = SQLiteBackend(f"aidc_state_{uuid.uuid4().hex[:12]}")
         metadata = sqlalchemy.MetaData()
@@ -209,12 +279,16 @@ class StateStore:
         await self._migrate_1x()
 
     async def _close(self) -> None:
-        if self._backend is not None:
+        if self._stack is not None:
+            stack, self._stack = self._stack, None
+            self._backend = None
+            await stack.aclose()
+        elif self._backend is not None:
             self._backend.close()
             self._backend = None
 
     @property
-    def backend(self) -> SqliteL3Backend:
+    def backend(self) -> Any:
         assert self._backend is not None, "the state store is not open"
         return self._backend
 
@@ -481,7 +555,7 @@ def for_dir(base_dir: Path | str) -> StateStore:
     with _stores_lock:
         store = _stores.get(resolved)
         if store is None:
-            store = StateStore(resolved)
+            store = StateStore(resolved, l3_url())
             _run(store._open)
             _stores[resolved] = store
         return store

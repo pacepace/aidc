@@ -1669,6 +1669,14 @@ namespace (TRS-23, MCP-02/03 as amended):
     since a policy may judge a connection to the Service after its address is translated.
   - puts the URL's host name in the pod's hosts file, since the pod has no DNS.
   With the mesh face off, the Secret and the policy are removed.
+- **State on Postgres (TRS-25):** with `mcp.state_l3_url_file` (a file holding a
+  `postgresql://` DSN), `aidc mcp start` puts the DSN in the Secret `aidc-mcp-state-l3`, replaced
+  on every start, and mounts it at `/aidc-state-l3/url` (0400). The DSN's digest goes on the
+  template (`aidc/state-l3-digest`). The pod's egress to Postgres is a policy of its own
+  (`aidc-mcp-state-l3`), set by `mcp.kubernetes.state_l3_address`, `_namespace` and
+  `_pod_label`, as for NATS. The server keeps its collections there, its tables made when
+  missing, and the state claim keeps the access log. Without the setting, the Secret and the
+  policy are removed and the SQLite file on the claim is the store.
 - **Status:** `aidc mcp status` reads the server's own `/status` in its pod, with its token. It
   says the faces and, with the mesh face on, whether the face is registered, its tools, any the
   registry refused, its failed audit publishes, and its deliveries on the subject (published,

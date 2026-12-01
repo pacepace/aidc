@@ -124,6 +124,10 @@ mcp_start() {
     # The faces (TRS-19), and the mesh face's settings and identity key when it is on.
     FACE_ARGS=()
     while IFS= read -r line; do [ -n "$line" ] && FACE_ARGS+=(-e "$line"); done <<<"$(mcp_faces_env)"
+    if [ -n "$AIDC_MCP_STATE_L3_URL_FILE" ]; then
+        FACE_ARGS+=(-v "${AIDC_MCP_STATE_L3_URL_FILE}:${MCP_STATE_L3_IN_SERVER}:ro")
+        info "state: on Postgres (mcp.state_l3_url_file)"
+    fi
     if mcp_mesh_on; then
         FACE_ARGS+=(-v "${AIDC_MCP_MESH_KEY_FILE}:${MCP_MESH_KEY_IN_SERVER}:ro")
         info "faces: ${AIDC_MCP_FACES} -- on the mesh at ${AIDC_MCP_MESH_NATS_URL} as tool pod ${AIDC_MCP_MESH_POD_ID}"

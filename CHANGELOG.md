@@ -249,6 +249,18 @@ default is the MCP endpoint alone.
   faces, and with the mesh face on: whether the face is connected and registered, its tools,
   any the registry refused, its failed audit publishes, and its deliveries on the subject
   (published, failed attempts, dead-lettered).
+- **The server's state can be on Postgres** (TRS-25):
+  - `mcp.state_l3_url_file` names a file whose first line is a `postgresql://` DSN. The server
+    then keeps the same collections on 3tears' Postgres L3 instead of the SQLite file in its
+    state dir, and makes the tables it needs when they are missing.
+  - The database (or the DSN's schema) must be that server's alone.
+  - The DSN is never on a command line: on Docker the file is mounted read-only. On Kubernetes
+    it is the Secret `aidc-mcp-state-l3`, replaced on every start; a changed DSN restarts the
+    server. The pod's egress to Postgres is the policy `aidc-mcp-state-l3`, set by
+    `mcp.kubernetes.state_l3_address`, `state_l3_namespace` and `state_l3_pod_label`, as for
+    NATS.
+  - Unset, nothing changes. A state dir moved to Postgres does not carry its SQLite file's
+    rows over.
 - **On Kubernetes** `aidc mcp start` with the mesh face on keeps the key in the Secret
   `aidc-mcp-mesh-identity`, replaced on every start; a changed key restarts the server. It
   allows the pod's egress to NATS in a policy of its own, `aidc-mcp-nats`, and removes both when

@@ -205,55 +205,77 @@ mcp_callback() {
     export K8S_MCP_CALLBACK_IP K8S_MCP_CALLBACK_PORT K8S_MCP_CALLBACK_HOST
 }
 
-# mcp_nats: K8S_MCP_NATS_IP, _PORT and _HOST, the mesh's NATS (mcp.mesh_nats_url), for the
-# server's NATS egress rule and hosts entry, when the mesh face is on (mcp.faces); and
-# K8S_MCP_NATS_NAMESPACE (mcp.kubernetes.nats_namespace) when NATS runs in the cluster, with
-# K8S_MCP_NATS_LABEL (mcp.kubernetes.nats_pod_label, <key>=<value>) narrowing it to NATS's pods. The
-# name is resolved on this machine, as the callback's is, unless mcp.kubernetes.nats_address
-# gives the address the cluster reaches it at (a NATS Service's cluster address, whose name
-# only the cluster's DNS knows). Returns 1, saying why, for a URL or address the server could
-# not use.
-mcp_nats() {
-    local url rest hostport host port ip over nsname label
-    K8S_MCP_NATS_IP="" K8S_MCP_NATS_PORT="" K8S_MCP_NATS_HOST="" K8S_MCP_NATS_NAMESPACE=""
-    K8S_MCP_NATS_LABEL=""
-    mcp_mesh_on || return 0
-    url="$AIDC_MCP_MESH_NATS_URL"
-    rest="${url#*://}"; hostport="${rest%%/*}"; hostport="${hostport##*@}"
+# mcp_peer <VAR> <what> <url-setting> <url> <default port> <setting prefix>: a service the
+# server's pod connects to, read from <url> (the <url-setting>'s value): K8S_MCP_<VAR>_IP, _PORT and
+# _HOST, for its egress rule and hosts entry; and K8S_MCP_<VAR>_NAMESPACE and _LABEL
+# (mcp.kubernetes.<prefix>_namespace, <prefix>_pod_label as <key>=<value>) when it runs in the
+# cluster, since a policy may judge a connection to its Service after the address is
+# translated. The name is resolved on this machine, as the callback's is, unless
+# mcp.kubernetes.<prefix>_address gives the address the cluster reaches it at (a Service's
+# cluster address, whose name only the cluster's DNS knows). The URL itself is never printed (a
+# DSN holds a password). Returns 1, saying why.
+mcp_peer() {
+    local var="$1" what="$2" setting="$3" url="$4" defport="$5" prefix="$6"
+    local rest hostport host port ip over nsname label
+    printf -v "K8S_MCP_${var}_IP" '%s' ""; printf -v "K8S_MCP_${var}_PORT" '%s' ""
+    printf -v "K8S_MCP_${var}_HOST" '%s' ""; printf -v "K8S_MCP_${var}_NAMESPACE" '%s' ""
+    printf -v "K8S_MCP_${var}_LABEL" '%s' ""
+    rest="${url#*://}"; hostport="${rest%%/*}"; hostport="${hostport%%\?*}"; hostport="${hostport##*@}"
     case "$hostport" in
-        \[*) err "mcp.mesh_nats_url names an IPv6 address: set mcp.kubernetes.nats_address to its IPv4 address"; return 1 ;;
+        \[*) err "${setting} names an IPv6 address: set mcp.kubernetes.${prefix}_address to its IPv4 address"; return 1 ;;
         *:*) host="${hostport%:*}" port="${hostport##*:}" ;;
-        *) host="$hostport" port=4222 ;;
+        *) host="$hostport" port="$defport" ;;
     esac
     if ! printf '%s' "$host" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$' || ! k8s_port_ok "$port"; then
-        err "mcp.mesh_nats_url ${url}: cannot read its host and port"; return 1
+        err "${setting}: cannot read its host and port"; return 1
     fi
-    over=$(_k8s_cfg '.mcp.kubernetes.nats_address')
+    over=$(_k8s_cfg ".mcp.kubernetes.${prefix}_address")
     if [ -n "$over" ]; then
-        aidc_egress_is_ipv4 "$over" || { err "mcp.kubernetes.nats_address ${over} is not an IPv4 address"; return 1; }
+        aidc_egress_is_ipv4 "$over" || { err "mcp.kubernetes.${prefix}_address ${over} is not an IPv4 address"; return 1; }
         ip="$over"
     elif ! ip=$(aidc_egress_resolve_explained "$host"); then
-        err "set mcp.kubernetes.nats_address to the mesh's NATS IPv4 address as the cluster reaches it (its Service's cluster address, when it runs in the cluster)"
+        err "set mcp.kubernetes.${prefix}_address to ${what}'s IPv4 address as the cluster reaches it (its Service's cluster address, when it runs in the cluster)"
         return 1
     fi
     case "$ip" in
-        127.*) err "the mesh's NATS ${host} is ${ip} here, which the server's pod cannot reach: set mcp.kubernetes.nats_address"; return 1 ;;
+        127.*) err "${what} ${host} is ${ip} here, which the server's pod cannot reach: set mcp.kubernetes.${prefix}_address"; return 1 ;;
     esac
-    nsname=$(_k8s_cfg '.mcp.kubernetes.nats_namespace')
+    nsname=$(_k8s_cfg ".mcp.kubernetes.${prefix}_namespace")
     if [ -n "$nsname" ] && ! printf '%s' "$nsname" | grep -Eq '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'; then
-        err "mcp.kubernetes.nats_namespace ${nsname} is not a namespace name"; return 1
+        err "mcp.kubernetes.${prefix}_namespace ${nsname} is not a namespace name"; return 1
     fi
-    label=$(_k8s_cfg '.mcp.kubernetes.nats_pod_label')
+    label=$(_k8s_cfg ".mcp.kubernetes.${prefix}_pod_label")
     if [ -n "$label" ]; then
-        [ -n "$nsname" ] || { err "mcp.kubernetes.nats_pod_label needs mcp.kubernetes.nats_namespace"; return 1; }
+        [ -n "$nsname" ] || { err "mcp.kubernetes.${prefix}_pod_label needs mcp.kubernetes.${prefix}_namespace"; return 1; }
         printf '%s' "$label" | grep -Eq '^[A-Za-z0-9]([-A-Za-z0-9_./]*[A-Za-z0-9])?=[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$' \
-            || { err "mcp.kubernetes.nats_pod_label ${label}: expected <key>=<value>, as app=nats"; return 1; }
+            || { err "mcp.kubernetes.${prefix}_pod_label ${label}: expected <key>=<value>, as app=${prefix}"; return 1; }
     fi
-    K8S_MCP_NATS_IP="$ip" K8S_MCP_NATS_PORT="$port" K8S_MCP_NATS_NAMESPACE="$nsname"
-    K8S_MCP_NATS_LABEL="$label"
-    aidc_egress_is_ipv4 "$host" || K8S_MCP_NATS_HOST="$host"
-    export K8S_MCP_NATS_IP K8S_MCP_NATS_PORT K8S_MCP_NATS_HOST K8S_MCP_NATS_NAMESPACE \
-        K8S_MCP_NATS_LABEL
+    printf -v "K8S_MCP_${var}_IP" '%s' "$ip"; printf -v "K8S_MCP_${var}_PORT" '%s' "$port"
+    printf -v "K8S_MCP_${var}_NAMESPACE" '%s' "$nsname"; printf -v "K8S_MCP_${var}_LABEL" '%s' "$label"
+    aidc_egress_is_ipv4 "$host" || printf -v "K8S_MCP_${var}_HOST" '%s' "$host"
+    export "K8S_MCP_${var}_IP" "K8S_MCP_${var}_PORT" "K8S_MCP_${var}_HOST" \
+        "K8S_MCP_${var}_NAMESPACE" "K8S_MCP_${var}_LABEL"
+}
+
+# mcp_nats: the mesh's NATS (mcp.mesh_nats_url) as K8S_MCP_NATS_* (mcp_peer), when the mesh face
+# is on (mcp.faces); its settings mcp.kubernetes.nats_address, nats_namespace, nats_pod_label.
+mcp_nats() {
+    # shellcheck disable=SC2034  # read by the manifests (_k8s_mcp_peer, by name)
+    K8S_MCP_NATS_IP="" K8S_MCP_NATS_PORT="" K8S_MCP_NATS_HOST="" K8S_MCP_NATS_NAMESPACE="" K8S_MCP_NATS_LABEL=""
+    mcp_mesh_on || return 0
+    mcp_peer NATS "the mesh's NATS" mcp.mesh_nats_url "$AIDC_MCP_MESH_NATS_URL" 4222 nats
+}
+
+# mcp_state_l3: the state store's Postgres (TRS-25), when mcp.state_l3_url_file names a file
+# holding its postgresql:// DSN, as K8S_MCP_L3_* (mcp_peer): mcp.kubernetes.state_l3_address,
+# state_l3_namespace, state_l3_pod_label. The file must be readable and hold such a DSN.
+mcp_state_l3() {
+    local url
+    # shellcheck disable=SC2034  # read by the manifests (_k8s_mcp_peer, by name)
+    K8S_MCP_L3_IP="" K8S_MCP_L3_PORT="" K8S_MCP_L3_HOST="" K8S_MCP_L3_NAMESPACE="" K8S_MCP_L3_LABEL=""
+    [ -n "$AIDC_MCP_STATE_L3_URL_FILE" ] || return 0
+    url=$(head -n1 "$AIDC_MCP_STATE_L3_URL_FILE" 2>/dev/null | tr -d '[:space:]')
+    mcp_peer L3 "the state store's Postgres" mcp.state_l3_url_file "$url" 5432 state_l3
 }
 
 # mcp_mesh_key: the mesh face's identity key as its Secret, replaced on every start so a changed
@@ -273,6 +295,21 @@ mcp_mesh_key() {
         || { err "the cluster did not take the mesh identity Secret"; return 1; }
     K8S_MCP_MESH_KEY_SUM=$( (sha256sum "$AIDC_MCP_MESH_KEY_FILE" 2>/dev/null || shasum -a 256 "$AIDC_MCP_MESH_KEY_FILE") | awk '{print $1}')
     export K8S_MCP_MESH_KEY_SUM
+}
+
+# mcp_state_l3_secret: the state store's Postgres DSN as its Secret, replaced on every start, and
+# its digest (K8S_MCP_L3_SUM) for the pod template; removed when mcp.state_l3_url_file names none.
+# Returns 1, saying why.
+mcp_state_l3_secret() {
+    K8S_MCP_L3_SUM=""
+    k8s_kubectl -n "$ns" delete secret "$K8S_MCP_L3_SECRET" --ignore-not-found >/dev/null \
+        || { err "could not replace the state store's Postgres Secret: the cluster did not answer"; return 1; }
+    [ -n "$AIDC_MCP_STATE_L3_URL_FILE" ] || return 0
+    k8s_render_mcp_state_l3 "$AIDC_MCP_STATE_L3_URL_FILE" | k8s_kubectl create -f - >/dev/null \
+        || { err "the cluster did not take the state store's Postgres Secret"; return 1; }
+    K8S_MCP_L3_SUM=$(head -n1 "$AIDC_MCP_STATE_L3_URL_FILE" | (sha256sum 2>/dev/null || shasum -a 256) | awk '{print $1}')
+    export K8S_MCP_L3_SUM
+    info "state: on Postgres (mcp.state_l3_url_file; egress to ${K8S_MCP_L3_IP}:${K8S_MCP_L3_PORT})"
 }
 
 # mcp_expose_mode: "none" or "ingress" (mcp.kubernetes.expose); returns 1, saying why, otherwise.
@@ -380,6 +417,7 @@ mcp_start() {
     mcp_load_settings
     mcp_faces_check || die "cannot serve mcp.faces: ${AIDC_MCP_FACES} (see above)"
     mcp_nats || exit 1
+    mcp_state_l3 || exit 1
     eps=$(mcp_api_endpoints) || exit 1
     api_eps="$eps" first=$(printf '%s\n' "$eps" | head -n1)
     mcp_callback || exit 1
@@ -448,6 +486,7 @@ mcp_start() {
     k8s_render_mcp_config "$target" | k8s_kubectl apply -f - >/dev/null \
         || die "could not write the MCP server's config"
     mcp_mesh_key || exit 1
+    mcp_state_l3_secret || exit 1
     if mcp_mesh_on; then
         info "faces: ${AIDC_MCP_FACES} -- on the mesh at ${AIDC_MCP_MESH_NATS_URL} as tool pod ${AIDC_MCP_MESH_POD_ID} (egress to ${K8S_MCP_NATS_IP}:${K8S_MCP_NATS_PORT})"
     else
@@ -492,6 +531,11 @@ mcp_start() {
             || die "could not restart the MCP server onto ${reach}"
         k8s_kubectl -n "$ns" rollout status "deployment/${K8S_MCP_NAME}" --timeout=300s >&2 \
             || die "the MCP server did not become ready; see: kubectl -n ${ns} describe pod -l app=${K8S_MCP_NAME}"
+    fi
+    # A Postgres store no longer configured keeps no way out to it.
+    if [ -z "${K8S_MCP_L3_IP:-}" ]; then
+        k8s_kubectl -n "$ns" delete networkpolicy "${K8S_MCP_NAME}-state-l3" --ignore-not-found >/dev/null \
+            || err "could not remove the server's old Postgres egress: the cluster did not answer"
     fi
     # A mesh no longer served keeps no way out to its NATS.
     if [ -z "${K8S_MCP_NATS_IP:-}" ]; then

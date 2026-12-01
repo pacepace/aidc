@@ -1889,6 +1889,10 @@ K8S_MCP_DIGEST_KEY=aidc/image-digest
 # and the annotation that carries its digest, so a changed key replaces the pod (TRS-23).
 K8S_MCP_MESH_SECRET=aidc-mcp-mesh-identity
 K8S_MCP_MESH_KEY_DIGEST=aidc/mesh-key-digest
+# The state store's Postgres DSN (mcp.state_l3_url_file), a Secret of its own mounted at
+# /aidc-state-l3, its digest on the pod template, so a changed DSN restarts the server (TRS-25).
+K8S_MCP_L3_SECRET=aidc-mcp-state-l3
+K8S_MCP_L3_DIGEST=aidc/state-l3-digest
 # The taint webhook (W-M4, K8S-13's one exception): each session's policy sidecar pokes it when
 # the session is tainted; nothing else may reach this port, and nothing on it but the poke.
 K8S_MCP_TAINT_PORT=7879
@@ -1993,6 +1997,18 @@ spec:
 EOF
 }
 
+# k8s_render_mcp_state_l3 <file>: the Secret holding the state store's Postgres DSN (the file's
+# first line). Applied from stdin (`kubectl create -f -`), never on a command line.
+k8s_render_mcp_state_l3() {
+    AIDC_MCP_DSN="$(head -n1 "${1:?a DSN file}")" AIDC_MCP_NS="$(k8s_user_ns "$AIDC_K8S_USER")" \
+        AIDC_MCP_SECRET="$K8S_MCP_L3_SECRET" AIDC_MCP_USER="$AIDC_K8S_USER" \
+        AIDC_MCP_APP="$K8S_MCP_NAME" yq -n '
+        .apiVersion = "v1" | .kind = "Secret" | .type = "Opaque"
+        | .metadata.name = strenv(AIDC_MCP_SECRET) | .metadata.namespace = strenv(AIDC_MCP_NS)
+        | .metadata.labels = {"app.kubernetes.io/managed-by": "aidc", "aidc/user": strenv(AIDC_MCP_USER), "app": strenv(AIDC_MCP_APP)}
+        | .stringData.url = strenv(AIDC_MCP_DSN)'
+}
+
 # k8s_render_mcp_mesh_key <file>: the mesh face's identity key's Secret, from the key file
 # (mcp.mesh_key_file). Applied from stdin (`kubectl create -f -`), never on a command line.
 k8s_render_mcp_mesh_key() {
@@ -2003,6 +2019,37 @@ k8s_render_mcp_mesh_key() {
         | .metadata.name = strenv(AIDC_MCP_SECRET) | .metadata.namespace = strenv(AIDC_MCP_NS)
         | .metadata.labels = {"app.kubernetes.io/managed-by": "aidc", "aidc/user": strenv(AIDC_MCP_USER), "app": strenv(AIDC_MCP_APP)}
         | .stringData."identity-key.pem" = strenv(AIDC_MCP_KEY)'
+}
+
+# _k8s_mcp_peer <VAR> <name>: the NetworkPolicy aidc-mcp-<name> letting the server's pod reach a
+# service aidc mcp start resolved into K8S_MCP_<VAR>_IP/_PORT (mcp.sh, mcp_peer): that address,
+# and when it runs in the cluster (_NAMESPACE) its pods there (narrowed by _LABEL, <key>=<value>),
+# on its port, since a policy may see a connection to its Service after the address is
+# translated. Nothing when there is no such service.
+_k8s_mcp_peer() {
+    local ip port nsname label ns pods=""
+    eval "ip=\${K8S_MCP_${1}_IP:-} port=\${K8S_MCP_${1}_PORT:-} nsname=\${K8S_MCP_${1}_NAMESPACE:-} label=\${K8S_MCP_${1}_LABEL:-}"
+    [ -n "$ip" ] || return 0
+    ns=$(k8s_user_ns "$AIDC_K8S_USER")
+    printf -- '---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\n'
+    printf 'metadata: {name: %s-%s, namespace: %s, labels: {%s, aidc/user: %s, app: %s}}\n' \
+        "$K8S_MCP_NAME" "$2" "$ns" "$K8S_MANAGED_BY" "$AIDC_K8S_USER" "$K8S_MCP_NAME"
+    printf 'spec:\n  podSelector: {matchLabels: {app: %s}}\n  policyTypes: [Egress]\n  egress:\n' "$K8S_MCP_NAME"
+    printf '    - to: [{ipBlock: {cidr: %s/32}}]\n      ports: [{protocol: TCP, port: %s}]\n' "$ip" "$port"
+    [ -n "$nsname" ] || return 0
+    [ -z "$label" ] || pods=", podSelector: {matchLabels: {\"${label%%=*}\": \"${label#*=}\"}}"
+    printf '    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: %s}}%s}]\n      ports: [{protocol: TCP, port: %s}]\n' \
+        "$nsname" "$pods" "$port"
+}
+
+# _k8s_mcp_peer_alias <VAR> <aliases>: <aliases> (the pod's hostAliases, flow YAML) with the
+# service's name at its address when its URL names a host (K8S_MCP_<VAR>_HOST): the pod has no DNS.
+_k8s_mcp_peer_alias() {
+    local ip host entry
+    eval "ip=\${K8S_MCP_${1}_IP:-} host=\${K8S_MCP_${1}_HOST:-}"
+    if [ -z "$ip" ] || [ -z "$host" ]; then printf '%s' "$2"; return 0; fi
+    entry="{ip: \"${ip}\", hostnames: [\"${host}\"]}"
+    if [ "$2" = "[]" ]; then printf '[%s]' "$entry"; else printf '%s, %s]' "${2%]}" "$entry"; fi
 }
 
 # k8s_render_mcp <node-selector-json> [<ip>:<port> ...]: the server's Service, its NetworkPolicy
@@ -2039,40 +2086,14 @@ spec:
       ports: [{protocol: TCP, port: ${K8S_MCP_CALLBACK_PORT:?}}]
 "
     fi
-    # The mesh's NATS (K8S_MCP_NATS_IP/_PORT, resolved by aidc mcp start; _HOST when the URL
-    # names it; _NAMESPACE when it runs in the cluster), in a policy of its own
-    # (aidc-mcp-nats), present only while the mesh face is on (TRS-23). A NATS in the cluster is
-    # also allowed as its namespace's pods on the port, since a policy may see a connection to
-    # its Service after the address is translated.
-    local nats=""
-    if [ -n "${K8S_MCP_NATS_IP:-}" ]; then
-        if [ -n "${K8S_MCP_NATS_HOST:-}" ]; then
-            if [ "$aliases" = "[]" ]; then
-                aliases="[{ip: \"${K8S_MCP_NATS_IP}\", hostnames: [\"${K8S_MCP_NATS_HOST}\"]}]"
-            else
-                aliases="${aliases%]}, {ip: \"${K8S_MCP_NATS_IP}\", hostnames: [\"${K8S_MCP_NATS_HOST}\"]}]"
-            fi
-        fi
-        nats="---
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: ${K8S_MCP_NAME}-nats, namespace: ${ns}, labels: {${K8S_MANAGED_BY}, aidc/user: ${AIDC_K8S_USER}, app: ${K8S_MCP_NAME}}}
-spec:
-  podSelector: {matchLabels: {app: ${K8S_MCP_NAME}}}
-  policyTypes: [Egress]
-  egress:
-    - to: [{ipBlock: {cidr: ${K8S_MCP_NATS_IP}/32}}]
-      ports: [{protocol: TCP, port: ${K8S_MCP_NATS_PORT:?}}]
-"
-        if [ -n "${K8S_MCP_NATS_NAMESPACE:-}" ]; then
-            local natspods=""
-            [ -z "${K8S_MCP_NATS_LABEL:-}" ] \
-                || natspods=", podSelector: {matchLabels: {\"${K8S_MCP_NATS_LABEL%%=*}\": \"${K8S_MCP_NATS_LABEL#*=}\"}}"
-            nats="${nats}    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ${K8S_MCP_NATS_NAMESPACE}}}${natspods}}]
-      ports: [{protocol: TCP, port: ${K8S_MCP_NATS_PORT}}]
-"
-        fi
-    fi
+    # The mesh's NATS (aidc-mcp-nats, while the mesh face is on) and the state store's Postgres
+    # (aidc-mcp-state-l3, while mcp.state_l3_url_file names one), each in a policy of its own
+    # (_k8s_mcp_peer), their names in the pod's hosts file
+    local nats l3
+    nats=$(_k8s_mcp_peer NATS nats)
+    l3=$(_k8s_mcp_peer L3 state-l3)
+    aliases=$(_k8s_mcp_peer_alias NATS "$aliases")
+    aliases=$(_k8s_mcp_peer_alias L3 "$aliases")
     # The faces (mcp.faces) and, with the mesh on, its settings and its key's Secret
     local face_env="" line mesh_mount="" mesh_volume=""
     while IFS= read -r line; do
@@ -2080,10 +2101,17 @@ spec:
         face_env="${face_env}            - {name: ${line%%=*}, value: \"${line#*=}\"}
 "
     done <<<"$(mcp_faces_env)"
-    if mcp_mesh_on; then
-        mesh_mount="            - {name: mesh, mountPath: ${MCP_MESH_KEY_IN_SERVER%/*}, readOnly: true}
+    if [ -n "${AIDC_MCP_STATE_L3_URL_FILE:-}" ]; then
+        mesh_mount="            - {name: state-l3, mountPath: ${MCP_STATE_L3_IN_SERVER%/*}, readOnly: true}
 "
-        mesh_volume="        - name: mesh
+        mesh_volume="        - name: state-l3
+          secret: {secretName: ${K8S_MCP_L3_SECRET}, items: [{key: url, path: ${MCP_STATE_L3_IN_SERVER##*/}, mode: 256}]}  # 0400
+"
+    fi
+    if mcp_mesh_on; then
+        mesh_mount="${mesh_mount}            - {name: mesh, mountPath: ${MCP_MESH_KEY_IN_SERVER%/*}, readOnly: true}
+"
+        mesh_volume="${mesh_volume}        - name: mesh
           secret: {secretName: ${K8S_MCP_MESH_SECRET}, items: [{key: identity-key.pem, path: ${MCP_MESH_KEY_IN_SERVER##*/}, mode: 256}]}  # 0400
 "
     fi
@@ -2097,6 +2125,7 @@ spec:
     local notes=""
     [ -z "${K8S_MCP_IMAGE_DIGEST:-}" ] || notes="${K8S_MCP_DIGEST_KEY}: \"${K8S_MCP_IMAGE_DIGEST}\""
     [ -z "${K8S_MCP_MESH_KEY_SUM:-}" ] || notes="${notes:+${notes}, }${K8S_MCP_MESH_KEY_DIGEST}: \"${K8S_MCP_MESH_KEY_SUM}\""
+    [ -z "${K8S_MCP_L3_SUM:-}" ] || notes="${notes:+${notes}, }${K8S_MCP_L3_DIGEST}: \"${K8S_MCP_L3_SUM}\""
     [ -z "$notes" ] || annotations=", annotations: {${notes}}"
     k8s_render_mcp_service
     cat <<EOF
@@ -2115,7 +2144,9 @@ spec:
     - from: [{podSelector: {matchLabels: {app: proxy}}}]
       ports: [{protocol: TCP, port: ${K8S_MCP_TAINT_PORT}}]
   egress:
-${egress}${callback}${nats}---
+${egress}${callback}${nats:+${nats}
+}${l3:+${l3}
+}---
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: ${K8S_MCP_NAME}, namespace: ${ns}, labels: {${labels}}}

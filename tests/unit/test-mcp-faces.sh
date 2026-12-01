@@ -122,6 +122,17 @@ out=$(run start)
 assert_has "a face the server does not have" "mcp.faces api: expected local, mesh or both" "$out"
 assert_not_has "...no server is started" "run" "$(cut -d' ' -f1 "$D_LOG")"
 
+echo "=== the state store on Postgres: its DSN as a file the server reads ==="
+DSN_FILE="$SCRATCH/home/.config/aidc/state-l3-url"
+printf 'postgresql://aidc:PGx52@db.test/aidc\n' > "$DSN_FILE"
+write_config "  state_l3_url_file: ~/.config/aidc/state-l3-url"
+out=$(run start)
+args=$(cat "$D_ARGS")
+assert_has "the server is told where the DSN is" "AIDC_MCP_STATE_L3_URL_FILE=/aidc-state-l3/url" "$args"
+assert_has "...mounted read-only" "${DSN_FILE}:/aidc-state-l3/url:ro" "$args"
+assert_not_has "the DSN's password is on no command line" "PGx52" "$(cat "$D_LOG")"
+assert_not_has "...and never printed" "PGx52" "$out"
+
 echo "=== status says what the server says of itself ==="
 write_config ""
 out=$(D_RUNNING=1 run status)

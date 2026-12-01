@@ -128,6 +128,8 @@ mcp:
   mesh_issuer: ""           # mesh: the issuer the hub's verifier pins for that pod id
   mesh_key_file: ""         # mesh: this server's Ed25519 identity key, a PKCS#8 PEM file
   mesh_jwks_root_key: ""    # mesh: the hub's JWKS root public key the server pins (not a secret)
+  state_l3_url_file: ""     # a file holding a postgresql:// DSN: the server's state on Postgres
+                            # (default: a SQLite file in its state dir). The database is its alone.
 
 # Only relevant if an orchestrator drives sessions over MCP: where session_invoke_async /
 # session_send POST results back.
@@ -758,8 +760,8 @@ mcp_load_settings() {
     AIDC_MCP_FACES="local"
     AIDC_MCP_MESH_NATS_URL="" AIDC_MCP_MESH_NAMESPACE="" AIDC_MCP_MESH_POD_ID=""
     AIDC_MCP_MESH_ISSUER="" AIDC_MCP_MESH_KEY_FILE="" AIDC_MCP_MESH_CUSTOMER_ID=""
-    AIDC_MCP_MESH_JWKS_ROOT_KEY=""
-    export AIDC_MCP_MESH_JWKS_ROOT_KEY
+    AIDC_MCP_MESH_JWKS_ROOT_KEY="" AIDC_MCP_STATE_L3_URL_FILE=""
+    export AIDC_MCP_MESH_JWKS_ROOT_KEY AIDC_MCP_STATE_L3_URL_FILE
     export AIDC_MCP_BIND_ADDRESS AIDC_MCP_PORT AIDC_MCP_SESSION_CREATE AIDC_MCP_FACES \
         AIDC_MCP_MESH_NATS_URL AIDC_MCP_MESH_NAMESPACE AIDC_MCP_MESH_POD_ID \
         AIDC_MCP_MESH_ISSUER AIDC_MCP_MESH_KEY_FILE AIDC_MCP_MESH_CUSTOMER_ID
@@ -783,7 +785,7 @@ mcp_load_settings() {
     [ "$c" = "true" ] && AIDC_MCP_SESSION_CREATE="true"
     local key var v
     for key in faces mesh_nats_url mesh_namespace mesh_pod_id mesh_issuer mesh_key_file \
-            mesh_customer_id mesh_jwks_root_key; do
+            mesh_customer_id mesh_jwks_root_key state_l3_url_file; do
         v=""
         if _aidc_has_yq; then
             v=$(aidc_yq ".mcp.${key}" "$cfg" 2>/dev/null || printf '')
@@ -795,10 +797,12 @@ mcp_load_settings() {
         printf -v "$var" '%s' "$v"
     done
     [ -z "$AIDC_MCP_MESH_KEY_FILE" ] || AIDC_MCP_MESH_KEY_FILE=$(_aidc_expand_path "$AIDC_MCP_MESH_KEY_FILE")
+    [ -z "$AIDC_MCP_STATE_L3_URL_FILE" ] \
+        || AIDC_MCP_STATE_L3_URL_FILE=$(_aidc_expand_path "$AIDC_MCP_STATE_L3_URL_FILE")
     export AIDC_MCP_BIND_ADDRESS AIDC_MCP_PORT AIDC_MCP_SESSION_CREATE AIDC_MCP_FACES \
         AIDC_MCP_MESH_NATS_URL AIDC_MCP_MESH_NAMESPACE AIDC_MCP_MESH_POD_ID \
         AIDC_MCP_MESH_ISSUER AIDC_MCP_MESH_KEY_FILE AIDC_MCP_MESH_CUSTOMER_ID \
-        AIDC_MCP_MESH_JWKS_ROOT_KEY
+        AIDC_MCP_MESH_JWKS_ROOT_KEY AIDC_MCP_STATE_L3_URL_FILE
 }
 
 # mcp_mesh_on: whether mcp.faces (after mcp_load_settings) includes the mesh face.
@@ -812,7 +816,18 @@ mcp_mesh_on() {
 # Says each problem on stderr and returns 1, so `aidc mcp start` refuses before it changes
 # anything rather than starting a server that refuses to start.
 mcp_faces_check() {
-    local bad=0
+    local bad=0 dsn
+    # The state store's Postgres (mcp.state_l3_url_file): a readable file whose first line is a
+    # postgresql:// DSN. Never printed: it holds a password.
+    if [ -n "$AIDC_MCP_STATE_L3_URL_FILE" ]; then
+        dsn=$(head -n1 "$AIDC_MCP_STATE_L3_URL_FILE" 2>/dev/null) || dsn=""
+        case "$dsn" in
+            postgresql://?*|postgres://?*) ;;
+            *) printf '[aidc] error: mcp.state_l3_url_file %s: expected a readable file whose first line is a postgresql:// DSN\n' \
+                   "$AIDC_MCP_STATE_L3_URL_FILE" >&2
+               return 1 ;;
+        esac
+    fi
     case "$AIDC_MCP_FACES" in
         local|mesh|both) ;;
         *) printf '[aidc] error: mcp.faces %s: expected local, mesh or both\n' "$AIDC_MCP_FACES" >&2
@@ -842,8 +857,11 @@ mcp_faces_check() {
 # reads it by (THREETEARS_HUB_JWKS_ROOT_PUBLIC_KEY: the server verifies the hub's signed JWKS
 # with it).
 MCP_MESH_KEY_IN_SERVER=/aidc-mesh/identity-key.pem
+# and the file holding the state store's Postgres DSN, when mcp.state_l3_url_file names one
+MCP_STATE_L3_IN_SERVER=/aidc-state-l3/url
 mcp_faces_env() {
     printf 'AIDC_MCP_FACES=%s\n' "$AIDC_MCP_FACES"
+    [ -z "$AIDC_MCP_STATE_L3_URL_FILE" ] || printf 'AIDC_MCP_STATE_L3_URL_FILE=%s\n' "$MCP_STATE_L3_IN_SERVER"
     mcp_mesh_on || return 0
     printf 'AIDC_MCP_MESH_NATS_URL=%s\n' "$AIDC_MCP_MESH_NATS_URL"
     printf 'AIDC_MCP_MESH_NAMESPACE=%s\n' "${AIDC_MCP_MESH_NAMESPACE:-3tears}"

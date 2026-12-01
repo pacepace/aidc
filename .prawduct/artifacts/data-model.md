@@ -2,8 +2,12 @@
 
 aidc's own files are config YAML and each session's audit dir, documented where they are written.
 aidc-mcp's durable state (TRS-25, from 2.0) is one store: a 3tears L3 holding a few tables,
-SQLite (`<watcher-state>/aidc-state.sqlite`, one process). On a mesh the same tables move to the
-Postgres L3 by configuration; that switch is built with the mesh face (adoption chunk 21).
+SQLite (`<watcher-state>/aidc-state.sqlite`, one process). The same tables can be on 3tears'
+Postgres L3 instead, set by configuration (`mcp.state_l3_url_file`; `AIDC_MCP_STATE_L3_URL[_FILE]`
+in the server; built in adoption chunk 21). The Postgres tables are made when missing, from the
+same schemas (`store.postgres_tables_ddl`), in a database of the server's own. On Postgres, one
+process per store rests on the per-user server's single replica, since the SQLite file's lock
+does not apply there.
 
 ## Persisted-format questions (asked before the fields were designed)
 

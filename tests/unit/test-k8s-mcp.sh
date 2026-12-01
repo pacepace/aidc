@@ -672,6 +672,44 @@ assert_has "...and the mesh face's failed audit publishes" "mesh audit:  2 faile
 out=$(K_RUNNING=1 K_STATUS_FAIL=1 run status)
 assert_has "a server that does not answer its /status is said so" "the server did not answer /status" "$out"
 
+echo "=== the state store on Postgres (TRS-25): by config, its DSN a Secret ==="
+DSN_FILE="$SCRATCH/state-l3-url"
+printf 'postgresql://aidc:PGSECRETx41@pg.data.test:6543/aidc_alice\n' > "$DSN_FILE"
+write_config "$(cat <<CFG_L3_K8S_x41
+mcp:
+  state_l3_url_file: ${DSN_FILE}
+  kubernetes:
+    state_l3_address: 10.43.7.7
+    state_l3_namespace: data
+    state_l3_pod_label: app=postgres
+CFG_L3_K8S_x41
+)"
+out=$(run start)
+assert_has "it starts with its state on Postgres" "state: on Postgres (mcp.state_l3_url_file; egress to 10.43.7.7:6543)" "$out"
+assert_not_has "the DSN's password is never printed" "PGSECRETx41" "$out"
+assert_not_has "...nor on a command line" "PGSECRETx41" "$(cat "$K_LOG")"
+assert_eq "the DSN is a Secret of its own" '"postgresql://aidc:PGSECRETx41@pg.data.test:6543/aidc_alice"' \
+    "$(q 'select(.kind == "Secret" and .metadata.name == "aidc-mcp-state-l3") | .stringData.url')"
+assert_eq "the server reads it from a file, mounted read-only, 0400" \
+    '["/aidc-state-l3/url",{"name":"state-l3","mountPath":"/aidc-state-l3","readOnly":true},{"secretName":"aidc-mcp-state-l3","items":[{"key":"url","path":"url","mode":256}]}]' \
+    "$(pod '[(.containers[0].env[] | select(.name == "AIDC_MCP_STATE_L3_URL_FILE") | .value), (.containers[0].volumeMounts[] | select(.name == "state-l3")), (.volumes[] | select(.name == "state-l3") | .secret)]')"
+assert_eq "egress to Postgres's address and its pods, on its port, in a policy of its own" \
+    '[{"to":[{"ipBlock":{"cidr":"10.43.7.7/32"}}],"ports":[{"protocol":"TCP","port":6543}]},{"to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"data"}},"podSelector":{"matchLabels":{"app":"postgres"}}}],"ports":[{"protocol":"TCP","port":6543}]}]' \
+    "$(q 'select(.kind == "NetworkPolicy" and .metadata.name == "aidc-mcp-state-l3") | .spec.egress' | tail -1)"
+assert_has "the pod resolves its name from its hosts file" '{"ip":"10.43.7.7","hostnames":["pg.data.test"]}' "$(pod '.hostAliases')"
+assert_eq "a changed DSN restarts the server (its digest on the pod template)" yes \
+    "$([ -n "$(pod_meta '.annotations["aidc/state-l3-digest"]' | tr -d 'null"')" ] && echo yes || echo no)"
+printf 'mysql://x\n' > "$DSN_FILE"
+out=$(run start)
+assert_has "a file that holds no Postgres DSN is refused before anything changes" "expected a readable file whose first line is a postgresql:// DSN" "$out"
+assert_not_has "...nothing applied" "apply -f -" "$(cat "$K_LOG")"
+write_config
+out=$(run start)
+assert_has "no Postgres configured: its Secret is removed" "delete secret aidc-mcp-state-l3 --ignore-not-found" "$(cat "$K_LOG")"
+assert_has "...and its egress" "delete networkpolicy aidc-mcp-state-l3 --ignore-not-found" "$(cat "$K_LOG")"
+assert_eq "...and the server keeps its SQLite file (no DSN file in its environment)" "" \
+    "$(pod '.containers[0].env[] | select(.name == "AIDC_MCP_STATE_L3_URL_FILE") | .value')"
+
 echo "=== routing: aidc mcp goes to the configured backend ==="
 out=$(run status --backend docker)
 assert_not_has "--backend docker keeps it on Docker" "aidc-mcp (kubernetes" "$out"

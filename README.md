@@ -1200,6 +1200,8 @@ mcp:
   mesh_issuer: ""                     # mesh: the issuer the hub verifies that pod's identity with
   mesh_key_file: ""                   # mesh: this server's Ed25519 identity key (PKCS#8 PEM), mounted read-only
   mesh_jwks_root_key: ""              # mesh: the hub's JWKS root public key the server pins (not a secret)
+  state_l3_url_file: ""               # a file holding a postgresql:// DSN: the server's state on Postgres, its own
+                                      # database (default: a SQLite file in its state dir)
   kubernetes:                         # your MCP server in the cluster (backend: kubernetes)
     expose: none                      # ingress: also at https://mcp-<user>.<kubernetes.ingress.domain>/mcp on your
                                       # network, on the pages' class and certificate (none: in the cluster only)
@@ -1208,6 +1210,9 @@ mcp:
     nats_address: ""                  # mesh: NATS's IPv4 as the cluster reaches it (a Service's cluster address)
     nats_namespace: ""                # mesh: the namespace NATS runs in, when it runs in the cluster
     nats_pod_label: ""                # mesh: NATS's pods there, as <key>=<value> (e.g. app=nats)
+    state_l3_address: ""              # the same three for the state store's Postgres (state_l3_url_file):
+    state_l3_namespace: ""            #   its IPv4 as the cluster reaches it, the namespace it runs in,
+    state_l3_pod_label: ""            #   and its pods there
 
 # Only relevant with your Claude account broker (aidc claude account add), on Docker or in a cluster:
 claude_accounts:                      # the order accounts are used in; after the last comes the first

@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# desc: Remove aidc images of other versions, on Docker or in the cluster's registry.
+#
+# Usage: aidc images prune [--dry-run] [--backend docker|kubernetes]
+#
+# Every `aidc update` builds a new set of aidc/* images and leaves the last set behind; this
+# removes them, the same on both backends: every aidc image of an older version (or of no
+# version), keeping this version's, a newer version's, and one a container or pod still uses. On Docker the images go with `docker rmi`; in the
+# cluster the registry's tags and old builds are deleted, its unreferenced layers collected and
+# the registry restarted (scripts/k8s/images-prune.sh). The backend is the one aidc uses by
+# default (the config's top-level `backend:`, else docker), or --backend.
+
+set -euo pipefail
+
+: "${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}"
+# shellcheck source=lib/common.sh
+. "$AIDC_SCRIPTS/lib/common.sh"
+# shellcheck source=lib/git-common.sh
+. "$AIDC_SCRIPTS/lib/git-common.sh"
+# shellcheck source=lib/update.sh
+. "$AIDC_SCRIPTS/lib/update.sh"
+
+usage() {
+    cat <<'EOF'
+aidc images prune [--dry-run] [--backend docker|kubernetes]
+
+Removes aidc's images of every version older than this one (aidc help prints the version) and
+of no version at all, keeping this version's, any newer version's, and any a container or pod
+still uses: with Docker, the aidc/* images on this machine; in a
+cluster, the aidc images in the registry `aidc k8s setup` made, where it also deletes the old
+builds a rebuild under the same version left behind, frees their space and restarts the
+registry. --dry-run says what would go and changes nothing.
+
+The backend is your default one (the config's top-level `backend:`, else docker); --backend
+picks the other. The cluster's registry is shared by everyone who uses that cluster, so this
+needs the cluster credentials `aidc k8s build` uses: it keeps every image anything in the
+cluster runs or names, and a newer version's, but another user's older version that nothing
+runs goes (they rebuild it with `aidc k8s build`). If a prune fails part way, run it again: it
+always finishes by collecting and restarting the registry.
+EOF
+}
+
+case "${1:-}" in
+    ""|-h|--help|help) usage; exit 0 ;;
+    prune) shift ;;
+    *) err "unknown images subcommand: $1"; usage >&2; exit 2 ;;
+esac
+DRY=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -h|--help) usage; exit 0 ;;
+        --dry-run|-n) DRY=1; shift ;;
+        *) die "unknown argument: $1 (see aidc images --help)" ;;
+    esac
+done
+
+backend=$(aidc_default_backend) || exit 2
+if [ "$backend" = kubernetes ]; then
+    AIDC_IMAGES_DRY_RUN="$DRY" exec bash "$AIDC_SCRIPTS/k8s/images-prune.sh"
+fi
+
+: "${AIDC_VERSION_TAG:?AIDC_VERSION_TAG not set}"
+require_docker
+# The images any container uses, running or stopped, by id (a stopped one is started again by
+# aidc restart, and docker would refuse to remove its image anyway).
+in_use=""
+for c in $(docker ps -aq); do
+    in_use="${in_use} $(docker inspect --format '{{.Image}}' "$c" 2>/dev/null || true)"
+done
+removed=0 kept=0 failed=0
+while IFS='|' read -r repo tag id; do
+    case "$repo" in aidc/*) : ;; *) continue ;; esac
+    case "$tag" in "$AIDC_VERSION_TAG"|"<none>"|"") continue ;; esac
+    if aidc_newer_version_tag "$tag"; then
+        printf '  keep    %s:%s (newer than this aidc, %s)\n' "$repo" "$tag" "$AIDC_VERSION_TAG"
+        kept=$((kept + 1)); continue
+    fi
+    case " ${in_use} " in
+        *" ${id} "*) printf '  keep    %s:%s (a container uses it)\n' "$repo" "$tag"; kept=$((kept + 1)); continue ;;
+    esac
+    if [ "$DRY" = 1 ]; then
+        printf '  remove  %s:%s\n' "$repo" "$tag"; removed=$((removed + 1)); continue
+    fi
+    if docker rmi "${repo}:${tag}" >/dev/null 2>&1; then
+        printf '  removed %s:%s\n' "$repo" "$tag"; removed=$((removed + 1))
+    else
+        printf '  failed  %s:%s (docker rmi refused it)\n' "$repo" "$tag"; failed=$((failed + 1))
+    fi
+done < <(docker images --no-trunc --format '{{.Repository}}|{{.Tag}}|{{.ID}}')
+
+if [ "$DRY" = 1 ]; then
+    printf 'would remove %d image(s); keeping %s and %d other(s) (in use or newer) (--dry-run: nothing changed)\n' \
+        "$removed" "$AIDC_VERSION_TAG" "$kept"
+else
+    printf 'removed %d image(s); kept %s and %d other(s) (in use or newer)\n' "$removed" "$AIDC_VERSION_TAG" "$kept"
+fi
+if [ "$failed" -gt 0 ]; then
+    err "${failed} image(s) could not be removed (docker rmi refused them; see above)"
+    exit 1
+fi

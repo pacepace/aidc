@@ -806,9 +806,10 @@ mcp_load_settings() {
         AIDC_MCP_MESH_JWKS_ROOT_KEY AIDC_MCP_STATE_L3_URL_FILE
 }
 
-# mcp_mesh_on: whether mcp.faces (after mcp_load_settings) includes the mesh face.
+# mcp_mesh_on: whether mcp.faces (after mcp_load_settings) includes the mesh face. Unloaded, the
+# faces are the default, local alone (a manifest rendered without the settings, as a test does).
 mcp_mesh_on() {
-    case "$AIDC_MCP_FACES" in mesh|both) return 0 ;; esac
+    case "${AIDC_MCP_FACES:-local}" in mesh|both) return 0 ;; esac
     return 1
 }
 
@@ -871,8 +872,8 @@ MCP_MESH_KEY_IN_SERVER=/aidc-mesh/identity-key.pem
 # and the file holding the state store's Postgres DSN, when mcp.state_l3_url_file names one
 MCP_STATE_L3_IN_SERVER=/aidc-state-l3/url
 mcp_faces_env() {
-    printf 'AIDC_MCP_FACES=%s\n' "$AIDC_MCP_FACES"
-    [ -z "$AIDC_MCP_STATE_L3_URL_FILE" ] || printf 'AIDC_MCP_STATE_L3_URL_FILE=%s\n' "$MCP_STATE_L3_IN_SERVER"
+    printf 'AIDC_MCP_FACES=%s\n' "${AIDC_MCP_FACES:-local}"
+    [ -z "${AIDC_MCP_STATE_L3_URL_FILE:-}" ] || printf 'AIDC_MCP_STATE_L3_URL_FILE=%s\n' "$MCP_STATE_L3_IN_SERVER"
     mcp_mesh_on || return 0
     printf 'AIDC_MCP_MESH_NATS_URL=%s\n' "$AIDC_MCP_MESH_NATS_URL"
     printf 'AIDC_MCP_MESH_NAMESPACE=%s\n' "${AIDC_MCP_MESH_NAMESPACE:-3tears}"

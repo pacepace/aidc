@@ -71,10 +71,18 @@ make install
 
 However you installed it, `aidc update` moves the CLI to the latest release the
 same way: it re-runs the installer, runs `brew upgrade` on the installed
-formula, or fast-forwards the checkout, whichever applies. `aidc update --check` only reports. The CLI
+formula, or fast-forwards the checkout, whichever applies, and leaves no older version behind (the
+installer's older folders are removed; Homebrew swaps one formula for another, never keeping both).
+`aidc update --check` only reports. A release install never gets a beta unless you ask:
+`aidc update --beta` moves to the newest beta, `aidc update --version vX.Y.Z` to a release or
+beta (on Homebrew it swaps `aidc` for the tap's `aidc@X.Y`, which holds that line's newest
+version, and back to `aidc` when the version you move to is the latest release; an older line
+pinned this way stays pinned). A beta install's `aidc update` follows the next beta, then the
+release. The CLI
 and the images are separate: after an update, `aidc rebuild` bakes images at
 the new version, then `aidc upgrade <session>` swaps each running session onto
-them.
+them. The last version's images stay until `aidc images prune` removes them (on a cluster,
+`aidc images prune --backend kubernetes`, after `aidc k8s build`).
 
 ### Requirements
 
@@ -797,6 +805,7 @@ with `aidc git approve|deny`.
 | `aidc restart <name>` | Restart the dev container in place from its existing image (proxy stack stays; adhoc forwards do NOT survive). Does **not** pick up image rebuilds — use `upgrade` for that. |
 | `aidc rebuild` | Rebuild all `aidc/*` images at the current VERSION, always fetching the current Claude Code release into `dev-base`. Does NOT touch any running session. Pair with `aidc upgrade`. |
 | `aidc update [--check]` | Update the aidc CLI itself to the latest release, by whichever method installed it (install.sh, Homebrew, or git). Then `aidc rebuild`. |
+| `aidc images prune [--dry-run] [--backend docker\|kubernetes]` | Remove aidc's images of older versions (and of no version), keeping this version's, any newer version's and any a container or pod uses. On Docker, `docker rmi`; on a cluster, the old tags and builds in the shared registry, then its garbage collection and a restart (it waits for no build to be running, and needs the cluster credentials `aidc k8s build` uses). `--dry-run` only says what would go. |
 | `aidc upgrade <name> [--yes]` | Swap a session's dev container onto the freshly-rebuilt image. Proxy stack untouched; adhoc forwards removed. Recreates from the compose file rendered at create time, kept in `~/.local/state/aidc/sessions/<name>.yaml`. A session made before v1.9.9 kept it in `/tmp`: if that copy is still there it is moved into place and the upgrade goes ahead; if a reboot or a cleanup took it, the session can only be recreated. Does **not** replace the session's Claude Code: it lives in the dev-home volume and auto-updates in-session. Prompts before interrupting an in-flight claude conversation. |
 | `aidc kill <name>` | Tear down. Audit dir preserved. Overlay volumes (container-only paths) removed. |
 | `aidc audit list` / `aidc audit trim [--older-than <age>] [<name>...] [--yes] [--dry-run]` | List kept audit trails (both backends), or remove old or named ones; never a running session's (see "Kept audit trails"). |

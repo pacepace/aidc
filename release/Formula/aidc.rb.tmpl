@@ -38,14 +38,16 @@ class Aidc < Formula
 
       After a `brew upgrade aidc`, the next `aidc create` will rebuild container
       images against the new Dockerfile (~10-15 min). Already-running sessions keep
-      their old image until you `aidc kill` them. Old aidc image tags remain on disk
-      until you remove them with docker (typically a few GB per prior version);
-      cleanup is opt-in so you can keep them for rollback.
+      their old image until you `aidc kill` them. Old aidc images (a few GB per prior
+      version) stay until `aidc images prune` removes them.
 
-      To pin to a specific major.minor line (e.g. for compliance review):
+      To move to another version, beta or pinned major.minor line, let aidc swap the
+      formula for you (the old one is uninstalled, nothing is left behind):
 
-        brew install aidc@__VERSION_TAG__
-        brew link --overwrite --force aidc@__VERSION_TAG__
+        aidc update --version vX.Y.Z      # a release or beta; or: aidc update --beta
+
+      A pinned major.minor line (aidc update --version of an older release, which
+      installs aidc@X.Y) stays on that line until you move it.
     EOS
   end
 

@@ -196,10 +196,11 @@ if [ "${LIST_BOTH:-0}" = 1 ]; then
     if out=$(bash "$AIDC_SCRIPTS/cmd-list.sh" "$@" 2>/dev/null); then printf '%s\n\n' "$out"; fi
     exec bash "$AIDC_SCRIPTS/k8s/session-list.sh"
 fi
-# `aidc git`, `aidc repo`, `aidc audit`, `aidc mcp` and `aidc claude` serve both backends themselves
-# (lib/git-common.sh, aidc_default_backend; cmd-audit.sh): the flag, if any, goes with them.
+# `aidc git`, `aidc repo`, `aidc audit`, `aidc mcp`, `aidc claude` and `aidc images` serve both
+# backends themselves (lib/git-common.sh, aidc_default_backend; cmd-audit.sh): the flag, if any,
+# goes with them.
 case "$SUBCOMMAND" in
-    git|repo|audit|mcp|claude|sync)
+    git|repo|audit|mcp|claude|sync|images)
         AIDC_BACKEND_FLAG="$BACKEND"; export AIDC_BACKEND_FLAG
         exec bash "$AIDC_SCRIPTS/cmd-${SUBCOMMAND}.sh" "$@" ;;
 esac

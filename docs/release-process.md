@@ -142,9 +142,12 @@ A beta lets people run the next release before it is the one everyone gets. It i
   over a release already pinned on that line. `brew install aidc` is unchanged. Each newer beta
   replaces the previous one there, so an older beta can no longer be installed with
   `--version` (the installer finds no checksum for it).
-- **Install** with `aidc update --version vX.Y.Z-beta.N` (or `install.sh --version …`); go back
-  with `aidc update --version <the previous release>`. Both versions stay on disk. A beta's
-  images carry its own tag, so the previous release's images are untouched. `aidc update` ranks a
-  beta below its release, so someone on a beta is offered the release when it ships.
+- **Install** with `aidc update --beta` (the newest beta) or `aidc update --version
+  vX.Y.Z-beta.N`, on an installer or a Homebrew install alike; a first install from Homebrew is
+  `brew uninstall aidc && brew install pacepace/aidc/aidc@X.Y` once (the older CLI cannot do
+  it). No older version is kept: the installer's folders are pruned, and Homebrew swaps one
+  formula for the other. A beta's images carry its own tag (`aidc images prune` removes the
+  older ones). A beta install's `aidc update` follows the next beta, then the release, and on
+  Homebrew reaching the latest release puts it back on the unversioned `aidc`.
 - **The release itself** later goes the normal way (`develop` → `main`, step 3), and its tap run
   moves both `aidc.rb` and `aidc@X.Y.rb` to it.

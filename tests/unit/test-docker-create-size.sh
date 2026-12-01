@@ -92,21 +92,28 @@ assert_eq "the template's size line renders to nothing without the flags" \
     "$(grep -v 'DEV_RESOURCES_BLOCK' "$AIDC_ROOT/proxy/compose.yaml.template" | render)" \
     "$(render < "$AIDC_ROOT/proxy/compose.yaml.template")"
 
-echo "=== requests are reservations, limits are limits ==="
+echo "=== a CPU request is a weight, a memory request a reservation, limits are limits ==="
 out=$(run --cpu 2 --memory 8Gi --cpu-limit 16 --memory-limit=32Gi)
 assert_has "the create completes" "Session 'demo' created." "$out"
-assert_eq "--cpu and --memory are the reservations" '{"cpus":"2","memory":"8589934592"}' \
+assert_eq "--memory is the reservation" '{"memory":"8589934592"}' \
     "$(dev '.deploy.resources.reservations')"
+assert_eq "--cpu 2 is the weight of two CPUs (Docker keeps no CPU reservation outside swarm)" "2048" \
+    "$(dev '.cpu_shares')"
 assert_eq "--cpu-limit and --memory-limit the limits" '{"cpus":"16","memory":"34359738368"}' \
     "$(dev '.deploy.resources.limits')"
 assert_has "the size is said" "size: cpu 2, up to 16; memory 8Gi, up to 32Gi" "$out"
 assert_eq "only the dev service is sized" "dev" \
     "$(yq '.services | to_entries | map(select(.value.deploy != null)) | .[].key' "$D_COMPOSE" | paste -sd, -)"
 out=$(run --cpu=500m --memory 512Mi)
-assert_eq "a request alone: a reservation, in compose's decimal CPUs, and no limit" \
-    '{"resources":{"reservations":{"cpus":"0.5","memory":"536870912"}}}' "$(dev '.deploy')"
+assert_eq "requests alone: the memory reservation, and no limit" \
+    '{"resources":{"reservations":{"memory":"536870912"}}}' "$(dev '.deploy')"
+assert_eq "...and half a CPU's weight" "512" "$(dev '.cpu_shares')"
+out=$(run --cpu 1m)
+assert_eq "a CPU request alone: only the weight, never below Docker's floor of 2" "2" "$(dev '.cpu_shares')"
+assert_eq "...and no deploy block" "null" "$(dev '.deploy')"
 out=$(run --cpu-limit 1.5)
 assert_eq "a limit alone: a limit, and no reservation" '{"resources":{"limits":{"cpus":"1.5"}}}' "$(dev '.deploy')"
+assert_eq "...and no weight" "null" "$(dev '.cpu_shares')"
 
 echo "=== --gpu: one NVIDIA device request ==="
 out=$(run --gpu)

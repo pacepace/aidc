@@ -640,6 +640,9 @@ assert_eq "...on the nodes sessions land on (the runtime class's selector, the c
 assert_eq "...the session's images are the ones checked" "" \
     "$(q 'select(.kind == "StatefulSet" or (.kind == "Deployment" and .metadata.labels.app != "image-check")) | .spec.template.spec | (.containers[], .initContainers[]?) | .image' | tr -d '"' | grep '/aidc/' | sed 's#.*/aidc/##; s#:.*##' | sort -u | grep -vxE 'forwarder|squid|refresher|policy|audit|dev-base')"
 assert_has "...and removed once it answered" "delete deployment demo-image-check" "$(cat "$K_LOG")"
+assert_eq "...a check an interrupted create left goes first, so it cannot answer for this one" \
+    "delete deployment demo-image-check --ignore-not-found" \
+    "$(grep -m1 -oE 'delete deployment demo-image-check --ignore-not-found|apply -f -' "$K_LOG")"
 assert_has "...saying the images are there" "images: aidc ${VER}'s are in the cluster's registry" "$out"
 out=$(K_IMAGES=missing run create demo --backend kubernetes)
 assert_has "an image the cluster cannot pull stops create" "exit=1" "$out"
@@ -670,10 +673,13 @@ assert_not_has "the MCP server creating the session is not warned it is not runn
 assert_not_has "no share_* in any config: nothing said of them" "not used on the kubernetes backend" "$out"
 cp "$HOME/.config/aidc/config.yaml" "$SCRATCH/config.keep"
 printf 'share_plugins: true\n' >> "$HOME/.config/aidc/config.yaml"
+printf 'share_scratchpad: true\n' > "$REPO_CFG"
+out=$(run create demo --backend kubernetes)
+assert_has "share_plugins and share_scratchpad turned on in a config: said once, with why" \
+    "share_plugins and share_scratchpad (in your config) not used on the kubernetes backend: they bind folders of this machine into a Docker session, and a cluster session runs on another machine" "$out"
 printf 'share_scratchpad: false\n' > "$REPO_CFG"
 out=$(run create demo --backend kubernetes)
-assert_has "share_plugins and share_scratchpad named in a config: said once, with why" \
-    "share_plugins and share_scratchpad (in your config) not used on the kubernetes backend: they bind folders of this machine into a Docker session, and a cluster session runs on another machine" "$out"
+assert_has "...one turned off is not named" "share_plugins (in your config) not used" "$out"
 assert_has "...and the create goes on" "session demo is ready" "$out"
 cp "$SCRATCH/config.keep" "$HOME/.config/aidc/config.yaml"; rm -f "$REPO_CFG"
 

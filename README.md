@@ -799,10 +799,10 @@ with `aidc git approve|deny`.
 
 | Command | What it does |
 |---------|--------------|
-| `aidc create <name> [--profile P] [--repo PATH] [--workspace PATH] [--port H:C ...] [--dns IP ...] [--network NET ...] [--egress-tcp HOST:PORT ...] [--egress proxied\|direct] [--trust-repo-config] [--cpu N] [--memory Q] [--cpu-limit N] [--memory-limit Q] [--gpu]` | Start a session. ~30s. `--port` declares published ports baked into compose. `--dns` overrides Quad9 for sessions needing overlay-network resolution (applies to both container and squid). `--network` attaches the dev container to an existing docker bridge so it can reach another stack's services; repeatable, merges with the `networks:` config list. `--egress-tcp` lets the session reach one TCP destination the host can reach (see "Reaching a database on another network"). `--egress direct` disables enforced egress (see "Egress is enforced"). `--trust-repo-config` applies the sandbox-widening settings in the repo's own `.aidc/config.yaml` (see "Config"). `--cpu`/`--memory` reserve, and `--cpu-limit`/`--memory-limit` cap, the dev container (the cluster's quantities: `2`, `1.5`, `500m`; `8Gi`, `512Mi`; compose reservations and limits; Docker keeps no CPU for a reservation outside swarm, and makes the memory one a soft limit); a request above its limit is refused; without them, no reservation and no limit. `--gpu` gives it one NVIDIA GPU (the host needs the NVIDIA Container Toolkit, or the session does not start). |
+| `aidc create <name> [--profile P] [--repo PATH] [--workspace PATH] [--port H:C ...] [--dns IP ...] [--network NET ...] [--egress-tcp HOST:PORT ...] [--egress proxied\|direct] [--trust-repo-config] [--cpu N] [--memory Q] [--cpu-limit N] [--memory-limit Q] [--gpu]` | Start a session. ~30s. `--port` declares published ports baked into compose. `--dns` overrides Quad9 for sessions needing overlay-network resolution (applies to both container and squid). `--network` attaches the dev container to an existing docker bridge so it can reach another stack's services; repeatable, merges with the `networks:` config list. `--egress-tcp` lets the session reach one TCP destination the host can reach (see "Reaching a database on another network"). `--egress direct` disables enforced egress (see "Egress is enforced"). `--trust-repo-config` applies the sandbox-widening settings in the repo's own `.aidc/config.yaml` (see "Config"). `--cpu`/`--memory` reserve, and `--cpu-limit`/`--memory-limit` cap, the dev container (the cluster's quantities: `2`, `1.5`, `500m`; `8Gi`, `512Mi`; the CPU request is the session's CPU weight, its share when CPUs are contended, since Docker keeps no CPU reservation outside swarm; the memory request a compose reservation, which Docker makes a soft limit; the limits compose limits); a request above its limit is refused; without them, no reservation and no limit. `--gpu` gives it one NVIDIA GPU (the host needs the NVIDIA Container Toolkit, or the session does not start). |
 | `aidc list` | All sessions; status + taint flag. |
 | `aidc status [<name>]` | No name: every session on both backends, as `aidc list`, with a count per backend. With a name: component health, taint, the malware feeds (a feed lost at 0 entries, a failed refresh, a list older than twice the refresh interval), declared + adhoc ports, TCP egress relays, attached networks, audit dir path. |
-| `aidc attach <name>` | `docker exec -it -u vscode` into tmux. |
+| `aidc attach <name>` | Into the session's tmux as `vscode`: `docker exec` on Docker, `kubectl exec` in a cluster (found where it lives). |
 | `aidc proxy <name> {add\|rm\|ls\|clear}` | Manage adhoc host->container port forwards (not persisted across restart/kill). On Kubernetes: tunnels to this machine, which come back after a restart; `up` starts the declared ones here. |
 | `aidc network <name> {add\|rm\|ls}` | Attach a running session's dev container to another docker bridge so it can reach that stack's services by name. Survives `restart`, not `upgrade`/`kill` — use `create --network` for permanent. Widens the sandbox: see "Reaching another stack's services". |
 | `aidc egress <name> {add\|rm\|ls\|clear}` | Let a running session reach a TCP `host:port` the host can reach (a database over ZeroTier). Survives `restart` and `upgrade`, not `kill`; use `create --egress-tcp` or `egress_tcp:` for permanent. |
@@ -839,8 +839,10 @@ with `aidc git approve|deny`.
 
 ## Kubernetes backend
 
-Being built (design: [docs/design-12-kubernetes.md](docs/design-12-kubernetes.md)). Sessions
-will also run on a Kubernetes cluster, with the same commands. What works today:
+Sessions run on a Kubernetes cluster with the same commands as on Docker (design:
+[docs/design-12-kubernetes.md](docs/design-12-kubernetes.md)). Every feature works the same on
+both wherever the two can; "Docker and Kubernetes" below lists each difference that stays and
+why. On a cluster:
 
 - `aidc k8s check`: whether the cluster can run sessions, what is missing, and what the
   credentials in use may and may not do (read-only).
@@ -1044,6 +1046,38 @@ kubernetes:
 
 With one registry on one node's loopback, only that node pulls: keep sessions on it (the node
 selector and the runtime class's own scheduling do).
+
+### Docker and Kubernetes
+
+The same commands, flags and settings work on both backends, with these differences, each for
+a reason:
+
+- **Where the session's files come from.** A cluster session sees your whole disk and starts at
+  the current directory's place on it, so there is no `--repo` or `--workspace` (repos come from
+  `aidc repo add`); `container_only_paths` and `aidc clean-env --project` exist only on Docker,
+  where a host folder is shared with a container of another architecture.
+- **Egress.** A cluster's NetworkPolicy lockdown is always on: `--egress direct` and the `egress:`
+  setting are Docker's. `--network` attaches a Docker bridge on Docker and reaches another
+  namespace in a cluster (after `aidc user allow-network`); `--dns` there is IPv4, at most three,
+  and applies to the proxy only.
+- **Pages and tunnels.** `--expose`, `--login`, `aidc proxy ... up` and `aidc network ... sync`
+  are the cluster's ways in; Docker publishes `--port`s.
+- **Things only a cluster has.** `aidc user ...` and `aidc k8s ...` (users, the registry, image
+  builds), and `aidc sync` (Docker sessions share this machine's Claude history directly,
+  `share_memory`). `share_plugins` and `share_scratchpad` bind folders of this machine, so a
+  cluster session does not use them, and `aidc create` says so.
+- **Names and persistence.** A cluster session's name starts with a letter and may not be `mcp`;
+  a cluster's tunnels and network grants survive `restart` and `upgrade`, Docker's ad-hoc
+  forwards and networks do not.
+- **The MCP server's settings.** `mcp.bind_address` and `mcp.port` are Docker's; a cluster server
+  is reached at its Service, or `mcp.kubernetes.expose`. `audit_dir` is Docker's; a cluster keeps
+  trails on claims (`aidc audit list` shows both).
+- **Images.** Docker builds a missing image at `aidc create`; a cluster's are built by an admin
+  with `aidc k8s build`, and `aidc create` refuses, naming that command, when they are missing.
+- **Sessions the MCP server creates in a cluster** get no long-lived Claude token and no git
+  identity: the server runs in the cluster and holds neither (both live on your machine). They
+  log in through the account broker (`aidc claude`); set `git config user.name` and
+  `user.email` inside such a session for its commits to show as you.
 
 ### Admins and users
 
@@ -1315,7 +1349,10 @@ verbs run your own server in your namespace, so your sessions keep answering whi
 machines are off. `aidc mcp start` puts its token in a Secret in your namespace: the one in
 `~/.config/aidc/mcp-token` on this machine (mode 0600), the same the Docker server takes, made
 when there is none and never written over by a start (a Secret holding another is replaced,
-and a running server restarted). It makes its state claim (`aidc-mcp-state`, on
+and a running server restarted). So both servers, and every caller, share one token. Starting
+your cluster server from more than one machine needs the same token file on each (copy it): a
+start from a machine with another token replaces the Secret, and callers using the first are
+refused. `aidc mcp token show` prints the file's token. It makes its state claim (`aidc-mcp-state`, on
 your disk's class; `kubernetes.mcp_state_size`, default 5Gi) and its config (yours, for the
 cluster), then the server: one replica of the `aidc/mcp` image from the cluster's registry
 (`aidc k8s build`), under the `aidc-mcp` ServiceAccount `aidc user add` made. It reads every

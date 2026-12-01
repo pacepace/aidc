@@ -151,11 +151,11 @@ if [ -n "$RESUME_OVERRIDE" ]; then
 fi
 # share_plugins and share_scratchpad bind folders of this machine (~/.claude/plugins,
 # /tmp/claude-<uid>/...) into a Docker session. A cluster session runs on another machine and
-# cannot mount them, so a config that names either is told so, not silently ignored.
+# cannot mount them, so a config that turns either on is told so, not silently ignored.
 _shared=""
 for _k in share_plugins share_scratchpad; do
     for _f in "$(_aidc_global_config_file)" "${PWD}/.aidc/config.yaml"; do
-        if [ -n "$_f" ] && [ -f "$_f" ] && [ -n "$(_aidc_yaml_scalar "$_f" "$_k")" ]; then
+        if [ -n "$_f" ] && [ -f "$_f" ] && [ "$(_aidc_yaml_scalar "$_f" "$_k")" = true ]; then
             _shared="${_shared:+${_shared} and }${_k}"; break
         fi
     done

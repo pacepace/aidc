@@ -688,6 +688,9 @@ k8s_images_check() {
     wait_s="${AIDC_K8S_IMAGE_CHECK_WAIT:-90}"
     # shellcheck source=manifests.sh
     declare -F k8s_render_image_check >/dev/null || . "$AIDC_SCRIPTS/k8s/manifests.sh"
+    # A check an interrupted create left (perhaps of another version) must not answer for this
+    # one: it goes first.
+    k8s_kubectl -n "$ns" delete deployment "$name" --ignore-not-found --wait=true >/dev/null 2>&1 || true
     if ! k8s_render_image_check "$session" "$sel" | k8s_kubectl apply -f - >/dev/null; then
         printf "[aidc] error: could not start the check of aidc %s's images in %s\n" "$AIDC_VERSION_TAG" "$ns" >&2
         return 1

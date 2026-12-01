@@ -60,7 +60,8 @@ the persistence differences, the cluster-only `user` and `k8s` commands, `mcp.bi
 - **Requirements:** parity gaps 4, 5, 6, 7, 13, 14, 15.
 - **Deliverables:** `scripts/aidc`, `scripts/cmd-status.sh`, `scripts/cmd-rebuild.sh`,
   `scripts/cmd-update.sh` (advice only), `scripts/cmd-config.sh`, `scripts/cmd-sync.sh`,
-  `scripts/docker/lib.sh`, `scripts/k8s/lib.sh`, a new `scripts/k8s/k8s-teardown.sh`, tests.
+  `scripts/k8s/lib.sh` (Docker already read `git.*`), new `scripts/k8s/k8s-teardown.sh` and
+  `scripts/k8s/config-snapshot.sh`, tests.
 - **Done when:** as chunk 01.
 - **Owner's hands:** none.
 

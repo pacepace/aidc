@@ -169,9 +169,12 @@ aidc create <name> [--profile P] [--repo PATH] [--workspace PATH] [--resume|--no
   --cpu, --memory
                 what the dev container is reserved (as on the kubernetes
                 backend: CPU as 2, 1.5 or 500m; memory as 8Gi or 512Mi).
-                Rendered as compose reservations: Docker turns the memory one
-                into a soft limit it enforces under memory pressure, and keeps
-                no CPU for the session outside swarm.
+                The CPU request is the session's CPU weight (cpu_shares: 2 CPUs
+                is twice the default 1024), its share when CPUs are contended,
+                which is what a request guarantees on the cluster; Docker keeps
+                no CPU reservation outside swarm. The memory request is a
+                compose reservation, a soft limit Docker enforces under memory
+                pressure.
   --cpu-limit, --memory-limit
                 the most the dev container may use (compose limits). A
                 request above its limit is refused. Without these flags the
@@ -198,8 +201,9 @@ validate_session_name "$NAME"
 # ---- size and GPU ------------------------------------------------------------
 #
 # The kubernetes backend's flags with its meaning (scripts/k8s/session-create.sh), on the dev
-# service's compose `deploy.resources`: a request is a reservation, a limit a limit, --gpu one
-# NVIDIA device request. The quantities are the cluster's grammar (lib/quantity.sh), checked
+# service: a CPU request is its cpu_shares weight (1024 a CPU; Docker honours no CPU reservation
+# outside swarm, and a weight is what a request guarantees under contention), a memory request a
+# compose reservation, a limit a limit, --gpu one NVIDIA device request. The quantities are the cluster's grammar (lib/quantity.sh), checked
 # here, before anything is built or made. Docker has no configured ceiling to raise, so a request
 # alone leaves the session unlimited, and a request above a limit given with it is refused (the
 # cluster refuses that too: k8s_check_size). Nothing given renders nothing: the session is as
@@ -208,7 +212,7 @@ DEV_RESOURCES_BLOCK=""
 SIZE_LINE=""
 # _cpus <millicores>: compose's decimal CPUs ("2", "1.5", "0.25").
 _cpus() { awk -v m="$1" 'BEGIN { s = sprintf("%.3f", m / 1000); sub(/0+$/, "", s); sub(/\.$/, "", s); print s }'; }
-_res_limits="" _res_reserve=""
+_res_limits="" _res_reserve="" _cpu_shares=""
 for _what in cpu memory; do
     if [ "$_what" = cpu ]; then
         _req="$CPU" _lim="$CPU_LIMIT" _fn=aidc_cpu_milli _ex="2, 1.5 or 500m" _key=cpus
@@ -222,7 +226,9 @@ for _what in cpu memory; do
         die "the ${_what} request (--${_what} ${_req}) is above its limit (--${_what}-limit ${_lim})"
     fi
     if [ "$_what" = cpu ]; then
-        [ -z "$_rq" ] || _rq=$(_cpus "$_rq")
+        # The request is a weight, not a reservation (never below Docker's floor of 2).
+        [ -z "$_rq" ] || _cpu_shares=$(awk -v m="$_rq" 'BEGIN { s = int(m * 1024 / 1000 + 0.5); print (s < 2 ? 2 : s) }')
+        _rq=""
         [ -z "$_lq" ] || _lq=$(_cpus "$_lq")
     fi
     [ -z "$_lq" ] || _res_limits="${_res_limits}          ${_key}: \"${_lq}\"
@@ -236,8 +242,12 @@ if [ "$GPU" = 1 ]; then
             - {driver: nvidia, count: 1, capabilities: [gpu]}
 "
 fi
+if [ -n "$_cpu_shares" ] && [ -z "${_res_limits}${_res_reserve}" ]; then
+    DEV_RESOURCES_BLOCK="    cpu_shares: ${_cpu_shares}"
+fi
 if [ -n "${_res_limits}${_res_reserve}" ]; then
-    DEV_RESOURCES_BLOCK="    deploy:
+    DEV_RESOURCES_BLOCK="${_cpu_shares:+    cpu_shares: ${_cpu_shares}
+}    deploy:
       resources:
 ${_res_limits:+        limits:
 ${_res_limits}}${_res_reserve:+        reservations:
@@ -245,7 +255,7 @@ ${_res_reserve}}"
     DEV_RESOURCES_BLOCK="${DEV_RESOURCES_BLOCK%$'\n'}"
 fi
 export DEV_RESOURCES_BLOCK
-unset _what _req _lim _fn _ex _key _rq _lq _res_limits _res_reserve
+unset _what _req _lim _fn _ex _key _rq _lq _res_limits _res_reserve _cpu_shares
 
 require_docker
 aidc_retire_auth_bridge

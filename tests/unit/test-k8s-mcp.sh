@@ -671,9 +671,14 @@ assert_not_has "...but never on a command line" "$new_tok" "$(cat "$K_LOG")"
 out=$(run token rotate)
 assert_not_has "a server that is not running is not restarted" "rollout restart" "$(cat "$K_LOG")"
 out=$(K_TOKEN=shown-token run token show)
-assert_has "token show prints the Secret's token" "shown-token" "$out"
+assert_has "token show prints the token file, the source, not a Secret that may lag it" "$(cat "$TOKEN_FILE")" "$out"
+assert_not_has "...not the Secret's" "shown-token" "$out"
+mv "$TOKEN_FILE" "$SCRATCH/token.keep"
+out=$(K_TOKEN=shown-token run token show)
+assert_has "with no token file, token show prints the Secret's token" "shown-token" "$out"
 out=$(run token show)
 assert_has "token show with none says to start first" "run 'aidc mcp start' first" "$out"
+mv "$SCRATCH/token.keep" "$TOKEN_FILE"
 out=$(K_RUNNING=1 K_DELETE_FAIL=1 run token rotate)
 assert_has "an old token the cluster does not remove: nothing changes, and it says so" "could not remove the old token" "$out"
 assert_not_has "...no new token is made" "create -f -" "$(cat "$K_LOG")"

@@ -726,6 +726,10 @@ mcp_token() {
             printf '%s\n' "$tok"
             ;;
         show)
+            # The token file is the source (a cluster start puts it into the Secret), so it is
+            # what callers use; the Secret can lag it until the next start (a Docker rotate).
+            tok=$(mcp_token_local) || exit 1
+            if [ -n "$tok" ]; then printf '%s\n' "$tok"; return 0; fi
             tok=$(mcp_token_read) || rc=$?
             [ "$rc" = 0 ] || die "cannot read your MCP token in ${ns}: the cluster did not answer"
             [ -n "$tok" ] || die "no MCP token in ${ns}: run 'aidc mcp start' first"

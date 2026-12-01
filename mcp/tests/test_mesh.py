@@ -395,6 +395,7 @@ def test_a_pod_id_that_is_not_a_canonical_uuid_is_refused_at_start(tmp_path, pod
 
 def test_a_key_that_is_not_ed25519_is_refused_at_start(tmp_path):
     bad = tmp_path / "bad.pem"
+    # prawduct:allow prawduct/credential-shape -- a made-up test fixture, not a credential
     bad.write_text("-----BEGIN PRIVATE KEY-----\nnot a key\n-----END PRIVATE KEY-----\n")
     # refused when the settings are read, as the tool server would load it
     with pytest.raises(mesh.MeshConfigError) as err:

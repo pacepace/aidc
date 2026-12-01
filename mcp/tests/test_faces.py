@@ -133,6 +133,7 @@ def test_the_server_refuses_to_start_on_a_mesh_key_that_does_not_load(monkeypatc
     """A key that is not Ed25519 refuses the server at start, through main() and build_app,
     labelled as the mesh's settings: never a face that comes up serving nothing."""
     bad = tmp_path / "bad.pem"
+    # prawduct:allow prawduct/credential-shape -- a made-up test fixture, not a credential
     bad.write_text("-----BEGIN PRIVATE KEY-----\nnot a key\n-----END PRIVATE KEY-----\n")
     monkeypatch.setenv(faces.ENV, "mesh")
     monkeypatch.setenv("AIDC_MCP_MESH_NATS_URL", "nats://nats.mesh:4222")

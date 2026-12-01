@@ -613,6 +613,7 @@ assert_has "a new token the cluster does not take says what to do" "run aidc mcp
 
 echo "=== the mesh face (TRS-19, TRS-23): the same server, its faces by config ==="
 KEY="$SCRATCH/mesh-key.pem"
+# prawduct:allow prawduct/credential-shape -- a made-up test fixture, not a credential
 printf -- '-----BEGIN PRIVATE KEY-----\nMESHKEYMATERIALx41\n-----END PRIVATE KEY-----\n' > "$KEY"
 mesh_cfg() {
     write_config "$(cat <<CFG_MESH_K8S_x41
@@ -684,6 +685,7 @@ assert_has "a server that does not answer its /status is said so" "the server di
 
 echo "=== the state store on Postgres (TRS-25): by config, its DSN a Secret ==="
 DSN_FILE="$SCRATCH/state-l3-url"
+# prawduct:allow prawduct/credential-shape -- a made-up test fixture, not a credential
 printf 'postgresql://aidc:PGSECRETx41@pg.data.test:6543/aidc_alice\n' > "$DSN_FILE"
 write_config "$(cat <<CFG_L3_K8S_x41
 mcp:
@@ -698,6 +700,7 @@ out=$(run start)
 assert_has "it starts with its state on Postgres" "state: on Postgres (mcp.state_l3_url_file; egress to 10.43.7.7:6543)" "$out"
 assert_not_has "the DSN's password is never printed" "PGSECRETx41" "$out"
 assert_not_has "...nor on a command line" "PGSECRETx41" "$(cat "$K_LOG")"
+# prawduct:allow prawduct/credential-shape -- a made-up test fixture, not a credential
 assert_eq "the DSN is a Secret of its own" '"postgresql://aidc:PGSECRETx41@pg.data.test:6543/aidc_alice"' \
     "$(q 'select(.kind == "Secret" and .metadata.name == "aidc-mcp-state-l3") | .stringData.url')"
 assert_eq "the server reads it from a file, mounted read-only, 0400" \

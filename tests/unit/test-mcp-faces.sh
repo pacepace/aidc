@@ -71,6 +71,7 @@ export HOME="$SCRATCH/home" D_LOG="$SCRATCH/docker.log" D_ARGS="$SCRATCH/run-arg
 stub_tools "$SCRATCH/bin"
 
 KEY="$SCRATCH/home/.config/aidc/mesh-key.pem"
+# prawduct:allow prawduct/credential-shape -- a made-up test fixture, not a credential
 printf -- '-----BEGIN PRIVATE KEY-----\nKEYx52\n-----END PRIVATE KEY-----\n' > "$KEY"
 CFG="$HOME/.config/aidc/config.yaml"
 write_config() {
@@ -138,6 +139,7 @@ assert_not_has "...no server is started" "run" "$(cut -d' ' -f1 "$D_LOG")"
 
 echo "=== the state store on Postgres: its DSN as a file the server reads ==="
 DSN_FILE="$SCRATCH/home/.config/aidc/state-l3-url"
+# prawduct:allow prawduct/credential-shape -- a made-up test fixture, not a credential
 printf 'postgresql://aidc:PGx52@db.test/aidc\n' > "$DSN_FILE"
 write_config "  state_l3_url_file: ~/.config/aidc/state-l3-url"
 out=$(run start)
@@ -146,6 +148,7 @@ assert_has "the server is told where the DSN is" "AIDC_MCP_STATE_L3_URL_FILE=/ai
 assert_has "...mounted read-only" "${DSN_FILE}:/aidc-state-l3/url:ro" "$args"
 assert_not_has "the DSN's password is on no command line" "PGx52" "$(cat "$D_LOG")"
 assert_not_has "...and never printed" "PGx52" "$out"
+# prawduct:allow prawduct/credential-shape -- a made-up test fixture, not a credential
 printf 'mysql://aidc:PGx52@db.test/aidc\n' > "$DSN_FILE"
 out=$(run start)
 assert_has "a DSN that is not Postgres's is refused, naming the setting" \

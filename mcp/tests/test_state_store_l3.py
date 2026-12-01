@@ -23,6 +23,7 @@ def test_the_sqlite_file_in_the_state_dir_is_the_default():
 
 
 def test_a_postgres_dsn_picks_the_postgres_l3(tmp_path):
+    # prawduct:allow prawduct/credential-shape -- a made-up test fixture, not a credential
     dsn = "postgresql://aidc:secret@db.example:5432/aidc_alice"
     assert store.l3_url({store.L3_URL_ENV: dsn}) == dsn
     url_file = tmp_path / "url"

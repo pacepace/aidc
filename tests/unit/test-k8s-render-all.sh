@@ -54,7 +54,9 @@ mcp:
   mesh_key_file: ~/.config/aidc/mesh-key.pem
   state_l3_url_file: ~/.config/aidc/state-l3-url
 CFG_RENDER_ALL_r7
+# prawduct:allow prawduct/credential-shape -- a made-up test fixture, not a credential
 printf -- '-----BEGIN PRIVATE KEY-----\nKEYr7\n-----END PRIVATE KEY-----\n' > "$HOME/.config/aidc/mesh-key.pem"
+# prawduct:allow prawduct/credential-shape -- a made-up test fixture, not a credential
 printf 'postgresql://aidc:PGr7@db.test/aidc\n' > "$HOME/.config/aidc/state-l3-url"
 
 SEL='{"kubernetes.io/hostname":"n1"}'

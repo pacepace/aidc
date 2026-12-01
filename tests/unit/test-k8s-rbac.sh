@@ -126,6 +126,7 @@ CLUSTER = {"nodes", "persistentvolumes", "runtimeclasses", "storageclasses", "in
 # Calls only an admin makes (they set up the cluster, users and the system namespace), or that
 # go to the system namespace and degrade to a note without the right (aidc k8s check).
 ADMIN_FILES = {"k8s/user-add.sh", "k8s/user-remove.sh", "k8s/k8s-setup.sh", "k8s/k8s-build.sh",
+               "k8s/k8s-teardown.sh",
                "k8s/user-allow-network.sh",
                "k8s/images-prune.sh"}   # the system namespace's registry, every namespace's workloads
 ADMIN_LINES = [("k8s/user-creds.sh", "delete serviceaccount"),       # --revoke

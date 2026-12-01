@@ -235,6 +235,25 @@ assert_eq "a kubeconfig that names a CA but no server: recorded under the CA" \
     "$(want_digest "aidc/mcp:${VERSION_TAG}")" "$(rec "$(ca_id "$CA_B")" "aidc/mcp:${VERSION_TAG}")"
 assert_not_has "...and not refused" "are not recorded" "$out"
 
+echo "=== aidc rebuild on the kubernetes backend: aidc k8s build --force ==="
+: > "$K_LOG"
+out=$(K_PRESENT="aidc/squid/manifests/${VERSION_TAG} aidc/refresher/manifests/${VERSION_TAG}" \
+    "$AIDC_ROOT/scripts/aidc" rebuild --backend kubernetes 2>&1 </dev/null); rc=$?
+assert_eq "aidc rebuild --backend kubernetes exits 0" 0 "$rc"
+assert_has "it says it is the cluster build" "rebuilding the cluster's images: aidc k8s build --force" "$out"
+assert_has "every image is built again, those already present too (--force: the current Claude Code)" \
+    "built 9, already present 0" "$out"
+assert_has "dev-base fetches the current Claude Code" "--build-arg CLAUDE_CODE_REFRESH=" \
+    "$(grep 'docker build' "$K_LOG" | grep 'aidc/dev-base')"
+cp "$HOME/.config/aidc/config.yaml" "$SCRATCH/config.bak"
+printf 'backend: kubernetes\n' >> "$HOME/.config/aidc/config.yaml"
+out=$("$AIDC_ROOT/scripts/aidc" rebuild 2>&1 </dev/null); rc=$?
+assert_has "with backend: kubernetes in the config, plain aidc rebuild is the cluster's" "built 9, already present 0" "$out"
+out=$("$AIDC_ROOT/scripts/aidc" rebuild --backend docker 2>&1 </dev/null); rc=$?
+assert_has "--backend docker still rebuilds the Docker images (this test's docker answers nothing)" "docker daemon not reachable" "$out"
+assert_not_has "...not the cluster's" "aidc k8s build" "$out"
+cp "$SCRATCH/config.bak" "$HOME/.config/aidc/config.yaml"
+
 echo "=== failure paths ==="
 : > "$K_LOG"
 out=$(K_BUILD_FAIL=1 "$AIDC_ROOT/scripts/aidc" k8s build --force --only audit 2>&1 </dev/null); rc=$?

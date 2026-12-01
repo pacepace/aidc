@@ -30,6 +30,25 @@ aidc_default_backend() {
     esac
 }
 
+# aidc_rebuild_advice: what to run after the CLI changed version, one line each ("<command>  #
+# <why>"): the builder for the user's default backend (aidc_default_backend), both builders when
+# Docker is the default and the global config has a `kubernetes:` block too, then aidc upgrade,
+# which goes to wherever each session lives. Returns 1 for a backend it cannot name (said on
+# stderr by aidc_default_backend).
+aidc_rebuild_advice() {
+    local def cfg="${HOME}/.config/aidc/config.yaml"
+    def=$(aidc_default_backend) || return 1
+    if [ "$def" = docker ]; then
+        printf '%s\n' "aidc rebuild                 # bake the Docker images at the new version"
+        if [ -f "$cfg" ] && grep -q '^kubernetes:' "$cfg"; then
+            printf '%s\n' "aidc k8s build --force       # and the cluster's (aidc rebuild --backend kubernetes)"
+        fi
+    else
+        printf '%s\n' "aidc k8s build --force       # bake the cluster's images at the new version (aidc rebuild)"
+    fi
+    printf '%s\n' "aidc upgrade <session>       # per running session"
+}
+
 # aidc_printable: stdin to stdout without control characters other than tab and newline (an
 # escape sequence, a carriage return, a bell). For text a session can write (folder names,
 # branch names, origin URLs) on its way to the user's terminal.

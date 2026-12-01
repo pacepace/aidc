@@ -3,7 +3,8 @@
 #
 # Usage: aidc status [<name>]
 #
-# - No arg : pass through to `aidc list` and emit a one-line summary.
+# - No arg : pass through to `aidc list` and emit a one-line summary. Docker's sessions; with
+#             a cluster configured, the dispatcher adds the cluster's (k8s/session-status.sh).
 # - With arg: detailed per-session report (component health, recent logs,
 #             taint detail).
 
@@ -33,7 +34,9 @@ case "${1:-}" in
         cat <<'EOF'
 aidc status [<name>]
 
-No arg   pass through to `aidc list` plus a session count.
+No arg   every session, as `aidc list` shows them, plus a count per backend: Docker's,
+         then (with a `kubernetes:` block configured) the cluster's. --backend docker or
+         --backend kubernetes shows one.
 <name>   detailed per-session report: component health, taint status, the
          malware feeds (a lost feed or a stale list), declared + adhoc port
          forwards, and the last few dev-container logs.
@@ -51,7 +54,7 @@ if [ -z "$NAME" ]; then
     if [ "$count" = "0" ]; then
         count=$(docker ps -a --filter 'name=^aidc-.*-dev$' -q 2>/dev/null | wc -l | tr -d ' ')
     fi
-    printf '\nTotal sessions: %s\n' "$count"
+    printf '\nTotal sessions: %s (docker)\n' "$count"
     exit 0
 fi
 

@@ -107,6 +107,11 @@ docker images --filter=reference='aidc/*' -q | xargs docker image rm
 rm -rf ~/aidc-audit ~/aidc-mcp-audit
 ```
 
+On a cluster, an admin first removes each user (`aidc user remove <user>`, which also removes the
+shared ClusterRoles and admission policies with the last one), then what `aidc k8s setup` made:
+`aidc k8s teardown --yes` deletes the `<prefix>-system` namespace, the image registry and the
+images on its volume (`--dry-run` lists them first). It refuses while any user remains.
+
 If you moved `audit_dir` elsewhere in your config, remove that path instead of `~/aidc-audit`. Deleting the cloned repo removes everything else.
 
 ## Use
@@ -746,7 +751,8 @@ one. Reads (`gh pr view`, `gh pr list`) run at once. Requests and results are de
 days.
 
 **Modes.** `rules` lets gitctl's rules decide at once. Your mode is `git.mode` in the global
-config on Docker and `kubernetes.git_mode` in a cluster (applied by `aidc git setup`).
+config, on Docker and in a cluster alike (applied by `aidc git setup`; a cluster still reads the
+2.0 betas' `kubernetes.git_mode` when `git.mode` is not set).
 `aidc git mode` lists it and the sessions given their own. Per session, both ways: `aidc git mode
 <session> rules` lets one session's requests run at once while your mode is `ask`; `aidc git mode
 <session> ask` holds one session's requests for your approval while your mode is `rules`; `aidc
@@ -795,7 +801,7 @@ with `aidc git approve|deny`.
 |---------|--------------|
 | `aidc create <name> [--profile P] [--repo PATH] [--workspace PATH] [--port H:C ...] [--dns IP ...] [--network NET ...] [--egress-tcp HOST:PORT ...] [--egress proxied\|direct] [--trust-repo-config] [--cpu N] [--memory Q] [--cpu-limit N] [--memory-limit Q] [--gpu]` | Start a session. ~30s. `--port` declares published ports baked into compose. `--dns` overrides Quad9 for sessions needing overlay-network resolution (applies to both container and squid). `--network` attaches the dev container to an existing docker bridge so it can reach another stack's services; repeatable, merges with the `networks:` config list. `--egress-tcp` lets the session reach one TCP destination the host can reach (see "Reaching a database on another network"). `--egress direct` disables enforced egress (see "Egress is enforced"). `--trust-repo-config` applies the sandbox-widening settings in the repo's own `.aidc/config.yaml` (see "Config"). `--cpu`/`--memory` reserve, and `--cpu-limit`/`--memory-limit` cap, the dev container (the cluster's quantities: `2`, `1.5`, `500m`; `8Gi`, `512Mi`; compose reservations and limits; Docker keeps no CPU for a reservation outside swarm, and makes the memory one a soft limit); a request above its limit is refused; without them, no reservation and no limit. `--gpu` gives it one NVIDIA GPU (the host needs the NVIDIA Container Toolkit, or the session does not start). |
 | `aidc list` | All sessions; status + taint flag. |
-| `aidc status <name>` | Component health, taint, the malware feeds (a feed lost at 0 entries, a failed refresh, a list older than twice the refresh interval), declared + adhoc ports, TCP egress relays, attached networks, audit dir path. |
+| `aidc status [<name>]` | No name: every session on both backends, as `aidc list`, with a count per backend. With a name: component health, taint, the malware feeds (a feed lost at 0 entries, a failed refresh, a list older than twice the refresh interval), declared + adhoc ports, TCP egress relays, attached networks, audit dir path. |
 | `aidc attach <name>` | `docker exec -it -u vscode` into tmux. |
 | `aidc proxy <name> {add\|rm\|ls\|clear}` | Manage adhoc host->container port forwards (not persisted across restart/kill). On Kubernetes: tunnels to this machine, which come back after a restart; `up` starts the declared ones here. |
 | `aidc network <name> {add\|rm\|ls}` | Attach a running session's dev container to another docker bridge so it can reach that stack's services by name. Survives `restart`, not `upgrade`/`kill` — use `create --network` for permanent. Widens the sandbox: see "Reaching another stack's services". |
@@ -803,7 +809,7 @@ with `aidc git approve|deny`.
 | `aidc logs <name> [--component dev\|squid\|refresher\|policy\|audit]` | Tail logs. |
 | `aidc refresh <name>` | Force a blocklist refresh. |
 | `aidc restart <name>` | Restart the dev container in place from its existing image (proxy stack stays; adhoc forwards do NOT survive). Does **not** pick up image rebuilds — use `upgrade` for that. |
-| `aidc rebuild` | Rebuild all `aidc/*` images at the current VERSION, always fetching the current Claude Code release into `dev-base`. Does NOT touch any running session. Pair with `aidc upgrade`. |
+| `aidc rebuild [--backend docker\|kubernetes]` | Rebuild all `aidc/*` images at the current VERSION, always fetching the current Claude Code release into `dev-base`. Does NOT touch any running session. Pair with `aidc upgrade`. On the kubernetes backend (the flag, or `backend: kubernetes`) it runs `aidc k8s build --force`. |
 | `aidc update [--check]` | Update the aidc CLI itself to the latest release, by whichever method installed it (install.sh, Homebrew, or git). Then `aidc rebuild`. |
 | `aidc images prune [--dry-run] [--backend docker\|kubernetes]` | Remove aidc's images of older versions (and of no version), keeping this version's, any newer version's and any a container or pod uses. On Docker, `docker rmi`, aidc's untagged images too (a rebuild under the same version leaves the old one untagged; aidc labels its builds `org.aidc.image`, and a one-time `docker image prune` clears untagged ones built before that label); on a cluster, the old tags and builds in the shared registry, then its garbage collection and a restart (it waits for no build to be running, and needs the cluster credentials `aidc k8s build` uses). `--dry-run` only says what would go. |
 | `aidc upgrade <name> [--yes]` | Swap a session's dev container onto the freshly-rebuilt image. Proxy stack untouched; adhoc forwards removed. Recreates from the compose file rendered at create time, kept in `~/.local/state/aidc/sessions/<name>.yaml`. A session made before v1.9.9 kept it in `/tmp`: if that copy is still there it is moved into place and the upgrade goes ahead; if a reboot or a cleanup took it, the session can only be recreated. Does **not** replace the session's Claude Code: it lives in the dev-home volume and auto-updates in-session. Prompts before interrupting an in-flight claude conversation. |
@@ -812,7 +818,7 @@ with `aidc git approve|deny`.
 | `aidc clean-env <name>\|--project <path>` | Remove stray container-only-path overlay volumes after a botched session. On Kubernetes (`--backend kubernetes`, or `backend: kubernetes`): what a session that is no longer running left in the cluster, except its audit claim. |
 | `aidc claude account add\|remove\|list\|use`, `aidc claude broker start\|stop\|status\|logs` | Your Claude accounts, logged in once in the account broker and used by every session made while it runs, switched as their weekly usage runs out. Docker by default; `--backend kubernetes` for a cluster's. See "Claude auth" above. |
 | `aidc claude-token <verb>` | Manage a long-lived OAuth token that new sessions use instead of logging in (`setup\|show\|clear`). Inference-only: Remote Control needs an in-session `/login` instead. See "Claude auth" above. |
-| `aidc config [global\|<name>]` | Show / edit config. |
+| `aidc config [global\|<name>]` | Show / edit config. `<name>`: the session's frozen config snapshot, on Docker or in the cluster (where the session lives). |
 | `aidc mcp <verb>` | Control-plane lifecycle (see "Driving from another machine" above). |
 | `aidc k8s {check\|setup\|build}` | Check the cluster in the `kubernetes:` config, make its registry, build aidc's images in it (see "Kubernetes backend"). |
 | `aidc user {add\|creds\|remove} <name>` | Kubernetes backend: make a user's namespace, disk and own credentials (a kubeconfig), renew or revoke the kubeconfig, remove the user and everything made for them (see "Admins and users"). |
@@ -846,6 +852,10 @@ will also run on a Kubernetes cluster, with the same commands. What works today:
   build (the squid image's base owns files as a UID no user namespace has), takes no
   connections, and is deleted afterwards. Its namespace is the only one aidc labels to allow
   privileged pods.
+- `aidc k8s teardown --yes [--dry-run]`: undoes `aidc k8s setup`: deletes the `<prefix>-system`
+  namespace, the registry and the images on its volume (set to Delete first, so a retaining
+  class keeps nothing). Setup makes nothing outside that namespace. Refuses while any user
+  namespace (`<prefix>-u-*`) remains; `aidc user remove` each first.
 - `aidc user add|creds|remove <name>`: a user's namespace, disk and own credentials; see
   "Admins and users" below.
 - `aidc git ...` and `aidc repo ...`: the user's git container, the one thing in the cluster
@@ -855,7 +865,8 @@ will also run on a Kubernetes cluster, with the same commands. What works today:
   no API token, and reaches public addresses and Quad9 DNS only (NetworkPolicy); nothing may
   connect to it. `aidc repo add` clones onto your disk; sessions make group-writable files
   (umask 002), so the git container can tidy their worktrees. `aidc git status` warns when its
-  private copies take more than `git_storage_warn` (default 1Gi).
+  private copies take more than `git.storage_warn` (default 1Gi; `kubernetes.git_storage_warn`
+  is still read when that is not set).
 - `aidc create <name> --backend kubernetes [--profile P] [--cpu N] [--memory Q] [--cpu-limit N]
   [--memory-limit Q] [--resume|--no-resume] [--trust-repo-config]`: a session in the cluster, in
   your namespace. `--cpu`/`--memory` are what
@@ -960,7 +971,8 @@ will also run on a Kubernetes cluster, with the same commands. What works today:
   machines never write one conversation at once; on a Mac `aidc sync reconcile --hook`); then
   pair it with the pod (`aidc sync status` gives the pod's device ID and says whether each
   machine is connected), share the two folders, add it under `sync.peers`, and `aidc sync
-  start`. `aidc sync push-settings` copies this machine's `settings.json` (the template new
+  start`. These verbs are the cluster's alone: `--backend docker` is refused, since a Docker
+  session already uses this machine's own history (`share_memory`). `aidc sync push-settings` copies this machine's `settings.json` (the template new
   cluster sessions start from, aidc's own hooks left out) and its status line script to the
   cluster, one way. History is kept under the Linux name (`-home-<user>-...`); on a Mac each
   such folder gets a `-Users-<name>-...` alias, so Claude there finds the same transcripts and
@@ -1005,9 +1017,8 @@ kubernetes:
                                  # their credentials there)
   git_store_size: 10Gi           # the git container's private copies of GitHub repos (on the
                                  # session class: a cache of GitHub)
-  git_storage_warn: 1Gi          # `aidc git status` warns when those copies take more
-  git_mode: ask                  # sessions' push/PR/merge requests: ask (you approve each) or
-                                 # rules (gitctl's rules decide); applied by `aidc git setup`
+  # git_storage_warn, git_mode: the 2.0 betas' keys, still read when the top-level git: block
+  # does not set storage_warn or mode (see git: below, now for both backends)
   cpu: 2                         # guaranteed per session; cpu_limit / memory_limit: the ceiling
   memory: 8Gi                    #   (default 16 and 32Gi)
   user_disk_size: 100Gi          # each user's disk
@@ -1194,8 +1205,9 @@ egress_tcp:                           # TCP destinations the session may reach t
 
 notify_webhook: ""                    # POSTed to on taint events
 
-# Only relevant if you use the git container on Docker (`aidc git setup`; a cluster's are
-# kubernetes.git_mode and kubernetes.git_storage_warn):
+# Only relevant if you use the git container (`aidc git setup`), on Docker or in a cluster (where
+# kubernetes.git_mode and kubernetes.git_storage_warn, the 2.0 betas' keys, are read when these
+# are not set):
 git:
   mode: ask                           # sessions' push/PR/merge requests: ask (you approve each) or
                                       # rules (gitctl's rules decide); applied by `aidc git setup`

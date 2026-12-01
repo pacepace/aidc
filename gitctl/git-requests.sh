@@ -39,7 +39,7 @@
 # nothing in the container can change the mode. Run from a checkout (the tests): from
 # AIDC_GIT_REQUESTS, AIDC_GITREQ_DISK_ROOT and AIDC_GIT_MODE.
 #
-# Modes (the settings' mode: the user's kubernetes.git_mode, or git.mode on Docker): "ask"
+# Modes (the settings' mode: the user's git.mode, or in a cluster the 2.0 betas' kubernetes.git_mode): "ask"
 # (default) holds a request that changes GitHub until the user approves it (`aidc git
 # approve`); "rules" runs it at once by gitctl's rules, the check done here, out of the agent's
 # reach. Reading a pull request runs at once in both. So does every issue call (action api,

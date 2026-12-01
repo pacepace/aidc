@@ -518,6 +518,9 @@ load_config() {
     AIDC_CONFIG_SOURCES=""
     export AIDC_CONFIG_SOURCES
     AIDC_REPO_REQUESTED=""
+    # The scalar keys a config file set (applied, not set aside), " key key ": a setting's
+    # merged value alone cannot say whether anyone set it, since most have a default.
+    AIDC_CONFIG_SET=" "
 
     local f val
     for f in "$global_cfg" "$workspace_cfg" "$project_cfg"; do
@@ -551,6 +554,7 @@ load_config() {
                        { [ "$class" = tighten ] && _aidc_repo_tightens "$key" "$val" "$cur"; }; then
                         if [ "$key" = audit_dir ]; then val=$(_aidc_expand_path "$val"); fi
                         printf -v "$var" '%s' "$val"
+                        case "$AIDC_CONFIG_SET" in *" ${key} "*) ;; *) AIDC_CONFIG_SET="${AIDC_CONFIG_SET}${key} " ;; esac
                     else
                         _aidc_repo_request "$f" "${key}: ${val}"
                     fi
@@ -586,7 +590,7 @@ EOF_KEYS
            AIDC_CLAUDE_MODE AIDC_CLAUDE_RESUME AIDC_SHARE_MEMORY \
            AIDC_SHARE_PLUGINS AIDC_SHARE_SCRATCHPAD \
            AIDC_PORTS AIDC_CONTAINER_ONLY_PATHS AIDC_DNS_SERVERS AIDC_NETWORKS \
-           AIDC_EGRESS AIDC_EGRESS_TCP AIDC_REPO_REQUESTED
+           AIDC_EGRESS AIDC_EGRESS_TCP AIDC_REPO_REQUESTED AIDC_CONFIG_SET
 }
 
 # Emit the loaded config as YAML, for `aidc config` printing.

@@ -157,17 +157,18 @@ if [ -n "$RESUME_OVERRIDE" ]; then
 fi
 # share_plugins and share_scratchpad bind folders of this machine (~/.claude/plugins,
 # /tmp/claude-<uid>/...) into a Docker session. A cluster session runs on another machine and
-# cannot mount them, so a config that turns either on is told so, not silently ignored.
+# cannot mount them, so a config that turns either on is told so, not silently ignored. What
+# counts is what load_config merged (a project's false over a global true is off; a repo's true
+# without --trust-repo-config is set aside), and only a setting a config file set: both default
+# to true, so the merged value alone would name them on every create. load_config lists the keys
+# a file set in AIDC_CONFIG_SET.
 _shared=""
 for _k in share_plugins share_scratchpad; do
-    for _f in "$(_aidc_global_config_file)" "${PWD}/.aidc/config.yaml"; do
-        if [ -n "$_f" ] && [ -f "$_f" ] && [ "$(_aidc_yaml_scalar "$_f" "$_k")" = true ]; then
-            _shared="${_shared:+${_shared} and }${_k}"; break
-        fi
-    done
+    case "$_k" in share_plugins) _v="$AIDC_SHARE_PLUGINS" ;; *) _v="$AIDC_SHARE_SCRATCHPAD" ;; esac
+    case "${AIDC_CONFIG_SET:-}" in *" ${_k} "*) [ "$_v" != true ] || _shared="${_shared:+${_shared} and }${_k}" ;; esac
 done
 [ -z "$_shared" ] || info "${_shared} (in your config) not used on the kubernetes backend: they bind folders of this machine into a Docker session, and a cluster session runs on another machine"
-unset _shared _k _f
+unset _shared _k _v
 # The size: flags over the config (k8s_require loaded it). A request above the configured limit
 # with no limit given raises the limit to it: asking for more than the default ceiling means
 # wanting it.
@@ -289,8 +290,9 @@ sel=$(k8s_node_selector) || exit 1
 # This version's images, before anything is applied: without them the session's pods wait on
 # pulls that never succeed, and the create fails minutes later saying only "not ready"
 # (k8s_images_check says why it asks the node rather than this machine's build record).
-# A create stopped half way through the check removes its Deployment as it goes (aidc kill
-# removes one left anyway: it carries the session's label).
+# A create stopped half way through the check removes its Deployment as it goes. One left anyway
+# is removed by `aidc clean-env <name>` (it carries the session's label) or by the next create of
+# that name (k8s_images_check deletes it first); not by aidc kill, which finds no session in it.
 trap 'k8s_kubectl -n "$ns" delete deployment "${NAME}-image-check" --ignore-not-found --wait=false >/dev/null || err "remove the image check by hand: kubectl -n ${ns} delete deployment ${NAME}-image-check"; exit 130' INT TERM
 k8s_images_check "$ns" "$NAME" "$sel" || exit 1
 trap - INT TERM

@@ -692,14 +692,30 @@ assert_not_has "no share_* in any config: nothing said of them" "not used on the
 cp "$HOME/.config/aidc/config.yaml" "$SCRATCH/config.keep"
 printf 'share_plugins: true\n' >> "$HOME/.config/aidc/config.yaml"
 printf 'share_scratchpad: true\n' > "$REPO_CFG"
-out=$(run create demo --backend kubernetes)
+out=$(run create demo --backend kubernetes --trust-repo-config)
 assert_has "share_plugins and share_scratchpad turned on in a config: said once, with why" \
     "share_plugins and share_scratchpad (in your config) not used on the kubernetes backend: they bind folders of this machine into a Docker session, and a cluster session runs on another machine" "$out"
+out=$(run create demo --backend kubernetes)
+assert_has "a repo's share_scratchpad: true without --trust-repo-config is not named (it is set aside)" \
+    "share_plugins (in your config) not used" "$out"
 printf 'share_scratchpad: false\n' > "$REPO_CFG"
 out=$(run create demo --backend kubernetes)
 assert_has "...one turned off is not named" "share_plugins (in your config) not used" "$out"
 assert_has "...and the create goes on" "session demo is ready" "$out"
-cp "$SCRATCH/config.keep" "$HOME/.config/aidc/config.yaml"; rm -f "$REPO_CFG"
+printf 'share_plugins: false\n' > "$REPO_CFG"
+out=$(run create demo --backend kubernetes)
+assert_not_has "a global true turned off by the project's false: not named (the merged value is off)" \
+    "not used on the kubernetes backend" "$out"
+cp "$SCRATCH/config.keep" "$HOME/.config/aidc/config.yaml"
+printf 'share_plugins: true\n' > "$REPO_CFG"
+out=$(run create demo --backend kubernetes)
+assert_not_has "a repo's true without --trust-repo-config: not named (set aside, not on)" \
+    "not used on the kubernetes backend" "$out"
+out=$(run create demo --backend kubernetes --trust-repo-config)
+assert_has "...with --trust-repo-config: named" "share_plugins (in your config) not used on the kubernetes backend" "$out"
+rm -f "$REPO_CFG"
+out=$(run create demo --backend kubernetes)
+assert_not_has "set in no config (the defaults are true): not named" "not used on the kubernetes backend" "$out"
 
 echo "=== aidc kill --backend kubernetes ==="
 out=$(K_EXISTS=1 run kill demo --backend kubernetes)

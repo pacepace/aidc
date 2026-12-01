@@ -320,7 +320,13 @@ async def status(name: str) -> dict[str, Any]:
     # the event loop, the only thread that changes it.
     result = await asyncio.to_thread(com.run_cli, ["status", name, *backend.cli_backend_args()])
     if result["exit"] != 0:
-        return com.envelope_err(result["stderr"] or "status failed", result, code="cli_failed")
+        # A session that does not exist is no_such_session, as every other tool says it,
+        # whichever backend's CLI refused; any other failure, or one where whether the
+        # session exists cannot be told, stays cli_failed.
+        said = result["stderr"] or "status failed"
+        if (await tn.session_instance(name))[0] == tn.SESSION_GONE:
+            return com.envelope_err(said, result, code="no_such_session")
+        return com.envelope_err(said, result, code="cli_failed")
     report, found = await asyncio.gather(
         session_report(name), headless.container_runs(backend.target(name)))
     # Prompts sent to the session and not pasted yet, each with why it waits.

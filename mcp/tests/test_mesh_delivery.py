@@ -19,6 +19,7 @@ from aidc_mcp.service import callbacks as cbk
 from aidc_mcp.service import delivery as dlv
 from aidc_mcp.service import invoke as inv
 from aidc_mcp.service import state as ss
+from tests.meshcall import POD_ID
 from tests.statefiles import dead_letters
 from tests.test_transcript_delivery import (
     Recorder,
@@ -28,7 +29,7 @@ from tests.test_transcript_delivery import (
     _user,
 )
 
-SUBJECT = mesh.delivery_subject("ns", "0f8e2a4c-6b1d-4e3f-9a7c-5d2b8e1f0a36")
+SUBJECT = mesh.delivery_subject("ns", POD_ID)
 
 
 class FakeBroker:

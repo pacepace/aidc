@@ -400,6 +400,10 @@ default is the MCP endpoint alone.
   is already in a session's input box.
 
 ### Fixed
+- **`session_status` names a session that does not exist `no_such_session`**, as every other
+  tool does, on both backends. It returned `cli_failed` whenever `aidc status` refused, so a
+  caller could not tell a missing session from a CLI that failed. Any other failure, or one
+  where whether the session exists cannot be told, is still `cli_failed`.
 - **The git agent gets the broker's login the first time it moves to the broker.** Filling its
   new Claude folder from its old one copied the old folder's 0755 over the 0770 aidc gave it, so
   the broker could not write the agent's credentials ("could not write git's credentials") until

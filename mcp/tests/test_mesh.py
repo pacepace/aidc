@@ -361,7 +361,7 @@ def _env(tmp_path, **over):
 
 
 #: a tool pod's id as the platform registers it: its tool_pods.id, a canonical uuid
-POD = "0f8e2a4c-6b1d-4e3f-9a7c-5d2b8e1f0a36"
+POD = meshcall.POD_ID
 
 
 def test_the_mesh_settings_name_what_is_missing(tmp_path):
@@ -546,3 +546,20 @@ async def test_the_face_starts_again_after_its_tool_server_stops_on_an_error(
     assert face.channel in mesh.cbk.channels()
     await face.stop()
     assert face.channel not in mesh.cbk.channels()
+
+
+def test_a_result_that_already_names_a_platform_code_keeps_it():
+    """with_platform_code leaves a result that names its own platform code as it is, even
+    when its aidc code maps to another one."""
+    from threetears.tool_contract import ToolResult
+
+    from aidc_mcp.tearstools.base import with_platform_code
+    given = ToolResult(success=False, content="{}", error="busy", error_code="CONFLICT",
+                       metadata={"error_code": "invalid_argument"})
+    assert with_platform_code(given) is given
+
+
+def test_a_mesh_config_built_directly_refuses_a_pod_id_that_is_not_canonical(tmp_path):
+    with pytest.raises(mesh.MeshConfigError):
+        mesh.MeshConfig(nats_url="nats://n:4222", namespace="ns", pod_id="Pod-7", issuer="i",
+                        key_file=tmp_path / "k.pem", customer_id="c")

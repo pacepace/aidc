@@ -101,6 +101,11 @@ class MeshConfig:
     key_file: Path
     customer_id: str
 
+    def __post_init__(self) -> None:
+        # one spelling of the pod id however the config was built (it names the subject
+        # and the identity's kid), not only through from_env
+        _require_canonical_uuid(self.pod_id)
+
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> MeshConfig:
         env = dict(os.environ) if env is None else env

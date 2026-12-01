@@ -124,7 +124,7 @@ mcp:
   faces: local              # local (the MCP endpoint), mesh (a 3tears mesh), or both, from one server
   mesh_nats_url: ""         # mesh: the mesh's NATS, e.g. nats://nats.mesh.example:4222
   mesh_namespace: ""        # mesh: its subject namespace (3tears when empty)
-  mesh_pod_id: ""           # mesh: the tool pod id the mesh registered for this server
+  mesh_pod_id: ""           # mesh: the tool_pods.id the mesh registered for this server (a uuid, lower case, hyphenated)
   mesh_issuer: ""           # mesh: the issuer the hub's verifier pins for that pod id
   mesh_key_file: ""         # mesh: this server's Ed25519 identity key, a PKCS#8 PEM file
   mesh_customer_id: ""      # mesh: the customer claim of its own identity (3tears-platform when empty)

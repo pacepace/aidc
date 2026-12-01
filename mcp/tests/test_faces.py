@@ -1,12 +1,13 @@
 """Faces by config (TRS-19): local (the default), mesh, or both, from one process; and what
 the server says of itself at /status (the faces, the mesh face's state, the failed audit
-publishes)."""
+publishes and each delivery channel's counts)."""
 import json
 
 import pytest
 from starlette.testclient import TestClient
 
 from aidc_mcp import auth, faces, server
+from aidc_mcp.service import callbacks as cbk
 
 TOKEN = "faces-token"
 H = {"Authorization": f"Bearer {TOKEN}"}
@@ -92,6 +93,17 @@ def test_local_alone_has_no_mesh_and_status_says_so(token):
         assert _initialize(c).status_code == 200
         status = c.get("/status", headers=H).json()
     assert status["faces"] == "local" and status["mesh"] is None
+
+
+def test_status_shows_each_delivery_channels_counts(token):
+    cbk.channel_counts["probe"] = {"published": 2, "failed_attempts": 1, "dead_lettered": 0}
+    try:
+        with TestClient(server.build_app(served=frozenset({"local"}))) as c:
+            status = c.get("/status", headers=H).json()
+        assert status["delivery_channels"]["probe"] == {
+            "published": 2, "failed_attempts": 1, "dead_lettered": 0}
+    finally:
+        cbk.channel_counts.pop("probe", None)
 
 
 def test_status_is_behind_the_bearer(token):

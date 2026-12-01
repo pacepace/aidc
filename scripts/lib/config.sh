@@ -121,6 +121,13 @@ mcp:
                             # writes Claude's per-project memory on the HOST, so turning this on
                             # mounts your home into the aidc-mcp container. Off, the tool is not
                             # offered at all.
+  faces: local              # local (the MCP endpoint), mesh (a 3tears mesh), or both, from one server
+  mesh_nats_url: ""         # mesh: the mesh's NATS, e.g. nats://nats.mesh.example:4222
+  mesh_namespace: ""        # mesh: its subject namespace (3tears when empty)
+  mesh_pod_id: ""           # mesh: the tool pod id the mesh registered for this server
+  mesh_issuer: ""           # mesh: the issuer the hub's verifier pins for that pod id
+  mesh_key_file: ""         # mesh: this server's Ed25519 identity key, a PKCS#8 PEM file
+  mesh_jwks_root_key: ""    # mesh: the hub's JWKS root public key the server pins (not a secret)
 
 # Only relevant if an orchestrator drives sessions over MCP: where session_invoke_async /
 # session_send POST results back.
@@ -740,14 +747,22 @@ aidc_callback_url_warning() {
 
 mcp_load_settings() {
     # Read mcp.bind_address and mcp.port from global config into
-    # AIDC_MCP_BIND_ADDRESS / AIDC_MCP_PORT (defaults 127.0.0.1 / 7878).
+    # AIDC_MCP_BIND_ADDRESS / AIDC_MCP_PORT (defaults 127.0.0.1 / 7878), and the faces with
+    # the mesh face's settings (mcp.faces, mcp.mesh_*) into AIDC_MCP_FACES / AIDC_MCP_MESH_*.
     # Prefer yq when present, otherwise use the nested-aware awk parser.
     local cfg
     cfg=$(_aidc_global_config_file)
     AIDC_MCP_BIND_ADDRESS="127.0.0.1"
     AIDC_MCP_PORT="7878"
     AIDC_MCP_SESSION_CREATE="false"
-    export AIDC_MCP_BIND_ADDRESS AIDC_MCP_PORT AIDC_MCP_SESSION_CREATE
+    AIDC_MCP_FACES="local"
+    AIDC_MCP_MESH_NATS_URL="" AIDC_MCP_MESH_NAMESPACE="" AIDC_MCP_MESH_POD_ID=""
+    AIDC_MCP_MESH_ISSUER="" AIDC_MCP_MESH_KEY_FILE="" AIDC_MCP_MESH_CUSTOMER_ID=""
+    AIDC_MCP_MESH_JWKS_ROOT_KEY=""
+    export AIDC_MCP_MESH_JWKS_ROOT_KEY
+    export AIDC_MCP_BIND_ADDRESS AIDC_MCP_PORT AIDC_MCP_SESSION_CREATE AIDC_MCP_FACES \
+        AIDC_MCP_MESH_NATS_URL AIDC_MCP_MESH_NAMESPACE AIDC_MCP_MESH_POD_ID \
+        AIDC_MCP_MESH_ISSUER AIDC_MCP_MESH_KEY_FILE AIDC_MCP_MESH_CUSTOMER_ID
     [ -n "$cfg" ] || return 0
 
     local b="" p="" c=""
@@ -766,8 +781,101 @@ mcp_load_settings() {
     [ -n "$b" ] && AIDC_MCP_BIND_ADDRESS="$b"
     [ -n "$p" ] && AIDC_MCP_PORT="$p"
     [ "$c" = "true" ] && AIDC_MCP_SESSION_CREATE="true"
-    export AIDC_MCP_BIND_ADDRESS AIDC_MCP_PORT AIDC_MCP_SESSION_CREATE
+    local key var v
+    for key in faces mesh_nats_url mesh_namespace mesh_pod_id mesh_issuer mesh_key_file \
+            mesh_customer_id mesh_jwks_root_key; do
+        v=""
+        if _aidc_has_yq; then
+            v=$(aidc_yq ".mcp.${key}" "$cfg" 2>/dev/null || printf '')
+            [ "$v" = "null" ] && v=""
+        fi
+        [ -n "$v" ] || v=$(_aidc_yaml_nested "$cfg" "mcp" "$key")
+        [ -n "$v" ] || continue
+        var="AIDC_MCP_$(printf '%s' "$key" | tr '[:lower:]' '[:upper:]')"
+        printf -v "$var" '%s' "$v"
+    done
+    [ -z "$AIDC_MCP_MESH_KEY_FILE" ] || AIDC_MCP_MESH_KEY_FILE=$(_aidc_expand_path "$AIDC_MCP_MESH_KEY_FILE")
+    export AIDC_MCP_BIND_ADDRESS AIDC_MCP_PORT AIDC_MCP_SESSION_CREATE AIDC_MCP_FACES \
+        AIDC_MCP_MESH_NATS_URL AIDC_MCP_MESH_NAMESPACE AIDC_MCP_MESH_POD_ID \
+        AIDC_MCP_MESH_ISSUER AIDC_MCP_MESH_KEY_FILE AIDC_MCP_MESH_CUSTOMER_ID \
+        AIDC_MCP_MESH_JWKS_ROOT_KEY
 }
+
+# mcp_mesh_on: whether mcp.faces (after mcp_load_settings) includes the mesh face.
+mcp_mesh_on() {
+    case "$AIDC_MCP_FACES" in mesh|both) return 0 ;; esac
+    return 1
+}
+
+# mcp_faces_check: whether the faces (mcp_load_settings) can be served: mcp.faces is local, mesh
+# or both, and the mesh face, when on, has its NATS URL, pod id, issuer and a readable key file.
+# Says each problem on stderr and returns 1, so `aidc mcp start` refuses before it changes
+# anything rather than starting a server that refuses to start.
+mcp_faces_check() {
+    local bad=0
+    case "$AIDC_MCP_FACES" in
+        local|mesh|both) ;;
+        *) printf '[aidc] error: mcp.faces %s: expected local, mesh or both\n' "$AIDC_MCP_FACES" >&2
+           return 1 ;;
+    esac
+    mcp_mesh_on || return 0
+    case "$AIDC_MCP_MESH_NATS_URL" in
+        nats://?*|tls://?*) ;;
+        *) printf '[aidc] error: mcp.mesh_nats_url %s: expected nats://<host>:<port> (or tls://)\n' \
+               "${AIDC_MCP_MESH_NATS_URL:-(not set)}" >&2; bad=1 ;;
+    esac
+    [ -n "$AIDC_MCP_MESH_POD_ID" ] \
+        || { printf '[aidc] error: mcp.mesh_pod_id is not set: the tool pod id the mesh registered for this server\n' >&2; bad=1; }
+    [ -n "$AIDC_MCP_MESH_ISSUER" ] \
+        || { printf '[aidc] error: mcp.mesh_issuer is not set: the issuer the hub verifies this server'"'"'s identity with\n' >&2; bad=1; }
+    if [ -z "$AIDC_MCP_MESH_KEY_FILE" ] || [ ! -r "$AIDC_MCP_MESH_KEY_FILE" ]; then
+        printf '[aidc] error: mcp.mesh_key_file %s: this server'"'"'s Ed25519 identity key (PKCS#8 PEM) cannot be read\n' \
+            "${AIDC_MCP_MESH_KEY_FILE:-(not set)}" >&2
+        bad=1
+    fi
+    [ "$bad" = 0 ]
+}
+
+# mcp_faces_env: the server's environment for its faces, one NAME=value a line: AIDC_MCP_FACES,
+# and with the mesh face on, its settings, the key at /aidc-mesh/identity-key.pem in the
+# server (both backends mount it there), and the hub's JWKS root key under the name 3tears
+# reads it by (THREETEARS_HUB_JWKS_ROOT_PUBLIC_KEY: the server verifies the hub's signed JWKS
+# with it).
+MCP_MESH_KEY_IN_SERVER=/aidc-mesh/identity-key.pem
+mcp_faces_env() {
+    printf 'AIDC_MCP_FACES=%s\n' "$AIDC_MCP_FACES"
+    mcp_mesh_on || return 0
+    printf 'AIDC_MCP_MESH_NATS_URL=%s\n' "$AIDC_MCP_MESH_NATS_URL"
+    printf 'AIDC_MCP_MESH_NAMESPACE=%s\n' "${AIDC_MCP_MESH_NAMESPACE:-3tears}"
+    printf 'AIDC_MCP_MESH_POD_ID=%s\n' "$AIDC_MCP_MESH_POD_ID"
+    printf 'AIDC_MCP_MESH_ISSUER=%s\n' "$AIDC_MCP_MESH_ISSUER"
+    printf 'AIDC_MCP_MESH_KEY_FILE=%s\n' "$MCP_MESH_KEY_IN_SERVER"
+    [ -z "$AIDC_MCP_MESH_CUSTOMER_ID" ] || printf 'AIDC_MCP_MESH_CUSTOMER_ID=%s\n' "$AIDC_MCP_MESH_CUSTOMER_ID"
+    [ -z "$AIDC_MCP_MESH_JWKS_ROOT_KEY" ] \
+        || printf 'THREETEARS_HUB_JWKS_ROOT_PUBLIC_KEY=%s\n' "$AIDC_MCP_MESH_JWKS_ROOT_KEY"
+}
+
+# mcp_status_jq: the jq program `aidc mcp status` reads the server's /status with (in the
+# server's own container, which has jq): its faces, and with the mesh face on, whether it is
+# connected and registered, its tools, its failed audit publishes and its deliveries.
+mcp_status_jq() {
+    cat <<'EOF_MCP_STATUS_JQ'
+"  faces:       \(.faces)",
+(if .mesh then
+  "  mesh:        \(if .mesh.ready then "registered" elif .mesh.connected then "connected, not registered yet" else "not connected" end) (pod \(.mesh.pod_id), \(.mesh.nats_url), namespace \(.mesh.namespace))",
+  "  mesh tools:  \(.mesh.tools)\(if (.mesh.refused_tools | length) > 0 then ", refused by the registry: " + ([.mesh.refused_tools[] | "\(.name) (\(.code))"] | join(", ")) else "" end)",
+  "  mesh audit:  \(.mesh.audit_publish_failures) failed publish(es) since the server started",
+  "  deliveries:  \(.mesh.delivery_subject): \(.mesh.deliveries.published // 0) published, \(.mesh.deliveries.failed_attempts // 0) failed attempt(s), \(.mesh.deliveries.dead_lettered // 0) dead-lettered",
+  (if .mesh.jwks_root_pinned == false then "  mesh jwks:   no hub JWKS root key pinned (mcp.mesh_jwks_root_key)" else empty end),
+  (if (.mesh.last_error // "") != "" then "  mesh error:  \(.mesh.last_error)" else empty end)
+else empty end)
+EOF_MCP_STATUS_JQ
+}
+
+# mcp_status_script: the shell the server's container runs for `aidc mcp status`: its /status,
+# with its own token, through jq (mcp_status_jq is $1).
+# shellcheck disable=SC2016,SC2034  # expanded in the server's container; read by cmd-mcp.sh and k8s/mcp.sh
+MCP_STATUS_SCRIPT='curl -fsS --max-time 5 -H "Authorization: Bearer $(cat "${AIDC_MCP_TOKEN_FILE:-/aidc-config/mcp-token}")" "http://127.0.0.1:${AIDC_MCP_PORT:-7878}/status" | jq -r "$1"'
 
 # The host directories aidc-mcp is given, as `<host>|<mount>` pairs, one per line.
 #

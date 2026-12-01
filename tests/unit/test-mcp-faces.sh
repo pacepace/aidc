@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# Unit tests for the MCP server's faces on Docker (TRS-19): `aidc mcp start` serves local, mesh
+# or both by the config's mcp.faces, passes the mesh face's settings to the server and mounts
+# its identity key read-only, refuses a mesh face it cannot start before anything changes, and
+# `aidc mcp status` says what the server says of itself (its faces, the mesh face's state, its
+# failed audit publishes). The settings readers themselves: scripts/lib/config.sh.
+#
+# docker is a PATH stub that records every call; kubectl is the refusing stub. HOME holds the
+# config. Scratch lives under tests/scratch/ INSIDE the repo (gitignored).
+
+set -uo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+SCRATCH="$AIDC_ROOT/tests/scratch/mcp-faces-$$"
+PASS=0
+FAIL=0
+trap 'rm -rf "$SCRATCH"' EXIT INT TERM
+mkdir -p "$SCRATCH/bin" "$SCRATCH/home/.config/aidc"
+
+assert_has() {
+    local desc="$1" needle="$2" hay="$3"
+    case "$hay" in
+        *"$needle"*) echo "  PASS: $desc"; PASS=$((PASS + 1)) ;;
+        *) echo "  FAIL: $desc (no '$needle' in:"; printf '%s\n' "$hay" | tail -15 | sed 's/^/      /'
+           echo "    )"; FAIL=$((FAIL + 1)) ;;
+    esac
+}
+assert_not_has() {
+    local desc="$1" needle="$2" hay="$3"
+    case "$hay" in
+        *"$needle"*) echo "  FAIL: $desc ('$needle' present in:"; printf '%s\n' "$hay" | tail -15 | sed 's/^/      /'
+           echo "    )"; FAIL=$((FAIL + 1)) ;;
+        *) echo "  PASS: $desc"; PASS=$((PASS + 1)) ;;
+    esac
+}
+
+# docker stub: each call's argv on one line of $D_LOG, its arguments one per line in $D_ARGS
+# (for `run`); `ps` names the container when $D_RUNNING=1; `exec ... sh -c` is the server's
+# /status through jq (exit 1 when $D_STATUS_FAIL=1); `image inspect` finds the image.
+cat > "$SCRATCH/bin/docker" <<'STUB_MCP_FACES_x52'
+#!/bin/sh
+printf '%s\n' "$*" >> "$D_LOG"
+case "$1" in
+    info) exit 0 ;;
+    ps) [ "${D_RUNNING:-}" = 1 ] && case "$*" in *"{{.Status}}"*) echo "aidc-mcp Up 1 second" ;; *) echo "aidc-mcp" ;; esac
+        exit 0 ;;
+    image) exit 0 ;;
+    run) shift; for a in "$@"; do printf '%s\n' "$a"; done > "$D_ARGS"; echo "cid"; exit 0 ;;
+    inspect) exit 0 ;;
+    exec) [ "${D_STATUS_FAIL:-}" = 1 ] && exit 1
+        printf '  faces:       mesh\n  mesh:        registered (pod pod-d)\n  mesh audit:  0 failed publish(es) since the server started\n'
+        exit 0 ;;
+esac
+exit 0
+STUB_MCP_FACES_x52
+chmod +x "$SCRATCH/bin/docker"
+printf '#!/bin/sh\nexit 0\n' > "$SCRATCH/bin/sleep"; chmod +x "$SCRATCH/bin/sleep"
+
+export HOME="$SCRATCH/home" D_LOG="$SCRATCH/docker.log" D_ARGS="$SCRATCH/run-args" \
+    XDG_STATE_HOME="$SCRATCH/home/.local/state"
+# docker and kubectl first on PATH are stubs, or the test refuses to run.
+# shellcheck source=lib/stub-tools.sh
+. "$SCRIPT_DIR/lib/stub-tools.sh"
+stub_tools "$SCRATCH/bin"
+
+KEY="$SCRATCH/home/.config/aidc/mesh-key.pem"
+printf -- '-----BEGIN PRIVATE KEY-----\nKEYx52\n-----END PRIVATE KEY-----\n' > "$KEY"
+CFG="$HOME/.config/aidc/config.yaml"
+write_config() {
+    cat > "$CFG" <<CFG_MCP_FACES_x52
+backend: docker
+mcp:
+  bind_address: 127.0.0.1
+  port: 7878
+${1:-}
+CFG_MCP_FACES_x52
+}
+run() { : > "$D_LOG"; : > "$D_ARGS"; ("$AIDC_ROOT/scripts/aidc" mcp "$@" 2>&1 </dev/null); echo "exit=$?"; }
+
+echo "=== local alone, the default ==="
+write_config ""
+out=$(run start)
+assert_has "it starts, local alone" "faces: local" "$out"
+args=$(cat "$D_ARGS")
+assert_has "the server is told its faces" "AIDC_MCP_FACES=local" "$args"
+assert_not_has "...and nothing of a mesh" "AIDC_MCP_MESH_" "$args"
+assert_not_has "...nor a key mounted" "/aidc-mesh" "$args"
+
+echo "=== both faces from one server ==="
+write_config "  faces: both
+  mesh_nats_url: nats://nats.mesh.test:4222
+  mesh_namespace: meshns
+  mesh_pod_id: pod-d
+  mesh_issuer: the-hub
+  mesh_key_file: ~/.config/aidc/mesh-key.pem
+  mesh_jwks_root_key: ROOTx52"
+out=$(run start)
+assert_has "it says where it joins the mesh" "faces: both -- on the mesh at nats://nats.mesh.test:4222 as tool pod pod-d" "$out"
+args=$(cat "$D_ARGS")
+for want in AIDC_MCP_FACES=both AIDC_MCP_MESH_NATS_URL=nats://nats.mesh.test:4222 \
+        AIDC_MCP_MESH_NAMESPACE=meshns AIDC_MCP_MESH_POD_ID=pod-d AIDC_MCP_MESH_ISSUER=the-hub \
+        AIDC_MCP_MESH_KEY_FILE=/aidc-mesh/identity-key.pem \
+        THREETEARS_HUB_JWKS_ROOT_PUBLIC_KEY=ROOTx52; do
+    assert_has "the server's environment has ${want%%=*}" "$want" "$args"
+done
+assert_has "the key file (~ expanded) is mounted read-only where the server reads it" \
+    "${KEY}:/aidc-mesh/identity-key.pem:ro" "$args"
+assert_not_has "the key's contents are on no command line" "KEYx52" "$(cat "$D_LOG")"
+
+echo "=== a mesh face that cannot start is refused before anything changes ==="
+write_config "  faces: mesh
+  mesh_nats_url: http://nats.mesh.test:4222
+  mesh_key_file: ${SCRATCH}/none.pem"
+out=$(run start)
+assert_has "a URL that is not NATS's" "mcp.mesh_nats_url http://nats.mesh.test:4222: expected nats://" "$out"
+assert_has "no pod id" "mcp.mesh_pod_id is not set" "$out"
+assert_has "no issuer" "mcp.mesh_issuer is not set" "$out"
+assert_has "a key file that cannot be read" "none.pem: this server's Ed25519 identity key (PKCS#8 PEM) cannot be read" "$out"
+assert_not_has "...and no server is started" "run" "$(cut -d' ' -f1 "$D_LOG")"
+write_config "  faces: api"
+out=$(run start)
+assert_has "a face the server does not have" "mcp.faces api: expected local, mesh or both" "$out"
+assert_not_has "...no server is started" "run" "$(cut -d' ' -f1 "$D_LOG")"
+
+echo "=== status says what the server says of itself ==="
+write_config ""
+out=$(D_RUNNING=1 run status)
+assert_has "its faces" "faces:       mesh" "$out"
+assert_has "the mesh face's state" "mesh:        registered (pod pod-d)" "$out"
+assert_has "its failed audit publishes" "mesh audit:  0 failed publish(es)" "$out"
+assert_has "...read in its own container, with its own token" "exec aidc-mcp sh -c curl" "$(cat "$D_LOG")"
+out=$(D_RUNNING=1 D_STATUS_FAIL=1 run status)
+assert_has "a server that does not answer is said so" "the server did not answer /status" "$out"
+
+echo
+echo "passed: ${PASS}  failed: ${FAIL}"
+[ "$FAIL" -eq 0 ]

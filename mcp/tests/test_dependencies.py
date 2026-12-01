@@ -152,3 +152,11 @@ def test_the_state_store_comes_from_3tears_core_on_the_same_commit():
     names = set(_packages(_lock()))
     assert {"3tears", "asyncpg", "sqlalchemy"} <= names
 
+
+def test_the_one_image_carries_the_mesh_face():
+    # design-13 Q3 (ruled 2026-12-01): one image, its faces chosen by configuration, so the
+    # image installs the mesh extra from the lock and checks the mesh face imports
+    dockerfile = (MCP_DIR / "Dockerfile").read_text(encoding="utf-8")
+    sync = next(line for line in dockerfile.splitlines() if "uv sync" in line)
+    assert "--frozen" in sync and "--no-dev" in sync and "--extra mesh" in sync
+    assert "import aidc_mcp.mesh" in dockerfile

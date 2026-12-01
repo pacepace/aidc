@@ -266,6 +266,16 @@ rev (verify-api, chunk 20):
   - a failed audit publish is counted;
   - each tool answers the same on either face (TRS-19).
 
+## Mesh delivery (built)
+
+Design-13 Q2 was answered "both". With the mesh face on, `SubjectChannel` (mesh.py) is added to
+the service's delivery channels (`service/callbacks.py`). Every callback goes to the webhook and
+to the user's own subject, with one body and one `delivery_id`. Each channel has its own retry,
+dead letter and ledger entry. The full contract is in design-10 D5, "One callback, every
+channel". The subject's name waits on 3tears: at the pinned rev a tool pod is granted no event
+subject of its own. `mesh.delivery_subject` names it, and is marked to take
+`Subjects.tool_pod_events` once that exists.
+
 ## Open questions for the owner
 
 1. ~~Progress on the mesh~~: answered 2026-11-28, carry it through `TearsTool` and the registry

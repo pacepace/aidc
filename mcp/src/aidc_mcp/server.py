@@ -54,6 +54,7 @@ from aidc_mcp import (
 )
 from aidc_mcp import store as state_store
 from aidc_mcp.authz import PERMISSION, AidcAuthorizer
+from aidc_mcp.service import callbacks as cbk
 from aidc_mcp.service import common as com
 from aidc_mcp.service import delivery as dlv
 from aidc_mcp.service import startup as sup
@@ -187,8 +188,8 @@ class _LazyEndpoint:
         await self.transport.endpoint(scope, receive, send)
 
 
-#: what the server says of itself: its faces and the mesh face's state (`aidc mcp status`);
-#: behind the same bearer as the MCP endpoint
+#: what the server says of itself: its faces, the mesh face's state and each delivery
+#: channel's counts (`aidc mcp status`); behind the same bearer as the MCP endpoint
 STATUS_PATH = "/status"
 
 
@@ -237,7 +238,8 @@ def build_app(face: Face | None = None, *, served: frozenset[str] | None = None,
     async def status(_request: Request) -> Response:
         return JSONResponse({
             "version": __version__, "faces": faces.label(served),
-            "mesh": mesh_face.status() if mesh_face is not None else None})
+            "mesh": mesh_face.status() if mesh_face is not None else None,
+            "delivery_channels": {k: dict(v) for k, v in cbk.channel_counts.items()}})
 
     routes = [Route(METRICS_PATH, endpoint=_metrics), Route(STATUS_PATH, endpoint=status)]
     if local:

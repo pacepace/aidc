@@ -1,5 +1,5 @@
 """aidc-mcp's mesh face: the same tools on a 3tears mesh, served by a `ToolServer` on NATS
-(TRS-19..22).
+(TRS-19..22), and the mesh copy of every callback (TRS-24).
 
 **Calls.** Each tool is registered under its mesh name (`aidc.session_send`, TRS-15) with the
 pod identity and key the 3tears platform requires: the server mints its own identity token
@@ -23,6 +23,10 @@ which tool from its per-tool grants, before a call reaches this pod. On top of t
   the access log first, the record of truth in every face (TRS-22). A failed audit publish is
   counted by agent-audit; the count is in the server's status.
 
+**Deliveries.** With the mesh face on, every callback also goes out on the user's own subject
+(`delivery_subject`), as a JetStream publish whose broker acknowledgement is what counts,
+retried and dead-lettered apart from the webhook (service/callbacks.py).
+
 The tools are the local face's own instances (TRS-10): `MeshTool` is the face's adapter over
 one, as 3tears-mcp's bridge is the local face's. It changes what the mesh is shown (no
 `conversation_id`, no list of watched sessions, which the mesh has no way to refresh) and
@@ -32,6 +36,7 @@ what a mesh call may pass, never what the tool does.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import time
 from collections.abc import Iterable
@@ -44,9 +49,11 @@ from threetears.agent.tools.call_scope import current_scope
 from threetears.agent.tools.server import ToolServer
 from threetears.core.security import IdentityMinter
 from threetears.mcp import CallContext
+from threetears.nats import NatsClient, Subject
 from threetears.tool_contract import MCPToolDefinition, TearsTool, ToolResult
 
 from aidc_mcp import audit, authz, faces
+from aidc_mcp.service import callbacks as cbk
 from aidc_mcp.service import common as com
 from aidc_mcp.tearstools import AidcTool, envelope_result
 
@@ -115,6 +122,45 @@ class MeshConfig:
                                            ttl_seconds=_IDENTITY_TTL_SECONDS)
         except Exception as exc:  # prawduct:allow prawduct/broad-except -- a config error at start
             raise MeshConfigError(f"the mesh identity key {self.key_file}: {exc}") from exc
+
+
+# --- the delivery subject (TRS-24) -------------------------------------------------------------
+
+def delivery_subject(namespace: str, pod_id: str) -> str:
+    """The subject this server publishes every callback's mesh copy on: the user's own,
+    named by the server's own pod id (one per user's server, design-12).
+
+    3TEARS-SUBJECT: 3tears grants a tool pod no subject of its own to publish events on yet
+    (subject_permissions._tool_pod at the pinned rev). This is the family proposed upstream
+    (`{ns}.tools.events.{pod}.{event}`); replace this body with
+    `Subjects.tool_pod_events(pod_id, "deliveries", namespace=namespace)` once 3tears has it.
+    Every other line of aidc reads the subject from here."""
+    return f"{namespace}.tools.events.{pod_id}.deliveries"
+
+
+class SubjectChannel:
+    """The mesh copy of a callback (service/callbacks.Channel): its body as JSON on the
+    delivery subject, a JetStream publish that returns once the broker has it, with the
+    delivery_id as the message id, so a retried copy the broker already holds is stored once."""
+
+    name = "mesh"
+
+    def __init__(self, subject: str) -> None:
+        self.subject = subject
+        self._nc: Any = None
+
+    def bind(self, nc: Any) -> None:
+        """The connection to publish on, once the mesh face has one."""
+        self._nc = nc
+
+    async def publish(self, body: dict[str, Any], *, delivery_id: str) -> None:
+        nc = self._nc
+        if nc is None:
+            raise ConnectionError("the mesh face is not connected to NATS yet")
+        await nc.jetstream_publish(
+            subject=Subject.raw(self.subject),
+            payload=json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode(),
+            headers={"Nats-Msg-Id": delivery_id} if delivery_id else None)
 
 
 # --- the tools on the mesh ----------------------------------------------------------------------
@@ -246,6 +292,7 @@ class MeshFace:
     def __init__(self, config: MeshConfig, tools: Iterable[AidcTool]) -> None:
         self.config = config
         self.tools = mesh_tools(tools)
+        self.channel = SubjectChannel(delivery_subject(config.namespace, config.pod_id))
         self.server: ToolServer | None = None
         self._task: asyncio.Task[None] | None = None
         self._stopping = False
@@ -253,9 +300,15 @@ class MeshFace:
         self.started_at = ""
 
     def new_server(self) -> ToolServer:
-        return build_server(self.config, self.tools)
+        server = build_server(self.config, self.tools)
+
+        async def connected(nc: NatsClient) -> None:
+            self.channel.bind(nc)
+        server.add_connected_callback(connected)
+        return server
 
     async def start(self) -> None:
+        cbk.add_channel(self.channel)
         self._task = asyncio.create_task(self._run(), name="aidc-mesh-face")
 
     async def _run(self) -> None:
@@ -264,7 +317,8 @@ class MeshFace:
             self.server = self.new_server()
             self.started_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             audit.log_event("mesh_face_start", pod_id=self.config.pod_id,
-                            namespace=self.config.namespace, tools=len(self.tools))
+                            namespace=self.config.namespace, tools=len(self.tools),
+                            subject=self.channel.subject)
             try:
                 await self.server.serve()
                 if self._stopping:
@@ -274,6 +328,7 @@ class MeshFace:
                 raise
             except Exception as exc:  # prawduct:allow prawduct/broad-except -- logged, restarted
                 self.last_error = f"{type(exc).__name__}: {exc}"[:300]
+            self.channel.bind(None)
             audit.log_event("mesh_face_stopped", pod_id=self.config.pod_id,
                             error=self.last_error, retry_in_s=pause)
             await asyncio.sleep(pause)
@@ -281,6 +336,7 @@ class MeshFace:
 
     async def stop(self) -> None:
         self._stopping = True
+        cbk.remove_channel(self.channel)
         server = self.server
         if server is not None:
             try:
@@ -303,6 +359,10 @@ class MeshFace:
             "refused_tools": [{"name": r.name, "code": r.code, "reason": r.reason}
                               for r in (server.refused_tools if server is not None else ())],
             "audit_publish_failures": audit_publish_failure_count(),
+            # the hub's JWKS root key 3tears verifies the hub's signed key set with
+            "jwks_root_pinned": bool(os.environ.get("THREETEARS_HUB_JWKS_ROOT_PUBLIC_KEY")),
+            "delivery_subject": self.channel.subject,
+            "deliveries": dict(cbk.channel_counts.get(self.channel.name, {})),
             "last_error": self.last_error,
             "started_at": self.started_at,
         }

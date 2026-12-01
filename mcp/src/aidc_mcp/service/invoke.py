@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 
 from aidc_mcp import audit, auth, backend, headless
+from aidc_mcp.service import callbacks as cbk
 from aidc_mcp.service import common as com
 from aidc_mcp.service import config as orc
 from aidc_mcp.service import repos as rps
@@ -305,13 +306,20 @@ async def invoke_async(name: str, prompt: str, conversation_id: str) -> dict[str
         # log the HTTP outcome (non-2xx included), timing, and the exception
         # type + repr so a failed callback says *why*, not just that it failed.
         content_len = len(content)
+        # Its own body, not design-10 D5's: the run's answer and whether it ran. With the
+        # delivery_id every callback carries (TRS-24), the same on its copy on each extra
+        # channel (the mesh subject). One attempt on each, as the webhook has always had.
+        body = {"content": content, "ok": ok, "delivery_id": cbk.new_delivery_id()}
+        for channel in cbk.channels():
+            com.fire(cbk.publish_once(channel, body, session=name,
+                                      conversation_id=conversation_id, attempt=0))
         start = time.monotonic()
         try:
             bearer = auth.load_token()
             async with httpx.AsyncClient(timeout=30) as client:
                 resp = await client.post(
                     callback_url,
-                    json={"content": content, "ok": ok},
+                    json=body,
                     headers={"Authorization": f"Bearer {bearer}"},
                 )
             elapsed_s = round(time.monotonic() - start, 3)

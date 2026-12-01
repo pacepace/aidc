@@ -202,6 +202,14 @@ default is the MCP endpoint alone.
     It is mounted read-only into the server, at `/aidc-mesh/identity-key.pem`.
   - `mcp.mesh_customer_id`: optional; the customer claim of the server's own identity token
     (3tears' platform-pod value when empty).
+  - `mcp.mesh_jwks_root_key`: the hub's JWKS root public key, which the server pins to verify
+    the hub's signed key set (not a secret). Passed as `THREETEARS_HUB_JWKS_ROOT_PUBLIC_KEY`.
+  - On Kubernetes, how the server's pod reaches the mesh's NATS (the pod has no DNS):
+    - `mcp.kubernetes.nats_address`: NATS's IPv4 address as the cluster reaches it (its
+      Service's cluster address when it runs in the cluster); otherwise the URL's host is
+      resolved on your machine;
+    - `mcp.kubernetes.nats_namespace` and `mcp.kubernetes.nats_pod_label` (`app=nats`): NATS's
+      own pods when it runs in the cluster.
   The server mints its own identity token from the key, presents it to NATS (callout auth)
   and on its registration, and answers only calls the mesh's registry forwarded with a
   hub-signed caller identity and a proxy assertion for that call (3tears' rule: no other way
@@ -225,9 +233,26 @@ default is the MCP endpoint alone.
   any tool ran. Each one is also published as a 3tears agent-audit event (`tool.call`). The
   access log stays the record. A publish that fails is counted, and `aidc mcp status` shows
   the count.
+- **Every callback carries `delivery_id`** (design 10 D5), on the webhook too, mesh or not.
+  It is the same on every retry, and on the mesh copy below. A reply's id is derived from the
+  reply, so the same reply re-read after a restart has the same id. A `session_resend` gets a
+  new one. The field is additive: a receiver that does not read it is unchanged. The
+  `session_invoke_async` result carries it too, beside its `content` and `ok`.
+- **With the mesh face on, every callback also goes out on the mesh**, with the same body, on
+  the server's own subject `<namespace>.tools.events.<pod id>.deliveries`. It is published to
+  JetStream with the `delivery_id` as its message id. It is retried on the webhook's schedule
+  and dead-lettered apart from the webhook (dead-letter reason `undelivered:mesh`), and
+  delivered once there from the same watermark. A consumer of both copies handles the first and
+  drops the other by `delivery_id`. Publishing it needs the mesh to grant the server that
+  subject: 3tears does not grant a tool pod one of its own yet.
 - **`aidc mcp status`** reads the server's own `/status` (behind the bearer). It shows the
   faces, and with the mesh face on: whether the face is connected and registered, its tools,
-  any the registry refused, and its failed audit publishes.
+  any the registry refused, its failed audit publishes, and its deliveries on the subject
+  (published, failed attempts, dead-lettered).
+- **On Kubernetes** `aidc mcp start` with the mesh face on keeps the key in the Secret
+  `aidc-mcp-mesh-identity`, replaced on every start; a changed key restarts the server. It
+  allows the pod's egress to NATS in a policy of its own, `aidc-mcp-nats`, and removes both when
+  the mesh face is off.
 - **One image**: `aidc/mcp` now carries the mesh face's packages (the NATS client, the
   3tears tool server, registry client and agent-audit), so it is larger. A server serving
   only its MCP endpoint loads none of them except the modules of the NATS client and 3tears-epoch,

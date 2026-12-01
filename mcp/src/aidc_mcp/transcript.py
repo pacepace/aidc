@@ -144,6 +144,9 @@ class Turn:
     # watch start, or its registration after an MCP restart): it is history, only closed now
     # (live 2026-11-27, a cut-off turn of an earlier run).
     filler_after: float | None = field(default=None, compare=False)
+    # Set when the callback is built: the one id its webhook POST and its mesh subject copy
+    # carry, on every retry of either (design-10 D5, TRS-24). Delivery metadata.
+    delivery_id: str = field(default="", compare=False)
 
     @property
     def is_empty(self) -> bool:

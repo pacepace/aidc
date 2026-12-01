@@ -214,6 +214,35 @@ the orchestrator session and written here before either side builds it.
 | `pasted_at` | string | ISO UTC time the batch carrying those prompts was pasted (the latest paste, when one turn answers several). Present exactly when `prompts` is, on replies. | MCP-44 |
 | `delivery_id` | string | One id per callback, the same on its webhook POST and on its mesh subject copy (TRS-24), and the same on every retry of either: a consumer of both handles the first it sees and drops the other. Always sent. Ruled 2026-12-01 (design-13 Q2); an additive field, so a consumer that does not read it is unchanged. | TRS-24 |
 
+**One callback, every channel (TRS-24, ruled 2026-12-01).** The webhook is always a channel. With
+the mesh face on (`mcp.faces: mesh|both`), every callback also goes out on the user's own mesh
+subject, with the same body, as a JetStream publish. It counts as published once the broker
+acknowledges it, and the broker deduplicates a retried copy because its message id
+(`Nats-Msg-Id`) is the `delivery_id`. Each channel is retried on the webhook's schedule and
+budget (MCP-18) and dead-lettered on its own: a reason `undelivered:mesh` dead letter keeps the
+body it would have published. The delivery ledger records each channel on its own: the
+webhook's entry is the reply's fingerprint as before, and the subject's is `mesh:<fingerprint>`.
+So a reply is published once on each channel, from the same watermark, whatever the other
+channel did. A reply the webhook has and the subject lacks (a restart between the two) is
+published to the subject alone, with the same `delivery_id`, as the bare reply: its prompts were
+attributed when it was first delivered.
+
+How `delivery_id` is made:
+- a reply's is derived from the session, the conversation and its ledger fingerprint, so the
+  same reply read again after a restart carries the same id;
+- a notice about a queued prompt (`prompt_dropped`, `prompt_waiting`) is named by that prompt;
+- a `session_resend` is a new callback asked for on purpose, with a new id, so a consumer that
+  dropped the first copy takes this one.
+
+The subject is `{namespace}.tools.events.{pod id}.deliveries`, the user's own because the
+pod id is their server's. 3tears grants a tool pod no event subject of its own yet; the family
+is proposed upstream, and `mesh.delivery_subject` is the one place that names it.
+
+**The async invoke's result** (`session_invoke_async`) is not this body: it is
+`{"content", "ok", "delivery_id"}`, POSTed to the same callback URL, with the same body on the mesh
+subject. Its `delivery_id` is new for each run. It is sent once on each channel, not retried and
+not dead-lettered, as its webhook always was. An open item for the owner.
+
 **A prompt that will never be pasted** (MCP-33). A queued prompt leaves the queue unpasted only
 when its session is gone: it no longer exists, or a session of the same name is a different
 instance because it was killed and created again (S4 item 5). Each such prompt that came with a

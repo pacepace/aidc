@@ -939,16 +939,24 @@ async def _notify_prompts(name: str, notices: list[tuple[ts.QueuedPrompt, str]],
                       reason="no_conversation" if base else "no_callback_url")
             continue
         digest = hashlib.sha256(f"{q.enqueued_at}\n{q.text}".encode()).hexdigest()[:16]
-        turn = ts.Turn(terminal_uuid=f"{error_code}-{digest}", text=f"{note}\n\n{q.text}",
+        terminal_uuid = f"{error_code}-{digest}"
+        turn = ts.Turn(terminal_uuid=terminal_uuid, text=f"{note}\n\n{q.text}",
                        ok=error_code != "prompt_dropped", prompt_origin="orchestrator",
                        error_code=error_code,
-                       batch=(q.batch_entry(),))
+                       batch=(q.batch_entry(),),
+                       # the notice about this prompt, named by it: one id on every channel
+                       delivery_id=cbk.delivery_id_for("notice", name, q.conversation_id,
+                                                       terminal_uuid))
 
         async def post_fn(t: ts.Turn, attempt: int, cid: str = q.conversation_id) -> bool:
             return await cbk.post_turn(base, cid, t, attempt=attempt, session=name)
 
+        outs: dict[Any, bool] = {}
         try:
-            delivered = await cbk.deliver_with_retry(turn, post_fn=post_fn)
+            hook, outs = await cbk.deliver_everywhere(turn, session=name,
+                                                      conversation_id=q.conversation_id,
+                                                      post_fn=post_fn)
+            delivered = bool(hook)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # prawduct:allow prawduct/broad-except -- report, don't crash
@@ -957,6 +965,10 @@ async def _notify_prompts(name: str, notices: list[tuple[ts.QueuedPrompt, str]],
             delivered = False
         if not delivered:
             cbk.write_dead_letter(Path(ss.WATCHER_STATE_DIR), name, q.conversation_id, turn)
+        for channel, ok in outs.items():
+            if not ok:
+                cbk.write_dead_letter(Path(ss.WATCHER_STATE_DIR), name, q.conversation_id,
+                                      turn, channel=channel)
         audit.log_event(event, session=name, conversation_id=q.conversation_id,
                   delivered=delivered)
 

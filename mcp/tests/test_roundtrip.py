@@ -29,6 +29,7 @@ import pytest
 
 from aidc_mcp import auth, server
 from aidc_mcp import transcript as ts
+from aidc_mcp.service import callbacks as cbk
 from aidc_mcp.service import config as orc
 from aidc_mcp.service import delivery as dlv
 from aidc_mcp.service import sending as snd
@@ -248,6 +249,10 @@ async def test_fresh_session_reply_delivered_exactly_once(harness):
     body = dict(post["json"])
     pasted_at = body.pop("pasted_at")
     assert ts.wall_time({"timestamp": pasted_at}) is not None
+    # delivery_id (TRS-24): named by the reply itself, so the same reply read again after a
+    # restart carries the same id
+    assert body.pop("delivery_id") == cbk.delivery_id_for(
+        "reply", "proj", "conv-1", ts.content_fingerprint("foo() returns the answer."))
     assert body == {"content": "foo() returns the answer.", "ok": True,
                     "source": "agent_watch", "session": "proj",
                     "prompt_origin": "orchestrator", "interrupted": False,
@@ -546,7 +551,9 @@ async def test_a_long_wait_is_reported_once_as_a_status_not_an_error(harness):
     bodies = [p["json"] for p in h.orchestrator.posts]
     assert [b["content"].split("\n\n")[-1] for b in bodies] == ["first", "second"]
     first = bodies[0]
-    assert {k: v for k, v in first.items() if k != "content"} == {
+    # one delivery_id per notice, a different one for each prompt
+    assert len({b["delivery_id"] for b in bodies}) == 2
+    assert {k: v for k, v in first.items() if k not in ("content", "delivery_id")} == {
         "ok": True, "source": "agent_watch", "session": "proj",
         "prompt_origin": "orchestrator", "interrupted": False,
         "error_code": "prompt_waiting",
@@ -589,13 +596,15 @@ async def test_a_prompt_whose_session_is_removed_is_reported_not_delivered(harne
     await _settle_background()
 
     assert "proj" not in ss.pending_sends
-    assert [p["json"] for p in h.orchestrator.posts] == [{
+    assert [{k: v for k, v in p["json"].items() if k != "delivery_id"}
+            for p in h.orchestrator.posts] == [{
         "content": ("[Not delivered: the session 'proj' was removed before this prompt "
                     "could be pasted. It was never seen by the agent.]\n\nreply EIGHT"),
         "ok": False, "source": "agent_watch", "session": "proj",
         "prompt_origin": "orchestrator", "interrupted": False,
         "error_code": "prompt_dropped",
         "prompts": [{"prompt_id": "p-eight", "sent_by": "", "conversation_id": "conv-1"}]}]
+    assert h.orchestrator.posts[0]["json"]["delivery_id"]
     assert h.orchestrator.posts[0]["url"].endswith("/callback/conv-1")
     assert len(dead_letters(h.state, kind="send", session="proj")) == 2
 

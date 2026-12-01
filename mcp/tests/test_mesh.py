@@ -290,6 +290,10 @@ def test_a_key_that_is_not_ed25519_is_refused_at_start(tmp_path):
         config.minter()
 
 
+def test_the_delivery_subject_is_the_servers_own():
+    assert mesh.delivery_subject("ns", "pod-7") == "ns.tools.events.pod-7.deliveries"
+
+
 async def test_the_face_starts_again_after_its_tool_server_stops_on_an_error(
         tmp_path, monkeypatch):
     face = mesh.MeshFace(mesh.MeshConfig.from_env(_env(tmp_path)), build_tools())
@@ -323,5 +327,8 @@ async def test_the_face_starts_again_after_its_tool_server_stops_on_an_error(
     assert len(starts) == 2
     status = face.status()
     assert "platform not ready" in status["last_error"]
+    assert status["delivery_subject"] == "3tears.tools.events.pod-7.deliveries"
     assert "audit_publish_failures" in status
+    assert face.channel in mesh.cbk.channels()
     await face.stop()
+    assert face.channel not in mesh.cbk.channels()

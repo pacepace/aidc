@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
 # desc: Update the aidc CLI itself (installer, Homebrew, or git checkout).
 #
-# Usage: aidc update [--check] [--version vX.Y.Z]
+# Usage: aidc update [--check] [--beta] [--version vX.Y.Z]
 #
 # Detects how this copy of aidc was installed and runs the matching update:
 #
-#   installer   re-runs the latest release's install.sh (the README's curl
-#               one-liner). Installs alongside the old version and flips the
-#               ~/.local/bin/aidc symlink; the old dir stays for rollback.
-#   brew        `brew upgrade aidc`
+#   installer   re-runs the latest release's install.sh (the README's curl one-liner), which
+#               installs beside the old version and flips the ~/.local/bin/aidc symlink, then
+#               removes the older versions (install.sh --prune): going back is a reinstall
+#               with --version, so nothing old is kept (owner ruling 2026-12-01).
+#   brew        `brew upgrade` of the installed formula; to reach another formula (--version,
+#               --beta, a beta's next line, a beta reaching the release) it uninstalls the
+#               installed one and installs the other, checks the `aidc` command is there and
+#               puts the old one back when it is not, so Homebrew users never do it by hand
+#               and no old version is left behind. A formula pinned with --version stays.
 #   git         `git pull --ff-only` in the checkout
 #
 # This updates the CLI only. Container images are built from the CLI's tree,
@@ -27,25 +32,37 @@ REPO="pacepace/aidc"
 INSTALLER_URL="https://github.com/${REPO}/releases/latest/download/install.sh"
 
 CHECK=0
+BETA=0
 WANT=""
 while [ $# -gt 0 ]; do
     case "$1" in
         -h|--help)
             cat <<'HELP'
-aidc update [--check] [--version vX.Y.Z]
+aidc update [--check] [--beta] [--version vX.Y.Z]
 
 Update the aidc CLI to the latest release, using whichever method installed
 this copy (install.sh, Homebrew, or a git checkout).
 
   --check            report the installed and latest versions; change nothing
-  --version vX.Y.Z   install that release instead of the latest (installer
-                     installs only)
+  --version vX.Y.Z   install that release or beta instead of the latest. On
+                     Homebrew it swaps your formula for the tap's aidc@X.Y
+                     (which holds that line's newest release: it says when
+                     that is not the one asked for) and the old one is
+                     uninstalled; the latest release is the plain aidc
+  --beta             move to the newest beta (or newer release); without it a
+                     release install never gets a beta
+A beta install (one made with --version or --beta) follows the newest release,
+betas included, so it is offered the next beta and then the release (on
+Homebrew, back on the plain aidc); a release install follows the latest release
+only, and an aidc@X.Y pinned with --version stays on its line. --version and
+--beta are for installer and Homebrew copies, not a git checkout.
 
 Images are built from the CLI's tree, so after updating run `aidc rebuild`,
 then `aidc upgrade <session>` for each running session.
 HELP
             exit 0 ;;
         --check) CHECK=1; shift ;;
+        --beta) BETA=1; shift ;;
         --version)
             [ $# -ge 2 ] || die "--version needs an argument"
             WANT="$2"; shift 2 ;;
@@ -55,11 +72,29 @@ done
 
 KIND="$(aidc_install_kind "$AIDC_ROOT")"
 CURRENT="${AIDC_VERSION:-$(head -n1 "${AIDC_ROOT}/VERSION")}"
-LATEST="$(aidc_latest_release_tag "$REPO" || true)"
-
+if [ "$KIND" = git ] && { [ -n "$WANT" ] || [ "$BETA" = 1 ]; }; then
+    die "--version and --beta apply to installer and Homebrew copies (this one is a git checkout: check out the tag you want)"
+fi
+# A beta install, or --beta, follows the newest release betas included (GitHub's latest never
+# names one); a release install the latest release.
+FOLLOW_BETAS=0
+if [ "$BETA" = 1 ] || aidc_is_prerelease "$CURRENT"; then FOLLOW_BETAS=1; fi
+STABLE="$(aidc_latest_release_tag "$REPO" || true)"
+if [ "$FOLLOW_BETAS" = 1 ]; then
+    LATEST="$(aidc_newest_release_tag "$REPO" || true)"
+    LATEST_IS="newest, betas included ($([ "$BETA" = 1 ] && echo '--beta' || echo 'this is a beta'))"
+    # Without the newest tag, the installer's and Homebrew's default is the latest release,
+    # which would replace a beta with an older version (and the installer then prunes the beta).
+    if [ -z "$LATEST" ] && [ "$CHECK" = 0 ] && [ -z "$WANT" ] && [ "$KIND" != git ]; then
+        die "could not learn the newest release from GitHub (betas included); nothing was changed"
+    fi
+else
+    LATEST="$STABLE"
+    LATEST_IS="latest"
+fi
 info "installed: aidc ${CURRENT} (${KIND}: ${AIDC_ROOT})"
 if [ -n "$LATEST" ]; then
-    info "latest:    aidc ${LATEST}"
+    info "latest:    aidc ${LATEST} (${LATEST_IS})"
 else
     info "latest:    (could not reach the GitHub releases API)"
 fi
@@ -72,8 +107,11 @@ if [ "$CHECK" = 1 ]; then
     esac
 fi
 
-if [ -n "$WANT" ] && [ "$KIND" != installer ]; then
-    die "--version applies to installer-managed copies only (this one is ${KIND})"
+# Following betas, the newest is asked for by its tag: the installer's and Homebrew's defaults
+# are the latest release.
+if [ "$FOLLOW_BETAS" = 1 ] && [ -z "$WANT" ] && [ -n "$LATEST" ] && [ "$KIND" != git ] \
+        && [ "$(aidc_semver_cmp "$CURRENT" "$LATEST")" = "-1" ]; then
+    WANT="$LATEST"
 fi
 
 if [ -z "$WANT" ] && [ -n "$LATEST" ] && [ "$KIND" != git ]; then
@@ -96,12 +134,51 @@ case "$KIND" in
         else
             bash "${tmp}/install.sh"
         fi
+        # The versions installed before stay on disk otherwise; going back is a reinstall
+        # (aidc update --version), so none is kept.
+        bash "${tmp}/install.sh" --prune || info "could not remove the older versions (install.sh --prune)"
         ;;
     brew)
         require_cmd brew
         formula="$(aidc_brew_formula "$AIDC_ROOT")"
-        info "running: brew upgrade ${formula}"
-        brew upgrade "$formula"
+        target="$formula"
+        if [ -n "$WANT" ] && ! aidc_is_prerelease "$WANT" && [ "$WANT" = "$STABLE" ]; then
+            # The latest release is the unversioned formula's: that is the package to be on
+            # (a beta install reaching the release leaves aidc@X.Y for it).
+            target=aidc
+        elif [ -n "$WANT" ]; then
+            target="$(aidc_brew_line_formula "$WANT")"
+        fi
+        if [ "$target" = "$formula" ]; then
+            info "running: brew upgrade ${formula}"
+            brew upgrade "$formula"
+        else
+            # Another formula: both install the `aidc` command (the versioned ones declare the
+            # conflict), so the one installed now is uninstalled first, never left behind
+            # unlinked, and put back if the new one does not install.
+            info "running: brew uninstall ${formula}; brew install pacepace/aidc/${target}"
+            brew uninstall "$formula" || die "brew could not uninstall ${formula}; nothing was changed"
+            put_back() {
+                err "$1; putting ${formula} back"
+                brew uninstall "$target" >/dev/null 2>&1 || true
+                brew install "pacepace/aidc/${formula}" \
+                    || err "and could not put ${formula} back: brew install pacepace/aidc/${formula}"
+                exit 1
+            }
+            brew install "pacepace/aidc/${target}" || put_back "brew could not install ${target}"
+            # An aidc@X.Y the tap published before 2.0.0-beta.2 is keg-only and links no
+            # command: link it, and never leave the user without an aidc command.
+            brew link --overwrite --force "$target" >/dev/null 2>&1 || true
+            prefix="$(brew --prefix 2>/dev/null || true)"
+            if [ -z "$prefix" ] || [ ! -x "${prefix}/bin/aidc" ]; then
+                put_back "${target} installed but gives no aidc command (an older formula in the tap)"
+            fi
+        fi
+        if [ -n "$WANT" ]; then
+            got="$(brew list --versions "$target" 2>/dev/null | awk '{print $NF}')"
+            [ -z "$got" ] || [ "v${got}" = "$WANT" ] \
+                || info "Homebrew's ${target} holds ${got}, not ${WANT#v}: the tap keeps one version a line"
+        fi
         ;;
     git)
         require_cmd git

@@ -14,6 +14,18 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 ## [Unreleased]
 
 ### Added
+- **Moving between versions with `aidc update`, on Homebrew too.** `aidc update --version vX.Y.Z`
+  and the new `aidc update --beta` work for Homebrew installs: aidc uninstalls the installed
+  formula and installs the tap's `aidc@X.Y` (or `aidc`, for the latest release), putting the old
+  one back if the new one does not install. A beta install's `aidc update` follows the next
+  beta and then the release (GitHub's latest skips pre-releases), and reaching the release puts
+  a Homebrew user back on the unversioned `aidc`. A release install never gets a beta unless
+  asked. An installer update removes the older versions' folders.
+
+### Fixed
+- **`aidc@X.Y` links the `aidc` command.** The versioned formula was keg-only with no
+  `bin/aidc`, so linking it gave no command; it now installs `bin/aidc` and declares the
+  conflict with `aidc`, so the two are swapped, never both left installed.
 - **`aidc images prune [--dry-run] [--backend docker|kubernetes]`.** Removes aidc's images of
   older versions, on either backend, keeping the current version's, any newer version's (an
   older CLI must not remove them from a shared registry) and any a container or pod still uses.

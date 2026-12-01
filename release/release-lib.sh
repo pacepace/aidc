@@ -19,13 +19,7 @@
 # hyphen or a dot, before any build metadata. v2.0.0.rc1 counts, so a dot-joined tag can never
 # slip through as a full release and move aidc.rb.
 release_is_prerelease() { # tag
-    local core="${1#v}"
-    core="${core%%+*}"
-    case "$core" in
-        *-*) return 0 ;;
-        *.*.*.*) return 0 ;;
-    esac
-    return 1
+    aidc_is_prerelease "$1"
 }
 
 # Check a tag against the GitHub release's prerelease flag ("true", "false", or empty on a

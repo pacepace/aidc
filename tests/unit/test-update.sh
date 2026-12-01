@@ -83,6 +83,8 @@ eq "beta below rc (words compared as text)" -1 "$(aidc_semver_cmp v2.0.0-beta.3 
 eq "a number below a word"     -1 "$(aidc_semver_cmp v2.0.0-1 v2.0.0-alpha)"
 eq "a shorter list first"      -1 "$(aidc_semver_cmp v2.0.0-beta v2.0.0-beta.1)"
 eq "rc1 and rc2 without a dot" -1 "$(aidc_semver_cmp v1.3.1-rc1 v1.3.1-rc2)"
+eq "a dot-joined rc is below its release, as aidc_is_prerelease says it is one" -1 "$(aidc_semver_cmp v2.0.0.rc1 v2.0.0)"
+eq "...and two dot-joined ones compare"  -1 "$(aidc_semver_cmp v2.0.0.rc1 v2.0.0.rc2)"
 yn() { if AIDC_VERSION_TAG="$1" aidc_newer_version_tag "$2"; then echo yes; else echo no; fi; }
 eq "newer: a later release"            yes "$(yn v2.0.0-beta.1 v2.0.0)"
 eq "newer: a later beta"               yes "$(yn v2.0.0-beta.1 v2.0.0-beta.2)"
@@ -113,13 +115,39 @@ case "\$url" in
     *releases/latest)
         [ -z "\${CURL_FAIL:-}" ] || exit 22
         printf '{"tag_name": "%s"}\n' "\${LATEST_TAG}" ;;
+    *releases?per_page=50)
+        [ -z "\${CURL_FAIL:-}" ] || exit 22
+        if [ -n "\${COMPACT:-}" ]; then
+            for t in \${ALL_TAGS:-\$LATEST_TAG}; do printf '{"tag_name":"%s","x":1},' "\$t"; done; echo
+        else
+            for t in \${ALL_TAGS:-\$LATEST_TAG}; do printf '{"tag_name": "%s"},\n' "\$t"; done
+        fi ;;
     *) exit 22 ;;
 esac
 STUB
-for s in brew git; do
-    printf '#!/usr/bin/env bash\necho "%s $*" >> "%s"\n' "$s" "$TMP/calls.log" > "$TMP/bin/$s"
-done
+printf '#!/usr/bin/env bash\necho "git $*" >> "%s"\n' "$TMP/calls.log" > "$TMP/bin/git"
+# brew: logs its argv; `install pacepace/aidc/$BREW_FAIL_INSTALL` fails.
+cat > "$TMP/bin/brew" <<STUB_BREW_UPDATE_x89
+#!/usr/bin/env bash
+echo "brew \$*" >> "$TMP/calls.log"
+# --prefix: a prefix whose bin/aidc exists, unless BREW_NO_LINK (an older keg-only formula
+# links no command); list --versions prints \$BREW_GOT as the installed version.
+if [ "\$1" = --prefix ]; then
+    if [ -n "\${BREW_NO_LINK:-}" ]; then echo "$TMP/brew-nolink"; else echo "$TMP/brew-prefix"; fi
+    exit 0
+fi
+if [ "\$1 \$2" = "list --versions" ]; then
+    [ -z "\${BREW_GOT:-}" ] || echo "\$3 \${BREW_GOT}"
+    exit 0
+fi
+if [ "\$1" = install ] && [ -n "\${BREW_FAIL_INSTALL:-}" ] && [ "\$2" = "pacepace/aidc/\${BREW_FAIL_INSTALL}" ]; then
+    exit 1
+fi
+exit 0
+STUB_BREW_UPDATE_x89
 chmod +x "$TMP/bin/"*
+mkdir -p "$TMP/brew-prefix/bin" "$TMP/brew-nolink"
+printf '#!/bin/sh\n' > "$TMP/brew-prefix/bin/aidc"; chmod +x "$TMP/brew-prefix/bin/aidc"
 
 # Run cmd-update.sh against a fake root of the given kind. Args after the
 # latest tag go to the command. Combined output lands in $TMP/out.log, the
@@ -135,16 +163,17 @@ run_update() { # root current_version latest_tag args...
         bash "$cmd" "$@" > "$TMP/out.log" 2>&1
     RC=$?
 }
-calls() { grep -v '^curl ' "$TMP/calls.log" | tr '\n' ';'; }
+# What was run, without the lookups (curl, brew --prefix, brew list --versions).
+calls() { grep -v -e '^curl ' -e '^brew --prefix' -e '^brew list --versions' "$TMP/calls.log" | tr '\n' ';'; }
 said() { grep -c -- "$1" "$TMP/out.log"; }
 
 echo
 echo "-- dispatch: installer --"
 run_update "$TMP/share/aidc/aidc-1.3.0" v1.3.0 v1.3.1
 eq "exit 0" 0 "$RC"
-eq "runs the downloaded install.sh with no args" "install.sh ;" "$(calls)"
+eq "runs the downloaded install.sh with no args, then prunes the older versions" "install.sh ;install.sh --prune;" "$(calls)"
 run_update "$TMP/share/aidc/aidc-1.3.0" v1.3.0 v1.3.1 --version v1.3.1
-eq "--version is passed through" "install.sh --version v1.3.1;" "$(calls)"
+eq "--version is passed through" "install.sh --version v1.3.1;install.sh --prune;" "$(calls)"
 
 echo
 echo "-- dispatch: brew --"
@@ -153,9 +182,71 @@ eq "exit 0" 0 "$RC"
 eq "runs brew upgrade aidc" "brew upgrade aidc;" "$(calls)"
 run_update "$TMP/Cellar/aidc@1.3/1.3.0/libexec" v1.3.0 v1.3.1
 eq "versioned keg upgrades its own formula" "brew upgrade aidc@1.3;" "$(calls)"
-run_update "$TMP/Cellar/aidc/1.3.0/libexec" v1.3.0 v1.3.1 --version v1.3.1
-eq "--version refused for brew" 1 "$RC"
-eq "and nothing ran" "" "$(calls)"
+run_update "$TMP/Cellar/aidc/1.9.10/libexec" v1.9.10 v1.9.10 --version v2.0.0-beta.2
+eq "--version from the unversioned formula exits 0" 0 "$RC"
+eq "...installs the tap's line and makes it your aidc" \
+    "brew uninstall aidc;brew install pacepace/aidc/aidc@2.0;brew link --overwrite --force aidc@2.0;" "$(calls)"
+BREW_FAIL_INSTALL="aidc@2.0" run_update "$TMP/Cellar/aidc/1.9.10/libexec" v1.9.10 v1.9.10 --version v2.0.0-beta.2
+eq "...and when the new one will not install, the old one is put back" \
+    "brew uninstall aidc;brew install pacepace/aidc/aidc@2.0;brew uninstall aidc@2.0;brew install pacepace/aidc/aidc;" "$(calls)"
+eq "...failing the update" 1 "$RC"
+BREW_NO_LINK=1 run_update "$TMP/Cellar/aidc/1.9.10/libexec" v1.9.10 v1.9.10 --version v2.0.0-beta.2
+eq "...and when the new one gives no aidc command (an older keg-only formula), the old one is put back" \
+    "brew uninstall aidc;brew install pacepace/aidc/aidc@2.0;brew link --overwrite --force aidc@2.0;brew uninstall aidc@2.0;brew install pacepace/aidc/aidc;" "$(calls)"
+eq "...failing the update" 1 "$RC"
+eq "...saying why" 1 "$(said 'gives no aidc command')"
+BREW_GOT="2.0.0-beta.1" run_update "$TMP/Cellar/aidc/1.9.10/libexec" v1.9.10 v1.9.10 --version v2.0.0-beta.2
+eq "...and says when the tap's line holds another version than asked" 1 "$(said 'holds 2.0.0-beta.1, not 2.0.0-beta.2')"
+run_update "$TMP/Cellar/aidc@1.9/1.9.10/libexec" v1.9.10 v2.0.0
+eq "a line pinned with --version stays pinned: plain update upgrades that formula" "brew upgrade aidc@1.9;" "$(calls)"
+run_update "$TMP/Cellar/aidc@2.0/2.0.0-beta.1/libexec" v2.0.0-beta.1 v1.9.10 --version v2.0.0-beta.2
+eq "--version on the same line upgrades that formula" "brew upgrade aidc@2.0;" "$(calls)"
+ALL_TAGS="v1.9.10 v2.0.0-beta.2 v2.0.0-beta.1" run_update "$TMP/Cellar/aidc@2.0/2.0.0-beta.1/libexec" v2.0.0-beta.1 v1.9.10
+eq "a beta's plain update follows the next beta, not the latest release" "brew upgrade aidc@2.0;" "$(calls)"
+eq "...and says it looked at betas" 1 "$(said 'betas included')"
+ALL_TAGS="v1.9.10 v2.0.0-beta.2 v2.1.0-beta.1" run_update "$TMP/Cellar/aidc@2.0/2.0.0-beta.2/libexec" v2.0.0-beta.2 v1.9.10
+eq "...onto the next line's formula when the newest beta is there" \
+    "brew uninstall aidc@2.0;brew install pacepace/aidc/aidc@2.1;brew link --overwrite --force aidc@2.1;" "$(calls)"
+
+ALL_TAGS="v2.0.0 v2.0.0-beta.2" run_update "$TMP/Cellar/aidc@2.0/2.0.0-beta.2/libexec" v2.0.0-beta.2 v2.0.0
+eq "a beta on aidc@2.0 is not stranded there: the release moves it to the unversioned aidc" \
+    "brew uninstall aidc@2.0;brew install pacepace/aidc/aidc;brew link --overwrite --force aidc;" "$(calls)"
+run_update "$TMP/Cellar/aidc/2.0.0/libexec" v2.0.0 v2.0.0 --version v1.9.10
+eq "--version of an older line pins its versioned formula" \
+    "brew uninstall aidc;brew install pacepace/aidc/aidc@1.9;brew link --overwrite --force aidc@1.9;" "$(calls)"
+
+echo
+echo "-- a pre-release install follows the newest release, pre-releases included --"
+ALL_TAGS="v1.9.10 v2.0.0-beta.2 v2.0.0-beta.1" run_update "$TMP/share/aidc/aidc-2.0.0-beta.1" v2.0.0-beta.1 v1.9.10
+eq "installer: the next beta by its tag (install.sh's default is the latest release)" "install.sh --version v2.0.0-beta.2;install.sh --prune;" "$(calls)"
+ALL_TAGS="v1.9.10 v2.0.0-beta.1" run_update "$TMP/share/aidc/aidc-2.0.0-beta.1" v2.0.0-beta.1 v1.9.10
+eq "the newest beta is up to date (never back to the latest release)" "" "$(calls)"
+eq "...and says so" 1 "$(said 'already up to date')"
+ALL_TAGS="v2.0.0 v2.0.0-beta.2" run_update "$TMP/share/aidc/aidc-2.0.0-beta.2" v2.0.0-beta.2 v2.0.0 --check
+eq "--check on a beta reports the release" 1 "$(said 'update available')"
+run_update "$TMP/clone" v1.3.0 v1.3.1 --version v1.3.1
+eq "--version is refused for a git checkout" 1 "$RC"
+run_update "$TMP/clone" v1.3.0 v1.3.1 --beta
+eq "...and so is --beta" 1 "$RC"
+eq "...running nothing" "" "$(calls)"
+CURL_FAIL=1 run_update "$TMP/share/aidc/aidc-2.0.0-beta.1" v2.0.0-beta.1 v1.9.10
+eq "a beta that cannot learn the newest release changes nothing (never the latest release over it)" "" "$(calls)"
+eq "...and fails, saying why" 1 "$RC"
+eq "..." 1 "$(said 'could not learn the newest release')"
+COMPACT=1 ALL_TAGS="v1.9.10 v2.0.0-beta.2 v2.0.0-beta.1" run_update "$TMP/share/aidc/aidc-2.0.0-beta.1" v2.0.0-beta.1 v1.9.10
+eq "the releases list is read on one line as well as pretty-printed" "install.sh --version v2.0.0-beta.2;install.sh --prune;" "$(calls)"
+
+echo
+echo "-- a release install gets a beta only with --beta --"
+ALL_TAGS="v1.9.10 v2.0.0-beta.2" run_update "$TMP/share/aidc/aidc-1.9.10" v1.9.10 v1.9.10
+eq "plain update: up to date on the latest release, though a beta is out" "" "$(calls)"
+ALL_TAGS="v1.9.10 v2.0.0-beta.2" run_update "$TMP/share/aidc/aidc-1.9.10" v1.9.10 v1.9.10 --beta
+eq "--beta: the newest beta, by its tag" "install.sh --version v2.0.0-beta.2;install.sh --prune;" "$(calls)"
+ALL_TAGS="v1.9.10 v2.0.0-beta.2" run_update "$TMP/Cellar/aidc/1.9.10/libexec" v1.9.10 v1.9.10 --beta
+eq "--beta on Homebrew: the beta's line, made your aidc" \
+    "brew uninstall aidc;brew install pacepace/aidc/aidc@2.0;brew link --overwrite --force aidc@2.0;" "$(calls)"
+ALL_TAGS="v1.9.10 v2.0.0-beta.2" run_update "$TMP/Cellar/aidc/1.9.10/libexec" v1.9.10 v1.9.10
+eq "plain update on Homebrew stays on the release (up to date, nothing run)" "" "$(calls)"
 
 echo
 echo "-- dispatch: git --"
@@ -181,7 +272,7 @@ CURL_FAIL=1 run_update "$TMP/share/aidc/aidc-1.3.0" v1.3.0 v1.3.1 --check
 eq "--check exits 1 with no latest" 1 "$RC"
 eq "and says the API was unreachable" 1 "$(said 'could not reach')"
 CURL_FAIL=1 run_update "$TMP/share/aidc/aidc-1.3.0" v1.3.0 v1.3.1
-eq "plain run still updates (cannot prove current, so try)" "install.sh ;" "$(calls)"
+eq "plain run still updates (cannot prove current, so try)" "install.sh ;install.sh --prune;" "$(calls)"
 
 echo
 echo "-- unknown layout --"

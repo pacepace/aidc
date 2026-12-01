@@ -71,7 +71,14 @@ make install
 
 However you installed it, `aidc update` moves the CLI to the latest release the
 same way: it re-runs the installer, runs `brew upgrade` on the installed
-formula, or fast-forwards the checkout, whichever applies. `aidc update --check` only reports. The CLI
+formula, or fast-forwards the checkout, whichever applies, and leaves no older version behind (the
+installer's older folders are removed; Homebrew swaps one formula for another, never keeping both).
+`aidc update --check` only reports. A release install never gets a beta unless you ask:
+`aidc update --beta` moves to the newest beta, `aidc update --version vX.Y.Z` to a release or
+beta (on Homebrew it swaps `aidc` for the tap's `aidc@X.Y`, which holds that line's newest
+version, and back to `aidc` when the version you move to is the latest release; an older line
+pinned this way stays pinned). A beta install's `aidc update` follows the next beta, then the
+release. The CLI
 and the images are separate: after an update, `aidc rebuild` bakes images at
 the new version, then `aidc upgrade <session>` swaps each running session onto
 them. The last version's images stay until `aidc images prune` removes them (on a cluster,

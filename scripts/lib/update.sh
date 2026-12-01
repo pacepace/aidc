@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Library for `aidc update`: how was this CLI installed, and is a newer
-# release out? Pure functions -- no network, no docker -- so tests/unit can
-# pin them without a daemon. Bash 3.2 compatible (no sort -V: BSD sort on
+# release out? Pure functions apart from the two GitHub release lookups
+# (curl, which tests/unit stubs) -- no docker -- so tests/unit can pin them
+# without a daemon. Bash 3.2 compatible (no sort -V: BSD sort on
 # macOS has no such flag).
 
 # Print how the aidc tree rooted at $1 was installed:
@@ -44,9 +45,16 @@ aidc_brew_formula() { # root
 aidc_semver_cmp() { # a b
     local a="${1#v}" b="${2#v}"
     a="${a%%+*}"; b="${b%%+*}"
-    local ac="${a%%-*}" bc="${b%%-*}" ap="" bp=""
-    case "$a" in *-*) ap="${a#*-}" ;; esac
-    case "$b" in *-*) bp="${b#*-}" ;; esac
+    # The pre-release follows a hyphen, or a dot after X.Y.Z (v2.0.0.rc1), as aidc_is_prerelease.
+    local ac bc ap="" bp=""
+    case "$a" in
+        *-*) ac="${a%%-*}"; ap="${a#*-}" ;;
+        *) ac="$(printf '%s' "$a" | cut -d. -f1-3)"; [ "$ac" = "$a" ] || ap="${a#"$ac".}" ;;
+    esac
+    case "$b" in
+        *-*) bc="${b%%-*}"; bp="${b#*-}" ;;
+        *) bc="$(printf '%s' "$b" | cut -d. -f1-3)"; [ "$bc" = "$b" ] || bp="${b#"$bc".}" ;;
+    esac
     local i x y
     for i in 1 2 3; do
         x="$(printf '%s' "$ac" | cut -d. -f"$i")"
@@ -91,6 +99,36 @@ aidc_semver_cmp() { # a b
 aidc_newer_version_tag() { # tag
     printf '%s' "$1" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+([.+_-].*)?$' || return 1
     [ "$(aidc_semver_cmp "${1//_/+}" "${AIDC_VERSION_TAG//_/+}")" = 1 ]
+}
+
+# Succeed when tag $1 is a pre-release: anything after X.Y.Z, joined by a hyphen or a dot,
+# before any build metadata (v2.0.0-beta.1, v2.0.0.rc1). release/release-lib.sh asks the same.
+aidc_is_prerelease() { # tag
+    local core="${1#v}"
+    core="${core%%+*}"
+    case "$core" in *-*|*.*.*.*) return 0 ;; esac
+    return 1
+}
+
+# Print the newest release tag of $1 (owner/repo), pre-releases included, by aidc_semver_cmp;
+# nothing when the API call fails. GitHub's "latest" never names a pre-release, so an install of
+# one follows this instead: it is offered the next beta, then the release.
+aidc_newest_release_tag() { # repo
+    local json tags t best=""
+    json=$(curl -fsSL "https://api.github.com/repos/${1}/releases?per_page=50" 2>/dev/null) || return 0
+    # Every "tag_name": "..." pair, whether the JSON is one line or pretty-printed.
+    tags=$(printf '%s' "$json" | grep -o '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' \
+        | sed 's/.*"\([^"]*\)"$/\1/')
+    for t in $tags; do
+        printf '%s' "$t" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+' || continue
+        if [ -z "$best" ] || [ "$(aidc_semver_cmp "$t" "$best")" = 1 ]; then best="$t"; fi
+    done
+    [ -z "$best" ] || printf '%s\n' "$best"
+}
+
+# Print the Homebrew formula that carries tag $1: aidc@MAJOR.MINOR, the tap's versioned line.
+aidc_brew_line_formula() { # tag
+    printf 'aidc@%s\n' "$(printf '%s' "${1#v}" | cut -d. -f1-2)"
 }
 
 # Print the tag of the latest GitHub release for $1 (owner/repo), or nothing

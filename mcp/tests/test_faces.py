@@ -135,7 +135,7 @@ def test_the_server_refuses_to_start_on_a_mesh_key_that_does_not_load(monkeypatc
     bad.write_text("-----BEGIN PRIVATE KEY-----\nnot a key\n-----END PRIVATE KEY-----\n")
     monkeypatch.setenv(faces.ENV, "mesh")
     monkeypatch.setenv("AIDC_MCP_MESH_NATS_URL", "nats://nats.mesh:4222")
-    monkeypatch.setenv("AIDC_MCP_MESH_POD_ID", "pod-7")
+    monkeypatch.setenv("AIDC_MCP_MESH_POD_ID", "0f8e2a4c-6b1d-4e3f-9a7c-5d2b8e1f0a36")
     monkeypatch.setenv("AIDC_MCP_MESH_ISSUER", "the-hub")
     monkeypatch.setenv("AIDC_MCP_MESH_KEY_FILE", str(bad))
     assert server.main() == 1

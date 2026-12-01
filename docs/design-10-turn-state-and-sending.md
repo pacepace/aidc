@@ -254,9 +254,47 @@ How `delivery_id` is made:
 - a `session_resend` is a new callback asked for on purpose, with a new id, so a consumer that
   dropped the first copy takes this one.
 
-The subject is `{namespace}.tools.events.{pod id}.deliveries`, the user's own because the
-pod id is their server's. 3tears grants a tool pod no event subject of its own yet; the family
-is proposed upstream, and `mesh.delivery_subject` is the one place that names it.
+**The subject, and how an orchestrator reads it.** The subject is 3tears' tool-pod event
+subject for the server's own pod, `Subjects.tool_pod_events(<pod id>, "deliveries")`:
+`{namespace}.tools.events.{pod id}.deliveries`. It is the user's own because the pod id is
+their server's: `mcp.mesh_pod_id`, the `tool_pods.id` the platform registered for that server, a
+uuid in its canonical form (lowercase, hyphenated). The server refuses to start on any other
+spelling, since every subject and grant 3tears renders names the pod that way.
+`mesh.delivery_subject` is the one place in aidc that names the subject.
+
+- **Who may publish.** The tool pod's minted grant publishes on its own subtree,
+  `{namespace}.tools.events.{pod id}.*`, and no other pod's. Nothing else needs granting for
+  the server to publish.
+- **Where it is kept.** The registry declares the stream `{namespace}-tool-events` over
+  `{namespace}.tools.events.>` at its start (`threetears.nats.tool_events.tool_events_stream_name()`).
+  Retention is by limits: an event stays until it is older than the age bound
+  (`THREETEARS_REGISTRY_TOOL_EVENTS_MAX_AGE`, seven days by default) or the stream passes its
+  byte bound (`THREETEARS_REGISTRY_TOOL_EVENTS_MAX_BYTES`, 128 MiB by default, oldest first),
+  read or not. A consumer that was away catches up from it within those bounds.
+- **What a broker loss means.** The stream is on memory storage. A broker restart that loses
+  every copy of it loses every event stored there, and the stream comes back empty. aidc counts
+  a mesh copy delivered once the broker's PubAck arrives (it records `mesh:<fingerprint>` and
+  removes the outbox row then), so a copy PubAck'd and then lost with the broker is not sent
+  again: the webhook copy of the same callback, with the same `delivery_id`, is what still
+  reaches the orchestrator. An orchestrator that needs every callback keeps the webhook on.
+  The broker drops a retried publish it already holds by its message id (`Nats-Msg-Id` =
+  `delivery_id`) only inside the stream's duplicate window; a consumer still drops a second
+  copy by `delivery_id` itself.
+- **Who may read, and how.** A consumer is an agent pod (the orchestrator's) that the operator
+  granted this server's pod on the agent's registry row. The hub's auth callout passes it to
+  `build_permissions(Principal.AGENT_POD, ..., tool_pod_event_grants=[<the server's pod id>])`,
+  which grants one consumer on the `{namespace}-tool-events` stream, filtered to
+  `{namespace}.tools.events.{pod id}.*` (or one event of it, `.deliveries`), and pinned to the one
+  consumer name `tool_events_consumer_name(<agent id>, <pod id>)`
+  (`tool-events-<agent uuid hex>-<pod uuid hex>`). The orchestrator creates that consumer itself,
+  durable so it keeps its place across its restarts, with a raw request to
+  `$JS.API.CONSUMER.CREATE.{namespace}-tool-events.<that name>.<the filter>` (3tears has no client
+  helper for it, and CONSUMER.INFO is not granted, so it creates rather than looks the consumer
+  up; a create on its own existing name updates it). It acknowledges each event once it has
+  handled it, so an acknowledged event is not delivered again, and it drops a callback whose
+  `delivery_id` it has already handled from the webhook. Every replica of the orchestrator's
+  agent shares the one consumer. No other agent can create a consumer under that name or read
+  another pod's events.
 
 **The async invoke's result** (`session_invoke_async`) is not this body: it is
 `{"content", "ok", "delivery_id"}`, POSTed to the same callback URL, with the same body on the mesh

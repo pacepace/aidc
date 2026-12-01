@@ -102,7 +102,7 @@ case "$*" in
             while [ "$1" != "--" ]; do shift; done; shift
             PATH="$K_FAILING_CURL:$PATH" exec "$@"
         fi
-        printf '  faces:       both\n  mesh:        registered (pod pod-a)\n  mesh audit:  2 failed publish(es) since the server started\n' ;;
+        printf '  faces:       both\n  mesh:        registered (pod 0000000a-0000-4000-8000-00000000000a)\n  mesh audit:  2 failed publish(es) since the server started\n' ;;
     *"exec deployment/aidc-mcp -c mcp -- df"*) printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x 5000 4000 1000 %s%% /var/lib/aidc-mcp\n' "${K_DF:-12}" ;;
     *"get configmap aidc-mcp-config"*) [ -z "${K_HELD:-}" ] || printf 'clusters:\n  - cluster: {server: "https://%s"}\n' "$K_HELD" ;;
     *"get networkpolicy aidc-mcp"*)
@@ -619,7 +619,7 @@ mesh_cfg() {
 mcp:
   faces: ${1:-both}
   mesh_nats_url: nats://nats.mesh.test:4222
-  mesh_pod_id: ${2-pod-a}
+  mesh_pod_id: ${2-0000000a-0000-4000-8000-00000000000a}
   mesh_issuer: the-hub
   mesh_key_file: ${KEY}
   mesh_jwks_root_key: ROOTPUBx41
@@ -632,11 +632,11 @@ CFG_MESH_K8S_x41
 }
 mesh_cfg both
 out=$(run start)
-assert_has "it starts with both faces and says so" "faces: both -- on the mesh at nats://nats.mesh.test:4222 as tool pod pod-a" "$out"
+assert_has "it starts with both faces and says so" "faces: both -- on the mesh at nats://nats.mesh.test:4222 as tool pod 0000000a-0000-4000-8000-00000000000a" "$out"
 assert_has "exit 0" "exit=0" "$out"
 envs=$(pod '.containers[0].env' | jq -c 'map({(.name): .value}) | add')
 assert_eq "the faces and the mesh's settings are the server's environment; the key at /aidc-mesh" \
-    '["both","nats://nats.mesh.test:4222","3tears","pod-a","the-hub","/aidc-mesh/identity-key.pem"]' \
+    '["both","nats://nats.mesh.test:4222","3tears","0000000a-0000-4000-8000-00000000000a","the-hub","/aidc-mesh/identity-key.pem"]' \
     "$(printf '%s' "$envs" | jq -c '[.AIDC_MCP_FACES, .AIDC_MCP_MESH_NATS_URL, .AIDC_MCP_MESH_NAMESPACE, .AIDC_MCP_MESH_POD_ID, .AIDC_MCP_MESH_ISSUER, .AIDC_MCP_MESH_KEY_FILE]')"
 assert_eq "the hub's JWKS root key, under the name 3tears reads it by" '"ROOTPUBx41"' \
     "$(printf '%s' "$envs" | jq -c '.THREETEARS_HUB_JWKS_ROOT_PUBLIC_KEY')"

@@ -28,7 +28,7 @@ from tests.test_transcript_delivery import (
     _user,
 )
 
-SUBJECT = mesh.delivery_subject("ns", "pod-1")
+SUBJECT = mesh.delivery_subject("ns", "0f8e2a4c-6b1d-4e3f-9a7c-5d2b8e1f0a36")
 
 
 class FakeBroker:

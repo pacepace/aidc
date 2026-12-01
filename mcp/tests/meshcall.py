@@ -53,7 +53,8 @@ from threetears.registry.proxy import CallProxy, ProxyCallResponse
 from aidc_mcp import mesh
 
 NAMESPACE = "aidctest"
-POD_ID = "aidc-mcp-pod"
+#: the server's tool pod id: a tool_pods.id, a canonical uuid, as 3tears names a tool pod
+POD_ID = "0f8e2a4c-6b1d-4e3f-9a7c-5d2b8e1f0a36"
 
 
 class PodNats:

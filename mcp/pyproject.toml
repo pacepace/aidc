@@ -104,18 +104,18 @@ constraint-dependencies = [
 # included, names the same rev; tests/test_dependencies.py fails when they differ. These move
 # to released versions before aidc 2.0 ships.
 [tool.uv.sources]
-3tears-mcp = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/mcp" }
-3tears-tool-contract = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/tool-contract" }
-3tears-tool-schema = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/tool-schema" }
-3tears-observe = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/observe" }
-3tears = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/core" }
-3tears-interfaces = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/interfaces" }
-3tears-nats = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/nats" }
-3tears-agent-tools = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/agent/tools" }
-3tears-agent-audit = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/agent/audit" }
-3tears-agent-acl = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/agent/acl" }
-3tears-agent-memory = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/agent/memory" }
-3tears-registry = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/registry" }
-3tears-epoch = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/epoch" }
-3tears-langgraph = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/langgraph" }
-3tears-search = { git = "https://github.com/pacepace/3tears", rev = "6a411494810cadd91397be90f6df07738330163f", subdirectory = "packages/search" }
+3tears-mcp = { git = "https://github.com/pacepace/3tears", rev = "9ef4286f989719fcab5a9aaf8c41b60af26f3cfa", subdirectory = "packages/mcp" }
+3tears-tool-contract = { git = "https://github.com/pacepace/3tears", rev = "9ef4286f989719fcab5a9aaf8c41b60af26f3cfa", subdirectory = "packages/tool-contract" }
+3tears-tool-schema = { git = "https://github.com/pacepace/3tears", rev = "9ef4286f989719fcab5a9aaf8c41b60af26f3cfa", subdirectory = "packages/tool-schema" }
+3tears-observe = { git = "https://github.com/pacepace/3tears", rev = "9ef4286f989719fcab5a9aaf8c41b60af26f3cfa", subdirectory = "packages/observe" }
+3tears = { git = "https://github.com/pacepace/3tears", rev = "9ef4286f989719fcab5a9aaf8c41b60af26f3cfa", subdirectory = "packages/core" }
+3tears-interfaces = { git = "https://github.com/pacepace/3tears", rev = "9ef4286f989719fcab5a9aaf8c41b60af26f3cfa", subdirectory = "packages/interfaces" }
+3tears-nats = { git = "https://github.com/pacepace/3tears", rev = "9ef4286f989719fcab5a9aaf8c41b60af26f3cfa", subdirectory = "packages/nats" }
+3tears-agent-tools = { git = "https://github.com/pacepace/3tears", rev = "9ef4286f989719fcab5a9aaf8c41b60af26f3cfa", subdirectory = "packages/agent/tools" }
+3tears-agent-audit = { git = "https://github.com/pacepace/3tears", rev = "9ef4286f989719fcab5a9aaf8c41b60af26f3cfa", subdirectory = "packages/agent/audit" }
+3tears-agent-acl = { git = "https://github.com/pacepace/3tears", rev = "9ef4286f989719fcab5a9aaf8c41b60af26f3cfa", subdirectory = "packages/agent/acl" }
+3tears-agent-memory = { git = "https://github.com/pacepace/3tears", rev = "9ef4286f989719fcab5a9aaf8c41b60af26f3cfa", subdirectory = "packages/agent/memory" }
+3tears-registry = { git = "https://github.com/pacepace/3tears", rev = "9ef4286f989719fcab5a9aaf8c41b60af26f3cfa", subdirectory = "packages/registry" }
+3tears-epoch = { git = "https://github.com/pacepace/3tears", rev = "9ef4286f989719fcab5a9aaf8c41b60af26f3cfa", subdirectory = "packages/epoch" }
+3tears-langgraph = { git = "https://github.com/pacepace/3tears", rev = "9ef4286f989719fcab5a9aaf8c41b60af26f3cfa", subdirectory = "packages/langgraph" }
+3tears-search = { git = "https://github.com/pacepace/3tears", rev = "9ef4286f989719fcab5a9aaf8c41b60af26f3cfa", subdirectory = "packages/search" }

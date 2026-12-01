@@ -49,7 +49,7 @@ case "$1" in
     run) shift; for a in "$@"; do printf '%s\n' "$a"; done > "$D_ARGS"; echo "cid"; exit 0 ;;
     inspect) exit 0 ;;
     exec) if [ "${D_STATUS_FAIL:-}" = 1 ]; then shift 2; PATH="$D_FAILING_CURL:$PATH" exec "$@"; fi
-        printf '  faces:       mesh\n  mesh:        registered (pod pod-d)\n  mesh audit:  0 failed publish(es) since the server started\n'
+        printf '  faces:       mesh\n  mesh:        registered (pod 0000000d-0000-4000-8000-00000000000d)\n  mesh audit:  0 failed publish(es) since the server started\n'
         exit 0 ;;
 esac
 exit 0
@@ -97,15 +97,15 @@ echo "=== both faces from one server ==="
 write_config "  faces: both
   mesh_nats_url: nats://nats.mesh.test:4222
   mesh_namespace: meshns
-  mesh_pod_id: pod-d
+  mesh_pod_id: 0000000d-0000-4000-8000-00000000000d
   mesh_issuer: the-hub
   mesh_key_file: ~/.config/aidc/mesh-key.pem
   mesh_jwks_root_key: ROOTx52"
 out=$(run start)
-assert_has "it says where it joins the mesh" "faces: both -- on the mesh at nats://nats.mesh.test:4222 as tool pod pod-d" "$out"
+assert_has "it says where it joins the mesh" "faces: both -- on the mesh at nats://nats.mesh.test:4222 as tool pod 0000000d-0000-4000-8000-00000000000d" "$out"
 args=$(cat "$D_ARGS")
 for want in AIDC_MCP_FACES=both AIDC_MCP_MESH_NATS_URL=nats://nats.mesh.test:4222 \
-        AIDC_MCP_MESH_NAMESPACE=meshns AIDC_MCP_MESH_POD_ID=pod-d AIDC_MCP_MESH_ISSUER=the-hub \
+        AIDC_MCP_MESH_NAMESPACE=meshns AIDC_MCP_MESH_POD_ID=0000000d-0000-4000-8000-00000000000d AIDC_MCP_MESH_ISSUER=the-hub \
         AIDC_MCP_MESH_KEY_FILE=/aidc-mesh/identity-key.pem \
         THREETEARS_HUB_JWKS_ROOT_PUBLIC_KEY=ROOTx52; do
     assert_has "the server's environment has ${want%%=*}" "$want" "$args"
@@ -123,6 +123,13 @@ assert_has "a URL that is not NATS's" "mcp.mesh_nats_url http://nats.mesh.test:4
 assert_has "no pod id" "mcp.mesh_pod_id is not set" "$out"
 assert_has "no issuer" "mcp.mesh_issuer is not set" "$out"
 assert_has "a key file that cannot be read" "none.pem: this server's Ed25519 identity key (PKCS#8 PEM) cannot be read" "$out"
+assert_not_has "...and no server is started" "run" "$(cut -d' ' -f1 "$D_LOG")"
+write_config "  faces: mesh
+  mesh_nats_url: nats://nats.mesh.test:4222
+  mesh_pod_id: Pod-7"
+out=$(run start)
+assert_has "a pod id that is not a lower-case hyphenated uuid (the server would refuse it at start)" \
+    "mcp.mesh_pod_id is not a uuid in lower case with hyphens: Pod-7" "$out"
 assert_not_has "...and no server is started" "run" "$(cut -d' ' -f1 "$D_LOG")"
 write_config "  faces: api"
 out=$(run start)
@@ -151,7 +158,7 @@ echo "=== status says what the server says of itself ==="
 write_config ""
 out=$(D_RUNNING=1 run status)
 assert_has "its faces" "faces:       mesh" "$out"
-assert_has "the mesh face's state" "mesh:        registered (pod pod-d)" "$out"
+assert_has "the mesh face's state" "mesh:        registered (pod 0000000d-0000-4000-8000-00000000000d)" "$out"
 assert_has "its failed audit publishes" "mesh audit:  0 failed publish(es)" "$out"
 assert_has "...read in its own container, with its own token" "exec aidc-mcp sh -c said=\$(curl" "$(cat "$D_LOG")"
 out=$(D_RUNNING=1 D_STATUS_FAIL=1 run status)

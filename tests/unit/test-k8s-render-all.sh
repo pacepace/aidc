@@ -49,7 +49,7 @@ kubernetes:
 mcp:
   faces: both
   mesh_nats_url: nats://nats.mesh.test:4222
-  mesh_pod_id: pod-r
+  mesh_pod_id: 0000000e-0000-4000-8000-00000000000e
   mesh_issuer: the-hub
   mesh_key_file: ~/.config/aidc/mesh-key.pem
   state_l3_url_file: ~/.config/aidc/state-l3-url

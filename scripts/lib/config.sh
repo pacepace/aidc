@@ -845,8 +845,13 @@ mcp_faces_check() {
         *) printf '[aidc] error: mcp.mesh_nats_url %s: expected nats://<host>:<port> (or tls://)\n' \
                "${AIDC_MCP_MESH_NATS_URL:-(not set)}" >&2; bad=1 ;;
     esac
-    [ -n "$AIDC_MCP_MESH_POD_ID" ] \
-        || { printf '[aidc] error: mcp.mesh_pod_id is not set: the tool pod id the mesh registered for this server\n' >&2; bad=1; }
+    if [ -z "$AIDC_MCP_MESH_POD_ID" ]; then
+        printf '[aidc] error: mcp.mesh_pod_id is not set: the tool pod id the mesh registered for this server\n' >&2; bad=1
+    elif ! printf '%s' "$AIDC_MCP_MESH_POD_ID" | grep -qxE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'; then
+        # the server refuses any other spelling at start (mesh.py, the identity's kid and the
+        # subject name it); refused here first, so a cluster server is never left restarting
+        printf '[aidc] error: mcp.mesh_pod_id is not a uuid in lower case with hyphens: %s\n' "$AIDC_MCP_MESH_POD_ID" >&2; bad=1
+    fi
     [ -n "$AIDC_MCP_MESH_ISSUER" ] \
         || { printf '[aidc] error: mcp.mesh_issuer is not set: the issuer the hub verifies this server'"'"'s identity with\n' >&2; bad=1; }
     if [ -z "$AIDC_MCP_MESH_KEY_FILE" ] || [ ! -r "$AIDC_MCP_MESH_KEY_FILE" ]; then

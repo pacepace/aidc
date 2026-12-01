@@ -24,8 +24,9 @@ which tool from its per-tool grants, before a call reaches this pod. On top of t
   counted by agent-audit; the count is in the server's status.
 
 **Deliveries.** With the mesh face on, every callback also goes out on the user's own subject
-(`delivery_subject`), as a JetStream publish whose broker acknowledgement is what counts,
-retried and dead-lettered apart from the webhook (service/callbacks.py).
+(`delivery_subject`: 3tears' tool-pod event subject for this pod, event `deliveries`), as a
+JetStream publish whose broker acknowledgement is what counts, retried and dead-lettered apart
+from the webhook (service/callbacks.py).
 
 The tools are the local face's own instances (TRS-10): `MeshTool` is the face's adapter over
 one, as 3tears-mcp's bridge is the local face's. It changes what the mesh is shown (no
@@ -43,13 +44,14 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from threetears.agent.audit import audit_publish_failure_count
 from threetears.agent.tools.call_scope import current_scope
 from threetears.agent.tools.server import ToolServer
 from threetears.core.security import IdentityMinter
 from threetears.mcp import CallContext
-from threetears.nats import NatsClient, Subject
+from threetears.nats import NatsClient, Subject, Subjects
 from threetears.tool_contract import MCPToolDefinition, TearsTool, ToolResult
 
 from aidc_mcp import audit, authz, faces
@@ -98,11 +100,14 @@ class MeshConfig:
     def from_env(cls, env: dict[str, str] | None = None) -> MeshConfig:
         env = dict(os.environ) if env is None else env
         wanted = {"AIDC_MCP_MESH_NATS_URL": "the NATS URL",
-                  "AIDC_MCP_MESH_POD_ID": "the pod id the platform registered for this server",
+                  "AIDC_MCP_MESH_POD_ID": "the tool pod id (a uuid) the platform registered for "
+                                          "this server",
                   "AIDC_MCP_MESH_ISSUER": "the issuer the hub's verifier pins for it"}
         missing = [f"{k} ({why})" for k, why in wanted.items() if not env.get(k, "").strip()]
         if missing:
             raise MeshConfigError("the mesh face needs " + ", ".join(missing))
+        pod_id = env["AIDC_MCP_MESH_POD_ID"].strip()
+        _require_canonical_uuid(pod_id)
         key_file = Path(env.get("AIDC_MCP_MESH_KEY_FILE", "/aidc-mesh/identity-key.pem"))
         if not key_file.is_file():
             raise MeshConfigError(
@@ -110,7 +115,7 @@ class MeshConfig:
                 "(AIDC_MCP_MESH_KEY_FILE)")
         config = cls(nats_url=env["AIDC_MCP_MESH_NATS_URL"].strip(),
                      namespace=env.get("AIDC_MCP_MESH_NAMESPACE", "").strip() or "3tears",
-                     pod_id=env["AIDC_MCP_MESH_POD_ID"].strip(),
+                     pod_id=pod_id,
                      issuer=env["AIDC_MCP_MESH_ISSUER"].strip(),
                      key_file=key_file,
                      customer_id=env.get("AIDC_MCP_MESH_CUSTOMER_ID", "").strip()
@@ -132,18 +137,38 @@ class MeshConfig:
             raise MeshConfigError(f"the mesh identity key {self.key_file}: {exc}") from exc
 
 
+def _require_canonical_uuid(pod_id: str) -> None:
+    """Refuse a pod id that is not a uuid in its canonical form (lowercase, hyphenated, as
+    `str(UUID)` renders it). 3tears names a tool pod by its `tool_pods.id` in every subject
+    and grant it renders (its own events, its audit), and the pod id is also the identity's
+    kid and the registration's pod: one spelling everywhere, so the subject this server
+    publishes on is the one its grant names."""
+    try:
+        canonical = str(UUID(pod_id))
+    except ValueError:
+        canonical = ""
+    if pod_id != canonical:
+        raise MeshConfigError(
+            f"AIDC_MCP_MESH_POD_ID {pod_id!r} is not the canonical uuid of a tool pod "
+            "(the tool_pods.id the platform registered for this server, lowercase and "
+            "hyphenated, e.g. 0f8e2a4c-6b1d-4e3f-9a7c-5d2b8e1f0a36)"
+            + (f"; did you mean {canonical}?" if canonical else ""))
+
+
 # --- the delivery subject (TRS-24) -------------------------------------------------------------
+
+#: the event name of a callback's mesh copy, one token under the pod's own event subtree
+DELIVERY_EVENT = "deliveries"
+
 
 def delivery_subject(namespace: str, pod_id: str) -> str:
     """The subject this server publishes every callback's mesh copy on: the user's own,
-    named by the server's own pod id (one per user's server, design-12).
-
-    3TEARS-SUBJECT: 3tears grants a tool pod no subject of its own to publish events on yet
-    (subject_permissions._tool_pod at the pinned rev). This is the family proposed upstream
-    (`{ns}.tools.events.{pod}.{event}`); replace this body with
-    `Subjects.tool_pod_events(pod_id, "deliveries", namespace=namespace)` once 3tears has it.
-    Every other line of aidc reads the subject from here."""
-    return f"{namespace}.tools.events.{pod_id}.deliveries"
+    named by the server's own pod id (one per user's server, design-12). 3tears' tool-pod
+    event subject, `{ns}.tools.events.{pod}.deliveries`: the pod's grant publishes its own
+    subtree, the registry's `{ns}-tool-events` stream holds it, and an agent the operator
+    granted this pod reads it (design-10 D5). Every other line of aidc reads the subject from
+    here."""
+    return str(Subjects.tool_pod_events(pod_id, DELIVERY_EVENT, namespace=namespace))
 
 
 class SubjectChannel:

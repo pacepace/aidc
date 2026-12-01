@@ -239,15 +239,24 @@ default is the MCP endpoint alone.
   new one. The field is additive: a receiver that does not read it is unchanged. The
   `session_invoke_async` result carries it too, beside its `content` and `ok`.
 - **With the mesh face on, every callback also goes out on the mesh**, with the same body, on
-  the server's own subject `<namespace>.tools.events.<pod id>.deliveries`. It is published to
+  the server's own subject `<namespace>.tools.events.<pod id>.deliveries`: 3tears' tool-pod
+  event subject for the server's pod (`Subjects.tool_pod_events(<pod id>, "deliveries")`),
+  held in the registry's `<namespace>-tool-events` stream (memory storage, bounded by age and
+  bytes; a broker restart that loses every copy loses what it held, so the webhook stays the
+  copy that survives that). It is published to
   JetStream with the `delivery_id` as its message id. It is retried on the webhook's schedule
   and dead-lettered apart from the webhook (dead-letter reason `undelivered:mesh`), and
   delivered once there from the same watermark. It never holds back the webhook: the webhook's
   delivery, its record and the next reply go on as before while the mesh copy is retried by a
   task of its own, from a durable outbox that a restart resumes with the same `delivery_id`.
-  A consumer of both copies handles the first and drops the other by `delivery_id`. Publishing
-  it needs the mesh to grant the server that subject: 3tears does not grant a tool pod one of
-  its own yet.
+  A consumer of both copies handles the first and drops the other by `delivery_id`. The
+  server's own grant publishes the subject; an orchestrator reads it as an agent the operator
+  granted the server's pod (`tool_pod_event_grants`), through the one consumer that grant
+  names (design 10 D5).
+- **`mcp.mesh_pod_id` must be the canonical uuid of the server's tool pod** (its
+  `tool_pods.id`: lowercase, hyphenated). Any other spelling refuses the server at start
+  (`server_start_refused`, reason `mesh_config`), naming the canonical form when the value is a
+  uuid written another way.
 - **A mesh identity key that does not load refuses the server at start** (unreadable, or not
   an Ed25519 PEM), logged as `server_start_refused` with reason `mesh_config`.
 - **Dead letters are bounded**: the newest 1000 of each reason are kept (the webhook's, and

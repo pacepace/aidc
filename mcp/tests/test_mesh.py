@@ -267,10 +267,14 @@ async def test_a_tool_answers_the_same_on_either_face(tool_name, arguments, scop
 def _env(tmp_path, **over):
     key = tmp_path / "k.pem"
     meshcall.write_key(key)
-    env = {"AIDC_MCP_MESH_NATS_URL": "nats://nats.mesh:4222", "AIDC_MCP_MESH_POD_ID": "pod-7",
+    env = {"AIDC_MCP_MESH_NATS_URL": "nats://nats.mesh:4222", "AIDC_MCP_MESH_POD_ID": POD,
            "AIDC_MCP_MESH_ISSUER": "the-hub", "AIDC_MCP_MESH_KEY_FILE": str(key)}
     env.update(over)
     return {k: v for k, v in env.items() if v is not None}
+
+
+#: a tool pod's id as the platform registers it: its tool_pods.id, a canonical uuid
+POD = "0f8e2a4c-6b1d-4e3f-9a7c-5d2b8e1f0a36"
 
 
 def test_the_mesh_settings_name_what_is_missing(tmp_path):
@@ -281,6 +285,25 @@ def test_the_mesh_settings_name_what_is_missing(tmp_path):
         mesh.MeshConfig.from_env(_env(tmp_path, AIDC_MCP_MESH_KEY_FILE=str(tmp_path / "none")))
     config = mesh.MeshConfig.from_env(_env(tmp_path))
     assert (config.namespace, config.customer_id) == ("3tears", "3tears-platform")
+    assert config.pod_id == POD
+
+
+@pytest.mark.parametrize(("pod_id", "suggested"), [
+    ("pod-7", None),                                  # not a uuid at all
+    ("*", None),                                      # a wildcard would name every pod
+    (POD.upper(), POD),                               # a uuid, not in its canonical spelling
+    (POD.replace("-", ""), POD),
+    ("{" + POD + "}", POD),
+])
+def test_a_pod_id_that_is_not_a_canonical_uuid_is_refused_at_start(tmp_path, pod_id,
+                                                                  suggested):
+    """3tears names a tool pod by its canonical tool_pods.id in its subjects and grants: a pod
+    id in any other spelling is refused when the settings are read, as a bad key is, never by
+    a publish the broker refuses later."""
+    with pytest.raises(mesh.MeshConfigError) as err:
+        mesh.MeshConfig.from_env(_env(tmp_path, AIDC_MCP_MESH_POD_ID=pod_id))
+    assert "AIDC_MCP_MESH_POD_ID" in str(err.value)
+    assert (suggested in str(err.value)) if suggested else ("did you mean" not in str(err.value))
 
 
 def test_a_key_that_is_not_ed25519_is_refused_at_start(tmp_path):
@@ -379,7 +402,23 @@ async def test_the_restart_pause_starts_again_after_a_healthy_run(tmp_path, monk
 
 
 def test_the_delivery_subject_is_the_servers_own():
-    assert mesh.delivery_subject("ns", "pod-7") == "ns.tools.events.pod-7.deliveries"
+    assert mesh.delivery_subject("ns", POD) == f"ns.tools.events.{POD}.deliveries"
+
+
+def test_the_delivery_subject_is_what_3tears_renders_for_the_pod(tmp_path):
+    """The subject is 3tears' own tool-pod event subject for this pod, inside the subtree its
+    minted grant publishes and a granted consumer filters on, and captured by the stream the
+    registry declares."""
+    from threetears.nats import Subjects
+    config = mesh.MeshConfig.from_env(_env(tmp_path, AIDC_MCP_MESH_NAMESPACE="meshns"))
+    face = mesh.MeshFace(config, build_tools())
+    assert face.channel.subject == str(
+        Subjects.tool_pod_events(POD, "deliveries", namespace="meshns"))
+    granted = str(Subjects.tool_pod_events_pod_wildcard(POD, namespace="meshns"))
+    assert face.channel.subject.startswith(granted.removesuffix("*"))
+    assert "." not in face.channel.subject.removeprefix(granted.removesuffix("*"))
+    captured = str(Subjects.tool_pod_events_wildcard(namespace="meshns"))
+    assert face.channel.subject.startswith(captured.removesuffix(">"))
 
 
 async def test_the_face_starts_again_after_its_tool_server_stops_on_an_error(
@@ -415,7 +454,7 @@ async def test_the_face_starts_again_after_its_tool_server_stops_on_an_error(
     assert len(starts) == 2
     status = face.status()
     assert "platform not ready" in status["last_error"]
-    assert status["delivery_subject"] == "3tears.tools.events.pod-7.deliveries"
+    assert status["delivery_subject"] == f"3tears.tools.events.{POD}.deliveries"
     assert "audit_publish_failures" in status
     assert face.channel in mesh.cbk.channels()
     await face.stop()

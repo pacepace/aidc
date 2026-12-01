@@ -98,7 +98,7 @@ is not in the 3tears repo, so what it supports is unknown here.
 | Resources | none in `3tears-mcp` | **Keep** (owner ruling 2026-11-24): add resource support upstream in `3tears-mcp` (item 4) and serve the same URIs through it (TRS-06). |
 | Dynamic descriptions + `tools/list_changed` (MCP-21) | stateless, not supported | **Keep** (owner ruling 2026-11-24): through upstream stateful mode (item 5) and `McpServer`'s live tool provider (TRS-07). |
 | Blocking `session_invoke` with disconnect cancel | no cancel channel | Keep it in local mode, cancelled through the call context when the client goes away (TRS-09, which retired 1.x's disconnect watcher); on a mesh, offer `session_invoke_async` and `session_interrupt(target="headless")` (blocking calls would sit inside the registry's call deadline). |
-| Webhook delivery to the orchestrator | no push channel in the tool contract | Keep the service's webhook in both modes; **open:** add a NATS-subject delivery for mesh mode, agreed with the orchestrator (design-10 D5's rule for payload changes). |
+| Webhook delivery to the orchestrator | no push channel in the tool contract | Keep the service's webhook in both modes; **answered 2026-12-01 (Q2: both):** with the mesh face on, also publish every callback on the pod's own tool-pod event subject (see "Mesh delivery (built)", design-10 D5). |
 | Bearer token, scope env var | local: identity resolver; mesh: hub-signed caller identity and grants | Local: the bearer resolves to one admin identity, scope as today. Mesh: grants per tool decide who may call; `AIDC_MCP_ALLOWED_SESSIONS` stays as a per-install limit; `conversation_id` must be injected by the hub as the orchestrator injects it today. |
 | `audit.log_event` JSON access log | `3tears-observe` | Structured logs and traces through observe; keep a file sink for the access log, since it is aidc's audit record of tool calls. |
 | `session_create` opt-in (MCP-38) | — | Unchanged: the tool is registered only when enabled. |
@@ -278,9 +278,28 @@ Design-13 Q2 was answered "both". With the mesh face on, `SubjectChannel` (mesh.
 the service's delivery channels (`service/callbacks.py`). Every callback goes to the webhook and
 to the user's own subject, with one body and one `delivery_id`. Each channel has its own retry,
 dead letter and ledger entry. The full contract is in design-10 D5, "One callback, every
-channel". The subject's name waits on 3tears: at the pinned rev a tool pod is granted no event
-subject of its own. `mesh.delivery_subject` names it, and is marked to take
-`Subjects.tool_pod_events` once that exists.
+channel".
+
+The subject is 3tears' tool-pod event subject (3tears' tool-pod events, at the pinned rev):
+`Subjects.tool_pod_events(<pod id>, "deliveries")`, `{ns}.tools.events.{pod id}.deliveries`,
+named in `mesh.delivery_subject` alone. The pod id is the server's `tool_pods.id`, a canonical
+uuid; `MeshConfig` refuses any other spelling at start. For the orchestrator's side:
+
+- the pod's own minted grant publishes `{ns}.tools.events.{pod id}.*`, so the server needs
+  nothing more;
+- the registry declares the stream `{ns}-tool-events` (`tool_events_stream_name()`), limits
+  retention, bounded by age (`THREETEARS_REGISTRY_TOOL_EVENTS_MAX_AGE`, seven days by default)
+  and bytes (`THREETEARS_REGISTRY_TOOL_EVENTS_MAX_BYTES`, 128 MiB by default, oldest first), on
+  memory storage: a broker restart that loses every copy loses the stored events. A mesh copy
+  counts as delivered at its PubAck and is not sent again, so a copy lost with the broker
+  reaches the orchestrator only by its webhook twin;
+- the consumer is an agent pod the operator granted the server's pod:
+  `build_permissions(Principal.AGENT_POD, ..., tool_pod_event_grants=[<pod id>])` grants it one
+  consumer on that stream, filtered to the pod's subtree and pinned to the name
+  `tool_events_consumer_name(<agent id>, <pod id>)`. The agent creates it (durable) by a raw
+  request to `$JS.API.CONSUMER.CREATE.{ns}-tool-events.<name>.<filter>`: 3tears has no client
+  helper, and CONSUMER.INFO is not granted. It acks each event once handled and drops a
+  `delivery_id` it already has from the webhook.
 
 ## Open questions for the owner
 

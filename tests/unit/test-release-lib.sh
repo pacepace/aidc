@@ -65,6 +65,81 @@ printf 'class Aidc < Formula\n  url "https://github.com/pacepace/aidc/archive/re
     > "$SCRATCH/aidc.rb"
 eq "read from its url line"  v1.9.10 "$(release_formula_tag "$SCRATCH/aidc.rb")"
 eq "nothing for no formula"  ""      "$(release_formula_tag "$SCRATCH/none.rb")"
+eq "the sha256 it pins, from its sha256 line" x "$(release_formula_sha "$SCRATCH/aidc.rb")"
+eq "...nothing for no formula" "" "$(release_formula_sha "$SCRATCH/none.rb")"
+
+echo "=== rendering a formula ==="
+TMPL="$AIDC_ROOT/release/Formula/aidc@version.rb.tmpl"
+SHA_A=$(printf 'a%.0s' $(seq 64)) SHA_B=$(printf 'b%.0s' $(seq 64)) SHA_C=$(printf 'c%.0s' $(seq 64))
+eq "MAJOR.MINOR of a beta" 2.0 "$(release_major_minor v2.0.0-beta.3)"
+eq "...of a release" 1.9 "$(release_major_minor v1.9.10)"
+eq "...a tag that has none is refused" no "$(yes_no release_major_minor garbage)"
+eq "a value with a character a template must not get is refused" no "$(yes_no release_check_value 'v1/../x')"
+eq "...an empty one too" no "$(yes_no release_check_value '')"
+eq "...a tag and a checksum pass" "yes yes" "$(yes_no release_check_value v2.0.0-beta.3) $(yes_no release_check_value "$SHA_A")"
+release_formula_render "$TMPL" "$SCRATCH/r.rb" v1.9.10 "$SHA_A"
+eq "the versioned template rendered: its class, tag and checksum" \
+    "class AidcAT19 < Formula|  url \"https://github.com/pacepace/aidc/archive/refs/tags/v1.9.10.tar.gz\"|  sha256 \"${SHA_A}\"" \
+    "$(grep -E '^class |^  url |^  sha256 ' "$SCRATCH/r.rb" | paste -sd'|' -)"
+eq "...no placeholder left" "" "$(grep -o '__[A-Z_]*__' "$SCRATCH/r.rb")"
+eq "...it installs the aidc command" yes "$(grep -q 'bin.install_symlink libexec/"scripts/aidc"' "$SCRATCH/r.rb" && echo yes || echo no)"
+rm -f "$SCRATCH/r2.rb"
+eq "a forbidden value renders nothing" "no no" \
+    "$(yes_no release_formula_render "$TMPL" "$SCRATCH/r2.rb" v1.9.10 'x/e') $([ -e "$SCRATCH/r2.rb" ] && echo yes || echo no)"
+
+echo "=== the older lines' formulae re-rendered (a fake tap) ==="
+TAP="$SCRATCH/tap/Formula"
+mkdir -p "$TAP"
+# What the tap held before: aidc@1.9 from the old keg-only template (no aidc command), aidc@1.8
+# likewise, this line's aidc@2.0 and the unversioned aidc.rb.
+old_formula() { # file line safe tag sha
+    printf 'class AidcAT%s < Formula\n  desc "AI Dev Container %s"\n  url "https://github.com/pacepace/aidc/archive/refs/tags/%s.tar.gz"\n  sha256 "%s"\n  keg_only :versioned_formula\nend\n' \
+        "$3" "$2" "$4" "$5" > "$1"
+}
+old_formula "$TAP/aidc@1.9.rb" 1.9 19 v1.9.10 "$SHA_A"
+old_formula "$TAP/aidc@1.8.rb" 1.8 18 v1.8.3-rc.1 "$SHA_B"
+old_formula "$TAP/aidc@2.0.rb" 2.0 20 v2.0.0-beta.2 "$SHA_C"
+old_formula "$TAP/aidc.rb" "" "" v1.9.10 "$SHA_A"
+eq "every other line's formula, with the tag and sha256 each pins; not this line's, not aidc.rb" \
+    "$TAP/aidc@1.8.rb v1.8.3-rc.1 ${SHA_B}|$TAP/aidc@1.9.rb v1.9.10 ${SHA_A}" \
+    "$(release_formula_others "$TAP" 2.0 | sort | paste -sd'|' -)"
+eq "a release of the 1.9 line lists the others" \
+    "$TAP/aidc@1.8.rb v1.8.3-rc.1 ${SHA_B}|$TAP/aidc@2.0.rb v2.0.0-beta.2 ${SHA_C}" \
+    "$(release_formula_others "$TAP" 1.9 | sort | paste -sd'|' -)"
+eq "an empty tap lists none" "" "$(release_formula_others "$SCRATCH/no-tap" 2.0)"
+# What the workflow does with each: the current template, its own tag and checksum.
+release_formula_others "$TAP" 2.0 > "$SCRATCH/others"
+while read -r F T S; do release_formula_render "$TMPL" "$F" "$T" "$S"; done < "$SCRATCH/others"
+eq "aidc@1.9 re-rendered still pins v1.9.10 at its own sha256, as AidcAT19" \
+    "class AidcAT19 < Formula|  url \"https://github.com/pacepace/aidc/archive/refs/tags/v1.9.10.tar.gz\"|  sha256 \"${SHA_A}\"" \
+    "$(grep -E '^class |^  url |^  sha256 ' "$TAP/aidc@1.9.rb" | paste -sd'|' -)"
+eq "...and now installs the aidc command, not keg-only" "yes no" \
+    "$(grep -q 'bin.install_symlink' "$TAP/aidc@1.9.rb" && echo yes || echo no) $(grep -q keg_only "$TAP/aidc@1.9.rb" && echo yes || echo no)"
+eq "aidc@1.8 still pins its rc at its own sha256" "v1.8.3-rc.1 ${SHA_B}" \
+    "$(release_formula_tag "$TAP/aidc@1.8.rb") $(release_formula_sha "$TAP/aidc@1.8.rb")"
+eq "this line's formula is not touched by it" yes "$(grep -q keg_only "$TAP/aidc@2.0.rb" && echo yes || echo no)"
+eq "...nor aidc.rb" yes "$(grep -q keg_only "$TAP/aidc.rb" && echo yes || echo no)"
+eq "re-rendering again changes nothing" "" \
+    "$(cp "$TAP/aidc@1.9.rb" "$SCRATCH/before.rb"; release_formula_others "$TAP" 2.0 | while read -r F T S; do release_formula_render "$TMPL" "$F" "$T" "$S"; done; diff "$SCRATCH/before.rb" "$TAP/aidc@1.9.rb")"
+
+echo "=== a formula in the tap that cannot be read is refused ==="
+BAD="$SCRATCH/bad/Formula"
+mkdir -p "$BAD"
+old_formula "$BAD/aidc@1.9.rb" 1.9 19 v1.9.10 "$SHA_A"
+old_formula "$BAD/aidc@1.7.rb" 1.7 17 'v1.7.0";system("x' "$SHA_A"
+eq "a tag that is not one: refused, nothing listed" "no" "$(yes_no release_formula_others "$BAD" 2.0)"
+eq "...naming the file" yes "$({ release_formula_others "$BAD" 2.0 2>&1 >/dev/null || true; } | grep -q 'aidc@1.7.rb: the tag it pins cannot be read' && echo yes || echo no)"
+eq "...and printing nothing (no formula half re-rendered)" "" "$(release_formula_others "$BAD" 2.0 2>/dev/null)"
+old_formula "$BAD/aidc@1.7.rb" 1.7 17 v1.6.0 "$SHA_A"
+eq "a tag of another line than its name's is refused (what it pins never changes line)" \
+    "aidc@1.7.rb: pins v1.6.0, which is not of the 1.7 line" "$(release_formula_others "$BAD" 2.0 2>&1 >/dev/null)"
+# shellcheck disable=SC2016  # a literal $(...): the checksum must never be one
+old_formula "$BAD/aidc@1.7.rb" 1.7 17 v1.7.0 'abc$(id)'
+eq "a sha256 that is not one is refused" \
+    "aidc@1.7.rb: the sha256 it pins cannot be read (got 'abc\$(id)')" "$(release_formula_others "$BAD" 2.0 2>&1 >/dev/null)"
+rm -f "$BAD/aidc@1.7.rb"; old_formula "$BAD/aidc@x.rb" x x v1.7.0 "$SHA_A"
+eq "a file not named for a line is refused" "aidc@x.rb: not a formula of a major.minor line" \
+    "$(release_formula_others "$BAD" 2.0 2>&1 >/dev/null)"
 
 echo "=== the version the MCP server reports (PEP 440) ==="
 eq "a release"            1.9.10       "$(release_python_version v1.9.10)"

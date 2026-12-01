@@ -10,9 +10,11 @@
 #                   *published* source tarball (same bytes brew users get), and
 #                   audits it.
 #   2. update-tap - renders Formula/aidc@MAJOR.MINOR.rb and, for a release (never
-#                   a pre-release), Formula/aidc.rb, and commits them to the
-#                   separate pacepace/homebrew-aidc tap repo. The tag decisions
-#                   live in release/release-lib.sh (tests/unit/test-release-lib.sh).
+#                   a pre-release), Formula/aidc.rb, re-renders every other
+#                   line's Formula/aidc@X.Y.rb from the current template at the
+#                   tag and sha256 it pins, and commits them to the separate
+#                   pacepace/homebrew-aidc tap repo. The tag decisions live in
+#                   release/release-lib.sh (tests/unit/test-release-lib.sh).
 #
 # Full-stack smoke is deliberately NOT run here. Since 0.6.1, smoke does not run
 # on hosted GitHub runners at all (smoke.yml is workflow_call-only); the
@@ -70,7 +72,6 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     outputs:
       version: ${{ steps.meta.outputs.version }}
-      prerelease: ${{ steps.meta.outputs.prerelease }}
       sha256: ${{ steps.sha.outputs.sha256 }}
       tap_enabled: ${{ steps.tapcheck.outputs.tap_enabled }}
     steps:
@@ -103,11 +104,8 @@ jobs:
           . release/release-lib.sh
           release_check_prerelease_flag "$TAG" "$RELEASE_PRERELEASE" \
             || { echo "::error::the tag and the release's prerelease flag disagree (above)"; exit 1; }
-          if release_is_prerelease "$TAG"; then PRERELEASE=1; else PRERELEASE=0; fi
           echo "TAG=${TAG}" >> "$GITHUB_ENV"
-          echo "PRERELEASE=${PRERELEASE}" >> "$GITHUB_ENV"
           echo "version=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
 
       - name: Tag <-> VERSION sync check
         run: |
@@ -261,32 +259,24 @@ jobs:
           # docs/release-process.md). Default 0 = let the workflow decide.
           SKIP_UNVERSIONED: ${{ vars.SKIP_UNVERSIONED || '0' }}
         run: |
-          # Derive MAJOR_MINOR from the tag, tolerating pre-release/build suffixes.
-          MAJOR_MINOR="$(printf '%s\n' "$VERSION" | sed -E 's/^v([0-9]+\.[0-9]+).*/\1/')"
-          case "$MAJOR_MINOR" in
-            [0-9]*.[0-9]*) : ;;
-            *) echo "::error::could not derive MAJOR_MINOR from ${VERSION}"; exit 1 ;;
-          esac
-          # Homebrew derives the expected class name by DELETING dots from the
-          # name after "@" (Formulary.class_s: "aidc@1.0" -> AidcAT10), so the
-          # safe form must drop the dot, not replace it with an underscore.
-          MAJOR_MINOR_SAFE="${MAJOR_MINOR//./}"
-
-          # Charset-validate every substitution value before it touches a template.
-          for v in "$VERSION" "$SHA256" "$MAJOR_MINOR" "$MAJOR_MINOR_SAFE"; do
-            case "$v" in
-              *[!a-zA-Z0-9._-]*|"")
-                echo "::error::substitution value contains forbidden characters: '$v'"
-                exit 1 ;;
-            esac
+          # The decisions and the rendering live in release/release-lib.sh
+          # (tests/unit/test-release-lib.sh); this step only runs them.
+          . src/release/release-lib.sh
+          # MAJOR_MINOR from the tag, tolerating pre-release/build suffixes.
+          MAJOR_MINOR="$(release_major_minor "$VERSION")" \
+            || { echo "::error::could not derive MAJOR_MINOR from ${VERSION}"; exit 1; }
+          # Charset-validate every substitution value before it touches a template
+          # (release_formula_render checks each again, with the ones it derives).
+          for v in "$VERSION" "$SHA256" "$MAJOR_MINOR"; do
+            release_check_value "$v" \
+              || { echo "::error::substitution value contains forbidden characters: '$v'"; exit 1; }
           done
 
-          # Which formulae move (release/release-lib.sh release_formula_plan):
-          # aidc.rb only for a release at least as new as the one it pins (never
-          # downgrade users on a newer line via a hotfix to an older line) and
-          # never for a pre-release; aidc@MAJOR.MINOR for every release, and for a
-          # pre-release only while it pins no release.
-          . src/release/release-lib.sh
+          # Which formulae move (release_formula_plan): aidc.rb only for a release
+          # at least as new as the one it pins (never downgrade users on a newer
+          # line via a hotfix to an older line) and never for a pre-release;
+          # aidc@MAJOR.MINOR for every release, and for a pre-release only while
+          # it pins no release.
           PLAN="$(release_formula_plan "$VERSION" \
             "$(release_formula_tag tap/Formula/aidc.rb)" \
             "$(release_formula_tag "tap/Formula/aidc@${MAJOR_MINOR}.rb")" \
@@ -295,26 +285,36 @@ jobs:
           case "$PLAN" in *unversioned=1*) UPDATE_UNVERSIONED=1 ;; *) UPDATE_UNVERSIONED=0 ;; esac
           case "$PLAN" in *" versioned=1"*) UPDATE_VERSIONED=1 ;; *) UPDATE_VERSIONED=0 ;; esac
 
-          render() { # template dest
-            sed -e "s/__VERSION__/${VERSION}/g" \
-                -e "s/__SHA256__/${SHA256}/g" \
-                -e "s/__VERSION_TAG__/${MAJOR_MINOR}/g" \
-                -e "s/__VERSION_TAG_SAFE__/${MAJOR_MINOR_SAFE}/g" \
-                "$1" > "$2"
+          render() { # template dest tag sha256
+            release_formula_render "$1" "$2" "$3" "$4" \
+              || { echo "::error::could not render $2 (above)"; exit 1; }
             ruby -c "$2"
           }
 
+          # Every other line's aidc@X.Y.rb, re-rendered from the current template
+          # at the tag and sha256 it pins (release_formula_others reads and checks
+          # both), so an older line's formula made from an older template (one
+          # that installed no aidc command) installs it too. Read before anything
+          # is written: one that cannot be read fails the step with the tap as it was.
+          OTHERS="$(release_formula_others tap/Formula "$MAJOR_MINOR")" \
+            || { echo "::error::a versioned formula in the tap cannot be re-rendered (above)"; exit 1; }
+
           mkdir -p tap/Formula
           if [ "$UPDATE_UNVERSIONED" = "1" ]; then
-            render src/release/Formula/aidc.rb.tmpl "tap/Formula/aidc.rb"
+            render src/release/Formula/aidc.rb.tmpl "tap/Formula/aidc.rb" "$VERSION" "$SHA256"
           else
             echo "::notice::${VERSION} does not move the unversioned Formula/aidc.rb (${PLAN})."
           fi
           if [ "$UPDATE_VERSIONED" = "1" ]; then
-            render "src/release/Formula/aidc@version.rb.tmpl" "tap/Formula/aidc@${MAJOR_MINOR}.rb"
+            render "src/release/Formula/aidc@version.rb.tmpl" "tap/Formula/aidc@${MAJOR_MINOR}.rb" "$VERSION" "$SHA256"
           else
             echo "::notice::aidc@${MAJOR_MINOR} pins a release; pre-release ${VERSION} leaves it."
           fi
+          while read -r F T S; do
+            [ -n "$F" ] || continue
+            echo "re-rendering ${F#tap/} from the current template, still at ${T}"
+            render "src/release/Formula/aidc@version.rb.tmpl" "$F" "$T" "$S"
+          done <<< "$OTHERS"
 
       - name: Commit to tap
         run: |

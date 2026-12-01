@@ -96,9 +96,10 @@ class Face:
     """
 
     def __init__(self, *, include_create: bool | None = None) -> None:
-        #: whether the MCP endpoint is served (TRS-19); the tools are built either way, since
-        #: the mesh face serves these same instances
-        self.serving = False
+        #: whether this face's MCP endpoint is served (TRS-19); build_app clears it when the
+        #: config names the mesh alone. The tools are built either way: the mesh face serves
+        #: these same instances
+        self.local = True
         if include_create is None:
             # session_create is registered only where the operator turned it on (MCP-38)
             include_create = scope.session_create_enabled()
@@ -131,7 +132,7 @@ class Face:
 
     async def announce(self) -> None:
         """Tell every connected client the tool list changed (the watched sessions did)."""
-        if not self.serving:
+        if not self.local:
             return
         try:
             await self.server.notify_tools_changed()
@@ -144,7 +145,7 @@ class Face:
         subscribed to its status resource, or to the session list, are told to read it
         again (MCP-09). Only the URIs go out; a read is a request of its own. A scoped
         server says nothing of a session outside its scope, not even that it changed."""
-        if scope.refusal(name) is not None or not self.serving:
+        if scope.refusal(name) is not None or not self.local:
             return
         com.fire(self.server.notify_resource_updated(f"aidc://sessions/{name}/status"))
         com.fire(self.server.notify_resource_updated("aidc://sessions"))
@@ -208,6 +209,7 @@ def build_app(face: Face | None = None, *, served: frozenset[str] | None = None,
         mesh_face = mesh.MeshFace(mesh.MeshConfig.from_env(), face.tools)
     endpoint = _LazyEndpoint()
     local = faces.LOCAL in served
+    face.local = local
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: Starlette) -> AsyncIterator[None]:
@@ -220,7 +222,6 @@ def build_app(face: Face | None = None, *, served: frozenset[str] | None = None,
                 ss.session_change_listeners.append(face.session_changed)
                 stack.callback(ss.session_change_listeners.remove, face.session_changed)
                 await stack.enter_async_context(endpoint.transport.lifespan())
-                face.serving = True
             if mesh_face is not None:
                 await mesh_face.start()
                 stack.push_async_callback(mesh_face.stop)
@@ -230,10 +231,7 @@ def build_app(face: Face | None = None, *, served: frozenset[str] | None = None,
                 # A tainted session's freeze is this server's on Kubernetes: every
                 # session's flag is looked at now and then, for a poke that never came.
                 com.fire(tnt.watch())
-            try:
-                yield
-            finally:
-                face.serving = False
+            yield
 
     async def status(_request: Request) -> Response:
         return JSONResponse({

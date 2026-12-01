@@ -13,6 +13,12 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.3] - 2026-12-01
+
+The third 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10): Docker and
+Kubernetes at parity. From a 2.0 beta, `aidc update` moves to it; then rebuild the images
+(`aidc rebuild`, `aidc k8s build`), restart the MCP servers and `aidc images prune`.
+
 ### Upgrading
 - **One MCP token for both servers.** `~/.config/aidc/mcp-token` is now the source: the first
   `aidc mcp start --backend kubernetes` after upgrading puts that file's token into the cluster's
@@ -2054,7 +2060,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.2...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.3...HEAD
+[2.0.0-beta.3]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.2...v2.0.0-beta.3
 [2.0.0-beta.2]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.1...v2.0.0-beta.2
 [2.0.0-beta.1]: https://github.com/pacepace/aidc/compare/v1.9.10...v2.0.0-beta.1
 [1.9.10]: https://github.com/pacepace/aidc/compare/v1.9.9...v1.9.10

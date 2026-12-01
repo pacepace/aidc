@@ -37,12 +37,13 @@ assert_not_has() {
 }
 
 # docker stub: logs each call to $D_LOG; `compose ... -f <file> up` copies <file> to $D_COMPOSE.
-# No session exists, every image and volume does, squid is healthy and the dev container ready.
+# `info --format {{.NCPU}}` answers $D_NCPU (32 unless a test says). No session exists, every image and volume does, squid is healthy and the dev container ready.
 cat > "$SCRATCH/bin/docker" <<'STUB_C01_DOCKER'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$D_LOG"
 a="$*"
 case "$a" in
+    "info --format {{.NCPU}}") echo "${D_NCPU:-32}"; exit 0 ;;
     info*) exit 0 ;;
     "ps "*) exit 0 ;;
     "inspect aidc-"*"-dev"|"network inspect "*) exit 1 ;;
@@ -136,6 +137,20 @@ done
 out=$(run --cpu 4 --cpu-limit 2)
 assert_has "a request above its limit is refused" "the cpu request (--cpu 4) is above its limit (--cpu-limit 2)" "$out"
 assert_eq "...before docker is asked anything" "" "$(cat "$D_LOG")"
+out=$(D_NCPU=8 run --cpu-limit 16)
+assert_has "a CPU limit above the daemon's CPUs is refused, naming the flag and the bound" \
+    "--cpu-limit 16 is above the 8 CPUs Docker has on this host" "$out"
+assert_has "...and create stops" "exit=1" "$out"
+assert_eq "...having asked docker only for its CPU count" "info --format {{.NCPU}}" "$(cat "$D_LOG")"
+out=$(D_NCPU=8 run --cpu-limit 8)
+assert_has "a CPU limit of all the daemon's CPUs is taken" "Session 'demo' created." "$out"
+out=$(run --cpu-limit 5m)
+assert_has "a CPU limit below 10m is refused, naming the flag and the bound" \
+    "--cpu-limit 5m is below the least Docker takes (10m" "$out"
+assert_has "...and create stops" "exit=1" "$out"
+assert_eq "...before docker is asked anything" "" "$(cat "$D_LOG")"
+out=$(run --cpu-limit 10m)
+assert_eq "a CPU limit of 10m is taken, as compose's 0.01" '{"cpus":"0.01"}' "$(dev '.deploy.resources.limits')"
 out=$(run --memory 2Gi --memory-limit 1Gi)
 assert_has "the same for memory" "the memory request (--memory 2Gi) is above its limit (--memory-limit 1Gi)" "$out"
 out=$(run --cpu)

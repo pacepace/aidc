@@ -195,5 +195,11 @@ case "$KIND" in
 esac
 
 info "CLI updated. Images are built from the CLI's tree, so next:"
-info "  aidc rebuild                 # bake images at the new version"
-info "  aidc upgrade <session>       # per running session"
+# shellcheck source=lib/git-common.sh
+. "$AIDC_SCRIPTS/lib/git-common.sh"
+if advice=$(aidc_rebuild_advice); then
+    printf '%s\n' "$advice" | while IFS= read -r line; do info "  ${line}"; done
+else
+    info "  aidc rebuild, or aidc k8s build --force in a cluster   # bake images at the new version"
+    info "  aidc upgrade <session>       # per running session"
+fi

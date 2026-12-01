@@ -64,11 +64,14 @@ _k8s_cfg_json() {
 #   AIDC_K8S_GIT_STORE_SIZE the git container's private copies of GitHub repos (git-run claim,
 #                           on the session class; default 10Gi)
 #   AIDC_K8S_GIT_STORAGE_WARN  `aidc git status` warns when those copies and its bundles take
-#                           more (default 1Gi)
+#                           more (git.storage_warn, as on Docker; else the 2.0 betas'
+#                           kubernetes.git_storage_warn; default 1Gi). _KEY: the key it came from
 #   AIDC_K8S_USER_TOKEN_TTL how long a kubeconfig `aidc user add|creds` issues is valid
 #                           (default 720h; the API server may cap it)
 #   AIDC_K8S_GIT_MODE       how the git container treats sessions' push and PR requests: ask
-#                           (default: the user approves each) or rules (gitctl's rules decide)
+#                           (default: the user approves each) or rules (gitctl's rules decide);
+#                           git.mode, as on Docker, else the 2.0 betas' kubernetes.git_mode.
+#                           _KEY: the key it came from (what an error or aidc git status names)
 #   AIDC_K8S_CPU_REQUEST / _MEMORY_REQUEST / _CPU_LIMIT / _MEMORY_LIMIT  session size (2 / 8Gi
 #                           guaranteed, up to 16 / 32Gi: K8S-19)
 #   AIDC_K8S_REGISTRY_STORAGE_CLASS / _SIZE  the registry's volume (default the user disk's
@@ -121,8 +124,21 @@ k8s_load_settings() {
     AIDC_K8S_TRANSCRIPTS_SIZE=$(_k8s_cfg '.kubernetes.transcripts_size'); AIDC_K8S_TRANSCRIPTS_SIZE="${AIDC_K8S_TRANSCRIPTS_SIZE:-10Gi}"
     AIDC_K8S_CLAUDE_CONFIG_SIZE=$(_k8s_cfg '.kubernetes.claude_config_size'); AIDC_K8S_CLAUDE_CONFIG_SIZE="${AIDC_K8S_CLAUDE_CONFIG_SIZE:-20Gi}"
     AIDC_K8S_GIT_STORE_SIZE=$(_k8s_cfg '.kubernetes.git_store_size'); AIDC_K8S_GIT_STORE_SIZE="${AIDC_K8S_GIT_STORE_SIZE:-10Gi}"
-    AIDC_K8S_GIT_STORAGE_WARN=$(_k8s_cfg '.kubernetes.git_storage_warn'); AIDC_K8S_GIT_STORAGE_WARN="${AIDC_K8S_GIT_STORAGE_WARN:-1Gi}"
-    AIDC_K8S_GIT_MODE=$(_k8s_cfg '.kubernetes.git_mode'); AIDC_K8S_GIT_MODE="${AIDC_K8S_GIT_MODE:-ask}"
+    # The git settings are the top-level git: block's, on both backends; a config written for the
+    # 2.0 betas has them as kubernetes.git_storage_warn and kubernetes.git_mode, still read when
+    # the git: block does not set them.
+    AIDC_K8S_GIT_STORAGE_WARN=$(_k8s_cfg '.git.storage_warn') AIDC_K8S_GIT_STORAGE_WARN_KEY=git.storage_warn
+    if [ -z "$AIDC_K8S_GIT_STORAGE_WARN" ]; then
+        AIDC_K8S_GIT_STORAGE_WARN=$(_k8s_cfg '.kubernetes.git_storage_warn')
+        [ -z "$AIDC_K8S_GIT_STORAGE_WARN" ] || AIDC_K8S_GIT_STORAGE_WARN_KEY=kubernetes.git_storage_warn
+    fi
+    AIDC_K8S_GIT_STORAGE_WARN="${AIDC_K8S_GIT_STORAGE_WARN:-1Gi}"
+    AIDC_K8S_GIT_MODE=$(_k8s_cfg '.git.mode') AIDC_K8S_GIT_MODE_KEY=git.mode
+    if [ -z "$AIDC_K8S_GIT_MODE" ]; then
+        AIDC_K8S_GIT_MODE=$(_k8s_cfg '.kubernetes.git_mode')
+        [ -z "$AIDC_K8S_GIT_MODE" ] || AIDC_K8S_GIT_MODE_KEY=kubernetes.git_mode
+    fi
+    AIDC_K8S_GIT_MODE="${AIDC_K8S_GIT_MODE:-ask}"
     AIDC_K8S_USER_TOKEN_TTL=$(_k8s_cfg '.kubernetes.user_token_ttl'); AIDC_K8S_USER_TOKEN_TTL="${AIDC_K8S_USER_TOKEN_TTL:-720h}"
     AIDC_K8S_CPU_REQUEST=$(_k8s_cfg '.kubernetes.cpu'); AIDC_K8S_CPU_REQUEST="${AIDC_K8S_CPU_REQUEST:-2}"
     AIDC_K8S_MEMORY_REQUEST=$(_k8s_cfg '.kubernetes.memory'); AIDC_K8S_MEMORY_REQUEST="${AIDC_K8S_MEMORY_REQUEST:-8Gi}"
@@ -145,7 +161,7 @@ k8s_load_settings() {
         AIDC_K8S_RUNTIME_CLASS AIDC_K8S_STORAGE_CLASS AIDC_K8S_NODE_SELECTOR AIDC_K8S_TOLERATIONS \
         AIDC_K8S_REGISTRY_PORT AIDC_K8S_REGISTRY_PUSH AIDC_K8S_REGISTRY_PULL \
         AIDC_K8S_REGISTRY_STORAGE_CLASS AIDC_K8S_REGISTRY_SIZE AIDC_K8S_USER_DISK_SIZE \
-        AIDC_K8S_SESSION_STORAGE_CLASS AIDC_K8S_HOME_SIZE AIDC_K8S_MCP_STATE_SIZE AIDC_K8S_TRANSCRIPTS_SIZE AIDC_K8S_CLAUDE_CONFIG_SIZE AIDC_K8S_GIT_STORE_SIZE AIDC_K8S_GIT_STORAGE_WARN AIDC_K8S_GIT_MODE AIDC_K8S_USER_TOKEN_TTL \
+        AIDC_K8S_SESSION_STORAGE_CLASS AIDC_K8S_HOME_SIZE AIDC_K8S_MCP_STATE_SIZE AIDC_K8S_TRANSCRIPTS_SIZE AIDC_K8S_CLAUDE_CONFIG_SIZE AIDC_K8S_GIT_STORE_SIZE AIDC_K8S_GIT_STORAGE_WARN AIDC_K8S_GIT_STORAGE_WARN_KEY AIDC_K8S_GIT_MODE AIDC_K8S_GIT_MODE_KEY AIDC_K8S_USER_TOKEN_TTL \
         AIDC_K8S_CPU_REQUEST AIDC_K8S_MEMORY_REQUEST \
         AIDC_K8S_CPU_LIMIT AIDC_K8S_MEMORY_LIMIT \
         AIDC_K8S_INGRESS_DOMAIN AIDC_K8S_INGRESS_CLASS AIDC_K8S_INGRESS_TLS_SECRET \
@@ -248,7 +264,7 @@ k8s_require() {
     k8s_valid_label "$AIDC_K8S_PREFIX" || { err "kubernetes.namespace_prefix '${AIDC_K8S_PREFIX}' is not a DNS label"; bad=1; }
     k8s_valid_label "$AIDC_K8S_USER" || { err "kubernetes.user '${AIDC_K8S_USER}' is not a DNS label"; bad=1; }
     [ -n "$AIDC_K8S_STORAGE_CLASS" ] || { err "kubernetes.storage_class is not set"; bad=1; }
-    case "$AIDC_K8S_GIT_MODE" in ask|rules) ;; *) err "kubernetes.git_mode '${AIDC_K8S_GIT_MODE}' is not ask or rules"; bad=1 ;; esac
+    case "$AIDC_K8S_GIT_MODE" in ask|rules) ;; *) err "${AIDC_K8S_GIT_MODE_KEY} '${AIDC_K8S_GIT_MODE}' is not ask or rules"; bad=1 ;; esac
     [ "$bad" = 0 ]
 }
 
@@ -792,9 +808,9 @@ gb_repos() { bash "$AIDC_SCRIPTS/k8s/repo-list.sh" | tail -n +2 | awk '{ print $
 gb_repo_ok() { k8s_repo_path_ok "$1"; }
 # shellcheck disable=SC2034  # GB_* are read by scripts/git/git-*.sh
 gb_settings() {
-    GB_MODE="$AIDC_K8S_GIT_MODE" GB_MODE_KEY=kubernetes.git_mode
+    GB_MODE="$AIDC_K8S_GIT_MODE" GB_MODE_KEY="$AIDC_K8S_GIT_MODE_KEY"
     # shellcheck disable=SC2034  # read by scripts/git/git-status.sh
-    GB_STORAGE_WARN="$AIDC_K8S_GIT_STORAGE_WARN" GB_STORAGE_KEY=kubernetes.git_storage_warn
+    GB_STORAGE_WARN="$AIDC_K8S_GIT_STORAGE_WARN" GB_STORAGE_KEY="$AIDC_K8S_GIT_STORAGE_WARN_KEY"
 }
 # gb_session_token NAME (after gb_target): the session's own git token, from its StatefulSet, or
 # dies saying why.

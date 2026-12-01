@@ -725,8 +725,10 @@ out=$(K_GIT=1 run refresh git --backend kubernetes)
 assert_has "the git agent has no blocklist to refresh" "no proxy and no blocklist" "$out"
 
 echo "=== the dispatcher's --backend switch ==="
-out=$(run claude-token demo --backend kubernetes)
-assert_has "a verb the backend does not have yet is refused" "not available on the kubernetes backend yet" "$out"
+out=$(run nonesuch demo --backend kubernetes)
+assert_has "a verb aidc does not have is unknown on the kubernetes backend too" "Unknown subcommand: nonesuch" "$out"
+out=$(run where demo --backend kubernetes)
+assert_has "...and never runs one of the backend's own helpers (k8s/session-where.sh)" "Unknown subcommand: where" "$out"
 # A Docker verb must get exactly the arguments it would get without the flag.
 cat > "$SCRATCH/bin/docker" <<'DSTUB'
 #!/bin/sh

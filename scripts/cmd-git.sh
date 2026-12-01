@@ -69,8 +69,8 @@ aidc git <subcommand>
 <repo> is a working copy's path, on your disk in the cluster or under your home here (as for
 aidc repo; on Docker, one you added with aidc repo add, or a worktree inside it). Sessions ask
 with `gh pr create` and `gh pr merge` (a stand-in that writes a request for the git container);
-the mode (kubernetes.git_mode in a cluster, git.mode on Docker) is ask (default: you approve
-each) or rules. In
+the mode (git.mode, on both backends; a cluster still reads the 2.0 betas' kubernetes.git_mode
+when it is not set) is ask (default: you approve each) or rules. In
 ask mode your git agent asks you about each request with its question tool, so an
 orchestrator driving it sees the question as it sees any session's; you can also answer here.
 USAGE

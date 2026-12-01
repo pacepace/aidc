@@ -110,6 +110,11 @@ while [ $# -gt 0 ]; do
     esac
 done
 set -- ${ARGS[@]+"${ARGS[@]}"}
+case "$BACKEND" in
+    ""|docker|kubernetes) ;;
+    k8s) BACKEND=kubernetes ;;
+    *) err "unknown backend: ${BACKEND}; the backends are docker and kubernetes"; exit 2 ;;
+esac
 
 # The verbs whose first argument names a session. The --help interception and the routing to
 # where the session lives (below) both read this one list, so a verb added to one is in both
@@ -157,6 +162,10 @@ if [ -z "$BACKEND" ]; then
                 2) info "the configured cluster did not answer; trying Docker for '$1' (--backend kubernetes to insist)" ;;
                 3) info "the configured cluster answered with an error, not whether '$1' is there (${where}); trying Docker (--backend kubernetes to insist)" ;;
             esac
+        elif [ "$SUBCOMMAND" = status ]; then
+            # No name: every session, on both backends when a cluster is configured, as `aidc
+            # list` shows them.
+            bash "$AIDC_SCRIPTS/k8s/session-where.sh" --configured && STATUS_BOTH=1
         fi
     else
         case "$SUBCOMMAND" in
@@ -182,6 +191,7 @@ if [ "$SUBCOMMAND" != audit ]; then
     CLUSTER_CMD=0
     case "${BACKEND:-}" in kubernetes|k8s) CLUSTER_CMD=1 ;; esac
     [ "${LIST_BOTH:-0}" = 1 ] && CLUSTER_CMD=1
+    [ "${STATUS_BOTH:-0}" = 1 ] && CLUSTER_CMD=1
     case "$SUBCOMMAND" in
         git|repo|mcp|claude|sync)
             # shellcheck source=lib/git-common.sh
@@ -196,14 +206,39 @@ if [ "${LIST_BOTH:-0}" = 1 ]; then
     if out=$(bash "$AIDC_SCRIPTS/cmd-list.sh" "$@" 2>/dev/null); then printf '%s\n\n' "$out"; fi
     exec bash "$AIDC_SCRIPTS/k8s/session-list.sh"
 fi
-# `aidc git`, `aidc repo`, `aidc audit`, `aidc mcp`, `aidc claude` and `aidc images` serve both
-# backends themselves (lib/git-common.sh, aidc_default_backend; cmd-audit.sh): the flag, if any,
-# goes with them.
+if [ "${STATUS_BOTH:-0}" = 1 ]; then
+    # Docker's sessions first; on a machine without Docker it says nothing.
+    if out=$(bash "$AIDC_SCRIPTS/cmd-status.sh" 2>/dev/null); then printf '%s\n\n' "$out"; fi
+    exec bash "$AIDC_SCRIPTS/k8s/session-status.sh"
+fi
+# The commands that serve both backends themselves (lib/git-common.sh, aidc_default_backend;
+# cmd-audit.sh): the flag, if any, goes with them. `aidc claude-token` keeps one token file that
+# both backends' sessions get; `aidc config` shows a session's snapshot wherever it lives;
+# `aidc rebuild` builds the Docker images or the cluster's; `aidc update` names the builder.
 case "$SUBCOMMAND" in
-    git|repo|audit|mcp|claude|sync|images)
+    git|repo|audit|mcp|claude|sync|images|config|claude-token|rebuild|update)
         AIDC_BACKEND_FLAG="$BACKEND"; export AIDC_BACKEND_FLAG
         exec bash "$AIDC_SCRIPTS/cmd-${SUBCOMMAND}.sh" "$@" ;;
+    # Users and the cluster's own pieces exist on the kubernetes backend only: --backend
+    # kubernetes says what they do anyway, and --backend docker cannot be done.
+    user|k8s)
+        if [ "$BACKEND" = docker ]; then
+            case "$SUBCOMMAND" in
+                user) err "aidc user manages users of a cluster (the kubernetes backend); Docker has no users: drop --backend docker" ;;
+                k8s) err "aidc k8s sets up and checks a cluster (the kubernetes backend); it has nothing to do on Docker: drop --backend docker" ;;
+            esac
+            exit 2
+        fi
+        exec bash "$AIDC_SCRIPTS/cmd-${SUBCOMMAND}.sh" "$@" ;;
 esac
+# A verb aidc does not have is unknown on either backend (and never runs one of k8s/'s helpers).
+SUBCOMMAND_SCRIPT="$AIDC_SCRIPTS/cmd-${SUBCOMMAND}.sh"
+if [ ! -f "$SUBCOMMAND_SCRIPT" ]; then
+    err "Unknown subcommand: $SUBCOMMAND"
+    bash "$AIDC_SCRIPTS/cmd-help.sh" >&2
+    exit 2
+fi
+
 case "${BACKEND:-docker}" in
     docker)
         # The git agent is a session named git on Docker too, managed by `aidc git setup`:
@@ -219,7 +254,7 @@ case "${BACKEND:-docker}" in
             esac
         fi
         ;;
-    kubernetes|k8s)
+    kubernetes)
         K8S_SCRIPT="$AIDC_SCRIPTS/k8s/session-${SUBCOMMAND}.sh"
         if [ ! -f "$K8S_SCRIPT" ]; then
             err "aidc ${SUBCOMMAND} is not available on the kubernetes backend yet"
@@ -227,15 +262,7 @@ case "${BACKEND:-docker}" in
         fi
         exec bash "$K8S_SCRIPT" "$@"
         ;;
-    *) err "unknown backend: ${BACKEND}; the backends are docker and kubernetes"; exit 2 ;;
 esac
-
-SUBCOMMAND_SCRIPT="$AIDC_SCRIPTS/cmd-${SUBCOMMAND}.sh"
-if [ ! -f "$SUBCOMMAND_SCRIPT" ]; then
-    err "Unknown subcommand: $SUBCOMMAND"
-    bash "$AIDC_SCRIPTS/cmd-help.sh" >&2
-    exit 2
-fi
 
 # Invoke via `bash` rather than relying on the exec bit. This makes the CLI
 # portable to checkouts where the exec bit was stripped (e.g. core.fileMode

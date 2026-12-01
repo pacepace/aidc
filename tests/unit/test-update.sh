@@ -158,7 +158,7 @@ run_update() { # root current_version latest_tag args...
     mkdir -p "$root"
     printf '%s\n' "$cur" > "$root/VERSION"
     local cmd="$AIDC_SCRIPTS/cmd-update.sh"
-    PATH="$TMP/bin:$PATH" LATEST_TAG="$latest" \
+    PATH="$TMP/bin:$PATH" LATEST_TAG="$latest" HOME="$TMP/home" \
         AIDC_ROOT="$root" AIDC_SCRIPTS="$AIDC_SCRIPTS" AIDC_VERSION="$cur" \
         bash "$cmd" "$@" > "$TMP/out.log" 2>&1
     RC=$?
@@ -273,6 +273,28 @@ eq "--check exits 1 with no latest" 1 "$RC"
 eq "and says the API was unreachable" 1 "$(said 'could not reach')"
 CURL_FAIL=1 run_update "$TMP/share/aidc/aidc-1.3.0" v1.3.0 v1.3.1
 eq "plain run still updates (cannot prove current, so try)" "install.sh ;install.sh --prune;" "$(calls)"
+
+echo
+echo "-- the advice after an update names the builder for your backend --"
+mkdir -p "$TMP/home/.config/aidc"
+run_update "$TMP/share/aidc/aidc-1.3.0" v1.3.0 v1.3.1
+eq "no config (Docker): aidc rebuild" 1 "$(said 'aidc rebuild                 # bake the Docker images')"
+eq "...and not the cluster's builder" 0 "$(said 'aidc k8s build')"
+eq "...then aidc upgrade per session" 1 "$(said 'aidc upgrade <session>')"
+printf 'kubernetes:\n  storage_class: s\n' > "$TMP/home/.config/aidc/config.yaml"
+run_update "$TMP/share/aidc/aidc-1.3.0" v1.3.0 v1.3.1
+eq "Docker the default with a kubernetes: block: aidc rebuild" 1 "$(said 'aidc rebuild                 # bake the Docker images')"
+eq "...and aidc k8s build --force for the cluster" 1 "$(said 'aidc k8s build --force       # and the cluster')"
+printf 'backend: kubernetes\nkubernetes:\n  storage_class: s\n' > "$TMP/home/.config/aidc/config.yaml"
+run_update "$TMP/share/aidc/aidc-1.3.0" v1.3.0 v1.3.1
+eq "kubernetes the default: aidc k8s build --force" 1 "$(said 'aidc k8s build --force       # bake the cluster')"
+eq "...and not the Docker rebuild" 0 "$(said 'aidc rebuild                 #')"
+eq "...then aidc upgrade per session" 1 "$(said 'aidc upgrade <session>')"
+printf 'backend: podman\n' > "$TMP/home/.config/aidc/config.yaml"
+run_update "$TMP/share/aidc/aidc-1.3.0" v1.3.0 v1.3.1
+eq "a backend aidc does not know: says so" 1 "$(said 'unknown backend: podman')"
+eq "...and still gives both builders" 1 "$(said 'aidc rebuild, or aidc k8s build --force in a cluster')"
+rm -f "$TMP/home/.config/aidc/config.yaml"
 
 echo
 echo "-- unknown layout --"

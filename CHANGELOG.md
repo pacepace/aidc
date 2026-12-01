@@ -13,6 +13,14 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.2] - 2026-12-01
+
+The second 2.0 beta, a GitHub prerelease like the first: the latest release stays 1.9.10.
+From beta 1 (installer): `aidc update --version v2.0.0-beta.2`. From a 1.x Homebrew install,
+once: `brew uninstall aidc && brew install pacepace/aidc/aidc@2.0`. From then on `aidc update`
+follows each beta and, at 2.0.0, puts you back on the plain `aidc` formula; `aidc images prune`
+removes the images of older versions.
+
 ### Added
 - **Moving between versions with `aidc update`, on Homebrew too.** `aidc update --version vX.Y.Z`
   and the new `aidc update --beta` work for Homebrew installs: aidc uninstalls the installed
@@ -2011,7 +2019,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.1...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.2...HEAD
+[2.0.0-beta.2]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.1...v2.0.0-beta.2
 [2.0.0-beta.1]: https://github.com/pacepace/aidc/compare/v1.9.10...v2.0.0-beta.1
 [1.9.10]: https://github.com/pacepace/aidc/compare/v1.9.9...v1.9.10
 [1.9.9]: https://github.com/pacepace/aidc/compare/v1.9.8...v1.9.9

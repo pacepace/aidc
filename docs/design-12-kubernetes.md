@@ -1563,8 +1563,11 @@ namespace (TRS-23, MCP-02/03 as amended):
   only `DAC_OVERRIDE`, a read-only root filesystem and no privilege escalation.
 - **Token:** a Secret, `aidc-mcp-token` (MCP-05), projected with the config into
   `/aidc-config`, where the server reads the token on every request and the CLI its config.
-  `start` makes it when missing and copies it to `~/.config/aidc/mcp-token` (0600) on the
-  user's machine; `token rotate` replaces it (delete, then create from stdin, never on a command
+  The token file `~/.config/aidc/mcp-token` (0600) on the user's machine is the source, shared
+  with the Docker server: `start` puts the file's token into the Secret (replacing one that
+  differs and restarting a running server), writes the file only when there is none, and never
+  copies the Secret over it (amended 2026-12-01: copying the Secret over the file, the design
+  until beta 2, locked callers out of the Docker server, which kept the old token); `token rotate` replaces it (delete, then create from stdin, never on a command
   line) and restarts the server, so an MCP session opened with the old token is refused on its
   next message (TRS-08). The user's Role may read that one Secret by name, no other.
 - **Config:** a ConfigMap of the user's config for the cluster: `backend: kubernetes`,

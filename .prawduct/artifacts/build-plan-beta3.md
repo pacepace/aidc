@@ -18,7 +18,9 @@ Docker and Kubernetes features are at parity wherever possible (owner, 2026-12-0
 k8s features are supposed to be in parity whenever possible, what else got missed?"). A read-only
 audit of develop at b119e72 listed fifteen gaps; using beta 2 found three more defects. All of
 them ship in v2.0.0-beta.3 (owner: "get beta.3 done please"; rulings: finish, never file; fix
-forward). Each difference that stays has a stated reason in the docs.
+forward). Each difference that stays has a stated reason in the docs. Gap 12 of the audit, no
+image cleanup on either backend, shipped in v2.0.0-beta.2 (`aidc images prune`); chunk 03
+extends it to aidc's untagged Docker images.
 
 Intentional differences that stay (each with its reason already in the docs): `--repo` and
 `--workspace` (a cluster session sees the user's disk; repos come from `aidc repo add`),

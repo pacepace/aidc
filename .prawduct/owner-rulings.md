@@ -529,3 +529,6 @@ Owner ruling: "go now". feat/mcp-face, feat/mesh-progress and fix/mcp-caller-sco
 
 ## 2026-12-01 The host ticker fix is mine to land
 Owner ruling: "you get to own it I guess since no one else will". 3tears PR #1294 (fix/host-ticker-first-tick: the HostTicker child records its first tick before it says "ticking") is mine to bring up to date with develop and land. The same CI rule applies as for the aidc 3tears PR: merge when the only failing check is the minor-version-bump one.
+
+## 2026-12-01 Skip the post-merge 3tears review check; finish the rest in the most efficient order
+Owner ruling: the owed 3tears verify-resolutions over 95c3a2017 (mesh progress) is skipped; the code is merged into 3tears develop and passed its full unit suite. The remaining aidc 2.0 work (chunks 14, 20, 21, 22 and the orchestrator live checks) is done in whatever order is most efficient: "we need all the work done before we can use this".

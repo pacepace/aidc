@@ -34,20 +34,55 @@ aidc_brew_formula() { # root
     printf '%s\n' "${rest%%/*}"
 }
 
-# Compare two release tags (vX.Y.Z, optional pre-release/build suffix which
-# is ignored). Prints -1, 0 or 1 for a<b, a=b, a>b.
+# Compare two release tags (vX.Y.Z with an optional -pre-release and +build
+# suffix) by semver precedence. Prints -1, 0 or 1 for a<b, a=b, a>b. Build
+# metadata is ignored; a pre-release ranks below its release (v2.0.0-beta.1 <
+# v2.0.0), so someone on a beta is offered the release when it ships; two
+# pre-releases compare identifier by identifier, numbers as numbers (beta.2 <
+# beta.11) and below words (1 < rc), a shorter list first when all else is
+# equal (beta < beta.1).
 aidc_semver_cmp() { # a b
     local a="${1#v}" b="${2#v}"
-    a="${a%%[-+]*}"; b="${b%%[-+]*}"
+    a="${a%%+*}"; b="${b%%+*}"
+    local ac="${a%%-*}" bc="${b%%-*}" ap="" bp=""
+    case "$a" in *-*) ap="${a#*-}" ;; esac
+    case "$b" in *-*) bp="${b#*-}" ;; esac
     local i x y
     for i in 1 2 3; do
-        x="$(printf '%s' "$a" | cut -d. -f"$i")"
-        y="$(printf '%s' "$b" | cut -d. -f"$i")"
+        x="$(printf '%s' "$ac" | cut -d. -f"$i")"
+        y="$(printf '%s' "$bc" | cut -d. -f"$i")"
         x="${x:-0}"; y="${y:-0}"
         if [ "$x" -lt "$y" ]; then printf -- '-1\n'; return 0; fi
         if [ "$x" -gt "$y" ]; then printf '1\n'; return 0; fi
     done
-    printf '0\n'
+    if [ -z "$ap" ] && [ -z "$bp" ]; then printf '0\n'; return 0; fi
+    if [ -z "$ap" ]; then printf '1\n'; return 0; fi
+    if [ -z "$bp" ]; then printf -- '-1\n'; return 0; fi
+    local n=1 xn yn first
+    while :; do
+        x="$(printf '%s' "$ap" | cut -d. -f"$n")"
+        y="$(printf '%s' "$bp" | cut -d. -f"$n")"
+        # cut prints the whole line when there is no dot; past the end is empty.
+        case "$ap" in *.*) : ;; *) [ "$n" -gt 1 ] && x="" ;; esac
+        case "$bp" in *.*) : ;; *) [ "$n" -gt 1 ] && y="" ;; esac
+        if [ -z "$x" ] && [ -z "$y" ]; then printf '0\n'; return 0; fi
+        if [ -z "$x" ]; then printf -- '-1\n'; return 0; fi
+        if [ -z "$y" ]; then printf '1\n'; return 0; fi
+        xn=0; yn=0
+        case "$x" in *[!0-9]*) : ;; *) xn=1 ;; esac
+        case "$y" in *[!0-9]*) : ;; *) yn=1 ;; esac
+        if [ "$xn" = 1 ] && [ "$yn" = 1 ]; then
+            if [ "$x" -lt "$y" ]; then printf -- '-1\n'; return 0; fi
+            if [ "$x" -gt "$y" ]; then printf '1\n'; return 0; fi
+        elif [ "$xn" = 1 ]; then printf -- '-1\n'; return 0
+        elif [ "$yn" = 1 ]; then printf '1\n'; return 0
+        elif [ "$x" != "$y" ]; then
+            first="$(printf '%s\n%s\n' "$x" "$y" | LC_ALL=C sort | head -n1)"
+            if [ "$first" = "$x" ]; then printf -- '-1\n'; else printf '1\n'; fi
+            return 0
+        fi
+        n=$((n + 1))
+    done
 }
 
 # Print the tag of the latest GitHub release for $1 (owner/repo), or nothing

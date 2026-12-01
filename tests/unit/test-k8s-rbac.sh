@@ -57,6 +57,7 @@ printf 'kubernetes:\n  storage_class: s\n  user: alice\n' > "$HOME/.config/aidc/
         printf 'RENDER k8s_render_session %s\n' "$(k8s_render_session s1 /home/alice/r default '{}' s1-audit-1 10.0.0.1 | kinds)"
         printf 'RENDER k8s_render_git %s\n' "$(k8s_render_git '{}' | kinds)"
         printf 'RENDER k8s_render_repo_dir %s\n' "$(k8s_render_repo_dir p /home/alice/r make '{}' | kinds)"
+        printf 'RENDER k8s_render_image_check %s\n' "$(k8s_render_image_check s1 '{}' | kinds)"
         printf 'RENDER k8s_render_git_repos %s\n' "$(k8s_render_git_repos aidc-u-alice 'a/b' | yq -p=json '.kind')"
         printf 'RENDER k8s_render_relay %s\n' "$(k8s_render_relay s1 db.example.org 192.0.2.7 declared s1-audit-1 '{}' 5432 | kinds)"
         printf 'RENDER k8s_render_network %s\n' "$(k8s_render_network s1 shop | kinds)"
@@ -125,6 +126,7 @@ CLUSTER = {"nodes", "persistentvolumes", "runtimeclasses", "storageclasses", "in
 # Calls only an admin makes (they set up the cluster, users and the system namespace), or that
 # go to the system namespace and degrade to a note without the right (aidc k8s check).
 ADMIN_FILES = {"k8s/user-add.sh", "k8s/user-remove.sh", "k8s/k8s-setup.sh", "k8s/k8s-build.sh",
+               "k8s/k8s-teardown.sh",
                "k8s/user-allow-network.sh",
                "k8s/images-prune.sh"}   # the system namespace's registry, every namespace's workloads
 ADMIN_LINES = [("k8s/user-creds.sh", "delete serviceaccount"),       # --revoke

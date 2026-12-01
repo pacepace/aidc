@@ -15,8 +15,18 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/k8s/tunnel.sh"
 # shellcheck source=expose.sh
 . "$AIDC_SCRIPTS/k8s/expose.sh"
-case "${1:-}" in -h|--help) printf 'aidc status <name>\n'; exit 0 ;; esac
+case "${1:-}" in -h|--help) printf 'aidc status [<name>]\n\nNo name: the sessions in the cluster (aidc list) and their count.\n'; exit 0 ;; esac
 NAME="${1:-}"
+if [ -z "$NAME" ]; then
+    k8s_require || exit 1
+    bash "$AIDC_SCRIPTS/k8s/session-list.sh" || exit $?
+    ns=$(k8s_user_ns "$AIDC_K8S_USER")
+    # A cluster that does not answer is not a cluster with no sessions.
+    sessions=$(k8s_kubectl -n "$ns" get statefulset -l app=dev -o name --request-timeout=10s) \
+        || die "the cluster did not answer; its sessions are unknown (${ns})"
+    printf '\nTotal sessions: %s (kubernetes)\n' "$(printf '%s\n' "$sessions" | grep -c .)"
+    exit 0
+fi
 validate_session_name "$NAME"
 k8s_require || exit 1
 ns=$(k8s_user_ns "$AIDC_K8S_USER")

@@ -29,14 +29,27 @@ hasnt() { ! has "$1" "$2"; }
 cat > "$SCRATCH/bin/docker" <<'STUB_DOCKER_PRUNE_x70'
 #!/bin/sh
 printf '%s\n' "$*" >> "$D_LOG"
+# `images --filter label=org.aidc.image`: the images aidc's builds labelled, tagged or not
+# (sha256:old-unlabelled and sha256:dang were built before the label: not in that list).
 case "$1" in
     info) exit 0 ;;
-    ps) echo cid1 ;;
-    inspect) echo sha256:inuse ;;
-    images) printf '%s\n' "aidc/mcp|${V}|sha256:cur" "aidc/mcp|v1.9.10|sha256:old" \
-        "aidc/dev-base|v1.9.9|sha256:inuse" "aidc/squid|<none>|sha256:dang" \
-        "other/thing|v1|sha256:x" "aidc/broker|v1.9.10|sha256:stuck" "aidc/gitctl|v9.0.0|sha256:new" ;;
-    rmi) [ "$2" = aidc/broker:v1.9.10 ] && exit 1; exit 0 ;;
+    ps) printf 'cid1\ncid2\n' ;;
+    inspect) case "$*" in *cid2*) echo sha256:labinuse ;; *) echo sha256:inuse ;; esac ;;
+    images)
+        case "$*" in
+            *"label=org.aidc.image"*)
+                printf '%s\n' "aidc/mcp|${V}|sha256:cur" "aidc/mcp|v1.9.10|sha256:old" \
+                    "aidc/dev-base|v1.9.9|sha256:inuse" "aidc/gitctl|v9.0.0|sha256:new" \
+                    "<none>|<none>|sha256:labdang0000000000aa" "<none>|<none>|sha256:labdang0000000000aa" \
+                    "aidc/dev-base|<none>|sha256:labrepo00000000bb" "<none>|<none>|sha256:labinuse" \
+                    "<none>|<none>|sha256:labstuck000000000cc" "<none>|<none>|sha256:cur" ;;
+            *)
+                printf '%s\n' "aidc/mcp|${V}|sha256:cur" "aidc/mcp|v1.9.10|sha256:old" \
+                    "aidc/dev-base|v1.9.9|sha256:inuse" "aidc/squid|<none>|sha256:dang" \
+                    "other/thing|v1|sha256:x" "aidc/broker|v1.9.10|sha256:stuck" "aidc/gitctl|v9.0.0|sha256:new" \
+                    "<none>|<none>|sha256:unlabelled" "<none>|<none>|sha256:labdang0000000000aa" ;;
+        esac ;;
+    rmi) [ "$2" = aidc/broker:v1.9.10 ] && exit 1; [ "$2" = sha256:labstuck000000000cc ] && exit 1; exit 0 ;;
 esac
 exit 0
 STUB_DOCKER_PRUNE_x70
@@ -85,17 +98,37 @@ out=$(run images prune --dry-run)
 check "dry run: an old version's image would go" has "remove  aidc/mcp:v1.9.10" "$out"
 check "...this version's stays" hasnt "aidc/mcp:${V}" "$out"
 check "...one a container uses is kept, saying why" has "keep    aidc/dev-base:v1.9.9 (a container uses it)" "$out"
-check "...untagged and other images are not touched" hasnt "squid" "$out"
+check "...an untagged aidc/ image without aidc's label (built before it) is not touched" hasnt "squid" "$out"
 check "...nor anything not aidc's" hasnt "other/thing" "$out"
 check "...a newer version's is kept, saying why" has "keep    aidc/gitctl:v9.0.0 (newer than this aidc" "$out"
 check "...and nothing is removed" hasnt "rmi" "$(cat "$D_LOG")"
+check "an untagged image aidc built (labelled) would go, named by its id, once" has \
+    "remove  <none> labdang00000 (untagged, built by aidc)" "$out"
+check "...once" test "$(printf '%s\n' "$out" | grep -c labdang)" = 1
+check "...one with an aidc/ name and no tag too" has "remove  <none> labrepo00000 (untagged, built by aidc)" "$out"
+check "...one a container uses is kept, saying why" has "keep    <none> labinuse (untagged; a container uses it)" "$out"
+check "...an id that still has a tag is not an untagged image" hasnt "<none> cur" "$out"
+check "...an untagged image with no aidc label (built before it, or not aidc's) is not touched" hasnt "unlabelled" "$out"
+check "...counted with the others" has "would remove 5 image(s); keeping ${V} and 3 other(s)" "$out"
+check "...asking docker for aidc's label" has "images --no-trunc --filter label=org.aidc.image" "$(cat "$D_LOG")"
 out=$(run images prune)
+check "an untagged image aidc built is removed by its id" has "rmi sha256:labdang0000000000aa" "$(cat "$D_LOG")"
+check "...said as removed" has "removed <none> labdang00000 (untagged, built by aidc)" "$out"
+check "...not one a container uses" hasnt "rmi sha256:labinuse" "$(cat "$D_LOG")"
+check "...not an id with a tag" hasnt "rmi sha256:cur" "$(cat "$D_LOG")"
+check "...not one without aidc's label" hasnt "rmi sha256:unlabelled" "$(cat "$D_LOG")"
+check "...one docker refuses is reported" has "failed  <none> labstuck0000 (docker rmi refused it)" "$out"
+check "...counted" has "removed 3 image(s); kept ${V} and 3 other(s)" "$out"
+check "...and the failures with the others" has "2 image(s) could not be removed" "$out"
 check "an old version's image is removed by its tag" has "rmi aidc/mcp:v1.9.10" "$(cat "$D_LOG")"
 check "...not this version's" hasnt "rmi aidc/mcp:${V}" "$(cat "$D_LOG")"
 check "...not one in use" hasnt "rmi aidc/dev-base" "$(cat "$D_LOG")"
 check "...not a newer version's" hasnt "rmi aidc/gitctl" "$(cat "$D_LOG")"
 check "one docker refuses is reported" has "failed  aidc/broker:v1.9.10 (docker rmi refused it)" "$out"
 check "...and the command fails" has "exit=1" "$out"
+out=$(run images prune --help)
+check "the help says a one-time docker image prune clears untagged images from before the label" \
+    has "one-time \`docker image prune\` clears those" "$out"
 
 echo "=== Kubernetes ==="
 cat > "$HOME/.config/aidc/config.yaml" <<'CFG_PRUNE_x70'

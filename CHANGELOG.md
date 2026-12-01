@@ -13,6 +13,47 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.3] - 2026-12-01
+
+The third 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10): Docker and
+Kubernetes at parity. From a 2.0 beta, `aidc update` moves to it; then rebuild the images
+(`aidc rebuild`, `aidc k8s build`), restart the MCP servers and `aidc images prune`.
+
+### Upgrading
+- **One MCP token for both servers.** `~/.config/aidc/mcp-token` is now the source: the first
+  `aidc mcp start --backend kubernetes` after upgrading puts that file's token into the cluster's
+  Secret, restarting the cluster server if the Secret held another. Callers that read the file
+  keep working; anything that kept the old cluster token must read the file again. Starting the
+  cluster server from two machines needs the same token file on both.
+- **Git settings.** `git.mode` and `git.storage_warn` now apply on both backends;
+  `kubernetes.git_mode` and `kubernetes.git_storage_warn` still work as fallbacks.
+- **Untagged images.** Images built before this version carry no aidc label, so
+  `aidc images prune` cannot tell those untagged ones are aidc's: `docker image prune` clears
+  them once.
+
+### Added
+- **Docker and Kubernetes at parity.** The cluster create takes `--trust-repo-config`,
+  `--resume` and `--no-resume`, checks this version's images are in the cluster before making
+  anything (refusing, with `aidc k8s build`, when they are not), warns when a taint freeze
+  needs your MCP server and it is not running, and says when `share_plugins` or
+  `share_scratchpad` is on but cannot apply. The Docker create takes `--cpu`, `--memory`,
+  `--cpu-limit`, `--memory-limit` and `--gpu` (the CPU request is the session's CPU weight).
+  `aidc status` with no name covers both backends; every command that serves a backend takes
+  `--backend`; `aidc rebuild --backend kubernetes` rebuilds the cluster's images; `aidc config
+  <session>` reads a cluster session's settings; `aidc sync` refuses `--backend docker`, with why.
+  The README's "Docker and Kubernetes" lists each difference that stays and why.
+- **`aidc k8s teardown --yes [--dry-run]`** removes what `aidc k8s setup` made (the system
+  namespace, its registry and the registry's data) once no user remains.
+- **`aidc images prune`** also removes aidc's own untagged images on Docker (every aidc build is
+  labelled `org.aidc.image`).
+
+### Fixed
+- **Starting the cluster MCP server locked callers out of the Docker one.** Both used the
+  token file, and a cluster start rewrote it with the cluster's token.
+- **The tap's older `aidc@X.Y` formulas** are re-rendered from the current template on every
+  release, so every line's formula provides the `aidc` command.
+- **`aidc mcp token show --backend kubernetes`** prints the token file, the source.
+
 ## [2.0.0-beta.2] - 2026-12-01
 
 The second 2.0 beta, a GitHub prerelease like the first: the latest release stays 1.9.10.
@@ -2019,7 +2060,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.2...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.3...HEAD
+[2.0.0-beta.3]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.2...v2.0.0-beta.3
 [2.0.0-beta.2]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.1...v2.0.0-beta.2
 [2.0.0-beta.1]: https://github.com/pacepace/aidc/compare/v1.9.10...v2.0.0-beta.1
 [1.9.10]: https://github.com/pacepace/aidc/compare/v1.9.9...v1.9.10

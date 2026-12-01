@@ -84,6 +84,7 @@ k8s_render_session proj /home/alice/proj default '$SEL' audit-claim 10.42.0.9
 k8s_render_git '$SEL'
 k8s_render_git_repos aidc-u-alice '[]'
 k8s_render_repo_dir repo-dir-1 /home/alice/proj make '$SEL'
+k8s_render_image_check proj '$SEL'
 k8s_render_mcp_config 192.0.2.10:6443
 k8s_render_mcp_token tokr7
 k8s_render_mcp_state

@@ -70,7 +70,7 @@ Status key: **LIVE** = done and checked live · **DONE-UNLIVE** = done, not chec
 | MCP-01/04 server, Streamable HTTP | done on Docker | Keep it through 3tears-mcp (local face). |
 | MCP-02 one global instance per host | **conflicts** with K8S-07 (one per user in the cluster) | Amend: one per host on Docker, one per user on Kubernetes. |
 | MCP-03 Docker container + `aidc mcp start/stop/...` | Docker only | Amend for a k8s Deployment. `aidc mcp` gains a k8s form (or `aidc mcp setup` per user). |
-| MCP-05/06 token at `~/.config/aidc/mcp-token` | Docker only | In the cluster: a Secret in the user's namespace. Rotation restarts the Deployment. The user's machines fetch it with their kubeconfig. |
+| MCP-05/06 token at `~/.config/aidc/mcp-token` | Docker only | In the cluster: a Secret in the user's namespace, set from the token file, which is the source for both servers (amended 2026-12-01, beta 3: fetching the Secret over the file locked callers out of the Docker server). Rotation restarts the Deployment. |
 | MCP-07 progress | done (as `ctx.info`) | Upstream 3tears-mcp items 1-2. Mesh behaviour is open (design-13 Q1). |
 | MCP-08 tool surface | done | Re-published as namespaced `aidc.*` names (breaking), regenerated `published-tools.json`. |
 | MCP-09 resources | done | design-13 is self-contradictory: the mapping table says "drop at the major version", while the owner ruling and "Work" step 3 say keep them via upstream resources (item 4). Fix design-13 to "keep". |

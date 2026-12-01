@@ -286,7 +286,21 @@ assert_not_has "not the environment of any container" "AIDC_GIT_MODE" "$(q 'sele
 cp "$SCRATCH/config.bak" "$HOME/.config/aidc/config.yaml"
 printf '  git_mode: yolo\n' >> "$HOME/.config/aidc/config.yaml"
 out=$(run git setup)
-assert_has "a git_mode that is not ask or rules is refused" "is not ask or rules" "$out"
+assert_has "a git_mode that is not ask or rules is refused, naming the key" "kubernetes.git_mode 'yolo' is not ask or rules" "$out"
+cp "$SCRATCH/config.bak" "$HOME/.config/aidc/config.yaml"
+printf 'git:\n  mode: rules\n' >> "$HOME/.config/aidc/config.yaml"
+out=$(run git setup)
+assert_has "git.mode, the key Docker reads, reaches the cluster's request holder too" "mode=rules" \
+    "$(q 'select(.kind == "ConfigMap" and .metadata.name == "git-settings") | .data.settings')"
+cp "$SCRATCH/config.bak" "$HOME/.config/aidc/config.yaml"
+printf '  git_mode: rules\ngit:\n  mode: ask\n' >> "$HOME/.config/aidc/config.yaml"
+out=$(run git setup)
+assert_has "git.mode comes before the 2.0 betas' kubernetes.git_mode" "mode=ask" \
+    "$(q 'select(.kind == "ConfigMap" and .metadata.name == "git-settings") | .data.settings')"
+cp "$SCRATCH/config.bak" "$HOME/.config/aidc/config.yaml"
+printf 'git:\n  mode: yolo\n' >> "$HOME/.config/aidc/config.yaml"
+out=$(run git setup)
+assert_has "a bad git.mode is refused in a cluster, naming git.mode" "git.mode 'yolo' is not ask or rules" "$out"
 cp "$SCRATCH/config.bak" "$HOME/.config/aidc/config.yaml"
 out=$(run git setup)
 
@@ -450,12 +464,17 @@ out=$(run git status)
 assert_has "storage: what the private copies and bundles take" "storage:  1.0 MiB (private copies 1.0 MiB, bundles 0 B)" "$out"
 assert_not_has "under the threshold, no warning" "WARNING" "$out"
 out=$(K_COPIES=1073741824 K_BUNDLES=1048576 run git status)
-assert_has "above kubernetes.git_storage_warn (default 1Gi) it warns, saying what to do" \
-    "WARNING: over kubernetes.git_storage_warn (1Gi): aidc repo remove what you no longer work on" "$out"
+assert_has "above git.storage_warn (default 1Gi; the key Docker reads too) it warns, saying what to do" \
+    "WARNING: over git.storage_warn (1Gi): aidc repo remove what you no longer work on" "$out"
 cp "$HOME/.config/aidc/config.yaml" "$SCRATCH/config.bak"
 printf '  git_storage_warn: 4Gi\n' >> "$HOME/.config/aidc/config.yaml"
 out=$(K_COPIES=2147483648 run git status)
-assert_not_has "the threshold is the config's" "WARNING" "$out"
+assert_not_has "the 2.0 betas' kubernetes.git_storage_warn is still the threshold" "WARNING" "$out"
+out=$(K_COPIES=8589934592 run git status)
+assert_has "and is named as the key in use" "WARNING: over kubernetes.git_storage_warn (4Gi)" "$out"
+printf 'git:\n  storage_warn: 1Mi\n' >> "$HOME/.config/aidc/config.yaml"
+out=$(K_COPIES=2147483648 run git status)
+assert_has "git.storage_warn, as on Docker, comes first: its threshold and its name" "WARNING: over git.storage_warn (1Mi)" "$out"
 cp "$SCRATCH/config.bak" "$HOME/.config/aidc/config.yaml"
 out=$(K_NO_STORAGE=1 run git status)
 assert_has "storage gitctl did not report is unknown" "storage:  unknown" "$out"

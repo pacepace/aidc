@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# desc: Rebuild all aidc/* images at the current VERSION. Does not touch any session.
+# desc: Rebuild all aidc/* images at the current VERSION (Docker's, or the cluster's). Does not touch any session.
 #
-# Usage: aidc rebuild
+# Usage: aidc rebuild [--backend docker|kubernetes]
 #
-# Iterates the canonical image inventory and runs `docker build` for each.
+# Iterates the canonical image inventory and runs `docker build` for each. On the kubernetes
+# backend (--backend kubernetes, or `backend: kubernetes` in the config) it is `aidc k8s build
+# --force`: the same images built again in the cluster, fetching the current Claude Code.
 # Running containers reference images by content digest, not tag, so this is
 # non-disruptive to anything currently running. To swap a session onto a
 # freshly-rebuilt image, use `aidc upgrade <session>` afterward.
@@ -16,25 +18,37 @@ trap '' PIPE
 : "${AIDC_ROOT:?AIDC_ROOT not set}"
 # shellcheck source=lib/common.sh
 . "$AIDC_SCRIPTS/lib/common.sh"
+# shellcheck source=lib/git-common.sh
+. "$AIDC_SCRIPTS/lib/git-common.sh"
 
 if [ $# -gt 0 ]; then
     case "$1" in
         -h|--help)
             cat <<'EOF'
-aidc rebuild
+aidc rebuild [--backend docker|kubernetes]
 
 Rebuilds every aidc/* image at the current VERSION (squid, refresher,
 policy, audit, forwarder, mcp, dev-base; gitctl where `aidc git setup`
 made a git container here; broker where `aidc claude account add` set up the
-Claude account broker here). Does not touch any running session. To swap a
-session onto a freshly-rebuilt image afterward, use `aidc upgrade <session>`;
-the git container, `aidc git setup`; the broker, `aidc claude broker start`.
+Claude account broker here), fetching the current Claude Code into dev-base.
+Does not touch any running session. To swap a session onto a freshly-rebuilt
+image afterward, use `aidc upgrade <session>`; the git container, `aidc git
+setup`; the broker, `aidc claude broker start`.
 
-No flags in v1; rebuild always builds all images.
+On the kubernetes backend (--backend kubernetes, or `backend: kubernetes` in
+the config) it runs `aidc k8s build --force`: every image built again in the
+cluster and pushed to its registry, with the current Claude Code.
 EOF
             exit 0 ;;
         *) die "aidc rebuild takes no arguments (got: $1)" ;;
     esac
+fi
+
+# The backend: --backend (AIDC_BACKEND_FLAG), else the config's `backend:`, else docker.
+backend=$(aidc_default_backend) || exit 2
+if [ "$backend" = kubernetes ]; then
+    info "rebuilding the cluster's images: aidc k8s build --force"
+    exec bash "$AIDC_SCRIPTS/k8s/k8s-build.sh" --force
 fi
 
 require_docker   # also verifies `docker` is on PATH
@@ -63,7 +77,7 @@ while IFS='|' read -r tag context dockerfile; do
     # unbound under `set -u`; this idiom expands to nothing instead of dying.
     # dev-base: its context with testament's newest wheel beside it, when configured.
     aidc_build_context "$tag" "$context" || die "cannot prepare the build context for ${tag}"
-    if ! docker build ${build_args[@]+"${build_args[@]}"} -t "$tag" -f "$dockerfile" "$AIDC_BUILD_CONTEXT"; then
+    if ! docker build ${build_args[@]+"${build_args[@]}"} --label "$(aidc_image_label "$tag")" -t "$tag" -f "$dockerfile" "$AIDC_BUILD_CONTEXT"; then
         [ -z "$AIDC_BUILD_STAGE" ] || rm -rf "$AIDC_BUILD_STAGE"
         die "build failed for ${tag}; aborting rebuild (other images unchanged)"
     fi
@@ -73,4 +87,4 @@ done <<EOF
 $(aidc_image_inventory)
 EOF
 
-info "rebuilt ${count} images at ${AIDC_VERSION_TAG}"
+info "rebuilt ${count} images at ${AIDC_VERSION_TAG}; next: aidc upgrade <session> for each running session"

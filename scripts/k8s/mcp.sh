@@ -4,8 +4,12 @@
 # "The user's MCP server", says what runs; cmd-mcp.sh sends `aidc mcp` here when the backend
 # is kubernetes (--backend, or the config's `backend:`).
 #
-# The token is a Secret in the user's namespace (MCP-05); start and rotate also write it to
-# ~/.config/aidc/mcp-token (0600), so an orchestrator's config reads it where it does on Docker.
+# One token for both servers: ~/.config/aidc/mcp-token (0600), which an orchestrator's config
+# reads and the Docker server checks every request against, is its source. The cluster's
+# server reads it from a Secret in the user's namespace (MCP-05), which start sets from the file
+# (and restarts a running server when the Secret held another token); start never writes the
+# file over. With no file, start writes it (from the Secret when there is one, else a new
+# token), and a Docker server started later uses it. `token rotate` makes a new one in both.
 # It is never on a command line and never printed, except by `token rotate` (as on Docker) and
 # `token show`.
 
@@ -23,8 +27,11 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/k8s/expose.sh"
 # shellcheck source=../lib/egress.sh
 . "$AIDC_SCRIPTS/lib/egress.sh"
+# shellcheck source=../lib/mcp-token.sh
+. "$AIDC_SCRIPTS/lib/mcp-token.sh"
 
-TOKEN_FILE="${HOME}/.config/aidc/mcp-token"
+# Made, read and rotated by lib/mcp-token.sh, as on Docker.
+TOKEN_FILE=$(aidc_mcp_token_file)
 
 usage() {
     cat <<'USAGE'
@@ -42,31 +49,14 @@ Verbs:
                      one is refused on its next message; prints the new token
   token show         Print the current token
 
-The token is a Secret in your namespace; start and rotate also write it to
-~/.config/aidc/mcp-token (mode 0600), where an orchestrator's config reads it.
+The token is ~/.config/aidc/mcp-token (mode 0600), where an orchestrator's config reads it,
+and the same one the Docker server takes: start puts it in a Secret in your namespace (and
+restarts the server when the Secret held another), and makes the file when there is none.
 
 It is reached in the cluster at http://aidc-mcp.<your namespace>.svc:7878/mcp, and on your
 network at https://mcp-<user>.<your pages' domain>/mcp when mcp.kubernetes.expose is ingress;
 always with the token. It may post replies to orchestrator.callback_url only.
 USAGE
-}
-
-# mcp_token_new: 32 random bytes, base64url without padding (the Docker server's form).
-mcp_token_new() {
-    LC_ALL=C dd if=/dev/urandom bs=32 count=1 2>/dev/null | base64 | tr '+/' '-_' | tr -d '=\n'
-}
-
-# mcp_token_write_local <token>: the token to ~/.config/aidc/mcp-token, mode 0600 from the start.
-mcp_token_write_local() {
-    local dir tmp
-    dir=$(dirname "$TOKEN_FILE")
-    mkdir -p "$dir" || return 1
-    tmp=$(umask 077 && mktemp "${dir}/.mcp-token.XXXXXX") || return 1
-    if printf '%s\n' "$1" > "$tmp" && chmod 0600 "$tmp" && mv -f "$tmp" "$TOKEN_FILE"; then
-        return 0
-    fi
-    rm -f "$tmp"
-    return 1
 }
 
 # mcp_token_read: the token in the Secret, on stdout; "" when there is none; returns 2 when the
@@ -421,11 +411,13 @@ mcp_add_endpoints() {
 mcp_start() {
     local sel tok rc=0 eps api_eps first reach target held="" state incluster="" known expose
     # shellcheck disable=SC2034  # K8S_MCP_IMAGE_DIGEST is read by k8s_render_mcp (manifests.sh)
-    local image digest running_digest="" K8S_MCP_IMAGE_DIGEST=""
+    local image digest running_digest="" K8S_MCP_IMAGE_DIGEST="" local_tok secret_tok tok_set=""
     # A token first: the pod mounts it, and a cluster that does not say whether there is one
-    # must not get a second.
-    tok=$(mcp_token_read) || rc=$?
+    # must not get a second. The file is the source (the Docker server checks against it).
+    local_tok=$(aidc_mcp_token_file_read) || exit 1
+    secret_tok=$(mcp_token_read) || rc=$?
     [ "$rc" = 0 ] || die "cannot read your MCP token in ${ns}: the cluster did not answer"
+    tok="${local_tok:-$secret_tok}"
     # The faces (TRS-19, TRS-23): a mesh face it cannot start is refused before anything changes
     mcp_load_settings
     mcp_state_l3_check || die "cannot keep the state on Postgres: mcp.state_l3_url_file (see above)"
@@ -488,11 +480,31 @@ mcp_start() {
         if reach=$(mcp_reachable_endpoint $api_eps 2>/dev/null); then target="$reach"; fi
     fi
     if [ -z "$tok" ]; then
-        tok=$(mcp_token_new)
-        [ "${#tok}" -ge 40 ] || die "cannot make a token"
+        tok=$(aidc_mcp_token_new) || exit 1
+        info "made a new MCP bearer token"
+    fi
+    if [ -z "$local_tok" ]; then
+        # No file: this start makes it, and a Docker server started later uses it. One that
+        # appeared meanwhile (a Docker start) is not written over: its token wins (below).
+        aidc_mcp_token_file_create "$tok" || exit 1
+        local_tok=$(aidc_mcp_token_file_read) || exit 1
+        [ -n "$local_tok" ] || die "could not write ${TOKEN_FILE}"
+        tok="$local_tok"
+        info "token: ${TOKEN_FILE} (mode 0600)"
+    fi
+    if [ -z "$secret_tok" ]; then
         k8s_render_mcp_token "$tok" | k8s_kubectl create -f - >/dev/null \
             || die "the cluster did not take your MCP token"
-        info "made a new MCP bearer token (Secret ${K8S_MCP_TOKEN_SECRET} in ${ns})"
+        info "your MCP token is in Secret ${K8S_MCP_TOKEN_SECRET} in ${ns} (from ${TOKEN_FILE})"
+    elif [ "$secret_tok" != "$tok" ]; then
+        # The Secret held another token (another machine's start, or one from before the file
+        # was the source): the file's replaces it, so both servers take the same one.
+        k8s_kubectl -n "$ns" delete secret "$K8S_MCP_TOKEN_SECRET" --ignore-not-found >/dev/null \
+            || die "cannot replace your MCP token in ${ns}: the cluster did not answer (nothing changed)"
+        k8s_render_mcp_token "$tok" | k8s_kubectl create -f - >/dev/null \
+            || die "the old token in ${ns} is gone but the cluster did not take ${TOKEN_FILE}'s: run aidc mcp start again"
+        info "Secret ${K8S_MCP_TOKEN_SECRET} in ${ns} held another token: it now holds ${TOKEN_FILE}'s"
+        [ "$state" = "NOT RUNNING" ] || tok_set=1
     fi
     sel=$(k8s_node_selector) || exit 1
     k8s_ensure_transcripts "$ns" || exit 1
@@ -540,7 +552,8 @@ mcp_start() {
         k8s_render_mcp_config "$reach" | k8s_kubectl apply -f - >/dev/null \
             || die "could not write the MCP server's config"
     fi
-    if [ "$reach" != "$held" ]; then
+    if [ "$reach" != "$held" ] || [ -n "$tok_set" ]; then
+        [ -z "$tok_set" ] || info "restarting your MCP server to take the token"
         k8s_kubectl -n "$ns" rollout restart "deployment/${K8S_MCP_NAME}" >/dev/null \
             || die "could not restart the MCP server onto ${reach}"
         k8s_kubectl -n "$ns" rollout status "deployment/${K8S_MCP_NAME}" --timeout=300s >&2 \
@@ -570,8 +583,6 @@ mcp_start() {
         k8s_kubectl -n "$ns" delete ingress "$K8S_MCP_NAME" --ignore-not-found >/dev/null \
             || err "could not remove the server's Ingress (mcp.kubernetes.expose is off): the cluster did not answer"
     fi
-    mcp_token_write_local "$tok" || die "could not write ${TOKEN_FILE}"
-    info "token: ${TOKEN_FILE} (mode 0600)"
     mcp_status
 }
 
@@ -593,7 +604,7 @@ mcp_status() {
     state=$(mcp_state) || rc=$?
     printf 'aidc-mcp (kubernetes, %s): %s\n' "$ns" "$state"
     [ "$rc" = 0 ] || return 0
-    printf '  token file:  %s (from Secret %s)\n' "$TOKEN_FILE" "$K8S_MCP_TOKEN_SECRET"
+    printf '  token file:  %s (start sets Secret %s from it)\n' "$TOKEN_FILE" "$K8S_MCP_TOKEN_SECRET"
     printf '  state:       claim %s\n' "$K8S_MCP_STATE_CLAIM"
     [ "$state" = "NOT RUNNING" ] && return 0
     printf '  in cluster:  http://%s.%s.svc:%s/mcp (from any namespace but %s)\n' \
@@ -641,13 +652,12 @@ mcp_token() {
     local tok rc=0
     case "${1:-}" in
         rotate)
-            tok=$(mcp_token_new)
-            [ "${#tok}" -ge 40 ] || die "cannot make a token"
+            tok=$(aidc_mcp_token_new) || exit 1
             k8s_kubectl -n "$ns" delete secret "$K8S_MCP_TOKEN_SECRET" --ignore-not-found >/dev/null \
                 || die "could not remove the old token: the cluster did not answer (nothing changed)"
             k8s_render_mcp_token "$tok" | k8s_kubectl create -f - >/dev/null \
                 || die "the old token is gone but the cluster did not take the new one: run aidc mcp token rotate again"
-            mcp_token_write_local "$tok" || die "could not write ${TOKEN_FILE}"
+            aidc_mcp_token_file_write "$tok" || exit 1
             info "wrote the new token to ${TOKEN_FILE}"
             if [ "$(mcp_state 2>/dev/null || true)" != "NOT RUNNING" ]; then
                 info "restarting your MCP server to take the new token"
@@ -659,6 +669,10 @@ mcp_token() {
             printf '%s\n' "$tok"
             ;;
         show)
+            # The token file is the source (a cluster start puts it into the Secret), so it is
+            # what callers use; the Secret can lag it until the next start (a Docker rotate).
+            tok=$(aidc_mcp_token_file_read) || exit 1
+            if [ -n "$tok" ]; then printf '%s\n' "$tok"; return 0; fi
             tok=$(mcp_token_read) || rc=$?
             [ "$rc" = 0 ] || die "cannot read your MCP token in ${ns}: the cluster did not answer"
             [ -n "$tok" ] || die "no MCP token in ${ns}: run 'aidc mcp start' first"

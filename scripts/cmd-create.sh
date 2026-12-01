@@ -37,6 +37,8 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/lib/network.sh"
 # shellcheck source=lib/egress.sh
 . "$AIDC_SCRIPTS/lib/egress.sh"
+# shellcheck source=lib/quantity.sh
+. "$AIDC_SCRIPTS/lib/quantity.sh"
 
 trap 'err "command failed at line $LINENO (exit=$?)"' ERR
 
@@ -53,6 +55,11 @@ NETWORK_FLAGS=()      # repeatable --network <net>; merges with config networks:
 EGRESS_OVERRIDE=""    # "", "proxied", or "direct" -- empty defers to config (NET-14)
 EGRESS_TCP_FLAGS=()   # repeatable --egress-tcp host:port; merges with config egress_tcp: (NET-15)
 AIDC_TRUST_REPO_CONFIG=false  # --trust-repo-config: apply a repo's sandbox-widening settings (SEC-09)
+# Size and GPU, with the kubernetes backend's meaning (scripts/k8s/session-create.sh): empty
+# means Docker's own default (no reservation, no limit), as before these flags.
+CPU="" MEMORY="" CPU_LIMIT="" MEMORY_LIMIT="" GPU=0
+# need_value <flag> <value>: a flag's value, not missing and not the next flag.
+need_value() { case "${2:-}" in ""|-*) die "$1 needs a value" ;; esac; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -91,9 +98,19 @@ while [ $# -gt 0 ]; do
             EGRESS_TCP_FLAGS+=("$2"); shift 2 ;;
         --egress-tcp=*) EGRESS_TCP_FLAGS+=("${1#--egress-tcp=}"); shift ;;
         --trust-repo-config) AIDC_TRUST_REPO_CONFIG=true; shift ;;
+        --cpu|--memory|--cpu-limit|--memory-limit)
+            need_value "$1" "${2:-}"
+            case "$1" in --cpu) CPU="$2" ;; --memory) MEMORY="$2" ;; --cpu-limit) CPU_LIMIT="$2" ;; --memory-limit) MEMORY_LIMIT="$2" ;; esac
+            shift 2 ;;
+        --cpu=*) CPU="${1#*=}"; shift ;;
+        --memory=*) MEMORY="${1#*=}"; shift ;;
+        --cpu-limit=*) CPU_LIMIT="${1#*=}"; shift ;;
+        --memory-limit=*) MEMORY_LIMIT="${1#*=}"; shift ;;
+        --gpu) GPU=1; shift ;;
         -h|--help)
             cat <<'EOF'
 aidc create <name> [--profile P] [--repo PATH] [--workspace PATH] [--resume|--no-resume] [--port H:C ...]
+                   [--cpu N] [--memory Q] [--cpu-limit N] [--memory-limit Q] [--gpu]
 
   --profile     python | node | go | rust | multi  (default: multi)
   --repo        repo to launch Claude in (becomes container's working_dir)
@@ -149,6 +166,22 @@ aidc create <name> [--profile P] [--repo PATH] [--workspace PATH] [--resume|--no
                 dns_servers, audit_dir, notify_webhook, share_*, a softer
                 taint_response). Without it they are listed and ignored: that
                 file is writable from inside the session it configures.
+  --cpu, --memory
+                what the dev container is reserved (as on the kubernetes
+                backend: CPU as 2, 1.5 or 500m; memory as 8Gi or 512Mi).
+                The CPU request is the session's CPU weight (cpu_shares: 2 CPUs
+                is twice the default 1024), its share when CPUs are contended,
+                which is what a request guarantees on the cluster; Docker keeps
+                no CPU reservation outside swarm. The memory request is a
+                compose reservation, a soft limit Docker enforces under memory
+                pressure.
+  --cpu-limit, --memory-limit
+                the most the dev container may use (compose limits). A
+                request above its limit is refused. Without these flags the
+                session has no reservation and no limit, as before.
+  --gpu         one NVIDIA GPU (a compose device request). The Docker host
+                needs the NVIDIA Container Toolkit: without it the session's
+                start fails with "could not select device driver".
 EOF
             exit 0 ;;
         --*) die "unknown flag: $1" ;;
@@ -164,6 +197,82 @@ done
 validate_session_name "$NAME"
 # The git agent's name, on both backends (aidc git setup makes it; its container would collide).
 ! aidc_is_git_session "$NAME" || die "'${AIDC_GIT_SESSION}' is the name of your git agent (aidc git setup); choose another session name"
+
+# ---- size and GPU ------------------------------------------------------------
+#
+# The kubernetes backend's flags with its meaning (scripts/k8s/session-create.sh), on the dev
+# service: a CPU request is its cpu_shares weight (1024 a CPU; Docker honours no CPU reservation
+# outside swarm, and a weight is what a request guarantees under contention), a memory request a
+# compose reservation, a limit a limit, --gpu one NVIDIA device request. The quantities are the cluster's grammar (lib/quantity.sh), checked
+# here, before anything is built or made. Docker has no configured ceiling to raise, so a request
+# alone leaves the session unlimited, and a request above a limit given with it is refused (the
+# cluster refuses that too: k8s_check_size). Nothing given renders nothing: the session is as
+# before these flags.
+DEV_RESOURCES_BLOCK=""
+SIZE_LINE=""
+# _cpus <millicores>: compose's decimal CPUs ("2", "1.5", "0.25").
+_cpus() { awk -v m="$1" 'BEGIN { s = sprintf("%.3f", m / 1000); sub(/0+$/, "", s); sub(/\.$/, "", s); print s }'; }
+_res_limits="" _res_reserve="" _cpu_shares=""
+for _what in cpu memory; do
+    if [ "$_what" = cpu ]; then
+        _req="$CPU" _lim="$CPU_LIMIT" _fn=aidc_cpu_milli _ex="2, 1.5 or 500m" _key=cpus
+    else
+        _req="$MEMORY" _lim="$MEMORY_LIMIT" _fn=aidc_memory_bytes _ex="8Gi or 512Mi" _key=memory
+    fi
+    _rq="" _lq=""
+    if [ -n "$_req" ]; then _rq=$("$_fn" "$_req") || die "--${_what} ${_req} is not a quantity (e.g. ${_ex})"; fi
+    if [ -n "$_lim" ]; then _lq=$("$_fn" "$_lim") || die "--${_what}-limit ${_lim} is not a quantity (e.g. ${_ex})"; fi
+    if [ -n "$_rq" ] && [ -n "$_lq" ] && awk -v a="$_rq" -v b="$_lq" 'BEGIN { exit !(a > b) }'; then
+        die "the ${_what} request (--${_what} ${_req}) is above its limit (--${_what}-limit ${_lim})"
+    fi
+    if [ "$_what" = cpu ] && [ -n "$_lq" ]; then
+        # A CPU limit compose takes: from 0.01 CPU up to the CPUs the daemon has. Either side
+        # fails only at `compose up`, after the networks, volumes and audit dir are made, so it is
+        # refused here. Below 10m the limit renders as "0.005", which compose refuses outright.
+        [ "$_lq" -ge 10 ] || die "--cpu-limit ${_lim} is below the least Docker takes (10m, a hundredth of a CPU)"
+        # The ceiling is the daemon's CPU count, not this machine's: compose checks against the
+        # daemon, and Docker Desktop's VM can have fewer CPUs than its host. This create needs
+        # docker anyway; when the daemon does not answer, the local count (nproc, or getconf on
+        # macOS), and with neither no ceiling here (require_docker then says what is wrong).
+        _ncpu=$(docker info --format '{{.NCPU}}' 2>/dev/null) || _ncpu=""
+        case "$_ncpu" in ''|*[!0-9]*|0) _ncpu=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null) || _ncpu="" ;; esac
+        case "$_ncpu" in ''|*[!0-9]*|0) ;; *)
+            [ "$_lq" -le $((_ncpu * 1000)) ] ||
+                die "--cpu-limit ${_lim} is above the ${_ncpu} CPUs Docker has on this host (the most a limit can be)" ;;
+        esac
+    fi
+    if [ "$_what" = cpu ]; then
+        # The request is a weight, not a reservation (never below Docker's floor of 2).
+        [ -z "$_rq" ] || _cpu_shares=$(awk -v m="$_rq" 'BEGIN { s = int(m * 1024 / 1000 + 0.5); print (s < 2 ? 2 : s) }')
+        _rq=""
+        [ -z "$_lq" ] || _lq=$(_cpus "$_lq")
+    fi
+    [ -z "$_lq" ] || _res_limits="${_res_limits}          ${_key}: \"${_lq}\"
+"
+    [ -z "$_rq" ] || _res_reserve="${_res_reserve}          ${_key}: \"${_rq}\"
+"
+    [ -z "${_req}${_lim}" ] || SIZE_LINE="${SIZE_LINE:+${SIZE_LINE}; }${_what} ${_req:-no reservation}, up to ${_lim:-no limit}"
+done
+if [ "$GPU" = 1 ]; then
+    _res_reserve="${_res_reserve}          devices:
+            - {driver: nvidia, count: 1, capabilities: [gpu]}
+"
+fi
+if [ -n "$_cpu_shares" ] && [ -z "${_res_limits}${_res_reserve}" ]; then
+    DEV_RESOURCES_BLOCK="    cpu_shares: ${_cpu_shares}"
+fi
+if [ -n "${_res_limits}${_res_reserve}" ]; then
+    DEV_RESOURCES_BLOCK="${_cpu_shares:+    cpu_shares: ${_cpu_shares}
+}    deploy:
+      resources:
+${_res_limits:+        limits:
+${_res_limits}}${_res_reserve:+        reservations:
+${_res_reserve}}"
+    DEV_RESOURCES_BLOCK="${DEV_RESOURCES_BLOCK%$'\n'}"
+fi
+export DEV_RESOURCES_BLOCK
+unset _what _req _lim _fn _ex _key _rq _lq _res_limits _res_reserve _cpu_shares _ncpu
+
 require_docker
 aidc_retire_auth_bridge
 require_cmd jq envsubst
@@ -378,6 +487,8 @@ fi
 
 info "config: ${AIDC_CONFIG_SOURCES:-none found (defaults)}"
 info "  profile=${AIDC_PROFILE} taint_response=${AIDC_TAINT_RESPONSE} audit_dir=${AIDC_AUDIT_DIR}"
+[ -z "$SIZE_LINE" ] || info "  size: ${SIZE_LINE}"
+[ "$GPU" != 1 ] || info "  gpu: one (NVIDIA; the host needs the NVIDIA Container Toolkit)"
 
 # Config snapshot -- a frozen record of what was active at session start.
 emit_loaded_config_yaml > "${AUDIT_WRITE}/config-snapshot.yaml"
@@ -531,7 +642,7 @@ if [ "$DK_CLAUDE_VIA" = broker ]; then
         info "auth: your long-lived token is not handed on (it would override the broker's credentials)"
     fi
 elif [ -f "$AIDC_CLAUDE_TOKEN_FILE" ]; then
-    AIDC_CLAUDE_TOKEN=$(cat "$AIDC_CLAUDE_TOKEN_FILE" 2>/dev/null | tr -d '[:space:]' || true)
+    AIDC_CLAUDE_TOKEN=$(tr -d '[:space:]' 2>/dev/null < "$AIDC_CLAUDE_TOKEN_FILE" || true)
     case "$AIDC_CLAUDE_TOKEN" in
         sk-ant-oat01-*)
             USING_LONG_LIVED_TOKEN=1

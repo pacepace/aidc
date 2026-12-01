@@ -71,6 +71,26 @@ pick() {
 }
 ARGS="$*"
 case "$*" in
+    # The user's MCP server's Deployment (k8s_deployment_state): not there unless
+    # K_MCP_RUNNING=1; K_MCP_READ_FAIL=1: no answer.
+    *"get deployment aidc-mcp "*) [ "${K_MCP_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
+        [ "${K_MCP_RUNNING:-}" = 1 ] && printf 'aidc-mcp|1' ;;
+    # The image check's pod (lib.sh, k8s_images_check): every image pulled (its container ran
+    # and exited), unless K_IMAGES=missing (squid's tag is not in the registry) or pending
+    # (nothing pulled yet: still ContainerCreating).
+    *"get pod -l aidc/session=demo,app=image-check -o json"*)
+        case "${K_IMAGES:-ok}" in
+            missing) printf '%s' '{"items":[{"metadata":{},"status":{"containerStatuses":[
+                {"name":"forwarder","state":{"terminated":{"exitCode":0}}},
+                {"name":"squid","state":{"waiting":{"reason":"ErrImagePull","message":"rpc error: code = NotFound desc = failed to pull and unpack image \"localhost:5000/aidc/squid:v9\": not found"}}},
+                {"name":"dev-base","state":{"waiting":{"reason":"ContainerCreating"}}}]}}]}' ;;
+            pending) printf '%s' '{"items":[{"metadata":{},"status":{"containerStatuses":[
+                {"name":"forwarder","state":{"waiting":{"reason":"ContainerCreating"}}}]}}]}' ;;
+            *) printf '{"items":[{"metadata":{},"status":{"containerStatuses":['
+               sep=""; for r in forwarder squid refresher policy audit dev-base; do
+                   printf '%s{"name":"%s","state":{"waiting":{"reason":"CrashLoopBackOff"}}}' "$sep" "$r"; sep=,; done
+               printf ']}}]}' ;;
+        esac ;;
     *"get ingressclass"*) printf '%s' "${K_IC:-traefik.io/ingress-controller}" ;;
     *"get runtimeclass"*"-o json"*) echo '{"scheduling":{"nodeSelector":{"kubernetes.io/hostname":"n1"}}}' ;;
     # Each apply its own YAML document, as each is its own request to the API server.
@@ -465,7 +485,7 @@ assert_eq "with no MCP server yet, its Service is made first, so the address is 
 out=$(K_MCP_SVC_FAIL=1 run create demo --backend kubernetes)
 assert_has "a cluster that does not say where the server is stops create" "cannot read your MCP server's Service" "$out"
 assert_eq "...before anything of the session is made" "" \
-    "$(q 'select(.kind == "StatefulSet" or .kind == "Deployment") | .metadata.name')"
+    "$(q 'select((.kind == "StatefulSet" or .kind == "Deployment") and .metadata.labels.app != "image-check") | .metadata.name')"
 
 echo "=== the transcript mirror claim, made by the first create that needs it ==="
 out=$(K_NO_TRANSCRIPTS=1 run create demo --backend kubernetes)
@@ -475,18 +495,18 @@ assert_eq "it is the user's, not the session's: aidc kill, which deletes by the 
     '{"app.kubernetes.io/managed-by":"aidc","aidc/user":"alice"}' \
     "$(q 'select(.kind == "PersistentVolumeClaim" and .metadata.name == "transcripts") | .metadata.labels')"
 assert_eq "it is made before the session's pods that mount it" "transcripts" \
-    "$(q 'select(.kind == "PersistentVolumeClaim" or .kind == "StatefulSet" or .kind == "Deployment") | .metadata.name' | head -1 | tr -d '"')"
+    "$(q 'select((.kind == "PersistentVolumeClaim" or .kind == "StatefulSet" or .kind == "Deployment") and .metadata.labels.app != "image-check") | .metadata.name' | head -1 | tr -d '"')"
 out=$(K_NO_TRANSCRIPTS=1 K_TRANSCRIPTS_READ_FAIL=1 run create demo --backend kubernetes)
 assert_has "a cluster that does not say whether the claim is there stops create" \
     "cannot read the transcript mirror claim in aidc-u-alice: the cluster did not answer" "$out"
 assert_eq "and nothing of the session is made" "" \
-    "$(q 'select(.kind == "StatefulSet" or .kind == "Deployment") | .metadata.name')"
+    "$(q 'select((.kind == "StatefulSet" or .kind == "Deployment") and .metadata.labels.app != "image-check") | .metadata.name')"
 
 out=$(K_NO_TRANSCRIPTS=1 K_TRANSCRIPTS_APPLY_FAIL=1 run create demo --backend kubernetes)
 assert_has "a mirror claim the cluster does not take stops create" \
     "could not make the transcript mirror claim in aidc-u-alice" "$out"
 assert_eq "...before anything of the session is made" "" \
-    "$(q 'select(.kind == "StatefulSet" or .kind == "Deployment") | .metadata.name')"
+    "$(q 'select((.kind == "StatefulSet" or .kind == "Deployment") and .metadata.labels.app != "image-check") | .metadata.name')"
 
 echo "=== Claude: the user's claude-config claim, and the account broker at create ==="
 out=$(K_NO_CLAUDE_CONFIG=1 run create demo --backend kubernetes)
@@ -580,7 +600,122 @@ assert_has "a create run outside the home directory is refused (the session star
     "run aidc create from under your home directory" "$out"
 assert_eq "and applies nothing" "" "$(cat "$K_APPLIED")"
 out=$(run create demo --backend kubernetes --workspace /tmp)
-assert_has "an option the backend does not have is refused by name" "not supported on the kubernetes backend yet: --workspace" "$out"
+assert_has "--workspace is refused with the reason (the session sees the whole disk; repos come from aidc repo add)" \
+    "--workspace is not used on the kubernetes backend: the session sees your whole disk" "$out"
+assert_has "...naming aidc repo add" "aidc repo add" "$out"
+assert_has "...and create stops" "exit=1" "$out"
+assert_eq "...applying nothing" "" "$(cat "$K_APPLIED")"
+for args in "--egress direct" "--egress=proxied"; do
+    # shellcheck disable=SC2086  # the flag and its value
+    out=$(run create demo --backend kubernetes $args)
+    assert_has "${args} is refused with the reason (the NetworkPolicy lockdown is always on)" \
+        "--egress is Docker's: a cluster session's NetworkPolicy lockdown is always on" "$out"
+    assert_has "...and create stops" "exit=1" "$out"
+    assert_eq "...applying nothing" "" "$(cat "$K_APPLIED")"
+done
+out=$(run create demo --backend kubernetes --no-such-flag)
+assert_has "a genuinely unknown flag is refused as unknown, by name" "unknown flag: --no-such-flag" "$out"
+assert_not_has "...not as something to come" "yet" "$out"
+assert_eq "...applying nothing" "" "$(cat "$K_APPLIED")"
+out=$(run create demo --backend kubernetes --egress-tcp db.example:5432)
+assert_not_has "--egress-tcp is not taken for --egress" "--egress is Docker's" "$out"
+
+echo "=== create at parity with Docker: repo config trust, resume ==="
+REPO_CFG="$HOME/code/proj/.aidc/config.yaml"
+mkdir -p "$HOME/code/proj/.aidc"
+printf 'dns_servers:\n  - 10.0.0.53\nclaude_resume: false\n' > "$REPO_CFG"
+resume_env() { q 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "dev") | .env[] | select(.name == "AIDC_CLAUDE_RESUME") | .value' | tail -1 | tr -d '"'; }
+out=$(run create demo --backend kubernetes)
+assert_has "a repo config's widening setting is listed and not applied without --trust-repo-config" \
+    "dns_servers: 10.0.0.53" "$out"
+assert_eq "...so squid keeps Quad9" "0" "$(grep -c '10.0.0.53' "$K_APPLIED")"
+assert_eq "a repo's claude_resume: (a safe key) applies, as on Docker" "false" "$(resume_env)"
+out=$(run create demo --backend kubernetes --trust-repo-config)
+assert_not_has "--trust-repo-config is taken on the cluster" "not supported on the kubernetes backend" "$out"
+assert_has "...and the create completes" "session demo is ready" "$out"
+assert_not_has "...with nothing set aside" "NOT applied" "$out"
+assert_eq "...and the repo's dns_servers: applied (squid resolves through it)" '["10.0.0.53"]' \
+    "$(q 'select(.kind == "Deployment" and .metadata.labels.app == "proxy") | .spec.template.spec.dnsConfig.nameservers' | tail -1)"
+out=$(run create demo --backend kubernetes --resume)
+assert_has "--resume is taken and said" "claude resume: true (from the command line)" "$out"
+assert_eq "...and overrides claude_resume: false" "true" "$(resume_env)"
+rm -f "$REPO_CFG"
+out=$(run create demo --backend kubernetes --no-resume)
+assert_eq "--no-resume overrides the default (true)" "false" "$(resume_env)"
+out=$(run create demo --backend kubernetes)
+assert_eq "with neither, the default stays: resume" "true" "$(resume_env)"
+
+echo "=== create at parity: this version's images, checked before anything is applied ==="
+VER=$(head -n1 "$AIDC_ROOT/VERSION")
+out=$(run create demo --backend kubernetes)
+assert_eq "the first thing applied is the image check" "demo-image-check" \
+    "$(q '.metadata.name' | head -1 | tr -d '"')"
+assert_eq "...one container per image a session runs, each at this version, pulled as the session's are" \
+    "localhost:5000/aidc/forwarder:${VER} Always,localhost:5000/aidc/squid:${VER} Always,localhost:5000/aidc/refresher:${VER} Always,localhost:5000/aidc/policy:${VER} Always,localhost:5000/aidc/audit:${VER} Always,localhost:5000/aidc/dev-base:${VER} Always" \
+    "$(q 'select(.metadata.name == "demo-image-check") | .spec.template.spec.containers[] | .image + " " + .imagePullPolicy' | tr -d '"' | paste -sd, -)"
+assert_eq "...on the nodes sessions land on (the runtime class's selector, the config's tolerations)" 'n1 role' \
+    "$(q 'select(.metadata.name == "demo-image-check") | .spec.template.spec | .nodeSelector["kubernetes.io/hostname"] + " " + .tolerations[0].key' | tr -d '"')"
+assert_eq "...the session's images are the ones checked" "" \
+    "$(q 'select(.kind == "StatefulSet" or (.kind == "Deployment" and .metadata.labels.app != "image-check")) | .spec.template.spec | (.containers[], .initContainers[]?) | .image' | tr -d '"' | grep '/aidc/' | sed 's#.*/aidc/##; s#:.*##' | sort -u | grep -vxE 'forwarder|squid|refresher|policy|audit|dev-base')"
+assert_has "...and removed once it answered" "delete deployment demo-image-check" "$(cat "$K_LOG")"
+assert_eq "...a check an interrupted create left goes first, so it cannot answer for this one" \
+    "delete deployment demo-image-check --ignore-not-found" \
+    "$(grep -m1 -oE 'delete deployment demo-image-check --ignore-not-found|apply -f -' "$K_LOG")"
+assert_has "...saying the images are there" "images: aidc ${VER}'s are in the cluster's registry" "$out"
+out=$(K_IMAGES=missing run create demo --backend kubernetes)
+assert_has "an image the cluster cannot pull stops create" "exit=1" "$out"
+assert_has "...naming it and why" "cannot pull localhost:5000/aidc/squid:${VER}: rpc error" "$out"
+assert_has "...and the fix" "run aidc k8s build" "$out"
+assert_eq "...having applied nothing but the check" "demo-image-check" "$(q '.metadata.name' | tr -d '"' | paste -sd, -)"
+assert_has "...which is removed" "delete deployment demo-image-check" "$(cat "$K_LOG")"
+out=$(K_IMAGES=pending AIDC_K8S_IMAGE_CHECK_WAIT=2 run create demo --backend kubernetes)
+assert_has "no answer in time is said, not taken for missing" "images: no answer within 2s for forwarder squid refresher policy audit dev-base" "$out"
+assert_has "...and the create goes on" "session demo is ready" "$out"
+
+echo "=== create at parity: freeze needs the user's MCP server; Docker-only settings ==="
+out=$(run create demo --backend kubernetes)
+assert_has "freeze (the default) with no MCP server running: one warning, naming the start" \
+    "WARNING: taint_response is freeze, but your MCP server is not running: a tainted session is not frozen until it is (aidc mcp start --backend kubernetes)" "$out"
+assert_has "...and the create goes on" "session demo is ready" "$out"
+out=$(K_MCP_RUNNING=1 run create demo --backend kubernetes)
+assert_not_has "a running MCP server: no warning" "WARNING: taint_response is freeze" "$out"
+out=$(K_MCP_READ_FAIL=1 run create demo --backend kubernetes)
+assert_has "a cluster that does not say: the warning says so, never 'not running'" \
+    "whether your MCP server runs is unknown (the cluster did not answer" "$out"
+printf 'taint_response: log\n' > "$REPO_CFG"
+out=$(run create demo --backend kubernetes --trust-repo-config)
+assert_not_has "taint_response log: no warning" "WARNING: taint_response" "$out"
+rm -f "$REPO_CFG"
+out=$(AIDC_MCP_BACKEND=kubernetes run create demo --backend kubernetes)
+assert_not_has "the MCP server creating the session is not warned it is not running" "WARNING: taint_response" "$out"
+assert_not_has "no share_* in any config: nothing said of them" "not used on the kubernetes backend" "$out"
+cp "$HOME/.config/aidc/config.yaml" "$SCRATCH/config.keep"
+printf 'share_plugins: true\n' >> "$HOME/.config/aidc/config.yaml"
+printf 'share_scratchpad: true\n' > "$REPO_CFG"
+out=$(run create demo --backend kubernetes --trust-repo-config)
+assert_has "share_plugins and share_scratchpad turned on in a config: said once, with why" \
+    "share_plugins and share_scratchpad (in your config) not used on the kubernetes backend: they bind folders of this machine into a Docker session, and a cluster session runs on another machine" "$out"
+out=$(run create demo --backend kubernetes)
+assert_has "a repo's share_scratchpad: true without --trust-repo-config is not named (it is set aside)" \
+    "share_plugins (in your config) not used" "$out"
+printf 'share_scratchpad: false\n' > "$REPO_CFG"
+out=$(run create demo --backend kubernetes)
+assert_has "...one turned off is not named" "share_plugins (in your config) not used" "$out"
+assert_has "...and the create goes on" "session demo is ready" "$out"
+printf 'share_plugins: false\n' > "$REPO_CFG"
+out=$(run create demo --backend kubernetes)
+assert_not_has "a global true turned off by the project's false: not named (the merged value is off)" \
+    "not used on the kubernetes backend" "$out"
+cp "$SCRATCH/config.keep" "$HOME/.config/aidc/config.yaml"
+printf 'share_plugins: true\n' > "$REPO_CFG"
+out=$(run create demo --backend kubernetes)
+assert_not_has "a repo's true without --trust-repo-config: not named (set aside, not on)" \
+    "not used on the kubernetes backend" "$out"
+out=$(run create demo --backend kubernetes --trust-repo-config)
+assert_has "...with --trust-repo-config: named" "share_plugins (in your config) not used on the kubernetes backend" "$out"
+rm -f "$REPO_CFG"
+out=$(run create demo --backend kubernetes)
+assert_not_has "set in no config (the defaults are true): not named" "not used on the kubernetes backend" "$out"
 
 echo "=== aidc kill --backend kubernetes ==="
 out=$(K_EXISTS=1 run kill demo --backend kubernetes)
@@ -725,8 +860,10 @@ out=$(K_GIT=1 run refresh git --backend kubernetes)
 assert_has "the git agent has no blocklist to refresh" "no proxy and no blocklist" "$out"
 
 echo "=== the dispatcher's --backend switch ==="
-out=$(run claude-token demo --backend kubernetes)
-assert_has "a verb the backend does not have yet is refused" "not available on the kubernetes backend yet" "$out"
+out=$(run nonesuch demo --backend kubernetes)
+assert_has "a verb aidc does not have is unknown on the kubernetes backend too" "Unknown subcommand: nonesuch" "$out"
+out=$(run where demo --backend kubernetes)
+assert_has "...and never runs one of the backend's own helpers (k8s/session-where.sh)" "Unknown subcommand: where" "$out"
 # A Docker verb must get exactly the arguments it would get without the flag.
 cat > "$SCRATCH/bin/docker" <<'DSTUB'
 #!/bin/sh

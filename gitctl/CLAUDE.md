@@ -49,7 +49,7 @@ open, comment on or merge a pull request yourself: gitctl refuses those verbs to
 `aidc git approve <id>` or `aidc git deny <id>` on their own machine, or an orchestrator
 answers your question and aidc's MCP server carries the answer out.
 
-Each user has a git mode (`kubernetes.git_mode`, or `git.mode` on Docker: `ask`, the default,
+Each user has a git mode (`git.mode` on both backends, or a cluster's older `kubernetes.git_mode`: `ask`, the default,
 or `rules`); the user may give a session its own, either way (`aidc git mode`). The holder
 applies it, not you:
 

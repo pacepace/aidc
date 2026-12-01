@@ -57,7 +57,7 @@ In-flight claude conversation is interrupted; claude --continue re-attaches.
 testament's newest release goes into the session too, when your config names its
 repo (testament.repo); without access it says so and the upgrade goes on.
 
-Run 'aidc rebuild' first if you want the latest image content.
+Run 'aidc rebuild --backend docker' first if you want the latest image content.
 
 Use 'aidc restart <session>' instead for an in-place restart against the
 SAME image (no version swap).
@@ -97,7 +97,7 @@ COMPOSE_FILE=$(aidc_session_compose_file "$NAME")
 NEW_TAG="aidc/dev-base:${AIDC_VERSION_TAG}"
 NEW_DIGEST=$(docker image inspect "$NEW_TAG" --format '{{.Id}}' 2>/dev/null || true)
 if [ -z "$NEW_DIGEST" ]; then
-    die "no local image found for ${NEW_TAG}; run 'aidc rebuild' first"
+    die "no local image found for ${NEW_TAG}; run 'aidc rebuild --backend docker' first"
 fi
 OLD_DIGEST=$(docker inspect "$DEV_CT" --format '{{.Image}}' 2>/dev/null || true)
 if [ -n "$OLD_DIGEST" ] && [ "$OLD_DIGEST" = "$NEW_DIGEST" ]; then

@@ -4,7 +4,7 @@
 # Usage:
 #   aidc config                  # show merged (global + cwd-project) config
 #   aidc config global           # show ~/.config/aidc/config.yaml
-#   aidc config <session>        # show session's frozen config-snapshot.yaml
+#   aidc config <session>        # show session's frozen config-snapshot.yaml (either backend)
 #   aidc config edit             # $EDITOR on cwd-project config (created if missing)
 #   aidc config global edit      # $EDITOR on global config (created if missing)
 
@@ -15,6 +15,8 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/lib/common.sh"
 # shellcheck source=lib/config.sh
 . "$AIDC_SCRIPTS/lib/config.sh"
+# shellcheck source=lib/git-common.sh
+. "$AIDC_SCRIPTS/lib/git-common.sh"
 
 GLOBAL_CFG="${HOME}/.config/aidc/config.yaml"
 PROJECT_CFG=".aidc/config.yaml"
@@ -41,7 +43,8 @@ case "$ARG" in
         cat <<'EOF'
 aidc config                  Show merged config (global + cwd-project).
 aidc config global           Show global config file (~/.config/aidc/config.yaml).
-aidc config <session>        Show a session's frozen config-snapshot.yaml.
+aidc config <session>        Show a session's frozen config-snapshot.yaml, on Docker or in
+                             the configured cluster (where the session lives; --backend to say).
 aidc config edit             Edit per-project config (creates if missing).
 aidc config global edit      Edit global config (creates if missing).
 EOF
@@ -65,8 +68,12 @@ EOF
         editor_open "$(pwd -P)/$PROJECT_CFG"
         ;;
     *)
-        # Treat as a session name. Validate, then look up its frozen snapshot.
+        # Treat as a session name. Validate, then look up its frozen snapshot where the session
+        # lives (lib/git-common.sh, aidc_session_backend: the dispatcher's rule for a verb that
+        # names a session).
         validate_session_name "$ARG"
+        backend=$(aidc_session_backend "$ARG") || exit 2
+        [ "$backend" != kubernetes ] || exec bash "$AIDC_SCRIPTS/k8s/config-snapshot.sh" "$ARG"
         require_docker
         if ! session_exists "$ARG"; then
             die "no such session: $ARG"

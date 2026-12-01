@@ -260,6 +260,17 @@ aidc/broker:${AIDC_VERSION_TAG}|${AIDC_ROOT}/broker|${AIDC_ROOT}/broker/Dockerfi
 EOF
 }
 
+# The label every aidc image build gives the image (aidc rebuild, ensure_image, aidc k8s build):
+# org.aidc.image=<role> (squid, mcp, dev-base, ...). A rebuild under the same version leaves the
+# old image untagged, and the label is how `aidc images prune` tells such an image is aidc's.
+AIDC_IMAGE_LABEL_KEY=org.aidc.image
+
+# aidc_image_label <tag>: the label for aidc/<role>:<version>, as `docker build --label` takes it.
+aidc_image_label() {
+    local role="${1#aidc/}"
+    printf '%s=%s' "$AIDC_IMAGE_LABEL_KEY" "${role%%:*}"
+}
+
 # aidc_build_context <tag> <context>: the folder to build <tag> from, in AIDC_BUILD_CONTEXT, and
 # a folder for the caller to remove when the build is done, in AIDC_BUILD_STAGE ("" for none).
 # dev-base builds from a copy of its context with testament's newest wheel beside it when the
@@ -354,7 +365,7 @@ EOF
     info "building ${tag} (missing locally)"
     aidc_build_context "$tag" "$context" || die "cannot prepare the build context for ${tag}"
     local rc=0
-    docker build -t "$tag" -f "$dockerfile" "$AIDC_BUILD_CONTEXT" || rc=$?
+    docker build --label "$(aidc_image_label "$tag")" -t "$tag" -f "$dockerfile" "$AIDC_BUILD_CONTEXT" || rc=$?
     [ -z "$AIDC_BUILD_STAGE" ] || rm -rf "$AIDC_BUILD_STAGE"
     return "$rc"
 }

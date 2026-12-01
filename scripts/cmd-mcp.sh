@@ -20,6 +20,8 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/lib/config.sh"
 # shellcheck source=lib/git-common.sh
 . "$AIDC_SCRIPTS/lib/git-common.sh"
+# shellcheck source=lib/mcp-token.sh
+. "$AIDC_SCRIPTS/lib/mcp-token.sh"
 
 # The server of the backend the config selects (MCP-02 as amended): on Kubernetes the user's own
 # server in their namespace (scripts/k8s/mcp.sh); `--backend docker|kubernetes` chooses.
@@ -29,7 +31,8 @@ _backend=$(aidc_default_backend) || exit 2
 CONTAINER="aidc-mcp"
 # Versioned per task-13; AIDC_VERSION_TAG is exported by the dispatcher.
 IMAGE="aidc/mcp:${AIDC_VERSION_TAG}"
-TOKEN_FILE="${HOME}/.config/aidc/mcp-token"
+# Made, read and rotated by lib/mcp-token.sh, as on Kubernetes.
+TOKEN_FILE=$(aidc_mcp_token_file)
 # MCP audit log + per-session transcript mirrors. XDG state dir (private,
 # per-user) — NOT a bare ~/ dir or system /var/log — because these hold
 # conversation transcripts that must not be world-readable.
@@ -41,22 +44,21 @@ CONFIG_DIR="${HOME}/.config/aidc"
 
 # ---- helpers ----------------------------------------------------------------
 
-mcp_token_generate() {
-    # 32 bytes base64url, no padding. Portable on macOS + Linux.
-    local raw b64
-    raw=$(LC_ALL=C dd if=/dev/urandom bs=32 count=1 2>/dev/null)
-    b64=$(printf '%s' "$raw" | base64 | tr '+/' '-_' | tr -d '=' | tr -d '\n')
-    mkdir -p "$CONFIG_DIR"
-    umask 077
-    printf '%s\n' "$b64" > "$TOKEN_FILE"
-    umask 022
-    chmod 0600 "$TOKEN_FILE"
-}
-
+# The file is the one token of both servers: the cluster's start puts it in its Secret and never
+# writes over it (scripts/k8s/mcp.sh), so it is made here only when there is none yet, and one
+# another start wrote meanwhile is kept (lib/mcp-token.sh).
 mcp_ensure_token() {
-    if [ ! -s "$TOKEN_FILE" ]; then
-        mcp_token_generate
+    local tok mine
+    tok=$(aidc_mcp_token_file_read) || exit 1
+    [ -z "$tok" ] || return 0
+    mine=$(aidc_mcp_token_new) || exit 1
+    aidc_mcp_token_file_create "$mine" || exit 1
+    tok=$(aidc_mcp_token_file_read) || exit 1
+    [ -n "$tok" ] || die "could not write $TOKEN_FILE"
+    if [ "$tok" = "$mine" ]; then
         info "generated new MCP bearer token at $TOKEN_FILE"
+    else
+        info "using the MCP bearer token another start just wrote to $TOKEN_FILE"
     fi
 }
 
@@ -213,21 +215,26 @@ mcp_logs() {
 }
 
 mcp_token() {
-    local sub="${1:-}"
+    local sub="${1:-}" tok
     case "$sub" in
         rotate)
             require_docker   # rotate restarts the running server to pick up the new token
-            mcp_token_generate
+            tok=$(aidc_mcp_token_new) || exit 1
+            aidc_mcp_token_file_write "$tok" || exit 1
             info "wrote new token to $TOKEN_FILE"
             if docker ps --filter "name=${CONTAINER}$" --format '{{.Names}}' | grep -qx "$CONTAINER"; then
                 info "restarting $CONTAINER to pick up the new token"
                 docker restart "$CONTAINER" >/dev/null
             fi
-            printf '%s\n' "$(cat "$TOKEN_FILE")"
+            # One token for both servers: the cluster's takes the file's on its next start.
+            info "a server in the cluster takes it on its next 'aidc mcp start --backend kubernetes'"
+            printf '%s\n' "$tok"
             ;;
         show)
-            [ -f "$TOKEN_FILE" ] || die "no token file at $TOKEN_FILE; run 'aidc mcp start' first"
-            cat "$TOKEN_FILE"
+            # The file's token, as the cluster's token show prints it (lib/mcp-token.sh).
+            tok=$(aidc_mcp_token_file_read) || exit 1
+            [ -n "$tok" ] || die "no token in $TOKEN_FILE; run 'aidc mcp start' first"
+            printf '%s\n' "$tok"
             ;;
         ""|help|-h|--help)
             cat <<'EOF'

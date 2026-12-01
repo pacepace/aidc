@@ -115,6 +115,13 @@ case "$VERB" in
     reconcile) do_reconcile "$@" ;;
     # lease-hook and reconcile --hook, the hooks Claude Code runs, never reach here: scripts/aidc
     # sends them to their scripts ahead of its own checks.
-    start|stop|status|logs|push-settings) exec bash "$AIDC_SCRIPTS/k8s/sync.sh" "$VERB" "$@" ;;
+    start|stop|status|logs|push-settings)
+        # The cluster's side only: a Docker session bind-mounts this machine's own ~/.claude
+        # history (share_memory), so there is nothing to sync for it.
+        if [ "${AIDC_BACKEND_FLAG:-}" = docker ]; then
+            err "aidc sync ${VERB} is for the cluster's Syncthing pod (the kubernetes backend): a Docker session already uses this machine's own Claude history (share_memory bind-mounts it), so Docker needs no sync; drop --backend docker"
+            exit 2
+        fi
+        exec bash "$AIDC_SCRIPTS/k8s/sync.sh" "$VERB" "$@" ;;
     *) err "unknown 'aidc sync' verb: ${VERB} (try: aidc sync help)"; exit 2 ;;
 esac

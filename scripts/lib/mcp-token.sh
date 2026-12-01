@@ -1,0 +1,98 @@
+# shellcheck shell=bash
+# The MCP bearer token file, ~/.config/aidc/mcp-token: one token for both servers. The Docker
+# server checks every request against it (scripts/cmd-mcp.sh mounts the folder), the cluster's
+# start puts it in the server's Secret (scripts/k8s/mcp.sh), and an orchestrator's config reads
+# it. Both backends make, read and rotate it here, so both write the same form and both
+# `aidc mcp token show`s print the same bytes.
+#
+# Self-contained: defines no die/err, and reports its own failures on stderr with a non-zero
+# return (.claude/rules/learnings/shell-libraries.md). Only printf, dd, base64, tr, mktemp, ln,
+# mv, chmod and mkdir.
+
+# aidc_mcp_token_file: the token file's path.
+aidc_mcp_token_file() { printf '%s' "${HOME}/.config/aidc/mcp-token"; }
+
+# aidc_mcp_token_new: a new token on stdout: 32 random bytes, base64url without padding. Returns
+# 1, saying so, when it could not make one of that length (43 characters).
+aidc_mcp_token_new() {
+    local tok
+    tok=$(LC_ALL=C dd if=/dev/urandom bs=32 count=1 2>/dev/null | base64 | tr '+/' '-_' | tr -d '=\n')
+    if [ "${#tok}" -lt 40 ]; then
+        printf '[aidc] error: cannot make an MCP token (no random bytes from /dev/urandom)\n' >&2
+        return 1
+    fi
+    printf '%s' "$tok"
+}
+
+# aidc_mcp_token_file_read: the token in the file on stdout, without the white space around it
+# (as the server reads it); "" when there is no file, or an empty one. Returns 1, saying why,
+# when the file cannot be read or holds what cannot be a token: it goes into the cluster
+# Secret's manifest, so only base64url and base64 characters are taken.
+aidc_mcp_token_file_read() {
+    local f tok
+    f=$(aidc_mcp_token_file)
+    [ -s "$f" ] || return 0
+    tok=$(cat "$f") || { printf '[aidc] error: cannot read %s\n' "$f" >&2; return 1; }
+    tok="${tok#"${tok%%[![:space:]]*}"}"
+    tok="${tok%"${tok##*[![:space:]]}"}"
+    [ -n "$tok" ] || return 0
+    case "$tok" in
+        *[!A-Za-z0-9_=+/.-]*)
+            printf '[aidc] error: %s holds something that is not a token (letters, digits and - _ . + / = only): aidc mcp token rotate makes a new one\n' "$f" >&2
+            return 1 ;;
+    esac
+    printf '%s' "$tok"
+}
+
+# _aidc_mcp_token_tmp <token>: a temporary file beside the token file holding <token>, mode 0600
+# from the start (made under umask 077), its path on stdout. Returns 1 when it cannot be made.
+_aidc_mcp_token_tmp() {
+    local f dir tmp
+    f=$(aidc_mcp_token_file)
+    dir=$(dirname "$f")
+    mkdir -p "$dir" || return 1
+    tmp=$(umask 077 && mktemp "${dir}/.mcp-token.XXXXXX") || return 1
+    if printf '%s\n' "$1" > "$tmp" && chmod 0600 "$tmp"; then
+        printf '%s' "$tmp"
+        return 0
+    fi
+    rm -f "$tmp"
+    return 1
+}
+
+# aidc_mcp_token_file_create <token>: the first write: <token> to the file when there is none
+# (or an empty one), mode 0600 from the start. A link, not a rename, so a file another start
+# wrote meanwhile is kept, and its token is the one both servers take (read it back). Returns
+# 1, saying so, when nothing could be written.
+aidc_mcp_token_file_create() {
+    local f tmp
+    f=$(aidc_mcp_token_file)
+    if tmp=$(_aidc_mcp_token_tmp "$1"); then
+        if ln "$tmp" "$f" 2>/dev/null; then
+            rm -f "$tmp"; return 0
+        fi
+        # an empty file is no token: it is replaced; one another start wrote is kept
+        if [ -e "$f" ] && [ ! -s "$f" ]; then
+            mv -f "$tmp" "$f" && return 0
+        elif [ -s "$f" ]; then
+            rm -f "$tmp"; return 0
+        fi
+        rm -f "$tmp"
+    fi
+    printf '[aidc] error: could not write %s\n' "$f" >&2
+    return 1
+}
+
+# aidc_mcp_token_file_write <token>: rotate's write: <token> replaces the file's, mode 0600 from
+# the start, in one rename (a reader sees the old token or the new, never part of one). Returns
+# 1, saying so, when it could not.
+aidc_mcp_token_file_write() {
+    local f tmp
+    f=$(aidc_mcp_token_file)
+    if tmp=$(_aidc_mcp_token_tmp "$1"); then
+        mv -f "$tmp" "$f" && return 0
+        rm -f "$tmp"
+    fi
+    printf '[aidc] error: could not write %s\n' "$f" >&2
+    return 1
+}

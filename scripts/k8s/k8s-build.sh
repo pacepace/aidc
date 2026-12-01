@@ -113,7 +113,8 @@ while IFS='|' read -r tag context dockerfile; do
     case "$tag" in
         aidc/dev-base:*|aidc/gitctl:*|aidc/broker:*) build_args=(--build-arg "CLAUDE_CODE_REFRESH=$(date +%s)") ;;
     esac
-    bexec docker build ${build_args[@]+"${build_args[@]}"} -t "$ref" \
+    # aidc's label, as every aidc build (lib/common.sh, aidc_image_label)
+    bexec docker build ${build_args[@]+"${build_args[@]}"} --label "$(aidc_image_label "$tag")" -t "$ref" \
         -f "${dir}/${dockerfile#"$context"/}" "$dir" >&2 \
         || die "build failed for ${tag} (images already pushed are kept)"
     bexec docker push -q "$ref" >&2 || die "push failed for ${ref}"

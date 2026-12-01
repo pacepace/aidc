@@ -5,7 +5,8 @@
 #
 # Every `aidc update` builds a new set of aidc/* images and leaves the last set behind; this
 # removes them, the same on both backends: every aidc image of an older version (or of no
-# version), keeping this version's, a newer version's, and one a container or pod still uses. On Docker the images go with `docker rmi`; in the
+# version), keeping this version's, a newer version's, and one a container or pod still uses. On
+# Docker the images go with `docker rmi`, aidc's untagged ones (labelled) too; in the
 # cluster the registry's tags and old builds are deleted, its unreferenced layers collected and
 # the registry restarted (scripts/k8s/images-prune.sh). The backend is the one aidc uses by
 # default (the config's top-level `backend:`, else docker), or --backend.
@@ -30,6 +31,12 @@ still uses: with Docker, the aidc/* images on this machine; in a
 cluster, the aidc images in the registry `aidc k8s setup` made, where it also deletes the old
 builds a rebuild under the same version left behind, frees their space and restarts the
 registry. --dry-run says what would go and changes nothing.
+
+With Docker it also removes aidc's untagged images (a rebuild under the same version, as
+`aidc rebuild` or a dev-base rebuild for a new Claude Code, leaves the old one with no tag) that
+no container uses, by id: they carry aidc's label (org.aidc.image). Images built before aidc
+labelled them carry none and are not touched: a one-time `docker image prune` clears those
+(it removes every untagged image no container uses, aidc's or not).
 
 The backend is your default one (the config's top-level `backend:`, else docker); --backend
 picks the other. The cluster's registry is shared by everyone who uses that cluster, so this
@@ -87,6 +94,36 @@ while IFS='|' read -r repo tag id; do
         printf '  failed  %s:%s (docker rmi refused it)\n' "$repo" "$tag"; failed=$((failed + 1))
     fi
 done < <(docker images --no-trunc --format '{{.Repository}}|{{.Tag}}|{{.ID}}')
+
+# aidc's own untagged images: a rebuild under the same version (aidc rebuild, a dev-base rebuild
+# for a new Claude Code) leaves the old image with no tag. aidc's builds label every image
+# (lib/common.sh, AIDC_IMAGE_LABEL_KEY), so one is known as aidc's though it has no aidc/ name;
+# it goes by its id unless a container uses it or it still has a tag (docker lists an image once
+# per tag, so any row of its id with a tag keeps it). Images built before the label carry none: a
+# one-time `docker image prune` clears those (aidc images --help).
+tagged=" " untagged=""
+while IFS='|' read -r repo tag id; do
+    [ -n "$id" ] || continue
+    case "$tag" in
+        "<none>"|"") case "$untagged" in *" ${id} "*) ;; *) untagged="${untagged} ${id} " ;; esac ;;
+        *) tagged="${tagged}${id} " ;;
+    esac
+done < <(docker images --no-trunc --filter "label=${AIDC_IMAGE_LABEL_KEY}" --format '{{.Repository}}|{{.Tag}}|{{.ID}}')
+for id in $untagged; do
+    short="${id#sha256:}"; short="${short:0:12}"
+    case "$tagged" in *" ${id} "*) continue ;; esac
+    case " ${in_use} " in
+        *" ${id} "*) printf '  keep    <none> %s (untagged; a container uses it)\n' "$short"; kept=$((kept + 1)); continue ;;
+    esac
+    if [ "$DRY" = 1 ]; then
+        printf '  remove  <none> %s (untagged, built by aidc)\n' "$short"; removed=$((removed + 1)); continue
+    fi
+    if docker rmi "$id" >/dev/null 2>&1; then
+        printf '  removed <none> %s (untagged, built by aidc)\n' "$short"; removed=$((removed + 1))
+    else
+        printf '  failed  <none> %s (docker rmi refused it)\n' "$short"; failed=$((failed + 1))
+    fi
+done
 
 if [ "$DRY" = 1 ]; then
     printf 'would remove %d image(s); keeping %s and %d other(s) (in use or newer) (--dry-run: nothing changed)\n' \

@@ -20,9 +20,11 @@ list, status, logs, restart, upgrade, refresh, kill) with the lockdown (NetworkP
 public-only squid), Docker inside, the blocklist and its feeds in `aidc status`, taint and
 audit (with `aidc audit list|trim`), testament when configured, the git container ("Git",
 on this backend and on Docker), tunnels and LAN pages ("Ports"), TCP egress relays, `--dns` and
-`--network` ("Egress"), and the GPU on request. Built, not yet checked on the cluster: the
-per-user MCP server ("Control plane") and the taint freeze ("Taint on Kubernetes"). Not built
-yet: account switching, Syncthing; all of it ships in aidc 2.0 (owner ruling 2026-11-24). Owner rulings are
+`--network` ("Egress"), the GPU on request, the per-user MCP server ("Control plane", on its
+local face and on a 3tears mesh), and the Claude account broker with account switching. Built,
+not yet checked on the cluster: the taint freeze ("Taint on Kubernetes") and Syncthing. All of
+it ships in aidc 2.0 (owner ruling 2026-11-24), at parity with the Docker backend wherever the
+two can be (README, "Docker and Kubernetes"; each difference that stays has its reason there). Owner rulings are
 in `.prawduct/owner-rulings.md`; each open item says what will settle it, and items marked
 **proposal** await the owner.
 

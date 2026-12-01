@@ -95,7 +95,10 @@ assert_eq "a trail never closed whose session is gone has ended" "ended" \
     "$(printf '%s\n' "$out" | awk '$1 == "gone-20260301T000000Z" { print $(NF-1) }')"
 assert_eq "a taint recorded in meta.json shows" "yes" \
     "$(printf '%s\n' "$out" | awk '$1 == "old-20260201T000000Z" { print $7 }')"
-assert_has "each trail's size" "300 KB" "$out"
+# du's figure, which counts the filesystem's blocks: 300 KB on one, 304 KB on another.
+old_k=$(du -sk "$AUDIT/old-20260101T000000Z" | awk '{print $1}')
+assert_eq "...about the 300 KB written" "yes" "$([ "$old_k" -ge 290 ] && [ "$old_k" -le 340 ] && echo yes || echo "no: ${old_k} KB")"
+assert_has "each trail's size" "$(aidc_audit_human $((old_k * 1024)))" "$out"
 assert_has "a total per backend" "docker: 5 trails" "$out"
 assert_not_has "no cluster is asked when none is configured" "get" "$(cat "$K_LOG")"
 out=$(D_DOWN=1 run audit list)

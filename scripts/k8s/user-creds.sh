@@ -53,7 +53,7 @@ if [ -z "$OUT" ] && [ -z "$PRINT_TOKEN" ]; then
             && [ "$(k8s_kubectl config current-context 2>/dev/null || true)" = "$ctx" ]; then
         OUT="$AIDC_K8S_KUBECONFIG"
     else
-        OUT="${XDG_CONFIG_HOME:-$HOME/.config}/aidc/users/${USER_NAME}.kubeconfig"
+        OUT="$HOME/.config/aidc/users/${USER_NAME}.kubeconfig"
     fi
 fi
 if [ -n "$OUT" ]; then
@@ -121,7 +121,7 @@ tlsname=$(printf '%s' "$view" | jq -r '.clusters[0].cluster["tls-server-name"] /
 outdir=$(dirname "$OUT")
 if [ ! -d "$outdir" ]; then
     (umask 077 && mkdir -p "$outdir") || die "cannot make ${outdir}"
-elif [ "$outdir" = "${XDG_CONFIG_HOME:-$HOME/.config}/aidc/users" ]; then
+elif [ "$outdir" = "$HOME/.config/aidc/users" ]; then
     chmod 0700 "$outdir" 2>/dev/null || true
 fi
 tmp=$(umask 077 && mktemp "$(dirname "$OUT")/.aidc-kubeconfig.XXXXXX")

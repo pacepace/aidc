@@ -520,3 +520,9 @@ Owner ruling: yes. The broker container, network, the two volumes and the aidc/b
 
 ## 2026-11-28 After a switch, close the limit menu and resend the refused prompt
 Owner ruling: yes. When a prompt hits an account's limit and the broker has already moved the session to another account, aidc closes Claude Code's limit menu and resends that prompt on the new account, so a switch mid-conversation needs no one at the keyboard. Queued orchestrator sends then proceed.
+
+## 2026-12-01 3tears-tool-contract stays its own package
+Owner ruling: "new package it is". The TearsTool contract (TearsTool, ToolResult, the result codes, input coercion, the MCP face) stays the separate 3tears package `3tears-tool-contract`, not folded into `3tears-interfaces` (which is dependency-free Protocols: the contract needs observe and tool-schema) or `3tears-mcp` (which would make every platform tool pull the MCP SDK and web stack). The owner asked to be consulted before any new package is added; a new package is for when no existing one fits. It first ships in the 3tears release that carries the aidc 2.0 upstream work (0.96.0 shipped without it), and PyPI needs a pending trusted publisher for it first.
+
+## 2026-12-01 aidc's 3tears branches go into 3tears develop now, for 0.97.0
+Owner ruling: "go now". feat/mcp-face, feat/mesh-progress and fix/mcp-caller-scoped are PR'd into 3tears develop now, beside the other agent's 0.97.0 work. The owner said 3tears CI will fail on the minor-version-bump test; if that is the only failing check, the PR may be merged (merge commit). Any other failure is fixed first or brought to the owner.

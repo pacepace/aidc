@@ -121,7 +121,7 @@ case "$left" in
     "?") info "could not list the remaining users: the shared ClusterRoles stay" ;;
 esac
 
-kc="${XDG_CONFIG_HOME:-$HOME/.config}/aidc/users/${USER_NAME}.kubeconfig"
+kc="$HOME/.config/aidc/users/${USER_NAME}.kubeconfig"
 if [ -f "$kc" ]; then
     rm -f "$kc" && info "removed ${kc} (its token was already dead with the namespace)"
 fi

@@ -82,6 +82,9 @@ exit 0
 STUB
 chmod +x "$SCRATCH/bin/kubectl"
 
+# XDG_CONFIG_HOME is set and elsewhere, as on GitHub's runners (/home/runner/.config): aidc's
+# config, its kubeconfigs included, is ~/.config/aidc whatever it says, so nothing lands there.
+export XDG_CONFIG_HOME="$SCRATCH/xdg-elsewhere"
 export HOME="$SCRATCH/home" AIDC_SCRIPTS="$AIDC_ROOT/scripts" K_LOG="$SCRATCH/kubectl.log" \
     K_APPLIED="$SCRATCH/applied.yaml" K_RAN="$SCRATCH/ran" PATH="$SCRATCH/bin:$PATH"
 # docker and kubectl first on PATH are stubs, or the test refuses to run (tests/unit/lib/stub-tools.sh).
@@ -234,6 +237,7 @@ assert_has "the token asked for is the ServiceAccount's, for the configured life
     "-n aidc-u-alice create token aidc-user --duration 720h" "$(cat "$K_LOG")"
 assert_has "the path is printed, and when it expires" "valid until 2030-01-01T00:00:00Z): ${KC}" "$out"
 assert_eq "the token is nowhere in what aidc user add prints" "0" "$(printf '%s' "$out" | grep -c "c2lnbmF0dXJl" || true)"
+assert_eq "nothing is written under a set XDG_CONFIG_HOME" "" "$(find "$XDG_CONFIG_HOME" -type f 2>/dev/null)"
 
 creds() { : > "$K_LOG"; "$AIDC_ROOT/scripts/aidc" user creds "$@" </dev/null; }
 umask 022

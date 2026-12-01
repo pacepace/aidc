@@ -2,7 +2,9 @@
 #
 # One image for both backends (TRS-23): the Docker server, one per host, and the per-user
 # server in the cluster (K8S-07). It wraps the aidc CLI and exposes it as MCP tools +
-# resources over streamable HTTP, bearer-token authenticated.
+# resources over streamable HTTP, bearer-token authenticated, and on a 3tears mesh: one image
+# with the mesh face's packages, its faces (local, mesh or both) chosen by configuration
+# (design-13 Q3, ruled 2026-12-01; AIDC_MCP_FACES).
 #
 # Build it through aidc (aidc rebuild, aidc k8s build): its context is this folder with the
 # CLI staged beside it as aidc/ (scripts/lib/common.sh, aidc_build_context), so a bare
@@ -47,14 +49,17 @@ WORKDIR /opt/aidc-mcp
 #
 # The 3tears packages are git sources pinned to one commit (mcp/pyproject.toml), and uv
 # fetches a git source with the git CLI over https. git is installed for the sync only and
-# removed in the same layer, so the running server has no git.
+# removed in the same layer, so the running server has no git. --extra mesh: the mesh face's
+# packages (the ToolServer, the registry's client, agent-audit and the NATS client), so the
+# one image serves either face.
 COPY pyproject.toml uv.lock ./
 COPY src/ ./src/
 RUN apk add --no-cache --virtual .uv-git-sources git \
-    && uv sync --frozen --no-dev --python python3.14 \
+    && uv sync --frozen --no-dev --extra mesh --python python3.14 \
     && apk del .uv-git-sources \
     && python -c "import mcp; print('mcp SDK version:', getattr(mcp, '__version__', 'unknown'))" \
-    && python -c "import threetears.mcp, threetears.tool_contract.mcp_face; print('3tears-mcp', threetears.mcp.__version__)"
+    && python -c "import threetears.mcp, threetears.tool_contract.mcp_face; print('3tears-mcp', threetears.mcp.__version__)" \
+    && python -c "import aidc_mcp.mesh; print('mesh face: ok')"
 
 # The aidc CLI, baked in for the cluster, where nothing mounts it (MCP-13 as amended). The
 # Docker server mounts the host's CLI over it (cmd-mcp.sh), so a host CLI update still takes

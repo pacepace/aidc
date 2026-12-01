@@ -212,6 +212,101 @@ the orchestrator session and written here before either side builds it.
 | `error_code` | string | Present only on a callback that is not a reply, naming what it is: `"prompt_dropped"` (a failure, `ok: false`) or `"prompt_waiting"` (a status, `ok: true`), both below. It never says anything `content` does not. | MCP-33, MCP-36 |
 | `prompts` | list | The `session_send` prompts the turn answers, in paste order, each `{"prompt_id", "sent_by", "conversation_id"}` (`sent_by` `""` for the caller's own; `conversation_id` the conversation that sent it, which may differ from the one this callback goes to). One entry for a prompt pasted alone, several for a batch (S7); a prompt joined into the running turn (`deliver: "join"`) follows the turn's own in the reply that turn ends with. A continuation carries its turn's. Absent when no paste of the MCP's opened the turn (a prompt typed at the pane, a task notification with nothing before it) and on `session_resend`. On `prompt_dropped` and `prompt_waiting` it names the one prompt the notice is about. | MCP-44 |
 | `pasted_at` | string | ISO UTC time the batch carrying those prompts was pasted (the latest paste, when one turn answers several). Present exactly when `prompts` is, on replies. | MCP-44 |
+| `delivery_id` | string | One id per callback, the same on its webhook POST and on its mesh subject copy (TRS-24), and the same on every retry of either: a consumer of both handles the first it sees and drops the other. Always sent. Ruled 2026-12-01 (design-13 Q2); an additive field, so a consumer that does not read it is unchanged. | TRS-24 |
+
+**One callback, every channel (TRS-24, ruled 2026-12-01).** The webhook is always a channel. With
+the mesh face on (`mcp.faces: mesh|both`), every callback also goes out on the user's own mesh
+subject, with the same body, as a JetStream publish. It counts as published once the broker
+acknowledges it, and the broker deduplicates a retried copy because its message id
+(`Nats-Msg-Id`) is the `delivery_id`. Each channel is retried on the webhook's schedule and
+budget (MCP-18) and dead-lettered on its own: a reason `undelivered:mesh` dead letter keeps the
+body it would have published (once: the reply is that body's `content`). The delivery ledger
+records each channel on its own: the webhook's entry is the reply's fingerprint as before, and
+the subject's is `mesh:<fingerprint>`. So a reply is published once on each channel, from the
+same watermark, whatever the other channel did.
+
+The channels are independent in time as well as in outcome. The webhook's delivery is what it
+was before there were other channels: its POST and retries, its ledger entry written the moment
+a POST is confirmed, under the conversation's drain lock, in the conversation's order. A copy for
+another channel is not part of it: the drain (and a resend, and a notice) writes the copy to the
+channel outbox (the store's `channel_outbox` table, one row per channel and `delivery_id`, with
+the body and when it was first made) and returns; a task of its own publishes it, and records
+`mesh:<fingerprint>` in the ledger once the broker has it, or dead-letters it once its budget is
+spent, then removes the row. So a subject that refuses every copy for 30 minutes delays neither
+the webhook's ledger entry nor the next reply, which goes out by webhook at once, and a restart in
+that window re-POSTs nothing: the webhook's entry is already in the ledger. At start the server
+publishes every copy the outbox holds for a channel it serves, with the same `delivery_id` and
+what is left of its budget; a drain that meets a reply whose copy is in the outbox leaves it to
+that. A copy for a channel not served now (the mesh face turned off) stays in the outbox, never
+dead-lettered, until it is. A reply the webhook has and the subject lacks with no copy in the
+outbox is published to the subject alone, with the same `delivery_id`, as the bare reply: its
+prompts were attributed when it was first delivered.
+
+Dead letters of one reason (the webhook's `undelivered`, each channel's `undelivered:<channel>`)
+are kept to the newest 1000: past that the oldest are removed and the removal is logged
+(`dead_letters_pruned`), so a channel that refuses every copy for days cannot fill the state
+claim.
+
+How `delivery_id` is made:
+- a reply's is derived from the session, the conversation and its ledger fingerprint, so the
+  same reply read again after a restart carries the same id;
+- a notice about a queued prompt (`prompt_dropped`, `prompt_waiting`) is named by that prompt;
+- a `session_resend` is a new callback asked for on purpose, with a new id, so a consumer that
+  dropped the first copy takes this one.
+
+**The subject, and how an orchestrator reads it.** The subject is 3tears' tool-pod event
+subject for the server's own pod, `Subjects.tool_pod_events(<pod id>, "deliveries")`:
+`{namespace}.tools.events.{pod id}.deliveries`. It is the user's own because the pod id is
+their server's: `mcp.mesh_pod_id`, the `tool_pods.id` the platform registered for that server, a
+uuid in its canonical form (lowercase, hyphenated). The server refuses to start on any other
+spelling, since every subject and grant 3tears renders names the pod that way.
+`mesh.delivery_subject` is the one place in aidc that names the subject.
+
+- **Who may publish.** The tool pod's minted grant publishes on its own subtree,
+  `{namespace}.tools.events.{pod id}.*`, and no other pod's. Nothing else needs granting for
+  the server to publish.
+- **Where it is kept.** The registry declares the stream `{namespace}-tool-events` over
+  `{namespace}.tools.events.>` at its start (`threetears.nats.tool_events.tool_events_stream_name()`).
+  Retention is by limits: an event stays until it is older than the age bound
+  (`THREETEARS_REGISTRY_TOOL_EVENTS_MAX_AGE`, seven days by default) or the stream passes its
+  byte bound (`THREETEARS_REGISTRY_TOOL_EVENTS_MAX_BYTES`, 128 MiB by default, oldest first),
+  read or not. A consumer that was away catches up from it within those bounds.
+- **What a broker loss means.** The stream is on memory storage. A broker restart that loses
+  every copy of it loses every event stored there, and the stream comes back empty. aidc counts
+  a mesh copy delivered once the broker's PubAck arrives (it records `mesh:<fingerprint>` and
+  removes the outbox row then), so a copy PubAck'd and then lost with the broker is not sent
+  again: the webhook copy of the same callback, with the same `delivery_id`, is what still
+  reaches the orchestrator. An orchestrator that needs every callback keeps the webhook on.
+  The broker drops a retried publish it already holds by its message id (`Nats-Msg-Id` =
+  `delivery_id`) only inside the stream's duplicate window; a consumer still drops a second
+  copy by `delivery_id` itself.
+- **Who may read, and how.** A consumer is an agent pod (the orchestrator's) that the operator
+  granted this server's pod on the agent's registry row. The hub's auth callout passes it to
+  `build_permissions(Principal.AGENT_POD, ..., tool_pod_event_grants=[<the server's pod id>])`,
+  which grants one consumer on the `{namespace}-tool-events` stream, filtered to
+  `{namespace}.tools.events.{pod id}.*` (or one event of it, `.deliveries`), and pinned to the one
+  consumer name `tool_events_consumer_name(<agent id>, <pod id>)`
+  (`tool-events-<agent uuid hex>-<pod uuid hex>`). The orchestrator creates that consumer itself,
+  durable so it keeps its place across its restarts, with a raw request to
+  `$JS.API.CONSUMER.CREATE.{namespace}-tool-events.<that name>.<the filter>` (3tears has no client
+  helper for it, and CONSUMER.INFO is not granted, so it creates rather than looks the consumer
+  up; a create on its own existing name updates it). It acknowledges each event once it has
+  handled it, so an acknowledged event is not delivered again, and it drops a callback whose
+  `delivery_id` it has already handled from the webhook. Every replica of the orchestrator's
+  agent shares the one consumer. No other agent can create a consumer under that name or read
+  another pod's events.
+
+**The async invoke's result** (`session_invoke_async`) is not this body: it is
+`{"content", "ok", "delivery_id"}`, POSTed to the same callback URL, with the same body on the mesh
+subject. Its `delivery_id` is new for each run, and the same on every channel and every retry. It
+is delivered as a reply is (owner ruling 2026-12-01): the webhook POST is retried on the same
+bounded backoff and 30-minute budget, a permanent 4xx stops it at once, and a result the webhook
+never took is dead-lettered beside the replies' (reason `undelivered:async`, the body held once,
+the same 1000-per-reason cap). It survives an `aidc-mcp` restart: before its first attempt it is
+written to the channel outbox as a row of the pseudo-channel `webhook`, keyed by its
+`delivery_id`, and the server resumes it at start with what is left of its budget and the same
+`delivery_id`. Its subject copy is an ordinary channel copy (the outbox, its own retry and dead
+letter), so a broker that hangs never holds the webhook back.
 
 **A prompt that will never be pasted** (MCP-33). A queued prompt leaves the queue unpasted only
 when its session is gone: it no longer exists, or a session of the same name is a different

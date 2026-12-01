@@ -20,6 +20,13 @@ def test_the_published_list_names_every_tool_and_no_withdrawn_one():
 
 
 def test_every_tool_names_its_mesh_name_beside_its_local_name():
-    # TRS-15: plain on the MCP face, `aidc.` on the mesh, both in the published list
-    for tool in json.loads(publish.PUBLISHED.read_text(encoding="utf-8")):
-        assert tool["mesh_name"] == f"aidc.{tool['name']}", tool["name"]
+    # TRS-15: plain on the MCP face, `aidc.` on the mesh, both in the published list; a tool
+    # the mesh does not offer (TRS-20) says so with a null mesh name
+    from aidc_mcp import faces
+    tools = json.loads(publish.PUBLISHED.read_text(encoding="utf-8"))
+    for tool in tools:
+        if tool["name"] in faces.NOT_ON_THE_MESH:
+            assert tool["mesh_name"] is None, tool["name"]
+        else:
+            assert tool["mesh_name"] == f"aidc.{tool['name']}", tool["name"]
+    assert {t["name"] for t in tools if t["mesh_name"] is None} == {"session_invoke"}

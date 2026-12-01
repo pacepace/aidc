@@ -939,14 +939,23 @@ async def _notify_prompts(name: str, notices: list[tuple[ts.QueuedPrompt, str]],
                       reason="no_conversation" if base else "no_callback_url")
             continue
         digest = hashlib.sha256(f"{q.enqueued_at}\n{q.text}".encode()).hexdigest()[:16]
-        turn = ts.Turn(terminal_uuid=f"{error_code}-{digest}", text=f"{note}\n\n{q.text}",
+        terminal_uuid = f"{error_code}-{digest}"
+        turn = ts.Turn(terminal_uuid=terminal_uuid, text=f"{note}\n\n{q.text}",
                        ok=error_code != "prompt_dropped", prompt_origin="orchestrator",
                        error_code=error_code,
-                       batch=(q.batch_entry(),))
+                       batch=(q.batch_entry(),),
+                       # the notice about this prompt, named by it: one id on every channel
+                       delivery_id=cbk.delivery_id_for("notice", name, q.conversation_id,
+                                                       terminal_uuid))
 
         async def post_fn(t: ts.Turn, attempt: int, cid: str = q.conversation_id) -> bool:
             return await cbk.post_turn(base, cid, t, attempt=attempt, session=name)
 
+        # its copy on each extra channel goes to the outbox and is published apart, so a
+        # channel never holds back this notice's webhook or the next one
+        cbk.send_copies(cbk.callback_body(turn, name), state_dir=Path(ss.WATCHER_STATE_DIR),
+                        session=name, conversation_id=q.conversation_id,
+                        turn_uuid=terminal_uuid)
         try:
             delivered = await cbk.deliver_with_retry(turn, post_fn=post_fn)
         except asyncio.CancelledError:

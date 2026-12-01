@@ -69,6 +69,8 @@ printf 'kubernetes:\n  storage_class: s\n  user: alice\n' > "$HOME/.config/aidc/
         printf 'RENDER k8s_render_mcp_config %s\n' "$(k8s_render_mcp_config 10.0.0.1:6443 | kinds)"
         printf 'RENDER k8s_render_mcp_expose %s\n' "$(AIDC_K8S_INGRESS_DOMAIN=pages.example.org k8s_render_mcp_expose | kinds)"
         printf 'RENDER k8s_render_mcp_service %s\n' "$(k8s_render_mcp_service | kinds)"
+        # the mesh identity key's and the Postgres DSN's Secret (mcp.sh, mcp_file_secret)
+        printf 'RENDER k8s_render_mcp_secret %s\n' "$(k8s_render_mcp_secret aidc-mcp-mesh-identity key.pem v | kinds)"
         printf 'RENDER k8s_render_claude_config %s\n' "$(k8s_render_claude_config | kinds)"
         printf 'RENDER k8s_render_claude_accounts %s\n' "$(k8s_render_claude_accounts | kinds)"
         printf 'RENDER k8s_render_broker_config %s\n' "$(k8s_render_broker_config | kinds)"

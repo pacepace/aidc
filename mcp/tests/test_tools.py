@@ -365,9 +365,35 @@ class TestSimpleCliTools:
         assert res["ok"] is True and "health=ok" in res["data"]["raw"]
 
     async def test_status_failure(self, monkeypatch):
+        from aidc_mcp.service import turns as tn
         _patch_cli(monkeypatch, {"exit": 1, "stdout": "", "stderr": "no such session"})
+
+        async def instance(name):
+            return tn.SESSION_UNKNOWN, ""
+
+        monkeypatch.setattr(tn, "session_instance", instance)
         res = await _tool("session_status")(name="ghost")
         assert res["ok"] is False and res["error"] == "no such session"
+
+    @pytest.mark.parametrize("state, code", [("gone", "no_such_session"),
+                                             ("unknown", "cli_failed"),
+                                             ("exists", "cli_failed")])
+    async def test_a_status_the_cli_refused_names_a_missing_session_as_such(
+            self, monkeypatch, state, code):
+        """A session that does not exist is no_such_session, as every other tool says it
+        (the CLI's own refusal, on either backend, is only its stderr); any other failure,
+        or one where whether it exists cannot be told, stays cli_failed."""
+        from aidc_mcp.service import turns as tn
+        _patch_cli(monkeypatch, {"exit": 1, "stdout": "",
+                                 "stderr": "[aidc] error: no session 'ghost' in aidc-u-me"})
+
+        async def instance(name):
+            return state, ""
+
+        monkeypatch.setattr(tn, "session_instance", instance)
+        res = await _tool("session_status")(name="ghost")
+        assert res["ok"] is False and res["error_code"] == code
+        assert res["error"] == "[aidc] error: no session 'ghost' in aidc-u-me"
 
     def test_kill_not_advertised(self):
         """session_kill must NOT be exposed as an MCP tool.

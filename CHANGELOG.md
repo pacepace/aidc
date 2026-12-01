@@ -185,6 +185,118 @@ and the envelope are unchanged; what an MCP caller sees differently:
   host folder (on Kubernetes `pvc:<namespace>/<claim>`), and a file's `path` its place in the
   sidecar (`/var/aidc/audit/<file>`).
 
+### Upgrading: the MCP server on a 3tears mesh (aidc 2.0)
+The MCP server can now also serve its tools on a 3tears mesh, as a tool server on NATS, beside
+its MCP endpoint or instead of it (design 13). Nothing changes until you turn it on: the
+default is the MCP endpoint alone.
+- **`mcp.faces`** in the aidc config: `local` (the default, the MCP endpoint), `mesh`, or
+  `both`, served by one server over one service (one set of queues, webhooks and deliveries).
+  `aidc mcp start` passes it to the server as `AIDC_MCP_FACES`, and refuses a value it cannot
+  serve before anything changes.
+- **The mesh face's settings**, read only when `mcp.faces` is `mesh` or `both`:
+  - `mcp.mesh_nats_url`: the mesh's NATS, `nats://<host>:<port>` (or `tls://`).
+  - `mcp.mesh_namespace`: its subject namespace (`3tears` when empty).
+  - `mcp.mesh_pod_id`: the tool pod id the mesh registered for this server.
+  - `mcp.mesh_issuer`: the issuer the hub verifies that pod's identity with.
+  - `mcp.mesh_key_file`: this server's Ed25519 identity key, a PKCS#8 PEM file (`~` expands).
+    It is mounted read-only into the server, at `/aidc-mesh/identity-key.pem`.
+  - `mcp.mesh_customer_id`: optional; the customer claim of the server's own identity token
+    (3tears' platform-pod value when empty).
+  - `mcp.mesh_jwks_root_key`: the hub's JWKS root public key, which the server pins to verify
+    the hub's signed key set (not a secret). Passed as `THREETEARS_HUB_JWKS_ROOT_PUBLIC_KEY`.
+  - On Kubernetes, how the server's pod reaches the mesh's NATS (the pod has no DNS):
+    - `mcp.kubernetes.nats_address`: NATS's IPv4 address as the cluster reaches it (its
+      Service's cluster address when it runs in the cluster); otherwise the URL's host is
+      resolved on your machine;
+    - `mcp.kubernetes.nats_namespace` and `mcp.kubernetes.nats_pod_label` (`app=nats`): NATS's
+      own pods when it runs in the cluster.
+  The server mints its own identity token from the key, presents it to NATS (callout auth)
+  and on its registration, and answers only calls the mesh's registry forwarded with a
+  hub-signed caller identity and a proxy assertion for that call (3tears' rule: no other way
+  in).
+- **On the mesh a tool is `aidc.<tool>`** (`published-tools.json`'s `mesh_name`). The
+  registry's per-tool grants decide who may call each one; a caller without a grant is refused
+  by the registry (`TOOL_NOT_AUTHORIZED`) and never reaches aidc. `AIDC_MCP_ALLOWED_SESSIONS`
+  still limits the server's sessions on top of the grants, and the taint gate holds, as on
+  the MCP endpoint.
+- **Blocking `session_invoke` is not on the mesh**: it cannot be cancelled from there, and it
+  would sit inside the registry's call deadline. `published-tools.json` gives it a null
+  `mesh_name`. Use `session_invoke_async`, and `session_interrupt` with `target: "headless"`.
+- **`conversation_id` is not an argument on the mesh.** It is the caller's conversation, as
+  the hub signed it into the call's identity: the mesh's schemas leave it out, and a call that
+  sends one is refused with `invalid_argument`. A tool that reports back to a conversation
+  (`session_invoke_async`) is refused the same way when the call carries none.
+- **How a mesh caller reads a failure.** On 3tears' `ToolCallClient` a failed call raises
+  `ToolCallError`. aidc's own code (design 10 D6) is `exc.metadata["error_code"]`, and
+  `exc.content` is the envelope `{ok: false, error, error_code, data?}`, unchanged. Where one
+  of 3tears' platform codes means the same thing, it is `exc.error_code`:
+  `MALFORMED_REQUEST` for `invalid_argument`, `outside_repo` and `path_not_allowed` (fix the
+  call), `PERMISSION_DENIED` for `out_of_scope`, `create_not_allowed` and `tainted` (the
+  authorizer's refusals). Every other aidc code has no platform code and arrives as
+  `UNKNOWN`, so branch on `exc.metadata["error_code"]`. Earlier builds left `exc.error_code`
+  `UNKNOWN` for every aidc failure, and the older 3tears client they were built on dropped
+  the metadata and content altogether. The MCP endpoint is unchanged: its protocol code stays
+  aidc's own.
+- **Progress and log lines** of `session_create` reach a mesh caller that asks for them, as
+  they reach an MCP caller.
+- **Every mesh call is in the access log** (`mesh_call`: the tool, the outcome, the verified
+  caller, its conversation, why a refused call was refused), including calls refused before
+  any tool ran. Each one is also published as a 3tears agent-audit event (`tool.call`). The
+  access log stays the record. A publish that fails is counted, and `aidc mcp status` shows
+  the count.
+- **Every callback carries `delivery_id`** (design 10 D5), on the webhook too, mesh or not.
+  It is the same on every retry, and on the mesh copy below. A reply's id is derived from the
+  reply, so the same reply re-read after a restart has the same id. A `session_resend` gets a
+  new one. The field is additive: a receiver that does not read it is unchanged. The
+  `session_invoke_async` result carries it too, beside its `content` and `ok`.
+- **With the mesh face on, every callback also goes out on the mesh**, with the same body, on
+  the server's own subject `<namespace>.tools.events.<pod id>.deliveries`: 3tears' tool-pod
+  event subject for the server's pod (`Subjects.tool_pod_events(<pod id>, "deliveries")`),
+  held in the registry's `<namespace>-tool-events` stream (memory storage, bounded by age and
+  bytes; a broker restart that loses every copy loses what it held, so the webhook stays the
+  copy that survives that). It is published to
+  JetStream with the `delivery_id` as its message id. It is retried on the webhook's schedule
+  and dead-lettered apart from the webhook (dead-letter reason `undelivered:mesh`), and
+  delivered once there from the same watermark. It never holds back the webhook: the webhook's
+  delivery, its record and the next reply go on as before while the mesh copy is retried by a
+  task of its own, from a durable outbox that a restart resumes with the same `delivery_id`.
+  A consumer of both copies handles the first and drops the other by `delivery_id`. The
+  server's own grant publishes the subject; an orchestrator reads it as an agent the operator
+  granted the server's pod (`tool_pod_event_grants`), through the one consumer that grant
+  names (design 10 D5).
+- **`mcp.mesh_pod_id` must be the canonical uuid of the server's tool pod** (its
+  `tool_pods.id`: lowercase, hyphenated). Any other spelling refuses the server at start
+  (`server_start_refused`, reason `mesh_config`), naming the canonical form when the value is a
+  uuid written another way.
+- **A mesh identity key that does not load refuses the server at start** (unreadable, or not
+  an Ed25519 PEM), logged as `server_start_refused` with reason `mesh_config`.
+- **Dead letters are bounded**: the newest 1000 of each reason are kept (the webhook's, and
+  each channel's), the oldest past that removed and the removal logged (`dead_letters_pruned`).
+- **`aidc mcp status`** reads the server's own `/status` (behind the bearer). It shows the
+  faces, and with the mesh face on: whether the face is connected and registered, its tools,
+  any the registry refused, its failed audit publishes, and its deliveries on the subject
+  (published, failed attempts, dead-lettered).
+- **The server's state can be on Postgres** (TRS-25):
+  - `mcp.state_l3_url_file` names a file whose first line is a `postgresql://` DSN. The server
+    then keeps the same collections on 3tears' Postgres L3 instead of the SQLite file in its
+    state dir, and makes the tables it needs when they are missing.
+  - The database (or the DSN's schema) must be that server's alone.
+  - The DSN is never on a command line: on Docker the file is mounted read-only. On Kubernetes
+    it is the Secret `aidc-mcp-state-l3`, replaced on every start; a changed DSN restarts the
+    server. The pod's egress to Postgres is the policy `aidc-mcp-state-l3`, set by
+    `mcp.kubernetes.state_l3_address`, `state_l3_namespace` and `state_l3_pod_label`, as for
+    NATS.
+  - Unset, nothing changes. A state dir moved to Postgres does not carry its SQLite file's
+    rows over.
+- **On Kubernetes** `aidc mcp start` with the mesh face on keeps the key in the Secret
+  `aidc-mcp-mesh-identity`, replaced on every start; a changed key restarts the server. It
+  allows the pod's egress to NATS in a policy of its own, `aidc-mcp-nats`, and removes both when
+  the mesh face is off.
+- **One image**: `aidc/mcp` now carries the mesh face's packages (the NATS client, the
+  3tears tool server, registry client and agent-audit), so it is larger. A server serving
+  only its MCP endpoint loads none of them except the modules of the NATS client and 3tears-epoch,
+  which 3tears-mcp imports when they are installed, and it connects nowhere.
+
 ### Upgrading: your MCP server in the cluster (aidc 2.0, Kubernetes)
 - **Each session's transcripts and Claude Code hook events reach your MCP server** through a
   claim of yours, `transcripts`, made by the first `aidc create` or `aidc git setup` that needs
@@ -288,6 +400,17 @@ and the envelope are unchanged; what an MCP caller sees differently:
   is already in a session's input box.
 
 ### Fixed
+- **A `session_invoke_async` result is no longer lost when the webhook fails.** It was POSTed
+  once; it is now delivered as a reply is: retried on the same backoff and 30-minute budget with
+  the same `delivery_id`, stopped at once by a permanent 4xx, and, when it cannot be delivered,
+  kept as a dead letter of its own (reason `undelivered:async`, the body held once). A result
+  still being retried when `aidc-mcp` restarts is sent again after the restart, with the same
+  `delivery_id`. With the mesh face on, its copy on the mesh subject is retried and
+  dead-lettered as a reply's copy is, and never delays the webhook. The body is unchanged.
+- **`session_status` names a session that does not exist `no_such_session`**, as every other
+  tool does, on both backends. It returned `cli_failed` whenever `aidc status` refused, so a
+  caller could not tell a missing session from a CLI that failed. Any other failure, or one
+  where whether the session exists cannot be told, is still `cli_failed`.
 - **The git agent gets the broker's login the first time it moves to the broker.** Filling its
   new Claude folder from its old one copied the old folder's 0755 over the 0770 aidc gave it, so
   the broker could not write the agent's credentials ("could not write git's credentials") until

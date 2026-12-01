@@ -1653,7 +1653,34 @@ namespace (TRS-23, MCP-02/03 as amended):
   reach, minus their page and tunnel paths, to the MCP's Role. A cluster create may take up to
   fifteen minutes (the proxy's and the dev pod's waits), and reports its steps as progress.
   `session_mcp_set` writes into the session's Claude state by the same exec, as the session user.
-- **Status:** `aidc mcp status` says why a server that is not ready waits (its pod's reason:
+- **Faces (TRS-19, TRS-23):** the same server serves its MCP endpoint, a 3tears mesh, or both,
+  by `mcp.faces`. With the mesh face on, `aidc mcp start`:
+  - checks the mesh settings first (`mcp.mesh_nats_url`, `mesh_pod_id`, `mesh_issuer`,
+    `mesh_key_file`) and refuses before anything changes;
+  - replaces the Secret `aidc-mcp-mesh-identity` from the key file (delete, then create from
+    stdin) and mounts it at `/aidc-mesh` (0400). It puts the key's digest on the pod template
+    (`aidc/mesh-key-digest`), so a new key restarts the server onto it;
+  - passes the settings to the server's environment, the hub's JWKS root key
+    (`mcp.mesh_jwks_root_key`) as `THREETEARS_HUB_JWKS_ROOT_PUBLIC_KEY`;
+  - lets the pod reach the mesh's NATS through a policy of its own, `aidc-mcp-nats`: its address
+    (`mcp.kubernetes.nats_address`, or the URL's host resolved on the user's machine), on its
+    port. When NATS runs in the cluster, it also allows NATS's pods in
+    `mcp.kubernetes.nats_namespace`, narrowed by `mcp.kubernetes.nats_pod_label` (`app=nats`),
+    since a policy may judge a connection to the Service after its address is translated.
+  - puts the URL's host name in the pod's hosts file, since the pod has no DNS.
+  With the mesh face off, the Secret and the policy are removed.
+- **State on Postgres (TRS-25):** with `mcp.state_l3_url_file` (a file holding a
+  `postgresql://` DSN), `aidc mcp start` puts the DSN in the Secret `aidc-mcp-state-l3`, replaced
+  on every start, and mounts it at `/aidc-state-l3/url` (0400). The DSN's digest goes on the
+  template (`aidc/state-l3-digest`). The pod's egress to Postgres is a policy of its own
+  (`aidc-mcp-state-l3`), set by `mcp.kubernetes.state_l3_address`, `_namespace` and
+  `_pod_label`, as for NATS. The server keeps its collections there, its tables made when
+  missing, and the state claim keeps the access log. Without the setting, the Secret and the
+  policy are removed and the SQLite file on the claim is the store.
+- **Status:** `aidc mcp status` reads the server's own `/status` in its pod, with its token. It
+  says the faces and, with the mesh face on, whether the face is registered, its tools, any the
+  registry refused, its failed audit publishes, and its deliveries on the subject (published,
+  failed attempts, dead-lettered). It also says why a server that is not ready waits (its pod's reason:
   an image not built yet, a crash) and how full its state claim is, warning from 80%: the
   access log grows on the claim the store needs, and a full claim stops replies.
 

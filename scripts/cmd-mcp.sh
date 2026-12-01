@@ -93,8 +93,11 @@ mcp_start() {
         info "removing stopped container"
         docker rm "$CONTAINER" >/dev/null
     fi
-    mcp_ensure_token
     mcp_load_settings
+    # The faces before anything is made: a mesh face it cannot start is refused here, saying why
+    mcp_state_l3_check || die "cannot keep the state on Postgres: mcp.state_l3_url_file (see above)"
+    mcp_faces_check || die "cannot serve mcp.faces: ${AIDC_MCP_FACES} (see above)"
+    mcp_ensure_token
     mcp_validate_bind_address "$AIDC_MCP_BIND_ADDRESS" || die "bad bind_address"
     # session_create runs the CLI inside this container, and every path it hands docker
     # is a HOST path. It needs the audit dir mounted to write a session's snapshot and
@@ -119,6 +122,19 @@ mcp_start() {
     # mcp.session_create: the env that makes the tool exist (its mount is in the list).
     CREATE_ARGS=()
     while IFS= read -r line; do [ -n "$line" ] && CREATE_ARGS+=("$line"); done <<<"$(mcp_session_create_args)"
+    # The faces (TRS-19), and the mesh face's settings and identity key when it is on.
+    FACE_ARGS=()
+    while IFS= read -r line; do [ -n "$line" ] && FACE_ARGS+=(-e "$line"); done <<<"$(mcp_faces_env)"
+    if [ -n "$AIDC_MCP_STATE_L3_URL_FILE" ]; then
+        FACE_ARGS+=(-v "${AIDC_MCP_STATE_L3_URL_FILE}:${MCP_STATE_L3_IN_SERVER}:ro")
+        info "state: on Postgres (mcp.state_l3_url_file)"
+    fi
+    if mcp_mesh_on; then
+        FACE_ARGS+=(-v "${AIDC_MCP_MESH_KEY_FILE}:${MCP_MESH_KEY_IN_SERVER}:ro")
+        info "faces: ${AIDC_MCP_FACES} -- on the mesh at ${AIDC_MCP_MESH_NATS_URL} as tool pod ${AIDC_MCP_MESH_POD_ID}"
+    else
+        info "faces: local"
+    fi
     if [ "${AIDC_MCP_SESSION_CREATE:-}" = "true" ]; then
         info "session_create: ENABLED -- ${HOME} is mounted into ${CONTAINER} (mcp.session_create)"
     else
@@ -137,6 +153,7 @@ mcp_start() {
         -e "AIDC_MCP_MOUNTS=$(AIDC_MCP_STATE_DIR="$AUDIT_DIR" mcp_mounts_env)" \
         -p "${AIDC_MCP_BIND_ADDRESS}:${AIDC_MCP_PORT}:${AIDC_MCP_PORT}" \
         ${CREATE_ARGS[@]+"${CREATE_ARGS[@]}"} \
+        ${FACE_ARGS[@]+"${FACE_ARGS[@]}"} \
         "$IMAGE" >/dev/null
     sleep 1
     mcp_status
@@ -172,6 +189,14 @@ mcp_status() {
                 2>/dev/null | sed -n 's/^AIDC_HOST_HOME=//p' | head -1)"
     else
         printf '  session_create: not offered (mcp.session_create is off for this container)\n'
+    fi
+    # What the server says of itself: its faces, the mesh face's state, failed audit publishes
+    # and deliveries (its /status, read in its own container with its own token)
+    local said
+    if said=$(docker exec "$CONTAINER" sh -c "$MCP_STATUS_SCRIPT" sh "$(mcp_status_jq)" 2>/dev/null); then
+        printf '%s\n' "$said" | aidc_printable
+    else
+        printf '  faces:       (the server did not answer /status)\n'
     fi
     if [ -f "${AUDIT_DIR}/access.log" ]; then
         last_access=$(tail -1 "${AUDIT_DIR}/access.log" 2>/dev/null | head -c 200)

@@ -1193,11 +1193,28 @@ mcp:
   session_create: false               # offer the session_create tool. Creating a session means reading a repo and
                                       # writing Claude's per-project memory on the HOST, so turning this on mounts
                                       # your home dir into the aidc-mcp container. Off, the tool is not offered at all.
+  faces: local                        # local (the MCP endpoint), mesh (a 3tears mesh) or both, from one server
+  mesh_nats_url: ""                   # mesh: the mesh's NATS, nats://<host>:<port>
+  mesh_namespace: ""                  # mesh: its subject namespace (3tears when empty)
+  mesh_pod_id: ""                     # mesh: the tool pod id the mesh registered for this server: its
+                                      # tool_pods.id, a canonical uuid (lowercase, hyphenated); refused otherwise
+  mesh_issuer: ""                     # mesh: the issuer the hub verifies that pod's identity with
+  mesh_key_file: ""                   # mesh: this server's Ed25519 identity key (PKCS#8 PEM), mounted read-only
+  mesh_customer_id: ""                # mesh: the customer claim of the server's own identity (3tears-platform when empty)
+  mesh_jwks_root_key: ""              # mesh: the hub's JWKS root public key the server pins (not a secret)
+  state_l3_url_file: ""               # a file holding a postgresql:// DSN: the server's state on Postgres, its own
+                                      # database (default: a SQLite file in its state dir)
   kubernetes:                         # your MCP server in the cluster (backend: kubernetes)
     expose: none                      # ingress: also at https://mcp-<user>.<kubernetes.ingress.domain>/mcp on your
                                       # network, on the pages' class and certificate (none: in the cluster only)
     callback_address: ""              # the orchestrator's IPv4 as the cluster reaches it, when its callback_url
                                       # names a host this machine cannot resolve (default: resolved here)
+    nats_address: ""                  # mesh: NATS's IPv4 as the cluster reaches it (a Service's cluster address)
+    nats_namespace: ""                # mesh: the namespace NATS runs in, when it runs in the cluster
+    nats_pod_label: ""                # mesh: NATS's pods there, as <key>=<value> (e.g. app=nats)
+    state_l3_address: ""              # the same three for the state store's Postgres (state_l3_url_file):
+    state_l3_namespace: ""            #   its IPv4 as the cluster reaches it, the namespace it runs in,
+    state_l3_pod_label: ""            #   and its pods there
 
 # Only relevant with your Claude account broker (aidc claude account add), on Docker or in a cluster:
 claude_accounts:                      # the order accounts are used in; after the last comes the first
@@ -1252,6 +1269,8 @@ When `aidc mcp` is running, an external AI orchestrator on your overlay network 
 **Resources** (read-only data): `aidc://sessions`, `aidc://sessions/{name}/status`, `aidc://sessions/{name}/audit`, `aidc://sessions/{name}/audit/{filename}`, `aidc://config`. A client may subscribe to a session's status or the session list and is told when it changes.
 
 **Progress:** with a `progressToken`, `session_create` and `session_invoke` report each phase as progress and as a log line before the result.
+
+**On a 3tears mesh** (`mcp.faces: mesh` or `both`): the same tools as `aidc.<tool>` (each tool's `mesh_name`), behind the mesh registry's per-tool grants, with `AIDC_MCP_ALLOWED_SESSIONS` and the taint gate on top. Blocking `session_invoke` is not offered there (`mesh_name` null), and `conversation_id` is never an argument: it is the caller's, from the identity the hub signed. A failed call raises 3tears' `ToolCallError`: aidc's code is `exc.metadata["error_code"]` and the envelope is `exc.content`; `exc.error_code` is the 3tears platform code where one means the same (`MALFORMED_REQUEST` for `invalid_argument`, `outside_repo` and `path_not_allowed`; `PERMISSION_DENIED` for `out_of_scope`, `create_not_allowed` and `tainted`), else `UNKNOWN` (design 13, "Errors on the mesh"). Every mesh call is in the access log and published as a 3tears audit event; `aidc mcp status` shows the faces, whether the mesh face is registered, how many audit publishes failed, and the deliveries. Every callback carries a `delivery_id`; with the mesh face on it is also published, with the same body, on the server's own subject `<namespace>.tools.events.<pod id>.deliveries`, so an orchestrator consuming both drops the second copy (design 10 D5). The server's own grant publishes that subject, into the registry's `<namespace>-tool-events` stream (memory storage: a broker restart that loses every copy loses what it held, and the webhook copy is the one that survives that). To read it, the orchestrator's agent must be granted this server's pod by the hub: its auth callout passes `tool_pod_event_grants=[<mcp.mesh_pod_id>]` to `build_permissions` for that agent pod, which allows exactly one consumer on the stream, filtered to `<namespace>.tools.events.<pod id>.*` and named `tool_events_consumer_name(<agent id>, <pod id>)`; the agent creates that consumer (durable) itself. See design 13, "The mesh face (built)" and "Mesh delivery (built)".
 
 **Lifecycle:**
 

@@ -1,5 +1,7 @@
 """The server's tool list as a file: every tool's name on the local MCP face, its name on a
-3tears mesh (`mesh_name`, TRS-15), its description and its input schema.
+3tears mesh (`mesh_name`, TRS-15; null for a tool the mesh does not offer, TRS-20), its
+description and its input schema. On the mesh a tool's `conversation_id` is not an argument:
+it is the caller's conversation, from its identity (TRS-21).
 
 An orchestrator classifies each tool it binds (what kind of thing it is, whether it can
 be undone), and a tool it has no row for arrives unclassified. So the list is published
@@ -23,10 +25,11 @@ PUBLISHED = Path(__file__).resolve().parents[2] / "published-tools.json"
 def published_tools() -> list[dict[str, Any]]:
     """Every tool a server can offer, sorted by name, as the local MCP face lists it (with
     no session watched)."""
-    from aidc_mcp import server
+    from aidc_mcp import faces, server
 
     face = server.Face(include_create=True)
-    mesh = {t.local_name: t.mcp_name() for t in face.tools}
+    mesh = {t.local_name: None if t.local_name in faces.NOT_ON_THE_MESH else t.mcp_name()
+            for t in face.tools}
     return sorted(({"name": t.name, "mesh_name": mesh[t.name], "description": t.description,
                     "input_schema": t.input_schema} for t in face.listing()),
                   key=lambda t: str(t["name"]))

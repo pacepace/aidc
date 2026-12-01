@@ -7,7 +7,14 @@ face register the same objects. A tool imports no MCP type; the faces adapt them
 from __future__ import annotations
 
 from aidc_mcp.tearstools import repository, sessions, talk
-from aidc_mcp.tearstools.base import MESH_PREFIX, AidcTool, ToolHooks, envelope_result
+from aidc_mcp.tearstools.base import (
+    MESH_PREFIX,
+    PLATFORM_CODES,
+    AidcTool,
+    ToolHooks,
+    envelope_result,
+    with_platform_code,
+)
 
 #: every tool class, in the order 1.x registered them. session_create is offered only where
 #: the operator turned it on (MCP-38), which the face decides
@@ -44,5 +51,5 @@ def build_tools(hooks: ToolHooks | None = None, *, include_create: bool = True) 
             if include_create or cls is not sessions.SessionCreate]
 
 
-__all__ = ["MESH_PREFIX", "TOOL_CLASSES", "AidcTool", "ToolHooks", "build_tools",
-           "envelope_result"]
+__all__ = ["MESH_PREFIX", "PLATFORM_CODES", "TOOL_CLASSES", "AidcTool", "ToolHooks", "build_tools",
+           "envelope_result", "with_platform_code"]

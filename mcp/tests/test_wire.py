@@ -308,6 +308,16 @@ async def test_the_servers_own_resolver_refuses_a_token_that_is_not_current(tmp_
 
 _FRESH = r"""
 import json, os, sys, pathlib, socket, tempfile
+import importlib.abc
+# the modules of every distribution only the mesh extra installs, hidden as if not installed:
+# local mode is judged as an install without the extra would run it (TRS-01, TRS-17)
+_HIDDEN = tuple(json.loads(os.environ.get("AIDC_TEST_HIDDEN", "[]")))
+class _Hide(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, path=None, target=None):
+        if any(name == h or name.startswith(h + ".") for h in _HIDDEN):
+            raise ModuleNotFoundError(f"No module named {name!r} (hidden: mesh extra)", name=name)
+        return None
+sys.meta_path.insert(0, _Hide())
 # every connection the process opens, from the first import on (the in-process test client
 # opens none)
 connections = []
@@ -346,24 +356,51 @@ with TestClient(server.build_app()) as c:
         out = rpc(c.post("/mcp", headers=h, json={"jsonrpc": "2.0", "id": 10 + i,
                   "method": "tools/call", "params": {"name": t["name"], "arguments": {}}}))
         answered += "result" in out
-import importlib.metadata
-try:
-    importlib.metadata.distribution("nats-py")
-    nats_installed = True
-except importlib.metadata.PackageNotFoundError:
-    nats_installed = False
 print(json.dumps({"tools": len(tools), "answered": answered, "modules": sorted(sys.modules),
-                  "nats_installed": nats_installed, "connections": connections}))
+                  "connections": connections}))
 """
 
 
-def test_local_mode_starts_lists_and_calls_every_tool_with_nothing_of_the_platform():
-    import subprocess
+def _mesh_only_modules() -> list[str]:
+    """The import names of every distribution the mesh extra adds to a local install, read
+    from the lock (test_dependencies' walk) and from each installed distribution's files: a
+    namespace package's own part (`threetears.agent.tools`), never the namespace."""
+    import importlib.metadata
+
+    from tests import test_dependencies as deps
+    lock = deps._lock()
+    extra = deps._resolved(lock, frozenset({"mesh"})) - deps._resolved(lock, frozenset())
+    names: set[str] = set()
+    for dist_name in extra:
+        try:
+            files = importlib.metadata.distribution(dist_name).files or []
+        except importlib.metadata.PackageNotFoundError:
+            continue
+        inits = {".".join(f.parts[:-1]) for f in files if f.name == "__init__.py"
+                 and ".." not in f.parts and not f.parts[0].endswith((".dist-info", ".data"))}
+        mods = {".".join((*f.parts[:-1], f.stem)) for f in files if f.suffix == ".py"
+                and len(f.parts) == 1}
+        for pkg in sorted(inits, key=len):
+            if not any(pkg.startswith(p + ".") for p in names):
+                names.add(pkg)
+        names |= mods
+    return sorted(names)
+
+
+def _fresh(env_extra):
+    import os
     import sys
     out = subprocess.run([sys.executable, "-c", _FRESH], capture_output=True, text=True,
-                         timeout=120)
+                         timeout=120, env={**os.environ, **env_extra})
     assert out.returncode == 0, out.stderr[-2000:]
-    report = json.loads(out.stdout.strip().splitlines()[-1])
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+def test_local_mode_starts_lists_and_calls_every_tool_with_nothing_of_the_platform():
+    hidden = _mesh_only_modules()
+    # the hiding reaches the platform: the NATS client and the ToolServer are among it
+    assert "nats" in hidden and "threetears.agent.tools" in hidden
+    report = _fresh({"AIDC_TEST_HIDDEN": json.dumps(hidden)})
     assert report["tools"] == len(json.loads(publish.PUBLISHED.read_text(encoding="utf-8")))
     assert report["answered"] == report["tools"]
     # TRS-01 (amended 2026-11-26): 3tears core's SQLite L3 (aidc's state store) is loaded,
@@ -374,11 +411,23 @@ def test_local_mode_starts_lists_and_calls_every_tool_with_nothing_of_the_platfo
     forbidden = [m for m in report["modules"]
                  if m.split(".")[0] in {"nats", "psycopg", "psycopg2", "langgraph",
                                         "langchain", "langchain_core", "fastmcp"}
-                 or m.startswith("threetears.registry")]
+                 or m.startswith(("threetears.registry", "threetears.agent"))]
     assert forbidden == []
     assert "threetears.core.backends.sqlite_file" in report["modules"]
-    assert report["nats_installed"] is False      # the NATS client is not even installed
     assert report["connections"] == []            # nothing connects anywhere
+
+
+def test_local_mode_in_the_one_image_connects_nowhere_and_serves_no_mesh():
+    # The image carries the mesh extra (design-13 Q3). Local mode there loads no ToolServer,
+    # registry or LangGraph and opens no connection. 3tears-mcp imports 3tears-epoch when it
+    # is installed (its grants authorizer's collaborators), which imports the NATS client's
+    # module: loaded, never connected.
+    report = _fresh({})
+    assert report["answered"] == report["tools"]
+    assert [m for m in report["modules"]
+            if m.startswith(("threetears.registry", "threetears.agent"))
+            or m.split(".")[0] in {"langgraph", "langchain", "langchain_core"}] == []
+    assert report["connections"] == []
 
 
 def test_aidc_uses_neither_fastmcp_nor_the_sdks_high_level_server():

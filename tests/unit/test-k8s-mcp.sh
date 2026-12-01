@@ -95,6 +95,14 @@ case "$*" in
             case "$*" in *"--server https://$u "*) echo "Unable to connect to the server: dial tcp $u: i/o timeout" >&2; exit 1 ;; esac
         done ;;
     *"exec deployment/aidc-mcp -c mcp -- tail"*) echo '{"event": "tool_call", "tool": "session_list"}' ;;
+    *"exec deployment/aidc-mcp -c mcp -- sh -c"*)
+        # the server's /status through jq, in its pod (aidc mcp status)
+        # (K_STATUS_FAIL=1: the real script runs, its curl failing as curl does: exit 22, no output)
+        if [ "${K_STATUS_FAIL:-}" = 1 ]; then
+            while [ "$1" != "--" ]; do shift; done; shift
+            PATH="$K_FAILING_CURL:$PATH" exec "$@"
+        fi
+        printf '  faces:       both\n  mesh:        registered (pod 0000000a-0000-4000-8000-00000000000a)\n  mesh audit:  2 failed publish(es) since the server started\n' ;;
     *"exec deployment/aidc-mcp -c mcp -- df"*) printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x 5000 4000 1000 %s%% /var/lib/aidc-mcp\n' "${K_DF:-12}" ;;
     *"get configmap aidc-mcp-config"*) [ -z "${K_HELD:-}" ] || printf 'clusters:\n  - cluster: {server: "https://%s"}\n' "$K_HELD" ;;
     *"get networkpolicy aidc-mcp"*)
@@ -124,8 +132,14 @@ esac
 GETENT_K8S_MCP_x41
 chmod +x "$SCRATCH/bin/kubectl" "$SCRATCH/bin/docker" "$SCRATCH/bin/getent"
 
+# a curl that fails as a server that does not answer makes it fail: no output, exit 22
+mkdir -p "$SCRATCH/failing-curl"
+printf '#!/bin/sh\necho "curl: (22) The requested URL returned error: 404" >&2\nexit 22\n' \
+    > "$SCRATCH/failing-curl/curl"
+chmod +x "$SCRATCH/failing-curl/curl"
+
 export HOME="$SCRATCH/home" K_LOG="$SCRATCH/kubectl.log" K_APPLIED="$SCRATCH/applied.yaml" \
-    XDG_STATE_HOME="$SCRATCH/home/.local/state"
+    K_FAILING_CURL="$SCRATCH/failing-curl" XDG_STATE_HOME="$SCRATCH/home/.local/state"
 # docker and kubectl first on PATH are the stubs above, or the test refuses to run.
 # shellcheck source=lib/stub-tools.sh
 . "$SCRIPT_DIR/lib/stub-tools.sh"
@@ -595,6 +609,119 @@ assert_has "an old token the cluster does not remove: nothing changes, and it sa
 assert_not_has "...no new token is made" "create -f -" "$(cat "$K_LOG")"
 out=$(K_RUNNING=1 K_CREATE_FAIL=1 run token rotate)
 assert_has "a new token the cluster does not take says what to do" "run aidc mcp token rotate again" "$out"
+
+
+echo "=== the mesh face (TRS-19, TRS-23): the same server, its faces by config ==="
+KEY="$SCRATCH/mesh-key.pem"
+# prawduct:allow prawduct/credential-shape -- a made-up test fixture, not a credential
+printf -- '-----BEGIN PRIVATE KEY-----\nMESHKEYMATERIALx41\n-----END PRIVATE KEY-----\n' > "$KEY"
+mesh_cfg() {
+    write_config "$(cat <<CFG_MESH_K8S_x41
+mcp:
+  faces: ${1:-both}
+  mesh_nats_url: nats://nats.mesh.test:4222
+  mesh_pod_id: ${2-0000000a-0000-4000-8000-00000000000a}
+  mesh_issuer: the-hub
+  mesh_key_file: ${KEY}
+  mesh_jwks_root_key: ROOTPUBx41
+  kubernetes:
+    nats_address: 10.43.9.9
+    nats_namespace: mesh-test
+    nats_pod_label: app=nats
+CFG_MESH_K8S_x41
+)"
+}
+mesh_cfg both
+out=$(run start)
+assert_has "it starts with both faces and says so" "faces: both -- on the mesh at nats://nats.mesh.test:4222 as tool pod 0000000a-0000-4000-8000-00000000000a" "$out"
+assert_has "exit 0" "exit=0" "$out"
+envs=$(pod '.containers[0].env' | jq -c 'map({(.name): .value}) | add')
+assert_eq "the faces and the mesh's settings are the server's environment; the key at /aidc-mesh" \
+    '["both","nats://nats.mesh.test:4222","3tears","0000000a-0000-4000-8000-00000000000a","the-hub","/aidc-mesh/identity-key.pem"]' \
+    "$(printf '%s' "$envs" | jq -c '[.AIDC_MCP_FACES, .AIDC_MCP_MESH_NATS_URL, .AIDC_MCP_MESH_NAMESPACE, .AIDC_MCP_MESH_POD_ID, .AIDC_MCP_MESH_ISSUER, .AIDC_MCP_MESH_KEY_FILE]')"
+assert_eq "the hub's JWKS root key, under the name 3tears reads it by" '"ROOTPUBx41"' \
+    "$(printf '%s' "$envs" | jq -c '.THREETEARS_HUB_JWKS_ROOT_PUBLIC_KEY')"
+assert_eq "the identity key is a Secret of its own, from the key file" "$(cat "$KEY")" \
+    "$(q 'select(.kind == "Secret" and .metadata.name == "aidc-mcp-mesh-identity") | .stringData."identity-key.pem"' | jq -r .)"
+assert_not_has "...never on a command line" "MESHKEYMATERIALx41" "$(cat "$K_LOG")"
+assert_has "...replaced on every start (a changed key file is the one read)" "delete secret aidc-mcp-mesh-identity --ignore-not-found" "$(cat "$K_LOG")"
+assert_eq "it is mounted read-only, 0400, where the server reads it" \
+    '[{"name":"mesh","mountPath":"/aidc-mesh","readOnly":true},{"secretName":"aidc-mcp-mesh-identity","items":[{"key":"identity-key.pem","path":"identity-key.pem","mode":256}]}]' \
+    "$(pod '[(.containers[0].volumeMounts[] | select(.name == "mesh")), (.volumes[] | select(.name == "mesh") | .secret)]')"
+sum=$( (sha256sum "$KEY" 2>/dev/null || shasum -a 256 "$KEY") | awk '{print $1}')
+assert_eq "the key's digest is on the pod template, so a new key restarts the server onto it" \
+    "\"$sum\"" "$(pod_meta '.annotations["aidc/mesh-key-digest"]')"
+assert_eq "egress to the mesh's NATS, its address and its pods in the namespace it runs in, on its port, in a policy of its own" \
+    '[{"to":[{"ipBlock":{"cidr":"10.43.9.9/32"}}],"ports":[{"protocol":"TCP","port":4222}]},{"to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"mesh-test"}},"podSelector":{"matchLabels":{"app":"nats"}}}],"ports":[{"protocol":"TCP","port":4222}]}]' \
+    "$(q 'select(.kind == "NetworkPolicy" and .metadata.name == "aidc-mcp-nats") | .spec.egress' | tail -1)"
+assert_eq "the pod resolves NATS's name from its hosts file, beside the callback's" \
+    '[{"ip":"198.51.100.40","hostnames":["orchestrator.example.org"]},{"ip":"10.43.9.9","hostnames":["nats.mesh.test"]}]' \
+    "$(pod '.hostAliases')"
+assert_eq "the API server's policy is unchanged by it" "[]" \
+    "$(q 'select(.kind == "NetworkPolicy" and .metadata.name == "aidc-mcp") | [.spec.egress[].to[] | select(.namespaceSelector)]' | tail -1)"
+
+mesh_cfg mesh ""
+out=$(run start)
+assert_has "a mesh face with no pod id is refused, saying what is missing" "mcp.mesh_pod_id is not set" "$out"
+assert_not_has "...before anything is applied" "apply -f -" "$(cat "$K_LOG")"
+mesh_cfg hub
+out=$(run start)
+assert_has "a face the server does not have is refused" "mcp.faces hub: expected local, mesh or both" "$out"
+
+write_config
+out=$(run start)
+assert_has "local alone says so" "faces: local" "$out"
+assert_has "...and a mesh no longer served keeps no key" "delete secret aidc-mcp-mesh-identity --ignore-not-found" "$(cat "$K_LOG")"
+assert_has "...and no way out to its NATS" "delete networkpolicy aidc-mcp-nats --ignore-not-found" "$(cat "$K_LOG")"
+assert_eq "...nor any of its settings in the server's environment" '["local",null]' \
+    "$(pod '.containers[0].env' | jq -c 'map({(.name): .value}) | add | [.AIDC_MCP_FACES, .AIDC_MCP_MESH_NATS_URL]')"
+assert_eq "...nor its volume" "" "$(pod '.volumes[] | select(.name == "mesh") | .name')"
+
+out=$(K_RUNNING=1 run status)
+assert_has "status says the server's faces, from the server itself" "faces:       both" "$out"
+assert_has "...and the mesh face's failed audit publishes" "mesh audit:  2 failed publish(es)" "$out"
+out=$(K_RUNNING=1 K_STATUS_FAIL=1 run status)
+assert_has "a server that does not answer its /status is said so" "the server did not answer /status" "$out"
+
+echo "=== the state store on Postgres (TRS-25): by config, its DSN a Secret ==="
+DSN_FILE="$SCRATCH/state-l3-url"
+# prawduct:allow prawduct/credential-shape -- a made-up test fixture, not a credential
+printf 'postgresql://aidc:PGSECRETx41@pg.data.test:6543/aidc_alice\n' > "$DSN_FILE"
+write_config "$(cat <<CFG_L3_K8S_x41
+mcp:
+  state_l3_url_file: ${DSN_FILE}
+  kubernetes:
+    state_l3_address: 10.43.7.7
+    state_l3_namespace: data
+    state_l3_pod_label: app=postgres
+CFG_L3_K8S_x41
+)"
+out=$(run start)
+assert_has "it starts with its state on Postgres" "state: on Postgres (mcp.state_l3_url_file; egress to 10.43.7.7:6543)" "$out"
+assert_not_has "the DSN's password is never printed" "PGSECRETx41" "$out"
+assert_not_has "...nor on a command line" "PGSECRETx41" "$(cat "$K_LOG")"
+# prawduct:allow prawduct/credential-shape -- a made-up test fixture, not a credential
+assert_eq "the DSN is a Secret of its own" '"postgresql://aidc:PGSECRETx41@pg.data.test:6543/aidc_alice"' \
+    "$(q 'select(.kind == "Secret" and .metadata.name == "aidc-mcp-state-l3") | .stringData.url')"
+assert_eq "the server reads it from a file, mounted read-only, 0400" \
+    '["/aidc-state-l3/url",{"name":"state-l3","mountPath":"/aidc-state-l3","readOnly":true},{"secretName":"aidc-mcp-state-l3","items":[{"key":"url","path":"url","mode":256}]}]' \
+    "$(pod '[(.containers[0].env[] | select(.name == "AIDC_MCP_STATE_L3_URL_FILE") | .value), (.containers[0].volumeMounts[] | select(.name == "state-l3")), (.volumes[] | select(.name == "state-l3") | .secret)]')"
+assert_eq "egress to Postgres's address and its pods, on its port, in a policy of its own" \
+    '[{"to":[{"ipBlock":{"cidr":"10.43.7.7/32"}}],"ports":[{"protocol":"TCP","port":6543}]},{"to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"data"}},"podSelector":{"matchLabels":{"app":"postgres"}}}],"ports":[{"protocol":"TCP","port":6543}]}]' \
+    "$(q 'select(.kind == "NetworkPolicy" and .metadata.name == "aidc-mcp-state-l3") | .spec.egress' | tail -1)"
+assert_has "the pod resolves its name from its hosts file" '{"ip":"10.43.7.7","hostnames":["pg.data.test"]}' "$(pod '.hostAliases')"
+assert_eq "a changed DSN restarts the server (its digest on the pod template)" yes \
+    "$([ -n "$(pod_meta '.annotations["aidc/state-l3-digest"]' | tr -d 'null"')" ] && echo yes || echo no)"
+printf 'mysql://x\n' > "$DSN_FILE"
+out=$(run start)
+assert_has "a file that holds no Postgres DSN is refused before anything changes" "expected a readable file whose first line is a postgresql:// DSN" "$out"
+assert_not_has "...nothing applied" "apply -f -" "$(cat "$K_LOG")"
+write_config
+out=$(run start)
+assert_has "no Postgres configured: its Secret is removed" "delete secret aidc-mcp-state-l3 --ignore-not-found" "$(cat "$K_LOG")"
+assert_has "...and its egress" "delete networkpolicy aidc-mcp-state-l3 --ignore-not-found" "$(cat "$K_LOG")"
+assert_eq "...and the server keeps its SQLite file (no DSN file in its environment)" "" \
+    "$(pod '.containers[0].env[] | select(.name == "AIDC_MCP_STATE_L3_URL_FILE") | .value')"
 
 echo "=== routing: aidc mcp goes to the configured backend ==="
 out=$(run status --backend docker)

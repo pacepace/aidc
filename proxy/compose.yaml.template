@@ -139,6 +139,9 @@ ${DNS_BLOCK}
     image: aidc/dev-base:${AIDC_VERSION_TAG}
     container_name: aidc-${SESSION}-dev
     privileged: true                # required for DinD
+    # Size and GPU (aidc create --cpu/--memory/--cpu-limit/--memory-limit/--gpu): a
+    # deploy.resources block rendered by aidc create, empty (this line collapses) without them.
+${DEV_RESOURCES_BLOCK}
     # Rendered by aidc_render_extnet_blocks (scripts/lib/network.sh). With no
     # --network / `networks:` config this is the bare `- default` sequence,
     # byte-identical to pre-NET-13 aidc. With attachments it becomes a mapping

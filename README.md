@@ -793,7 +793,7 @@ with `aidc git approve|deny`.
 
 | Command | What it does |
 |---------|--------------|
-| `aidc create <name> [--profile P] [--repo PATH] [--workspace PATH] [--port H:C ...] [--dns IP ...] [--network NET ...] [--egress-tcp HOST:PORT ...] [--egress proxied\|direct] [--trust-repo-config]` | Start a session. ~30s. `--port` declares published ports baked into compose. `--dns` overrides Quad9 for sessions needing overlay-network resolution (applies to both container and squid). `--network` attaches the dev container to an existing docker bridge so it can reach another stack's services; repeatable, merges with the `networks:` config list. `--egress-tcp` lets the session reach one TCP destination the host can reach (see "Reaching a database on another network"). `--egress direct` disables enforced egress (see "Egress is enforced"). `--trust-repo-config` applies the sandbox-widening settings in the repo's own `.aidc/config.yaml` (see "Config"). |
+| `aidc create <name> [--profile P] [--repo PATH] [--workspace PATH] [--port H:C ...] [--dns IP ...] [--network NET ...] [--egress-tcp HOST:PORT ...] [--egress proxied\|direct] [--trust-repo-config] [--cpu N] [--memory Q] [--cpu-limit N] [--memory-limit Q] [--gpu]` | Start a session. ~30s. `--port` declares published ports baked into compose. `--dns` overrides Quad9 for sessions needing overlay-network resolution (applies to both container and squid). `--network` attaches the dev container to an existing docker bridge so it can reach another stack's services; repeatable, merges with the `networks:` config list. `--egress-tcp` lets the session reach one TCP destination the host can reach (see "Reaching a database on another network"). `--egress direct` disables enforced egress (see "Egress is enforced"). `--trust-repo-config` applies the sandbox-widening settings in the repo's own `.aidc/config.yaml` (see "Config"). `--cpu`/`--memory` reserve, and `--cpu-limit`/`--memory-limit` cap, the dev container (the cluster's quantities: `2`, `1.5`, `500m`; `8Gi`, `512Mi`; compose reservations and limits; Docker keeps no CPU for a reservation outside swarm, and makes the memory one a soft limit); a request above its limit is refused; without them, no reservation and no limit. `--gpu` gives it one NVIDIA GPU (the host needs the NVIDIA Container Toolkit, or the session does not start). |
 | `aidc list` | All sessions; status + taint flag. |
 | `aidc status <name>` | Component health, taint, the malware feeds (a feed lost at 0 entries, a failed refresh, a list older than twice the refresh interval), declared + adhoc ports, TCP egress relays, attached networks, audit dir path. |
 | `aidc attach <name>` | `docker exec -it -u vscode` into tmux. |
@@ -857,9 +857,15 @@ will also run on a Kubernetes cluster, with the same commands. What works today:
   (umask 002), so the git container can tidy their worktrees. `aidc git status` warns when its
   private copies take more than `git_storage_warn` (default 1Gi).
 - `aidc create <name> --backend kubernetes [--profile P] [--cpu N] [--memory Q] [--cpu-limit N]
-  [--memory-limit Q]`: a session in the cluster, in your namespace. `--cpu`/`--memory` are what
+  [--memory-limit Q] [--resume|--no-resume] [--trust-repo-config]`: a session in the cluster, in
+  your namespace. `--cpu`/`--memory` are what
   it is guaranteed, the limits what it may use when the node has room (defaults below); a request
-  above the configured limit raises the limit with it, and `aidc status` shows the size. It sees your whole disk and starts at the current directory's place on it: a path
+  above the configured limit raises the limit with it, and `aidc status` shows the size.
+  `--resume`/`--no-resume` and `--trust-repo-config` mean what they do on Docker. Before it makes
+  anything, create has a node pull this version's images and stops, saying to run `aidc k8s
+  build`, when one is not in the cluster's registry; it warns when `taint_response: freeze` is set
+  and your MCP server (which does the freeze) is not running, and says so when your config sets
+  `share_plugins` or `share_scratchpad`, which a cluster session cannot use. It sees your whole disk and starts at the current directory's place on it: a path
   under your home directory is the same path under `/home/<user>` on the disk, so a repo's
   Claude history has the same name everywhere. There is no `--repo` here: a session that works
   on an added repo makes its own worktree and branch in it

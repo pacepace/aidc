@@ -526,3 +526,6 @@ Owner ruling: "new package it is". The TearsTool contract (TearsTool, ToolResult
 
 ## 2026-12-01 aidc's 3tears branches go into 3tears develop now, for 0.97.0
 Owner ruling: "go now". feat/mcp-face, feat/mesh-progress and fix/mcp-caller-scoped are PR'd into 3tears develop now, beside the other agent's 0.97.0 work. The owner said 3tears CI will fail on the minor-version-bump test; if that is the only failing check, the PR may be merged (merge commit). Any other failure is fixed first or brought to the owner.
+
+## 2026-12-01 The host ticker fix is mine to land
+Owner ruling: "you get to own it I guess since no one else will". 3tears PR #1294 (fix/host-ticker-first-tick: the HostTicker child records its first tick before it says "ticking") is mine to bring up to date with develop and land. The same CI rule applies as for the aidc 3tears PR: merge when the only failing check is the minor-version-bump one.

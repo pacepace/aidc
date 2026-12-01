@@ -298,7 +298,10 @@ assert_eq "w -> x" "x" "$(cat "$BROKER_ACCESS/s1/.aidc-account")"
 # y hit its weekly limit in another session (the broker's record of it)
 jq --argjson t "$(( $(date +%s) + 3600 ))" '.accounts.y.limited_until_s = $t | .accounts.y.limit_kind = "weekly"' \
     "$BROKER_HOME/state.json" > "$W/s" && mv "$W/s" "$BROKER_HOME/state.json"
-usage s1 x 60 "$(( $(date +%s) + 3600 ))"
+# x's own numbers (70%, its own reset time): a report carrying w's stored usage and reset time
+# both would be taken for w's and not counted, which on a fast runner (both reset times in one
+# second) left the session on x
+usage s1 x 70 "$(( $(date +%s) + 7200 ))"
 broker pass 2>/dev/null
 assert_eq "x -> z: y, at its weekly limit, is skipped" "z" "$(cat "$BROKER_ACCESS/s1/.aidc-account")"
 jq '.accounts.w.resets_at = 1' "$BROKER_HOME/state.json" > "$W/s" && mv "$W/s" "$BROKER_HOME/state.json"

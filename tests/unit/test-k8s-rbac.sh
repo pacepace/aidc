@@ -57,6 +57,7 @@ printf 'kubernetes:\n  storage_class: s\n  user: alice\n' > "$HOME/.config/aidc/
         printf 'RENDER k8s_render_session %s\n' "$(k8s_render_session s1 /home/alice/r default '{}' s1-audit-1 10.0.0.1 | kinds)"
         printf 'RENDER k8s_render_git %s\n' "$(k8s_render_git '{}' | kinds)"
         printf 'RENDER k8s_render_repo_dir %s\n' "$(k8s_render_repo_dir p /home/alice/r make '{}' | kinds)"
+        printf 'RENDER k8s_render_image_check %s\n' "$(k8s_render_image_check s1 '{}' | kinds)"
         printf 'RENDER k8s_render_git_repos %s\n' "$(k8s_render_git_repos aidc-u-alice 'a/b' | yq -p=json '.kind')"
         printf 'RENDER k8s_render_relay %s\n' "$(k8s_render_relay s1 db.example.org 192.0.2.7 declared s1-audit-1 '{}' 5432 | kinds)"
         printf 'RENDER k8s_render_network %s\n' "$(k8s_render_network s1 shop | kinds)"

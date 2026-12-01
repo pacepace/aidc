@@ -16,6 +16,8 @@
 . "$AIDC_SCRIPTS/lib/config.sh"
 # shellcheck source=../lib/git-common.sh
 . "$AIDC_SCRIPTS/lib/git-common.sh"
+# shellcheck source=../lib/quantity.sh
+. "$AIDC_SCRIPTS/lib/quantity.sh"
 
 # _k8s_cfg <yq-path>: a scalar from the global config's kubernetes block, "" when unset.
 _k8s_cfg() {
@@ -254,28 +256,10 @@ k8s_require() {
 
 # Session size (K8S-19). Quantities are checked here, before anything is rendered: a manifest
 # with a bad one is refused by the API server half way through a create.
-# k8s_cpu_milli <quantity>: the CPU quantity in millicores ("2", "1.5", "500m"), or returns 1.
-k8s_cpu_milli() {
-    case "$1" in
-        *m) printf '%s' "${1%m}" | grep -Eqx '[1-9][0-9]{0,6}' || return 1; printf '%s' "${1%m}" ;;
-        *) printf '%s' "$1" | grep -Eqx '[0-9]{1,4}(\.[0-9]{1,3})?' || return 1
-           awk -v q="$1" 'BEGIN { m = int(q * 1000 + 0.5); if (m < 1) exit 1; print m }' ;;
-    esac
-}
-# k8s_memory_bytes <quantity>: the memory quantity in bytes ("8Gi", "512Mi", "8G", "512k",
-# "1073741824"), or returns 1. Kubernetes' quantity grammar: binary suffixes Ki Mi Gi Ti Pi Ei,
-# decimal k M G T P E (lower-case k: "512K" is not a quantity, and the API server would refuse it
-# partway through a create). Left out on purpose: the milli suffix m (0.5 bytes, always a typo
-# for Mi in a memory size) and exponents (8e9).
-k8s_memory_bytes() {
-    local n u
-    printf '%s' "$1" | grep -Eqx '[0-9]{1,13}(\.[0-9]{1,3})?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?' || return 1
-    n=$(printf '%s' "$1" | sed -E 's/([KMGTPE]i|[kMGTPE])$//') u="${1#"$n"}"
-    awk -v n="$n" -v u="$u" 'BEGIN {
-        f["Ki"] = 1024; f["Mi"] = 1024^2; f["Gi"] = 1024^3; f["Ti"] = 1024^4; f["Pi"] = 1024^5; f["Ei"] = 1024^6
-        f["k"] = 1e3; f["M"] = 1e6; f["G"] = 1e9; f["T"] = 1e12; f["P"] = 1e15; f["E"] = 1e18; f[""] = 1
-        b = n * f[u]; if (b < 1) exit 1; printf "%.0f\n", b }'
-}
+# k8s_cpu_milli / k8s_memory_bytes <quantity>: millicores / bytes, or return 1 (lib/quantity.sh,
+# the grammar Docker's create takes too, so a size means the same on both backends).
+k8s_cpu_milli() { aidc_cpu_milli "$@"; }
+k8s_memory_bytes() { aidc_memory_bytes "$@"; }
 # k8s_check_size: AIDC_K8S_CPU_REQUEST / _MEMORY_REQUEST / _CPU_LIMIT / _MEMORY_LIMIT are
 # quantities and each request is at most its limit; prints why to stderr and returns 1 when not.
 k8s_check_size() {
@@ -667,6 +651,74 @@ k8s_repo_dir_step() {
         Failed) printf '[aidc] error: %s\n' "$(printf '%s' "$logs" | tail -n1)" >&2; return 1 ;;
         *) printf '[aidc] error: the folder step for %s did not finish (phase: %s)\n' "$path" "${phase:-unknown}" >&2; return 1 ;;
     esac
+}
+
+# k8s_images_check <namespace> <session> <node-selector-json>: whether a node sessions land on
+# can pull every image a session runs, under this version's tag (K8S_SESSION_IMAGE_ROLES), asked
+# before a create applies anything. Returns 1, saying which and why on stderr, when one cannot be
+# pulled; 0 when each was pulled, and 0 with a note when the answer did not come within
+# AIDC_K8S_IMAGE_CHECK_WAIT seconds (default 90: a node still pulling dev-base has found it).
+#
+# Why the node is asked, not this machine's record of builds (k8s_image_digest) or the registry:
+# the record holds only images built from this machine, so it knows nothing on a user's machine
+# that is not the admin's, nor in the user's MCP server, which creates sessions too; and the
+# registry takes connections from the builder pods only (its NetworkPolicy), with no rights for
+# a user in its namespace. A pull by the node is exactly what the session's pods need, from where
+# they need it, with rights every user and MCP server has. It is k8s_render_image_check's
+# Deployment, deleted when the answer is in.
+k8s_images_check() {
+    local ns="$1" session="$2" sel="$3" name out verdict="" missing pending wait_s i role
+    name="${session}-image-check"
+    wait_s="${AIDC_K8S_IMAGE_CHECK_WAIT:-90}"
+    # shellcheck source=manifests.sh
+    declare -F k8s_render_image_check >/dev/null || . "$AIDC_SCRIPTS/k8s/manifests.sh"
+    if ! k8s_render_image_check "$session" "$sel" | k8s_kubectl apply -f - >/dev/null; then
+        printf "[aidc] error: could not start the check of aidc %s's images in %s\n" "$AIDC_VERSION_TAG" "$ns" >&2
+        return 1
+    fi
+    printf "[aidc] checking the cluster can pull aidc %s's images\n" "$AIDC_VERSION_TAG" >&2
+    i=0
+    while [ "$i" -lt "$wait_s" ]; do
+        # A read that fails is "no answer yet" (the loop asks again).
+        if out=$(k8s_get "$ns" pod -l "aidc/session=${session},app=image-check" -o json) && [ -n "$out" ]; then
+            verdict=$(printf '%s' "$out" | jq -r '.items[] | select(.metadata.deletionTimestamp == null)
+                | .status.containerStatuses[]? | (.state.waiting.reason // "") as $r
+                | if ($r | test("^(ErrImagePull|ImagePullBackOff|InvalidImageName|ErrImageNeverPull)$"))
+                  then "missing \(.name) \((.state.waiting.message // $r) | gsub("[[:cntrl:]]"; " "))"
+                  elif $r == "ContainerCreating" or $r == "" and .state.running == null and .state.terminated == null
+                  then "pending \(.name)" else "ok \(.name)" end' 2>/dev/null) || verdict=""
+            printf '%s\n' "$verdict" | grep -q '^missing ' && break
+            pending=""
+            for role in $K8S_SESSION_IMAGE_ROLES; do
+                printf '%s\n' "$verdict" | grep -qx "ok ${role}" || pending="${pending:+${pending} }${role}"
+            done
+            [ -n "$pending" ] || break
+        fi
+        sleep 2
+        i=$((i + 2))
+    done
+    if ! out=$(k8s_kubectl -n "$ns" delete deployment "$name" --ignore-not-found --wait=false 2>&1 >/dev/null); then
+        printf '[aidc] WARNING: the image check %s in %s could not be removed (%s): kubectl -n %s delete deployment %s\n' \
+            "$name" "$ns" "$out" "$ns" "$name" >&2
+    fi
+    missing=$(printf '%s\n' "$verdict" | sed -n 's/^missing //p')
+    if [ -n "$missing" ]; then
+        printf '%s\n' "$missing" | while read -r role why; do
+            printf '[aidc] error: the cluster cannot pull %s/aidc/%s:%s: %s\n' "$AIDC_K8S_REGISTRY_PULL" "$role" "$AIDC_VERSION_TAG" "$why" >&2
+        done
+        printf "[aidc] error: aidc %s's images are not in the cluster's registry: run aidc k8s build (an admin's step, after each aidc update); aidc k8s check says whether the registry runs. Nothing of the session was made.\n" "$AIDC_VERSION_TAG" >&2
+        return 1
+    fi
+    pending=""
+    for role in $K8S_SESSION_IMAGE_ROLES; do
+        printf '%s\n' "$verdict" | grep -qx "ok ${role}" || pending="${pending:+${pending} }${role}"
+    done
+    if [ -n "$pending" ]; then
+        printf '[aidc] images: no answer within %ss for %s (a node still pulling, or none free to run the check); going on\n' "$wait_s" "$pending" >&2
+    else
+        printf "[aidc] images: aidc %s's are in the cluster's registry\n" "$AIDC_VERSION_TAG" >&2
+    fi
+    return 0
 }
 
 # The list of repos the user added: the ConfigMap git-repos in the user's namespace, key repos,

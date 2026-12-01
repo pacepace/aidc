@@ -38,6 +38,7 @@ aidc create <name> --backend kubernetes [--profile P] [--cpu N] [--memory Q]
                                          [--port H:C ...] [--expose PORT ... [--login]]
                                          [--egress-tcp HOST:PORT ...] [--dns IP ...]
                                          [--network NAMESPACE ...]
+                                         [--resume|--no-resume] [--trust-repo-config]
 
 Starts a session in the cluster of the `kubernetes:` config, on your disk there
 (`aidc user add` makes it). The session sees your whole disk and starts in the current
@@ -67,10 +68,22 @@ Ways out besides squid:
   --network NS     the session may reach every pod of namespace NS on any port, and its
                    Services by name (<svc>.NS); merged with networks:. This widens the
                    sandbox: that traffic does not pass squid. Live: aidc network.
+Claude and config, as on Docker:
+  --resume         start Claude with --continue (resume its conversation); --no-resume
+                   starts it fresh. Both override claude_resume: for this session.
+  --trust-repo-config  apply the settings in the repo's .aidc/config.yaml that widen the
+                   sandbox (ports, dns_servers, networks, egress_tcp, a softer taint_response,
+                   ...). Without it they are listed and ignored: that file is writable from
+                   inside the session it configures.
+
+Before anything is made, a short-lived pod checks the cluster can pull this version's images
+(aidc k8s build puts them in the cluster's registry); create stops when it cannot.
 USAGE
 }
 
 NAME="" PROFILE_OVERRIDE="" CPU="" MEMORY="" CPU_LIMIT="" MEMORY_LIMIT="" GPU=0 LOGIN=0
+RESUME_OVERRIDE=""            # "", "true" or "false": empty defers to claude_resume:
+AIDC_TRUST_REPO_CONFIG=false  # --trust-repo-config: a repo's sandbox-widening settings (SEC-09)
 PORT_FLAGS=() EXPOSE_FLAGS=() EGRESS_TCP_FLAGS=() DNS_FLAGS=() NETWORK_FLAGS=()
 # need_value <flag> <value>: a flag's value, not missing and not the next flag.
 need_value() { case "${2:-}" in ""|-*) die "$1 needs a value" ;; esac; }
@@ -102,6 +115,9 @@ while [ $# -gt 0 ]; do
         --network=*) NETWORK_FLAGS+=("${1#*=}"); shift ;;
         --gpu) GPU=1; shift ;;
         --login) LOGIN=1; shift ;;
+        --resume) RESUME_OVERRIDE=true; shift ;;
+        --no-resume) RESUME_OVERRIDE=false; shift ;;
+        --trust-repo-config) AIDC_TRUST_REPO_CONFIG=true; shift ;;
         --profile) PROFILE_OVERRIDE="${2:-}"; shift 2 ;;
         --profile=*) PROFILE_OVERRIDE="${1#--profile=}"; shift ;;
         -*) die "not supported on the kubernetes backend yet: $1" ;;
@@ -121,10 +137,31 @@ printf '%s' "$NAME" | grep -Eq '^[a-z]([a-z0-9-]*[a-z0-9])?$' \
 k8s_require || exit 1
 # The user's config, and the repo's own .aidc/config.yaml as cmd-create.sh reads it (load_config
 # also reports the repo settings it refused: SEC-09). Read from the repo on this machine when it
-# is here; the cluster copy is not readable from here.
+# is here; the cluster copy is not readable from here. --trust-repo-config applies the repo's
+# sandbox-widening settings, as on Docker (cmd-create.sh): load_config reads it from the
+# environment.
+export AIDC_TRUST_REPO_CONFIG
 load_config "$PWD" "$PWD"
 aidc_report_repo_requests
 PROFILE="${PROFILE_OVERRIDE:-${AIDC_PROFILE:-multi}}"
+# --resume / --no-resume over claude_resume: (the dev pod's AIDC_CLAUDE_RESUME, manifests.sh).
+if [ -n "$RESUME_OVERRIDE" ]; then
+    AIDC_CLAUDE_RESUME="$RESUME_OVERRIDE"
+    info "claude resume: ${AIDC_CLAUDE_RESUME} (from the command line)"
+fi
+# share_plugins and share_scratchpad bind folders of this machine (~/.claude/plugins,
+# /tmp/claude-<uid>/...) into a Docker session. A cluster session runs on another machine and
+# cannot mount them, so a config that names either is told so, not silently ignored.
+_shared=""
+for _k in share_plugins share_scratchpad; do
+    for _f in "$(_aidc_global_config_file)" "${PWD}/.aidc/config.yaml"; do
+        if [ -n "$_f" ] && [ -f "$_f" ] && [ -n "$(_aidc_yaml_scalar "$_f" "$_k")" ]; then
+            _shared="${_shared:+${_shared} and }${_k}"; break
+        fi
+    done
+done
+[ -z "$_shared" ] || info "${_shared} (in your config) not used on the kubernetes backend: they bind folders of this machine into a Docker session, and a cluster session runs on another machine"
+unset _shared _k _f
 # The size: flags over the config (k8s_require loaded it). A request above the configured limit
 # with no limit given raises the limit to it: asking for more than the default ceiling means
 # wanting it.
@@ -243,6 +280,25 @@ for _p in $EXPOSE_PORTS; do
 done
 
 sel=$(k8s_node_selector) || exit 1
+# This version's images, before anything is applied: without them the session's pods wait on
+# pulls that never succeed, and the create fails minutes later saying only "not ready"
+# (k8s_images_check says why it asks the node rather than this machine's build record).
+# A create stopped half way through the check removes its Deployment as it goes (aidc kill
+# removes one left anyway: it carries the session's label).
+trap 'k8s_kubectl -n "$ns" delete deployment "${NAME}-image-check" --ignore-not-found --wait=false >/dev/null || err "remove the image check by hand: kubectl -n ${ns} delete deployment ${NAME}-image-check"; exit 130' INT TERM
+k8s_images_check "$ns" "$NAME" "$sel" || exit 1
+trap - INT TERM
+# A freeze on the cluster is done by the user's MCP server (it cuts a tainted session's egress
+# and marks it frozen: docs/design-12-kubernetes.md, the policy sidecar pokes it). With none
+# running a taint is detected but nothing freezes the session until one starts: said here, once.
+# Not when the MCP server itself is the one creating the session.
+if [ "$AIDC_TAINT_RESPONSE" = freeze ] && [ -z "${AIDC_MCP_BACKEND:-}" ]; then
+    if ! mcp_now=$(k8s_deployment_state "$ns" "$K8S_MCP_NAME"); then
+        info "WARNING: taint_response is freeze, and whether your MCP server runs is ${mcp_now}: a tainted session is frozen only while it runs (aidc mcp start --backend kubernetes)"
+    elif [ "$mcp_now" = "NOT RUNNING" ]; then
+        info "WARNING: taint_response is freeze, but your MCP server is not running: a tainted session is not frozen until it is (aidc mcp start --backend kubernetes)"
+    fi
+fi
 # The session's own token (gh stand-in requests carry it; aidc git mode keys on it), made once
 # here: the session is rendered twice below and both must carry the same one.
 AIDC_K8S_GIT_TOKEN=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')

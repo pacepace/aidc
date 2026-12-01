@@ -526,7 +526,7 @@ spec:
             - {name: claude-config, mountPath: ${K8S_BROKER_ACCESS}}
             - {name: config, mountPath: /etc/claude-broker, readOnly: true}
             - {name: tmp, mountPath: /tmp}
-${mesh_mount}      volumes:
+      volumes:
         - {name: accounts, persistentVolumeClaim: {claimName: ${K8S_CLAUDE_ACCOUNTS_CLAIM}}}
         - {name: claude-config, persistentVolumeClaim: {claimName: ${K8S_CLAUDE_CONFIG_CLAIM}}}
         - {name: config, configMap: {name: ${K8S_BROKER_CONFIG}}}
@@ -768,7 +768,7 @@ spec:
             - {name: disk, mountPath: /var/syncthing/projects, subPath: ${K8S_DISK_PROJECTS}}
             - {name: disk, mountPath: /var/syncthing/shared, subPath: ${K8S_DISK_SHARED}}
             - {name: tmp, mountPath: /tmp}
-${mesh_mount}      volumes:
+      volumes:
         - {name: config, persistentVolumeClaim: {claimName: ${K8S_SYNC_CLAIM}}}
         - {name: settings, configMap: {name: ${K8S_SYNC_CONFIG}}}
         - {name: disk, persistentVolumeClaim: {claimName: disk}}
@@ -1997,28 +1997,17 @@ spec:
 EOF
 }
 
-# k8s_render_mcp_state_l3 <file>: the Secret holding the state store's Postgres DSN (the file's
-# first line). Applied from stdin (`kubectl create -f -`), never on a command line.
-k8s_render_mcp_state_l3() {
-    AIDC_MCP_DSN="$(head -n1 "${1:?a DSN file}")" AIDC_MCP_NS="$(k8s_user_ns "$AIDC_K8S_USER")" \
-        AIDC_MCP_SECRET="$K8S_MCP_L3_SECRET" AIDC_MCP_USER="$AIDC_K8S_USER" \
-        AIDC_MCP_APP="$K8S_MCP_NAME" yq -n '
+# k8s_render_mcp_secret <secret> <data-key> <value>: one of the server's Secrets, holding one
+# value under one key (the mesh identity key, the state store's Postgres DSN). Applied from stdin
+# (`kubectl create -f -`), never on a command line.
+k8s_render_mcp_secret() {
+    AIDC_MCP_SECRET="${1:?a Secret name}" AIDC_MCP_DATA_KEY="${2:?a data key}" \
+        AIDC_MCP_VALUE="${3:?a value}" AIDC_MCP_NS="$(k8s_user_ns "$AIDC_K8S_USER")" \
+        AIDC_MCP_USER="$AIDC_K8S_USER" AIDC_MCP_APP="$K8S_MCP_NAME" yq -n '
         .apiVersion = "v1" | .kind = "Secret" | .type = "Opaque"
         | .metadata.name = strenv(AIDC_MCP_SECRET) | .metadata.namespace = strenv(AIDC_MCP_NS)
         | .metadata.labels = {"app.kubernetes.io/managed-by": "aidc", "aidc/user": strenv(AIDC_MCP_USER), "app": strenv(AIDC_MCP_APP)}
-        | .stringData.url = strenv(AIDC_MCP_DSN)'
-}
-
-# k8s_render_mcp_mesh_key <file>: the mesh face's identity key's Secret, from the key file
-# (mcp.mesh_key_file). Applied from stdin (`kubectl create -f -`), never on a command line.
-k8s_render_mcp_mesh_key() {
-    AIDC_MCP_KEY="$(cat "${1:?a key file}")" AIDC_MCP_NS="$(k8s_user_ns "$AIDC_K8S_USER")" \
-        AIDC_MCP_SECRET="$K8S_MCP_MESH_SECRET" AIDC_MCP_USER="$AIDC_K8S_USER" \
-        AIDC_MCP_APP="$K8S_MCP_NAME" yq -n '
-        .apiVersion = "v1" | .kind = "Secret" | .type = "Opaque"
-        | .metadata.name = strenv(AIDC_MCP_SECRET) | .metadata.namespace = strenv(AIDC_MCP_NS)
-        | .metadata.labels = {"app.kubernetes.io/managed-by": "aidc", "aidc/user": strenv(AIDC_MCP_USER), "app": strenv(AIDC_MCP_APP)}
-        | .stringData."identity-key.pem" = strenv(AIDC_MCP_KEY)'
+        | .stringData[strenv(AIDC_MCP_DATA_KEY)] = strenv(AIDC_MCP_VALUE)'
 }
 
 # _k8s_mcp_peer <VAR> <name>: the NetworkPolicy aidc-mcp-<name> letting the server's pod reach a
@@ -2094,24 +2083,25 @@ spec:
     l3=$(_k8s_mcp_peer L3 state-l3)
     aliases=$(_k8s_mcp_peer_alias NATS "$aliases")
     aliases=$(_k8s_mcp_peer_alias L3 "$aliases")
-    # The faces (mcp.faces) and, with the mesh on, its settings and its key's Secret
-    local face_env="" line mesh_mount="" mesh_volume=""
+    # The faces (mcp.faces) and, with the mesh on, its settings; the mounts and volumes of the
+    # server's Secrets: the state store's Postgres DSN and the mesh identity key
+    local face_env="" line key_dsn_mounts="" key_dsn_volumes=""
     while IFS= read -r line; do
         [ -n "$line" ] || continue
         face_env="${face_env}            - {name: ${line%%=*}, value: \"${line#*=}\"}
 "
     done <<<"$(mcp_faces_env)"
     if [ -n "${AIDC_MCP_STATE_L3_URL_FILE:-}" ]; then
-        mesh_mount="            - {name: state-l3, mountPath: ${MCP_STATE_L3_IN_SERVER%/*}, readOnly: true}
+        key_dsn_mounts="            - {name: state-l3, mountPath: ${MCP_STATE_L3_IN_SERVER%/*}, readOnly: true}
 "
-        mesh_volume="        - name: state-l3
+        key_dsn_volumes="        - name: state-l3
           secret: {secretName: ${K8S_MCP_L3_SECRET}, items: [{key: url, path: ${MCP_STATE_L3_IN_SERVER##*/}, mode: 256}]}  # 0400
 "
     fi
     if mcp_mesh_on; then
-        mesh_mount="${mesh_mount}            - {name: mesh, mountPath: ${MCP_MESH_KEY_IN_SERVER%/*}, readOnly: true}
+        key_dsn_mounts="${key_dsn_mounts}            - {name: mesh, mountPath: ${MCP_MESH_KEY_IN_SERVER%/*}, readOnly: true}
 "
-        mesh_volume="${mesh_volume}        - name: mesh
+        key_dsn_volumes="${key_dsn_volumes}        - name: mesh
           secret: {secretName: ${K8S_MCP_MESH_SECRET}, items: [{key: identity-key.pem, path: ${MCP_MESH_KEY_IN_SERVER##*/}, mode: 256}]}  # 0400
 "
     fi
@@ -2204,7 +2194,7 @@ ${face_env}          ports:
             - {name: transcripts, mountPath: ${K8S_MCP_STATE_DIR}/transcripts, readOnly: true}
             - {name: home, mountPath: "/home/${AIDC_K8S_USER}"}
             - {name: tmp, mountPath: /tmp}
-${mesh_mount}      volumes:
+${key_dsn_mounts}      volumes:
         - name: config
           projected:
             sources:
@@ -2214,7 +2204,7 @@ ${mesh_mount}      volumes:
         - {name: transcripts, persistentVolumeClaim: {claimName: ${K8S_TRANSCRIPTS_CLAIM}}}
         - {name: home, emptyDir: {}}
         - {name: tmp, emptyDir: {}}
-${mesh_volume%
+${key_dsn_volumes%
 }
 EOF
 }

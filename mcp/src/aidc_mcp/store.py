@@ -104,6 +104,10 @@ TABLES: dict[str, TableSchema] = {
     "joined_batches": _documents("joined_batches", "session"),
     "pasted_ids": _documents("pasted_ids", "session"),
     "markers": _documents("markers", "session", "kind"),
+    # a callback's copy for an extra delivery channel (the mesh subject) until it is
+    # published or dead-lettered (service/callbacks.send_copies), keyed by channel and
+    # delivery_id: what a restart publishes again
+    "channel_outbox": _documents("channel_outbox", "channel", "session", "conversation_id"),
     "deliveries": TableSchema(
         name="deliveries", primary_key="key",
         columns=[Column("key", STRING_TYPE), Column("session", STRING_TYPE),
@@ -361,15 +365,31 @@ class StateStore:
     # --- dead letters ------------------------------------------------------------------
 
     def add_dead_letter(self, kind: str, session: str, conversation_id: str, reason: str,
-                        document: Any) -> None:
-        async def add() -> None:
+                        document: Any, *, keep: int | None = None) -> None:
+        """Store a dead letter. With `keep`, at most that many of its kind and reason are
+        kept: the oldest past it are removed, and the removal is logged (data-model item 5:
+        nothing is evicted silently)."""
+        async def add() -> int:
             coll = self._collections["dead_letters"]
             now = _now()
             await coll.save_entity(coll.create({
                 "id": uuid.uuid4(), "kind": kind, "session": session,
                 "conversation_id": conversation_id, "reason": reason, "document": document,
                 "date_created": now, "date_updated": now}))
-        _run(lambda: self._locked(add))
+            if keep is None:
+                return 0
+            same = await self.backend.scan("dead_letters", {"kind": kind, "reason": reason})
+            if len(same) <= keep:
+                return 0
+            same.sort(key=lambda r: r["date_created"])
+            over = same[:len(same) - keep]
+            for row in over:
+                await coll.delete(row["id"])
+            return len(over)
+        pruned = _run(lambda: self._locked(add))
+        if pruned:
+            audit.log_event("dead_letters_pruned", dead_letter_kind=kind, reason=reason,
+                            removed=pruned, kept=keep)
 
     def dead_letters(self, **filters: str) -> list[dict[str, Any]]:
         """Every dead letter matching `filters`, oldest first: its document, with when it

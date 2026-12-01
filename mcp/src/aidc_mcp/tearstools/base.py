@@ -95,9 +95,14 @@ class AidcTool(TearsTool):
     #: defines it with its own arguments, which are the tool's schema
     call: Callable[..., Awaitable[dict[str, Any]]]
 
-    def description(self) -> str:
-        """The tool's description: `call`'s docstring, as the 1.x server listed it."""
+    def static_description(self) -> str:
+        """The tool's description as it is whatever is watched: `call`'s docstring, as the
+        1.x server listed it. The mesh face shows this, transformed (mesh.MeshTool)."""
         return type(self).call.__doc__ or ""
+
+    def description(self) -> str:
+        """The tool's description as the local face lists it now."""
+        return self.static_description()
 
     def mcp_name(self) -> str:
         return MESH_PREFIX + self.local_name

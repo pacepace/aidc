@@ -388,8 +388,11 @@ ELSEWHERE: dict[str, tuple[str, str]] = {
                                       "run ends"),
     "aidc_mcp.service.callbacks._channels": (PROCESS, "the extra delivery channels the faces "
                                                       "added at start (the mesh subject)"),
-    "aidc_mcp.service.callbacks.channel_counts": (PROCESS, "per channel name: what the server's "
-                                                           "status shows since it started"),
+    "aidc_mcp.service.callbacks._channel_counts": (PROCESS, "per channel name: what the "
+                                                            "server's status shows since it "
+                                                            "started"),
+    "aidc_mcp.service.callbacks._copies": (TASK, "keyed by outbox key; a copy's task removes "
+                                                 "itself when it ends"),
     "aidc_mcp.store._stores": (PROCESS, "one store per state dir, opened once per process"),
     "aidc_mcp.transcript._parsed": (PROCESS, "a parse cache keyed by transcript file and its "
                                              "stamp: a new session writes new files"),

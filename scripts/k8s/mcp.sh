@@ -278,38 +278,51 @@ mcp_state_l3() {
     mcp_peer L3 "the state store's Postgres" mcp.state_l3_url_file "$url" 5432 state_l3
 }
 
-# mcp_mesh_key: the mesh face's identity key as its Secret, replaced on every start so a changed
-# key file is the one the server reads (delete, then create from stdin; never on a command
-# line), and its digest (K8S_MCP_MESH_KEY_SUM) for the pod template, so a changed key restarts
-# the server onto it. With the mesh face off, the Secret is removed. Returns 1, saying why.
-mcp_mesh_key() {
-    K8S_MCP_MESH_KEY_SUM=""
-    if ! mcp_mesh_on; then
-        k8s_kubectl -n "$ns" delete secret "$K8S_MCP_MESH_SECRET" --ignore-not-found >/dev/null \
-            || err "could not remove the mesh identity Secret (the mesh face is off): the cluster did not answer"
-        return 0
-    fi
-    k8s_kubectl -n "$ns" delete secret "$K8S_MCP_MESH_SECRET" --ignore-not-found >/dev/null \
-        || { err "could not replace the mesh identity Secret: the cluster did not answer"; return 1; }
-    k8s_render_mcp_mesh_key "$AIDC_MCP_MESH_KEY_FILE" | k8s_kubectl create -f - >/dev/null \
-        || { err "the cluster did not take the mesh identity Secret"; return 1; }
-    K8S_MCP_MESH_KEY_SUM=$( (sha256sum "$AIDC_MCP_MESH_KEY_FILE" 2>/dev/null || shasum -a 256 "$AIDC_MCP_MESH_KEY_FILE") | awk '{print $1}')
-    export K8S_MCP_MESH_KEY_SUM
+# mcp_file_secret <secret> <data-key> <value> <sum-var> <what>: one of the server's Secrets,
+# replaced on every start so a changed file is the one the server reads (delete, then create from
+# stdin; never on a command line), and the value's digest in <sum-var> (exported) for the pod
+# template, so a changed value restarts the server onto it. An empty value only removes the
+# Secret. Returns 1, saying why (<what> names the value).
+mcp_file_secret() {
+    local secret="$1" key="$2" value="$3" sumvar="$4" what="$5" sum
+    eval "${sumvar}=''"
+    k8s_kubectl -n "$ns" delete secret "$secret" --ignore-not-found >/dev/null \
+        || { err "could not replace the Secret of ${what}: the cluster did not answer"; return 1; }
+    [ -n "$value" ] || return 0
+    k8s_render_mcp_secret "$secret" "$key" "$value" | k8s_kubectl create -f - >/dev/null \
+        || { err "the cluster did not take the Secret of ${what}"; return 1; }
+    # the digest of the value as a file line (with its newline): a key file's own digest
+    # shellcheck disable=SC2034  # read by the eval below
+    sum=$(printf '%s\n' "$value" | (sha256sum 2>/dev/null || shasum -a 256) | awk '{print $1}')
+    eval "${sumvar}=\$sum"
+    export "${sumvar?}"
 }
 
-# mcp_state_l3_secret: the state store's Postgres DSN as its Secret, replaced on every start, and
-# its digest (K8S_MCP_L3_SUM) for the pod template; removed when mcp.state_l3_url_file names none.
+# mcp_mesh_key: the mesh face's identity key as its Secret (mcp_file_secret, digest in
+# K8S_MCP_MESH_KEY_SUM). With the mesh face off, the Secret is removed. Returns 1, saying why.
+mcp_mesh_key() {
+    local key=""
+    if mcp_mesh_on; then
+        key=$(cat "$AIDC_MCP_MESH_KEY_FILE") \
+            || { err "could not read the mesh identity key ${AIDC_MCP_MESH_KEY_FILE}"; return 1; }
+    fi
+    mcp_file_secret "$K8S_MCP_MESH_SECRET" identity-key.pem "$key" K8S_MCP_MESH_KEY_SUM \
+        "the mesh identity key"
+}
+
+# mcp_state_l3_secret: the state store's Postgres DSN (the file's first line) as its Secret
+# (mcp_file_secret, digest in K8S_MCP_L3_SUM); removed when mcp.state_l3_url_file names none.
 # Returns 1, saying why.
 mcp_state_l3_secret() {
-    K8S_MCP_L3_SUM=""
-    k8s_kubectl -n "$ns" delete secret "$K8S_MCP_L3_SECRET" --ignore-not-found >/dev/null \
-        || { err "could not replace the state store's Postgres Secret: the cluster did not answer"; return 1; }
-    [ -n "$AIDC_MCP_STATE_L3_URL_FILE" ] || return 0
-    k8s_render_mcp_state_l3 "$AIDC_MCP_STATE_L3_URL_FILE" | k8s_kubectl create -f - >/dev/null \
-        || { err "the cluster did not take the state store's Postgres Secret"; return 1; }
-    K8S_MCP_L3_SUM=$(head -n1 "$AIDC_MCP_STATE_L3_URL_FILE" | (sha256sum 2>/dev/null || shasum -a 256) | awk '{print $1}')
-    export K8S_MCP_L3_SUM
-    info "state: on Postgres (mcp.state_l3_url_file; egress to ${K8S_MCP_L3_IP}:${K8S_MCP_L3_PORT})"
+    local dsn=""
+    if [ -n "$AIDC_MCP_STATE_L3_URL_FILE" ]; then
+        dsn=$(head -n1 "$AIDC_MCP_STATE_L3_URL_FILE") \
+            || { err "could not read the state store's Postgres DSN ${AIDC_MCP_STATE_L3_URL_FILE}"; return 1; }
+    fi
+    mcp_file_secret "$K8S_MCP_L3_SECRET" url "$dsn" K8S_MCP_L3_SUM \
+        "the state store's Postgres DSN" || return 1
+    [ -z "$dsn" ] \
+        || info "state: on Postgres (mcp.state_l3_url_file; egress to ${K8S_MCP_L3_IP}:${K8S_MCP_L3_PORT})"
 }
 
 # mcp_expose_mode: "none" or "ingress" (mcp.kubernetes.expose); returns 1, saying why, otherwise.
@@ -415,6 +428,7 @@ mcp_start() {
     [ "$rc" = 0 ] || die "cannot read your MCP token in ${ns}: the cluster did not answer"
     # The faces (TRS-19, TRS-23): a mesh face it cannot start is refused before anything changes
     mcp_load_settings
+    mcp_state_l3_check || die "cannot keep the state on Postgres: mcp.state_l3_url_file (see above)"
     mcp_faces_check || die "cannot serve mcp.faces: ${AIDC_MCP_FACES} (see above)"
     mcp_nats || exit 1
     mcp_state_l3 || exit 1

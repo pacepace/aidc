@@ -127,6 +127,7 @@ mcp:
   mesh_pod_id: ""           # mesh: the tool pod id the mesh registered for this server
   mesh_issuer: ""           # mesh: the issuer the hub's verifier pins for that pod id
   mesh_key_file: ""         # mesh: this server's Ed25519 identity key, a PKCS#8 PEM file
+  mesh_customer_id: ""      # mesh: the customer claim of its own identity (3tears-platform when empty)
   mesh_jwks_root_key: ""    # mesh: the hub's JWKS root public key the server pins (not a secret)
   state_l3_url_file: ""     # a file holding a postgresql:// DSN: the server's state on Postgres
                             # (default: a SQLite file in its state dir). The database is its alone.
@@ -811,23 +812,28 @@ mcp_mesh_on() {
     return 1
 }
 
+# mcp_state_l3_check: whether the state store's Postgres (mcp.state_l3_url_file, after
+# mcp_load_settings) can be used: none named, or a readable file whose first line is a
+# postgresql:// DSN. Never prints the DSN: it holds a password. Says why on stderr and returns 1,
+# so `aidc mcp start` refuses before it changes anything.
+mcp_state_l3_check() {
+    local dsn
+    [ -n "$AIDC_MCP_STATE_L3_URL_FILE" ] || return 0
+    dsn=$(head -n1 "$AIDC_MCP_STATE_L3_URL_FILE" 2>/dev/null) || dsn=""
+    case "$dsn" in
+        postgresql://?*|postgres://?*) return 0 ;;
+    esac
+    printf '[aidc] error: mcp.state_l3_url_file %s: expected a readable file whose first line is a postgresql:// DSN\n' \
+        "$AIDC_MCP_STATE_L3_URL_FILE" >&2
+    return 1
+}
+
 # mcp_faces_check: whether the faces (mcp_load_settings) can be served: mcp.faces is local, mesh
 # or both, and the mesh face, when on, has its NATS URL, pod id, issuer and a readable key file.
 # Says each problem on stderr and returns 1, so `aidc mcp start` refuses before it changes
 # anything rather than starting a server that refuses to start.
 mcp_faces_check() {
-    local bad=0 dsn
-    # The state store's Postgres (mcp.state_l3_url_file): a readable file whose first line is a
-    # postgresql:// DSN. Never printed: it holds a password.
-    if [ -n "$AIDC_MCP_STATE_L3_URL_FILE" ]; then
-        dsn=$(head -n1 "$AIDC_MCP_STATE_L3_URL_FILE" 2>/dev/null) || dsn=""
-        case "$dsn" in
-            postgresql://?*|postgres://?*) ;;
-            *) printf '[aidc] error: mcp.state_l3_url_file %s: expected a readable file whose first line is a postgresql:// DSN\n' \
-                   "$AIDC_MCP_STATE_L3_URL_FILE" >&2
-               return 1 ;;
-        esac
-    fi
+    local bad=0
     case "$AIDC_MCP_FACES" in
         local|mesh|both) ;;
         *) printf '[aidc] error: mcp.faces %s: expected local, mesh or both\n' "$AIDC_MCP_FACES" >&2
@@ -891,9 +897,11 @@ EOF_MCP_STATUS_JQ
 }
 
 # mcp_status_script: the shell the server's container runs for `aidc mcp status`: its /status,
-# with its own token, through jq (mcp_status_jq is $1).
+# with its own token, through jq (mcp_status_jq is $1). curl's answer is read first: a curl that
+# fails (the server not listening yet, an image without /status, a refused token) fails the
+# script, so the caller says the server did not answer, never a blank line from jq.
 # shellcheck disable=SC2016,SC2034  # expanded in the server's container; read by cmd-mcp.sh and k8s/mcp.sh
-MCP_STATUS_SCRIPT='curl -fsS --max-time 5 -H "Authorization: Bearer $(cat "${AIDC_MCP_TOKEN_FILE:-/aidc-config/mcp-token}")" "http://127.0.0.1:${AIDC_MCP_PORT:-7878}/status" | jq -r "$1"'
+MCP_STATUS_SCRIPT='said=$(curl -fsS --max-time 5 -H "Authorization: Bearer $(cat "${AIDC_MCP_TOKEN_FILE:-/aidc-config/mcp-token}")" "http://127.0.0.1:${AIDC_MCP_PORT:-7878}/status") && [ -n "$said" ] || exit 1; printf "%s\n" "$said" | jq -r "$1"'
 
 # The host directories aidc-mcp is given, as `<host>|<mount>` pairs, one per line.
 #

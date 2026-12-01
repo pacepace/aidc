@@ -95,6 +95,7 @@ mcp_start() {
     fi
     mcp_load_settings
     # The faces before anything is made: a mesh face it cannot start is refused here, saying why
+    mcp_state_l3_check || die "cannot keep the state on Postgres: mcp.state_l3_url_file (see above)"
     mcp_faces_check || die "cannot serve mcp.faces: ${AIDC_MCP_FACES} (see above)"
     mcp_ensure_token
     mcp_validate_bind_address "$AIDC_MCP_BIND_ADDRESS" || die "bad bind_address"

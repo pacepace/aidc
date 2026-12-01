@@ -26,6 +26,11 @@ class FacesConfigError(ValueError):
     """AIDC_MCP_FACES names a face this server does not have, or none."""
 
 
+class MeshConfigError(ValueError):
+    """The mesh face is asked for, and its settings cannot start it (mesh.MeshConfig). Here,
+    not in mesh.py, so the server can tell this refusal apart without loading the mesh."""
+
+
 def configured() -> frozenset[str]:
     """The faces this server serves. Unset or empty: local alone."""
     raw = os.environ.get(ENV, "").strip().lower()

@@ -242,9 +242,16 @@ default is the MCP endpoint alone.
   the server's own subject `<namespace>.tools.events.<pod id>.deliveries`. It is published to
   JetStream with the `delivery_id` as its message id. It is retried on the webhook's schedule
   and dead-lettered apart from the webhook (dead-letter reason `undelivered:mesh`), and
-  delivered once there from the same watermark. A consumer of both copies handles the first and
-  drops the other by `delivery_id`. Publishing it needs the mesh to grant the server that
-  subject: 3tears does not grant a tool pod one of its own yet.
+  delivered once there from the same watermark. It never holds back the webhook: the webhook's
+  delivery, its record and the next reply go on as before while the mesh copy is retried by a
+  task of its own, from a durable outbox that a restart resumes with the same `delivery_id`.
+  A consumer of both copies handles the first and drops the other by `delivery_id`. Publishing
+  it needs the mesh to grant the server that subject: 3tears does not grant a tool pod one of
+  its own yet.
+- **A mesh identity key that does not load refuses the server at start** (unreadable, or not
+  an Ed25519 PEM), logged as `server_start_refused` with reason `mesh_config`.
+- **Dead letters are bounded**: the newest 1000 of each reason are kept (the webhook's, and
+  each channel's), the oldest past that removed and the removal logged (`dead_letters_pruned`).
 - **`aidc mcp status`** reads the server's own `/status` (behind the bearer). It shows the
   faces, and with the mesh face on: whether the face is connected and registered, its tools,
   any the registry refused, its failed audit publishes, and its deliveries on the subject

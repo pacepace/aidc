@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import uuid
 from typing import Any
 
@@ -285,9 +286,96 @@ def test_the_mesh_settings_name_what_is_missing(tmp_path):
 def test_a_key_that_is_not_ed25519_is_refused_at_start(tmp_path):
     bad = tmp_path / "bad.pem"
     bad.write_text("-----BEGIN PRIVATE KEY-----\nnot a key\n-----END PRIVATE KEY-----\n")
-    config = mesh.MeshConfig.from_env(_env(tmp_path, AIDC_MCP_MESH_KEY_FILE=str(bad)))
-    with pytest.raises(mesh.MeshConfigError):
-        config.minter()
+    # refused when the settings are read, as the tool server would load it
+    with pytest.raises(mesh.MeshConfigError) as err:
+        mesh.MeshConfig.from_env(_env(tmp_path, AIDC_MCP_MESH_KEY_FILE=str(bad)))
+    assert str(bad) in str(err.value)
+
+
+def test_the_mesh_description_never_offers_conversation_id_as_an_argument():
+    for tool in mesh.mesh_tools(build_tools()):
+        description = tool.mcp_schema().description
+        assert tool.mcp_name().startswith("aidc.")
+        assert not re.search(r"^\s*conversation_id\s*:", description, re.MULTILINE), (
+            tool.mcp_name())
+    # the transformation of the local face's own description, not a copy of it
+    invoke = next(t for t in mesh.mesh_tools(build_tools())
+                  if t.tool.local_name == "session_invoke_async")
+    local = invoke.tool.static_description()
+    assert "conversation_id:" in local
+    shown = invoke.mcp_schema().description
+    assert "    prompt: the prompt to run." in shown and "result is delivered" not in shown
+
+
+async def test_a_tool_server_that_cannot_be_built_is_logged_and_tried_again(
+        tmp_path, monkeypatch):
+    face = mesh.MeshFace(mesh.MeshConfig.from_env(_env(tmp_path)), build_tools())
+    builds = []
+
+    def new_server():
+        builds.append(1)
+        raise mesh.MeshConfigError("the key went away")
+    monkeypatch.setattr(face, "new_server", new_server)
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(mesh.asyncio, "sleep", lambda s: real_sleep(0))
+    await face.start()
+    for _ in range(50):
+        if len(builds) >= 2:
+            break
+        await real_sleep(0)
+    assert len(builds) >= 2                            # the restart path ran
+    assert "the key went away" in face.status()["last_error"]
+    logged = [json.loads(line) for line in (tmp_path / "access.log").read_text().splitlines()]
+    assert any(e["kind"] == "mesh_face_stopped" and "the key went away" in e["error"]
+               for e in logged)
+    await face.stop()
+
+
+async def test_a_face_task_that_failed_is_logged_and_said_again_at_stop(tmp_path, monkeypatch):
+    face = mesh.MeshFace(mesh.MeshConfig.from_env(_env(tmp_path)), build_tools())
+
+    async def broken_run():
+        raise RuntimeError("outside the loop")
+    monkeypatch.setattr(face, "_run", broken_run)
+    await face.start()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert "outside the loop" in face.status()["last_error"]
+    await face.stop()
+    logged = [json.loads(line) for line in (tmp_path / "access.log").read_text().splitlines()]
+    kinds = [e["kind"] for e in logged]
+    assert "mesh_face_failed" in kinds and "mesh_face_stopped_after_failure" in kinds
+
+
+async def test_the_restart_pause_starts_again_after_a_healthy_run(tmp_path, monkeypatch):
+    face = mesh.MeshFace(mesh.MeshConfig.from_env(_env(tmp_path)), build_tools())
+    clock = [0.0]
+    monkeypatch.setattr(mesh.time, "monotonic", lambda: clock[0])
+    pauses = []
+    runs = []
+
+    class Server:
+        is_connected = is_ready = False
+        refused_tools = ()
+
+        async def serve(self):
+            runs.append(1)
+            # runs 1-3 fail at once; run 4 serves an hour, then fails
+            clock[0] += 3600.0 if len(runs) == 4 else 0.0
+            if len(runs) >= 6:
+                face._stopping = True
+                return
+            raise ConnectionError("blip")
+
+        async def shutdown(self):
+            return None
+
+    async def pause(seconds):
+        pauses.append(seconds)
+    monkeypatch.setattr(face, "new_server", Server)
+    monkeypatch.setattr(mesh.asyncio, "sleep", pause)
+    await face._run()
+    assert pauses == [1.0, 2.0, 4.0, 1.0, 2.0]
 
 
 def test_the_delivery_subject_is_the_servers_own():

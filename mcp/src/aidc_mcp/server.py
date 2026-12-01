@@ -226,6 +226,8 @@ def build_app(face: Face | None = None, *, served: frozenset[str] | None = None,
                 await mesh_face.start()
                 stack.push_async_callback(mesh_face.stop)
             audit.log_event("server_faces", faces=faces.label(served))
+            # the callbacks' copies a restart cut short, on the channels served now
+            cbk.resume_copies(ss.WATCHER_STATE_DIR)
             com.fire(face.resume())
             if backend.server_freezes():
                 # A tainted session's freeze is this server's on Kubernetes: every
@@ -237,7 +239,7 @@ def build_app(face: Face | None = None, *, served: frozenset[str] | None = None,
         return JSONResponse({
             "version": __version__, "faces": faces.label(served),
             "mesh": mesh_face.status() if mesh_face is not None else None,
-            "delivery_channels": {k: dict(v) for k, v in cbk.channel_counts.items()}})
+            "delivery_channels": cbk.channel_status()})
 
     routes = [Route(METRICS_PATH, endpoint=_metrics), Route(STATUS_PATH, endpoint=status)]
     if local:
@@ -322,7 +324,7 @@ def main() -> int:
         return 1
     try:
         wrapped = build_app(served=served)
-    except ValueError as exc:   # the mesh face's settings (mesh.MeshConfigError)
+    except faces.MeshConfigError as exc:   # the mesh face's settings, its key among them
         audit.log_event("server_start_refused", reason="mesh_config", error=str(exc)[:500])
         return 1
 

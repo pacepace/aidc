@@ -951,12 +951,13 @@ async def _notify_prompts(name: str, notices: list[tuple[ts.QueuedPrompt, str]],
         async def post_fn(t: ts.Turn, attempt: int, cid: str = q.conversation_id) -> bool:
             return await cbk.post_turn(base, cid, t, attempt=attempt, session=name)
 
-        outs: dict[Any, bool] = {}
+        # its copy on each extra channel goes to the outbox and is published apart, so a
+        # channel never holds back this notice's webhook or the next one
+        cbk.send_copies(cbk.callback_body(turn, name), state_dir=Path(ss.WATCHER_STATE_DIR),
+                        session=name, conversation_id=q.conversation_id,
+                        turn_uuid=terminal_uuid)
         try:
-            hook, outs = await cbk.deliver_everywhere(turn, session=name,
-                                                      conversation_id=q.conversation_id,
-                                                      post_fn=post_fn)
-            delivered = bool(hook)
+            delivered = await cbk.deliver_with_retry(turn, post_fn=post_fn)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # prawduct:allow prawduct/broad-except -- report, don't crash
@@ -965,10 +966,6 @@ async def _notify_prompts(name: str, notices: list[tuple[ts.QueuedPrompt, str]],
             delivered = False
         if not delivered:
             cbk.write_dead_letter(Path(ss.WATCHER_STATE_DIR), name, q.conversation_id, turn)
-        for channel, ok in outs.items():
-            if not ok:
-                cbk.write_dead_letter(Path(ss.WATCHER_STATE_DIR), name, q.conversation_id,
-                                      turn, channel=channel)
         audit.log_event(event, session=name, conversation_id=q.conversation_id,
                   delivered=delivered)
 

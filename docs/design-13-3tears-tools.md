@@ -227,8 +227,14 @@ rev (verify-api, chunk 20):
 - **One process.** `local`, `mesh` or `both` serve the one service: the local face is the MCP
   endpoint (3tears-mcp), the mesh face a `ToolServer` task in the same event loop. A mesh
   face that stops on an error is started again with a backoff, and the local face keeps
-  serving meanwhile. A server asked for a face it cannot start (bad `AIDC_MCP_FACES`, missing
-  mesh settings, a key that is not Ed25519) refuses to start.
+  serving meanwhile; the backoff starts again from a second once the face has run healthy for
+  five minutes. A server asked for a face it cannot start (bad `AIDC_MCP_FACES`, missing
+  mesh settings, a key that is unreadable or not an Ed25519 PEM) refuses to start: the key is
+  loaded when the settings are read, by the same loader the tool server uses, and `main()`
+  logs `server_start_refused` with reason `mesh_config` and exits non-zero. Any later failure
+  to build or run the tool server is logged (`mesh_face_stopped`), shown as `last_error` in
+  `/status`, and retried; a failure of the face's task itself is logged (`mesh_face_failed`)
+  and said again at shutdown.
 - **Identity.** The server mints its identity token from its Ed25519 key (`IdentityMinter`,
   kid = pod id, the configured issuer), presents it on its NATS connection (callout auth) and
   registration, and declares its registration key, so the registry sends each call a

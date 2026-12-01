@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# Every Kubernetes manifest renders under `set -u` (scripts/k8s/manifests.sh): each k8s_render_*
+# function is called with minimal valid inputs, in a shell that stops on an unbound variable, and
+# what it prints must be YAML. A template that expands a variable its own function neither sets
+# nor receives (a `${name}` left by an edit to another renderer) fails here, not in a user's
+# `aidc claude` or `aidc sync start`. A renderer added without an entry below fails too.
+#
+# kubectl and docker are PATH stubs (tests/unit/lib/stub-tools.sh); HOME holds the config.
+# Needs yq and jq; skips without them. Scratch lives under tests/scratch/ INSIDE the repo.
+
+set -uo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+SCRATCH="$AIDC_ROOT/tests/scratch/k8s-render-all-$$"
+PASS=0
+FAIL=0
+trap 'rm -rf "$SCRATCH"' EXIT INT TERM
+mkdir -p "$SCRATCH/bin" "$SCRATCH/home/.config/aidc"
+
+for t in yq jq; do
+    command -v "$t" >/dev/null 2>&1 || { echo "SKIP: $t not installed"; exit 0; }
+done
+
+cat > "$SCRATCH/bin/kubectl" <<'STUB_RENDER_ALL_r7'
+#!/bin/sh
+case "$*" in
+    *"get runtimeclass"*) echo '{"scheduling":{"nodeSelector":{"kubernetes.io/hostname":"n1"}}}' ;;
+    *"config view"*"certificate-authority-data"*) printf 'Q0E=' ;;
+    *"config view"*) printf 'https://192.0.2.10:6443' ;;
+esac
+exit 0
+STUB_RENDER_ALL_r7
+chmod +x "$SCRATCH/bin/kubectl"
+export HOME="$SCRATCH/home" XDG_STATE_HOME="$SCRATCH/home/.local/state"
+# shellcheck source=lib/stub-tools.sh
+. "$SCRIPT_DIR/lib/stub-tools.sh"
+stub_tools "$SCRATCH/bin"
+
+cat > "$HOME/.config/aidc/config.yaml" <<'CFG_RENDER_ALL_r7'
+backend: kubernetes
+kubernetes:
+  context: lab
+  user: alice
+  storage_class: shared-disk
+  session_storage_class: scratch
+  ingress:
+    domain: pages.example.org
+    class: web
+mcp:
+  faces: both
+  mesh_nats_url: nats://nats.mesh.test:4222
+  mesh_pod_id: pod-r
+  mesh_issuer: the-hub
+  mesh_key_file: ~/.config/aidc/mesh-key.pem
+  state_l3_url_file: ~/.config/aidc/state-l3-url
+CFG_RENDER_ALL_r7
+printf -- '-----BEGIN PRIVATE KEY-----\nKEYr7\n-----END PRIVATE KEY-----\n' > "$HOME/.config/aidc/mesh-key.pem"
+printf 'postgresql://aidc:PGr7@db.test/aidc\n' > "$HOME/.config/aidc/state-l3-url"
+
+SEL='{"kubernetes.io/hostname":"n1"}'
+# Each renderer and the arguments it is called with (one line: name, then its arguments, which
+# the shell splits; '' is an empty argument).
+CASES=$(cat <<CASES_RENDER_ALL_r7
+k8s_render_system '$SEL'
+k8s_render_builder builder-1 '$SEL'
+k8s_render_user alice '$SEL'
+k8s_render_transcripts
+k8s_render_claude_config
+k8s_render_claude_accounts
+k8s_render_broker_config
+k8s_render_broker '$SEL'
+k8s_render_claude_token proj tokr7
+k8s_render_claude_forget proj '$SEL'
+k8s_render_sync_claim
+k8s_render_sync_config ''
+k8s_render_sync '$SEL' ''
+k8s_render_user_access alice
+k8s_render_network_clusterrole
+k8s_render_network_access alice other-ns
+k8s_render_user_shared
+k8s_render_session proj /home/alice/proj default '$SEL' audit-claim 10.42.0.9
+k8s_render_git '$SEL'
+k8s_render_git_repos aidc-u-alice '[]'
+k8s_render_repo_dir repo-dir-1 /home/alice/proj make '$SEL'
+k8s_render_mcp_config 192.0.2.10:6443
+k8s_render_mcp_token tokr7
+k8s_render_mcp_state
+k8s_render_mcp_secret aidc-mcp-mesh-identity identity-key.pem KEYr7
+k8s_render_mcp '$SEL' 192.0.2.10:6443
+k8s_render_mcp_service
+k8s_render_mcp_expose
+CASES_RENDER_ALL_r7
+)
+
+# One renderer in a fresh shell under set -u, as aidc's commands run them (with the version the
+# entry point, scripts/aidc, exports to every command); prints its YAML.
+render() {
+    AIDC_SCRIPTS="$AIDC_ROOT/scripts" AIDC_VERSION=v0.0.0 AIDC_VERSION_TAG=v0.0.0 CASE="$1" bash -c '
+        set -euo pipefail
+        . "$AIDC_SCRIPTS/lib/common.sh"
+        . "$AIDC_SCRIPTS/k8s/lib.sh"
+        . "$AIDC_SCRIPTS/k8s/manifests.sh"
+        k8s_load_settings
+        mcp_load_settings
+        eval "$CASE"
+    '
+}
+
+echo "=== every k8s_render_* function renders under set -u ==="
+defined=$(AIDC_SCRIPTS="$AIDC_ROOT/scripts" bash -c '
+    . "$AIDC_SCRIPTS/lib/common.sh"; . "$AIDC_SCRIPTS/k8s/lib.sh"; . "$AIDC_SCRIPTS/k8s/manifests.sh"
+    declare -F | awk "{print \$3}" | grep "^k8s_render_"' | sort)
+listed=$(printf '%s\n' "$CASES" | awk '{print $1}' | sort)
+missing=$(comm -23 <(printf '%s\n' "$defined") <(printf '%s\n' "$listed"))
+if [ -z "$missing" ]; then
+    echo "  PASS: every renderer has a case"; PASS=$((PASS + 1))
+else
+    echo "  FAIL: renderers with no case here: $(printf '%s' "$missing" | paste -sd' ' -)"; FAIL=$((FAIL + 1))
+fi
+
+while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    name=${line%% *}
+    if out=$(render "$line" 2>"$SCRATCH/err") && [ -n "$out" ] \
+            && printf '%s\n' "$out" | yq ea '.' >/dev/null 2>&1; then
+        echo "  PASS: $name"; PASS=$((PASS + 1))
+    else
+        echo "  FAIL: $name"; sed 's/^/      /' "$SCRATCH/err" | tail -5
+        FAIL=$((FAIL + 1))
+    fi
+done <<<"$CASES"
+
+echo
+echo "passed: ${PASS}  failed: ${FAIL}"
+[ "$FAIL" -eq 0 ]

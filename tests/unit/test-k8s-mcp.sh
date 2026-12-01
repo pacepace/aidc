@@ -97,7 +97,11 @@ case "$*" in
     *"exec deployment/aidc-mcp -c mcp -- tail"*) echo '{"event": "tool_call", "tool": "session_list"}' ;;
     *"exec deployment/aidc-mcp -c mcp -- sh -c"*)
         # the server's /status through jq, in its pod (aidc mcp status)
-        [ "${K_STATUS_FAIL:-}" = 1 ] && exit 1
+        # (K_STATUS_FAIL=1: the real script runs, its curl failing as curl does: exit 22, no output)
+        if [ "${K_STATUS_FAIL:-}" = 1 ]; then
+            while [ "$1" != "--" ]; do shift; done; shift
+            PATH="$K_FAILING_CURL:$PATH" exec "$@"
+        fi
         printf '  faces:       both\n  mesh:        registered (pod pod-a)\n  mesh audit:  2 failed publish(es) since the server started\n' ;;
     *"exec deployment/aidc-mcp -c mcp -- df"*) printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x 5000 4000 1000 %s%% /var/lib/aidc-mcp\n' "${K_DF:-12}" ;;
     *"get configmap aidc-mcp-config"*) [ -z "${K_HELD:-}" ] || printf 'clusters:\n  - cluster: {server: "https://%s"}\n' "$K_HELD" ;;
@@ -128,8 +132,14 @@ esac
 GETENT_K8S_MCP_x41
 chmod +x "$SCRATCH/bin/kubectl" "$SCRATCH/bin/docker" "$SCRATCH/bin/getent"
 
+# a curl that fails as a server that does not answer makes it fail: no output, exit 22
+mkdir -p "$SCRATCH/failing-curl"
+printf '#!/bin/sh\necho "curl: (22) The requested URL returned error: 404" >&2\nexit 22\n' \
+    > "$SCRATCH/failing-curl/curl"
+chmod +x "$SCRATCH/failing-curl/curl"
+
 export HOME="$SCRATCH/home" K_LOG="$SCRATCH/kubectl.log" K_APPLIED="$SCRATCH/applied.yaml" \
-    XDG_STATE_HOME="$SCRATCH/home/.local/state"
+    K_FAILING_CURL="$SCRATCH/failing-curl" XDG_STATE_HOME="$SCRATCH/home/.local/state"
 # docker and kubectl first on PATH are the stubs above, or the test refuses to run.
 # shellcheck source=lib/stub-tools.sh
 . "$SCRIPT_DIR/lib/stub-tools.sh"

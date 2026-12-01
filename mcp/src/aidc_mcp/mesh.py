@@ -75,8 +75,11 @@ _IDENTITY_TTL_SECONDS = 3600
 _RESTART_PAUSE_MAX_S = 60.0
 
 
-class MeshConfigError(ValueError):
-    """The mesh face is asked for, and its settings cannot start it."""
+#: a mesh face that served this long ran healthy: its next restart pauses briefly again
+_HEALTHY_RUN_S = 300.0
+
+#: the mesh face is asked for, and its settings cannot start it
+MeshConfigError = faces.MeshConfigError
 
 
 @dataclass(frozen=True)
@@ -105,17 +108,22 @@ class MeshConfig:
             raise MeshConfigError(
                 f"the mesh face needs its identity key (Ed25519, PEM) at {key_file} "
                 "(AIDC_MCP_MESH_KEY_FILE)")
-        return cls(nats_url=env["AIDC_MCP_MESH_NATS_URL"].strip(),
-                   namespace=env.get("AIDC_MCP_MESH_NAMESPACE", "").strip() or "3tears",
-                   pod_id=env["AIDC_MCP_MESH_POD_ID"].strip(),
-                   issuer=env["AIDC_MCP_MESH_ISSUER"].strip(),
-                   key_file=key_file,
-                   customer_id=env.get("AIDC_MCP_MESH_CUSTOMER_ID", "").strip()
-                   or _PLATFORM_CUSTOMER)
+        config = cls(nats_url=env["AIDC_MCP_MESH_NATS_URL"].strip(),
+                     namespace=env.get("AIDC_MCP_MESH_NAMESPACE", "").strip() or "3tears",
+                     pod_id=env["AIDC_MCP_MESH_POD_ID"].strip(),
+                     issuer=env["AIDC_MCP_MESH_ISSUER"].strip(),
+                     key_file=key_file,
+                     customer_id=env.get("AIDC_MCP_MESH_CUSTOMER_ID", "").strip()
+                     or _PLATFORM_CUSTOMER)
+        # the key is loaded now, as the tool server will load it: one that does not load
+        # refuses the server at start, never inside the face's task
+        config.minter()
+        return config
 
     def minter(self) -> IdentityMinter:
         """The server's identity: its key, under its pod id and the issuer. A key that is not
-        an Ed25519 PEM refuses here, at start."""
+        an Ed25519 PEM (or cannot be read) is a MeshConfigError; from_env runs this, so it
+        refuses the server at start."""
         try:
             return IdentityMinter.from_pem(self.key_file.read_bytes(), kid=self.pod_id,
                                            issuer=self.issuer,
@@ -173,6 +181,25 @@ def _without_conversation(schema: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _without_conversation_doc(description: str) -> str:
+    """A tool's description without its `Args:` entry for conversation_id (the entry's line
+    and the lines indented under it): the same argument _without_conversation drops from
+    the schema, so the mesh is never told to pass what it refuses."""
+    out: list[str] = []
+    skip_deeper_than: int | None = None
+    for line in description.splitlines(keepends=True):
+        indent = len(line) - len(line.lstrip())
+        if skip_deeper_than is not None:
+            if line.strip() and indent > skip_deeper_than:
+                continue
+            skip_deeper_than = None
+        if line.lstrip().startswith(f"{CONVERSATION}:"):
+            skip_deeper_than = indent
+            continue
+        out.append(line)
+    return "".join(out)
+
+
 def _caller() -> Any:
     """The verified caller of the mesh call running now (3tears' call scope), or None."""
     scope = current_scope()
@@ -199,9 +226,10 @@ class MeshTool(TearsTool):
         own = self.tool.mcp_schema()
         # the description without the list of watched sessions: the mesh's copy of a tool's
         # definition is registered and kept, and a description that changed with every watch
-        # would be a new definition each time
+        # would be a new definition each time. Without conversation_id, as the schema is.
         return MCPToolDefinition(
-            name=own.name, version=own.version, description=type(self.tool).call.__doc__ or "",
+            name=own.name, version=own.version,
+            description=_without_conversation_doc(self.tool.static_description()),
             input_schema=_without_conversation(own.input_schema),
             output_schema=own.output_schema)
 
@@ -310,16 +338,29 @@ class MeshFace:
     async def start(self) -> None:
         cbk.add_channel(self.channel)
         self._task = asyncio.create_task(self._run(), name="aidc-mesh-face")
+        self._task.add_done_callback(self._ended)
+
+    def _ended(self, task: asyncio.Task[None]) -> None:
+        """The face's task ended. Only stop() ends it; anything else is a failure the loop
+        did not catch, recorded where status and the log show it."""
+        if task.cancelled() or task.exception() is None:
+            return
+        exc = task.exception()
+        self.last_error = f"{type(exc).__name__}: {exc}"[:300]
+        audit.log_event("mesh_face_failed", pod_id=self.config.pod_id, error=self.last_error)
 
     async def _run(self) -> None:
         pause = 1.0
         while not self._stopping:
-            self.server = self.new_server()
-            self.started_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-            audit.log_event("mesh_face_start", pod_id=self.config.pod_id,
-                            namespace=self.config.namespace, tools=len(self.tools),
-                            subject=self.channel.subject)
+            began = time.monotonic()
             try:
+                # built inside the try: a tool server that cannot be built (its key, its
+                # settings) is logged and tried again like one that stopped
+                self.server = self.new_server()
+                self.started_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                audit.log_event("mesh_face_start", pod_id=self.config.pod_id,
+                                namespace=self.config.namespace, tools=len(self.tools),
+                                subject=self.channel.subject)
                 await self.server.serve()
                 if self._stopping:
                     return
@@ -329,6 +370,8 @@ class MeshFace:
             except Exception as exc:  # prawduct:allow prawduct/broad-except -- logged, restarted
                 self.last_error = f"{type(exc).__name__}: {exc}"[:300]
             self.channel.bind(None)
+            if time.monotonic() - began >= _HEALTHY_RUN_S:
+                pause = 1.0   # it ran healthy: a new failure is retried soon again
             audit.log_event("mesh_face_stopped", pod_id=self.config.pod_id,
                             error=self.last_error, retry_in_s=pause)
             await asyncio.sleep(pause)
@@ -345,7 +388,11 @@ class MeshFace:
                 audit.log_event("mesh_face_shutdown_failed", error=repr(exc)[:300])
         if self._task is not None:
             self._task.cancel()
-            await asyncio.gather(self._task, return_exceptions=True)
+            (ended,) = await asyncio.gather(self._task, return_exceptions=True)
+            if isinstance(ended, Exception):
+                # the task had already failed (_ended logged it): said again at shutdown
+                audit.log_event("mesh_face_stopped_after_failure", pod_id=self.config.pod_id,
+                                error=f"{type(ended).__name__}: {ended}"[:300])
 
     def status(self) -> dict[str, Any]:
         server = self.server
@@ -362,7 +409,7 @@ class MeshFace:
             # the hub's JWKS root key 3tears verifies the hub's signed key set with
             "jwks_root_pinned": bool(os.environ.get("THREETEARS_HUB_JWKS_ROOT_PUBLIC_KEY")),
             "delivery_subject": self.channel.subject,
-            "deliveries": dict(cbk.channel_counts.get(self.channel.name, {})),
+            "deliveries": cbk.channel_status(self.channel.name),
             "last_error": self.last_error,
             "started_at": self.started_at,
         }

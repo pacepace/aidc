@@ -220,12 +220,32 @@ subject, with the same body, as a JetStream publish. It counts as published once
 acknowledges it, and the broker deduplicates a retried copy because its message id
 (`Nats-Msg-Id`) is the `delivery_id`. Each channel is retried on the webhook's schedule and
 budget (MCP-18) and dead-lettered on its own: a reason `undelivered:mesh` dead letter keeps the
-body it would have published. The delivery ledger records each channel on its own: the
-webhook's entry is the reply's fingerprint as before, and the subject's is `mesh:<fingerprint>`.
-So a reply is published once on each channel, from the same watermark, whatever the other
-channel did. A reply the webhook has and the subject lacks (a restart between the two) is
-published to the subject alone, with the same `delivery_id`, as the bare reply: its prompts were
-attributed when it was first delivered.
+body it would have published (once: the reply is that body's `content`). The delivery ledger
+records each channel on its own: the webhook's entry is the reply's fingerprint as before, and
+the subject's is `mesh:<fingerprint>`. So a reply is published once on each channel, from the
+same watermark, whatever the other channel did.
+
+The channels are independent in time as well as in outcome. The webhook's delivery is what it
+was before there were other channels: its POST and retries, its ledger entry written the moment
+a POST is confirmed, under the conversation's drain lock, in the conversation's order. A copy for
+another channel is not part of it: the drain (and a resend, and a notice) writes the copy to the
+channel outbox (the store's `channel_outbox` table, one row per channel and `delivery_id`, with
+the body and when it was first made) and returns; a task of its own publishes it, and records
+`mesh:<fingerprint>` in the ledger once the broker has it, or dead-letters it once its budget is
+spent, then removes the row. So a subject that refuses every copy for 30 minutes delays neither
+the webhook's ledger entry nor the next reply, which goes out by webhook at once, and a restart in
+that window re-POSTs nothing: the webhook's entry is already in the ledger. At start the server
+publishes every copy the outbox holds for a channel it serves, with the same `delivery_id` and
+what is left of its budget; a drain that meets a reply whose copy is in the outbox leaves it to
+that. A copy for a channel not served now (the mesh face turned off) stays in the outbox, never
+dead-lettered, until it is. A reply the webhook has and the subject lacks with no copy in the
+outbox is published to the subject alone, with the same `delivery_id`, as the bare reply: its
+prompts were attributed when it was first delivered.
+
+Dead letters of one reason (the webhook's `undelivered`, each channel's `undelivered:<channel>`)
+are kept to the newest 1000: past that the oldest are removed and the removal is logged
+(`dead_letters_pruned`), so a channel that refuses every copy for days cannot fill the state
+claim.
 
 How `delivery_id` is made:
 - a reply's is derived from the session, the conversation and its ledger fingerprint, so the

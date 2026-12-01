@@ -458,21 +458,17 @@ def _interrupted_before_output(session: str, conversation_id: str, suffix: list[
     return turn
 
 
-def _record_channels(state_dir: Path, session: str, conversation_id: str, fingerprint: str,
-                     turn: ts.Turn, outcomes: dict[Any, bool], delivered_fps: set[str]) -> None:
-    """Each extra channel's outcome for one reply: a published copy goes in the ledger under
-    that channel's key, so it is never published there again; one the channel gave up on is
-    that channel's dead letter (the webhook's outcome is recorded apart)."""
-    for channel, ok in outcomes.items():
-        if ok:
-            key = cbk.ledger_key(channel, fingerprint)
-            delivered_fps.add(key)
-            ts.record_delivered(state_dir, session, conversation_id, key)
-        else:
-            cbk.write_dead_letter(state_dir, session, conversation_id, turn, channel=channel)
-            audit.log_event("transcript_delivery_abandoned", session=session,
-                            conversation_id=conversation_id, turn_uuid=turn.terminal_uuid,
-                            channel=channel.name)
+def _copy_to_channels(state_dir: Path, session: str, conversation_id: str, fingerprint: str,
+                      turn: ts.Turn, targets: tuple[Any, ...], *,
+                      sleep_fn: Callable[[float], Awaitable[Any]] = asyncio.sleep) -> None:
+    """A reply's copy on each extra channel in `targets` (the mesh subject, TRS-24), handed to
+    the channel outbox (cbk.send_copies): published by tasks of their own, recorded in the
+    ledger under each channel's key. Returns at once, so the webhook's delivery, its ledger
+    entry, the drain lock and the next reply never wait for a channel."""
+    if targets:
+        cbk.send_copies(cbk.callback_body(turn, session), state_dir=state_dir, session=session,
+                        conversation_id=conversation_id, turn_uuid=turn.terminal_uuid,
+                        fingerprint=fingerprint, only=targets, sleep_fn=sleep_fn)
 
 
 async def _drain_transcript_once(session: str, conversation_id: str, callback_base: str, *,
@@ -745,13 +741,15 @@ async def _drain_once_body(session: str, conversation_id: str, callback_base: st
         already_delivered = bool(fingerprint) and fingerprint in delivered_fps
         # The extra channels (the mesh subject, TRS-24) this turn has not reached yet: each
         # has its own ledger entry, so a delivery cut short on one is finished there alone
-        extra_pending = tuple(ch for ch in cbk.channels()
-                              if fingerprint and cbk.ledger_key(ch, fingerprint)
-                              not in delivered_fps)
         # one id for this reply, on every channel and every retry, and again if it is
         # re-read after a restart (it names the reply by its ledger fingerprint)
         delivery_id = (cbk.delivery_id_for("reply", session, conversation_id, fingerprint)
                        if fingerprint else "")
+        # (one whose copy is in the outbox already is being published, or is resumed at start)
+        extra_pending = tuple(ch for ch in cbk.channels()
+                              if fingerprint and cbk.ledger_key(ch, fingerprint)
+                              not in delivered_fps
+                              and not cbk.copy_pending(state_dir, ch, delivery_id))
         # The prompts that opened the turn: typed lines, and held ones (Turn.queued_prompts).
         opening = (*turn.prompts, *turn.queued_prompts)
         terminal_prompts, sent_by, batch = (
@@ -823,11 +821,8 @@ async def _drain_once_body(session: str, conversation_id: str, callback_base: st
                         turn, text=ts.render_delivery(turn.text, [],
                                                       interrupted=turn.interrupted),
                         delivery_id=delivery_id)
-                    _hook, outs = await cbk.deliver_everywhere(
-                        copy, session=session, conversation_id=conversation_id,
-                        post_fn=post_fn, webhook=False, only=extra_pending, sleep_fn=sleep_fn)
-                    _record_channels(state_dir, session, conversation_id, fingerprint, copy,
-                                     outs, delivered_fps)
+                    _copy_to_channels(state_dir, session, conversation_id, fingerprint, copy,
+                                      extra_pending, sleep_fn=sleep_fn)
             else:
                 # Loop guard: cap the run of CONSECUTIVE deliveries, or an
                 # orchestrator<->session runaway would deliver forever. Timing is not the
@@ -862,11 +857,12 @@ async def _drain_once_body(session: str, conversation_id: str, callback_base: st
                                    if mark.consecutive_deliveries > _LOOP_GUARD_MAX_CONSECUTIVE
                                    else _LOOP_GUARD_BACKSTOP))
                 else:
-                    # The webhook and each extra channel at once, each retried on its own.
-                    hook, outs = await cbk.deliver_everywhere(
-                        outgoing, session=session, conversation_id=conversation_id,
-                        post_fn=post_fn, only=extra_pending, sleep_fn=sleep_fn)
-                    if hook:
+                    # Each extra channel's copy goes to the outbox and is published apart;
+                    # the webhook is delivered here, as it always was.
+                    _copy_to_channels(state_dir, session, conversation_id, fingerprint,
+                                      outgoing, extra_pending, sleep_fn=sleep_fn)
+                    if await cbk.deliver_with_retry(outgoing, post_fn=post_fn,
+                                                    sleep_fn=sleep_fn):
                         # Record ONLY a confirmed delivery, so a dead-lettered or
                         # dropped turn stays eligible for a later resend.
                         delivered_fps.add(fingerprint)
@@ -876,8 +872,6 @@ async def _drain_once_body(session: str, conversation_id: str, callback_base: st
                         audit.log_event("transcript_delivery_abandoned", session=session,
                                   conversation_id=conversation_id,
                                   turn_uuid=turn.terminal_uuid)
-                    _record_channels(state_dir, session, conversation_id, fingerprint,
-                                     outgoing, outs, delivered_fps)
         mark.last_delivered_uuid = turn.terminal_uuid
         mark.byte_offset = end_offset
         ts.save_watermark(state_dir, mark)
@@ -987,16 +981,14 @@ async def resend_reply(session: str, conversation_id: str, callback_base: str, *
     outgoing = dataclasses.replace(
         target, text=ts.render_delivery(target.text, [], interrupted=target.interrupted),
         delivery_id=cbk.new_delivery_id())
-    ok, outs = await cbk.deliver_everywhere(outgoing, session=session,
-                                            conversation_id=conversation_id, post_fn=post_fn,
-                                            sleep_fn=sleep_fn)
+    _copy_to_channels(state_dir, session, conversation_id, fingerprint, outgoing,
+                      cbk.channels(), sleep_fn=sleep_fn)
+    ok = await cbk.deliver_with_retry(outgoing, post_fn=post_fn, sleep_fn=sleep_fn)
     if ok:
         # Record the resent turn in the delivery ledger so the watcher never ALSO
         # delivers it (a double-send). Once it lands, the exactly-once invariant
         # must hold for every other delivery path too.
         ts.record_delivered(state_dir, session, conversation_id, fingerprint)
-    _record_channels(state_dir, session, conversation_id, fingerprint, outgoing, outs,
-                     set())
     audit.log_event("transcript_resend", session=session, conversation_id=conversation_id,
               turn_uuid=target.terminal_uuid, content_len=len(target.text), ok=ok,
               forced=force, session_id=source,

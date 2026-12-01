@@ -96,14 +96,14 @@ def test_local_alone_has_no_mesh_and_status_says_so(token):
 
 
 def test_status_shows_each_delivery_channels_counts(token):
-    cbk.channel_counts["probe"] = {"published": 2, "failed_attempts": 1, "dead_lettered": 0}
+    cbk._channel_counts["probe"] = {"published": 2, "failed_attempts": 1, "dead_lettered": 0}
     try:
         with TestClient(server.build_app(served=frozenset({"local"}))) as c:
             status = c.get("/status", headers=H).json()
         assert status["delivery_channels"]["probe"] == {
             "published": 2, "failed_attempts": 1, "dead_lettered": 0}
     finally:
-        cbk.channel_counts.pop("probe", None)
+        cbk._channel_counts.pop("probe", None)
 
 
 def test_status_is_behind_the_bearer(token):
@@ -125,3 +125,32 @@ def test_the_server_refuses_to_start_on_faces_it_cannot_serve(monkeypatch, tmp_p
     logged = [json.loads(line) for line in (tmp_path / "access.log").read_text().splitlines()]
     refused = [e for e in logged if e["kind"] == "server_start_refused"]
     assert refused and refused[-1]["reason"] == reason
+
+
+def test_the_server_refuses_to_start_on_a_mesh_key_that_does_not_load(monkeypatch, tmp_path,
+                                                                      token):
+    """A key that is not Ed25519 refuses the server at start, through main() and build_app,
+    labelled as the mesh's settings: never a face that comes up serving nothing."""
+    bad = tmp_path / "bad.pem"
+    bad.write_text("-----BEGIN PRIVATE KEY-----\nnot a key\n-----END PRIVATE KEY-----\n")
+    monkeypatch.setenv(faces.ENV, "mesh")
+    monkeypatch.setenv("AIDC_MCP_MESH_NATS_URL", "nats://nats.mesh:4222")
+    monkeypatch.setenv("AIDC_MCP_MESH_POD_ID", "pod-7")
+    monkeypatch.setenv("AIDC_MCP_MESH_ISSUER", "the-hub")
+    monkeypatch.setenv("AIDC_MCP_MESH_KEY_FILE", str(bad))
+    assert server.main() == 1
+    logged = [json.loads(line) for line in (tmp_path / "access.log").read_text().splitlines()]
+    refused = [e for e in logged if e["kind"] == "server_start_refused"]
+    assert refused and refused[-1]["reason"] == "mesh_config"
+    assert str(bad) in refused[-1]["error"]
+
+
+def test_a_value_error_that_is_not_the_meshs_is_not_labelled_a_mesh_refusal(monkeypatch,
+                                                                            tmp_path, token):
+    def broken(**_kw):
+        raise ValueError("something else")
+    monkeypatch.setattr(server, "build_app", broken)
+    with pytest.raises(ValueError, match="something else"):
+        server.main()
+    logged = [json.loads(line) for line in (tmp_path / "access.log").read_text().splitlines()]
+    assert not [e for e in logged if e.get("reason") == "mesh_config"]

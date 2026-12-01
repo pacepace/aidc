@@ -1199,6 +1199,7 @@ mcp:
   mesh_pod_id: ""                     # mesh: the tool pod id the mesh registered for this server
   mesh_issuer: ""                     # mesh: the issuer the hub verifies that pod's identity with
   mesh_key_file: ""                   # mesh: this server's Ed25519 identity key (PKCS#8 PEM), mounted read-only
+  mesh_customer_id: ""                # mesh: the customer claim of the server's own identity (3tears-platform when empty)
   mesh_jwks_root_key: ""              # mesh: the hub's JWKS root public key the server pins (not a secret)
   state_l3_url_file: ""               # a file holding a postgresql:// DSN: the server's state on Postgres, its own
                                       # database (default: a SQLite file in its state dir)

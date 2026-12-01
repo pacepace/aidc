@@ -36,7 +36,8 @@ assert_not_has() {
 
 # docker stub: each call's argv on one line of $D_LOG, its arguments one per line in $D_ARGS
 # (for `run`); `ps` names the container when $D_RUNNING=1; `exec ... sh -c` is the server's
-# /status through jq (exit 1 when $D_STATUS_FAIL=1); `image inspect` finds the image.
+# /status through jq (with $D_STATUS_FAIL=1 the real script runs, its curl failing as curl does:
+# exit 22, nothing on stdout); `image inspect` finds the image.
 cat > "$SCRATCH/bin/docker" <<'STUB_MCP_FACES_x52'
 #!/bin/sh
 printf '%s\n' "$*" >> "$D_LOG"
@@ -47,7 +48,7 @@ case "$1" in
     image) exit 0 ;;
     run) shift; for a in "$@"; do printf '%s\n' "$a"; done > "$D_ARGS"; echo "cid"; exit 0 ;;
     inspect) exit 0 ;;
-    exec) [ "${D_STATUS_FAIL:-}" = 1 ] && exit 1
+    exec) if [ "${D_STATUS_FAIL:-}" = 1 ]; then shift 2; PATH="$D_FAILING_CURL:$PATH" exec "$@"; fi
         printf '  faces:       mesh\n  mesh:        registered (pod pod-d)\n  mesh audit:  0 failed publish(es) since the server started\n'
         exit 0 ;;
 esac
@@ -55,8 +56,14 @@ exit 0
 STUB_MCP_FACES_x52
 chmod +x "$SCRATCH/bin/docker"
 printf '#!/bin/sh\nexit 0\n' > "$SCRATCH/bin/sleep"; chmod +x "$SCRATCH/bin/sleep"
+# a curl that fails as a server that does not answer makes it fail: no output, exit 22
+mkdir -p "$SCRATCH/failing-curl"
+printf '#!/bin/sh\necho "curl: (22) The requested URL returned error: 404" >&2\nexit 22\n' \
+    > "$SCRATCH/failing-curl/curl"
+chmod +x "$SCRATCH/failing-curl/curl"
 
 export HOME="$SCRATCH/home" D_LOG="$SCRATCH/docker.log" D_ARGS="$SCRATCH/run-args" \
+    D_FAILING_CURL="$SCRATCH/failing-curl" \
     XDG_STATE_HOME="$SCRATCH/home/.local/state"
 # docker and kubectl first on PATH are stubs, or the test refuses to run.
 # shellcheck source=lib/stub-tools.sh
@@ -132,6 +139,13 @@ assert_has "the server is told where the DSN is" "AIDC_MCP_STATE_L3_URL_FILE=/ai
 assert_has "...mounted read-only" "${DSN_FILE}:/aidc-state-l3/url:ro" "$args"
 assert_not_has "the DSN's password is on no command line" "PGx52" "$(cat "$D_LOG")"
 assert_not_has "...and never printed" "PGx52" "$out"
+printf 'mysql://aidc:PGx52@db.test/aidc\n' > "$DSN_FILE"
+out=$(run start)
+assert_has "a DSN that is not Postgres's is refused, naming the setting" \
+    "cannot keep the state on Postgres: mcp.state_l3_url_file" "$out"
+assert_not_has "...not as a faces problem" "cannot serve mcp.faces" "$out"
+assert_not_has "...no server is started" "run" "$(cut -d' ' -f1 "$D_LOG")"
+assert_not_has "...and the DSN is never printed" "PGx52" "$out"
 
 echo "=== status says what the server says of itself ==="
 write_config ""
@@ -139,9 +153,10 @@ out=$(D_RUNNING=1 run status)
 assert_has "its faces" "faces:       mesh" "$out"
 assert_has "the mesh face's state" "mesh:        registered (pod pod-d)" "$out"
 assert_has "its failed audit publishes" "mesh audit:  0 failed publish(es)" "$out"
-assert_has "...read in its own container, with its own token" "exec aidc-mcp sh -c curl" "$(cat "$D_LOG")"
+assert_has "...read in its own container, with its own token" "exec aidc-mcp sh -c said=\$(curl" "$(cat "$D_LOG")"
 out=$(D_RUNNING=1 D_STATUS_FAIL=1 run status)
-assert_has "a server that does not answer is said so" "the server did not answer /status" "$out"
+assert_has "a server that does not answer is said so (its curl fails, the real script runs)" \
+    "the server did not answer /status" "$out"
 
 echo
 echo "passed: ${PASS}  failed: ${FAIL}"

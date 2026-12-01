@@ -168,6 +168,9 @@ assert_has "each image is pushed to the configured registry under this version" 
     "docker push -q registry.aidc-system.svc.cluster.local:5050/aidc/dev-base:${VERSION_TAG}" "$log"
 assert_not_has "a skipped image is not built" "aidc/squid:${VERSION_TAG} -f" "$log"
 assert_has "dev-base refreshes Claude Code, as aidc rebuild does" "--build-arg CLAUDE_CODE_REFRESH=" "$log"
+assert_has "each build carries aidc's label naming its role, as aidc rebuild's do" \
+    "--label org.aidc.image=dev-base -t registry.aidc-system.svc.cluster.local:5050/aidc/dev-base:${VERSION_TAG}" "$log"
+assert_eq "...every one of them" "7" "$(grep 'docker build' "$K_LOG" | grep -cE -- '--label org\.aidc\.image=([a-z-]+) -t [^ ]+/aidc/\1:')"
 assert_has "the Dockerfile path is the image's own, inside its streamed context" \
     "-f /build/dev-base/Dockerfile /build/dev-base" "$log"
 assert_has "the builder pod is deleted when the build ends" "delete pod builder-" "$log"

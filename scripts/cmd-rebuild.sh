@@ -63,7 +63,7 @@ while IFS='|' read -r tag context dockerfile; do
     # unbound under `set -u`; this idiom expands to nothing instead of dying.
     # dev-base: its context with testament's newest wheel beside it, when configured.
     aidc_build_context "$tag" "$context" || die "cannot prepare the build context for ${tag}"
-    if ! docker build ${build_args[@]+"${build_args[@]}"} -t "$tag" -f "$dockerfile" "$AIDC_BUILD_CONTEXT"; then
+    if ! docker build ${build_args[@]+"${build_args[@]}"} --label "$(aidc_image_label "$tag")" -t "$tag" -f "$dockerfile" "$AIDC_BUILD_CONTEXT"; then
         [ -z "$AIDC_BUILD_STAGE" ] || rm -rf "$AIDC_BUILD_STAGE"
         die "build failed for ${tag}; aborting rebuild (other images unchanged)"
     fi

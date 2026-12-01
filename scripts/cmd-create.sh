@@ -225,6 +225,22 @@ for _what in cpu memory; do
     if [ -n "$_rq" ] && [ -n "$_lq" ] && awk -v a="$_rq" -v b="$_lq" 'BEGIN { exit !(a > b) }'; then
         die "the ${_what} request (--${_what} ${_req}) is above its limit (--${_what}-limit ${_lim})"
     fi
+    if [ "$_what" = cpu ] && [ -n "$_lq" ]; then
+        # A CPU limit compose takes: from 0.01 CPU up to the CPUs the daemon has. Either side
+        # fails only at `compose up`, after the networks, volumes and audit dir are made, so it is
+        # refused here. Below 10m the limit renders as "0.005", which compose refuses outright.
+        [ "$_lq" -ge 10 ] || die "--cpu-limit ${_lim} is below the least Docker takes (10m, a hundredth of a CPU)"
+        # The ceiling is the daemon's CPU count, not this machine's: compose checks against the
+        # daemon, and Docker Desktop's VM can have fewer CPUs than its host. This create needs
+        # docker anyway; when the daemon does not answer, the local count (nproc, or getconf on
+        # macOS), and with neither no ceiling here (require_docker then says what is wrong).
+        _ncpu=$(docker info --format '{{.NCPU}}' 2>/dev/null) || _ncpu=""
+        case "$_ncpu" in ''|*[!0-9]*|0) _ncpu=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null) || _ncpu="" ;; esac
+        case "$_ncpu" in ''|*[!0-9]*|0) ;; *)
+            [ "$_lq" -le $((_ncpu * 1000)) ] ||
+                die "--cpu-limit ${_lim} is above the ${_ncpu} CPUs Docker has on this host (the most a limit can be)" ;;
+        esac
+    fi
     if [ "$_what" = cpu ]; then
         # The request is a weight, not a reservation (never below Docker's floor of 2).
         [ -z "$_rq" ] || _cpu_shares=$(awk -v m="$_rq" 'BEGIN { s = int(m * 1024 / 1000 + 0.5); print (s < 2 ? 2 : s) }')
@@ -255,7 +271,7 @@ ${_res_reserve}}"
     DEV_RESOURCES_BLOCK="${DEV_RESOURCES_BLOCK%$'\n'}"
 fi
 export DEV_RESOURCES_BLOCK
-unset _what _req _lim _fn _ex _key _rq _lq _res_limits _res_reserve _cpu_shares
+unset _what _req _lim _fn _ex _key _rq _lq _res_limits _res_reserve _cpu_shares _ncpu
 
 require_docker
 aidc_retire_auth_bridge
@@ -626,7 +642,7 @@ if [ "$DK_CLAUDE_VIA" = broker ]; then
         info "auth: your long-lived token is not handed on (it would override the broker's credentials)"
     fi
 elif [ -f "$AIDC_CLAUDE_TOKEN_FILE" ]; then
-    AIDC_CLAUDE_TOKEN=$(cat "$AIDC_CLAUDE_TOKEN_FILE" 2>/dev/null | tr -d '[:space:]' || true)
+    AIDC_CLAUDE_TOKEN=$(tr -d '[:space:]' 2>/dev/null < "$AIDC_CLAUDE_TOKEN_FILE" || true)
     case "$AIDC_CLAUDE_TOKEN" in
         sk-ant-oat01-*)
             USING_LONG_LIVED_TOKEN=1

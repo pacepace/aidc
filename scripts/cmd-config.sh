@@ -15,6 +15,8 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/lib/common.sh"
 # shellcheck source=lib/config.sh
 . "$AIDC_SCRIPTS/lib/config.sh"
+# shellcheck source=lib/git-common.sh
+. "$AIDC_SCRIPTS/lib/git-common.sh"
 
 GLOBAL_CFG="${HOME}/.config/aidc/config.yaml"
 PROJECT_CFG=".aidc/config.yaml"
@@ -67,20 +69,11 @@ EOF
         ;;
     *)
         # Treat as a session name. Validate, then look up its frozen snapshot where the session
-        # lives: --backend says, else the configured cluster is asked first (as the dispatcher
-        # does for a verb that names a session) and Docker otherwise.
+        # lives (lib/git-common.sh, aidc_session_backend: the dispatcher's rule for a verb that
+        # names a session).
         validate_session_name "$ARG"
-        backend="${AIDC_BACKEND_FLAG:-}"
-        if [ -z "$backend" ]; then
-            rc=0
-            where=$(bash "$AIDC_SCRIPTS/k8s/session-where.sh" "$ARG") || rc=$?
-            case "$rc" in
-                0) backend=kubernetes ;;
-                2) info "the configured cluster did not answer; trying Docker for '$ARG' (--backend kubernetes to insist)" ;;
-                3) info "the configured cluster answered with an error, not whether '$ARG' is there (${where}); trying Docker (--backend kubernetes to insist)" ;;
-            esac
-        fi
-        case "$backend" in kubernetes|k8s) exec bash "$AIDC_SCRIPTS/k8s/config-snapshot.sh" "$ARG" ;; esac
+        backend=$(aidc_session_backend "$ARG") || exit 2
+        [ "$backend" != kubernetes ] || exec bash "$AIDC_SCRIPTS/k8s/config-snapshot.sh" "$ARG"
         require_docker
         if ! session_exists "$ARG"; then
             die "no such session: $ARG"

@@ -1863,8 +1863,10 @@ K8S_SESSION_IMAGE_ROLES="forwarder squid refresher policy audit dev-base"
 # bare pod: the user's MCP server creates sessions too, and its rights make Deployments, never
 # pods (K8S_MCP_RULES). It runs nothing of the images': each container's command is `true`, and
 # one that cannot start has still been pulled, which is all that is asked. It carries the
-# session's label, so aidc kill removes one a create left behind. dev-base is last: a node pulls
-# one image at a time, and the large one must not hold back the answer for the others.
+# session's label, so `aidc clean-env <name>` removes one a create left behind, as does the next
+# create of that name (k8s_images_check); aidc kill does not, finding no session in it. dev-base
+# is last: a node pulls one image at a time, and the large one must not hold back the answer for
+# the others.
 k8s_render_image_check() {
     local session="$1" sel="$2" ns role img
     ns=$(k8s_user_ns "$AIDC_K8S_USER")

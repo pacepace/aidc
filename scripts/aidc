@@ -155,13 +155,8 @@ fi
 if [ -z "$BACKEND" ]; then
     if names_session "$SUBCOMMAND"; then
         if [ $# -gt 0 ]; then
-            rc=0
-            where=$(bash "$AIDC_SCRIPTS/k8s/session-where.sh" "$1") || rc=$?
-            case "$rc" in
-                0) BACKEND="kubernetes" ;;
-                2) info "the configured cluster did not answer; trying Docker for '$1' (--backend kubernetes to insist)" ;;
-                3) info "the configured cluster answered with an error, not whether '$1' is there (${where}); trying Docker (--backend kubernetes to insist)" ;;
-            esac
+            # lib/git-common.sh, the one rule `aidc config <session>` uses too.
+            BACKEND=$(AIDC_BACKEND_FLAG="" aidc_session_backend "$1") || exit 2
         elif [ "$SUBCOMMAND" = status ]; then
             # No name: every session, on both backends when a cluster is configured, as `aidc
             # list` shows them.

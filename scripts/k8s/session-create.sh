@@ -120,7 +120,13 @@ while [ $# -gt 0 ]; do
         --trust-repo-config) AIDC_TRUST_REPO_CONFIG=true; shift ;;
         --profile) PROFILE_OVERRIDE="${2:-}"; shift 2 ;;
         --profile=*) PROFILE_OVERRIDE="${1#--profile=}"; shift ;;
-        -*) die "not supported on the kubernetes backend yet: $1" ;;
+        # Docker's flags a cluster session deliberately lacks, each refused with its reason
+        # (README, "Docker and Kubernetes").
+        --workspace|--workspace=*)
+            die "--workspace is not used on the kubernetes backend: the session sees your whole disk and starts at the current directory's place on it. Add repos with \`aidc repo add <owner/name>\`" ;;
+        --egress|--egress=*)
+            die "--egress is Docker's: a cluster session's NetworkPolicy lockdown is always on, so its traffic always goes through squid (--egress-tcp relays one TCP destination; --network reaches another namespace)" ;;
+        -*) die "unknown flag: $1 (not supported on the kubernetes backend; see aidc create --backend kubernetes --help)" ;;
         *) [ -z "$NAME" ] || die "one session name only (got: $NAME and $1)"; NAME="$1"; shift ;;
     esac
 done

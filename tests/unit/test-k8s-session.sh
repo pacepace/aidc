@@ -600,7 +600,25 @@ assert_has "a create run outside the home directory is refused (the session star
     "run aidc create from under your home directory" "$out"
 assert_eq "and applies nothing" "" "$(cat "$K_APPLIED")"
 out=$(run create demo --backend kubernetes --workspace /tmp)
-assert_has "an option the backend does not have is refused by name" "not supported on the kubernetes backend yet: --workspace" "$out"
+assert_has "--workspace is refused with the reason (the session sees the whole disk; repos come from aidc repo add)" \
+    "--workspace is not used on the kubernetes backend: the session sees your whole disk" "$out"
+assert_has "...naming aidc repo add" "aidc repo add" "$out"
+assert_has "...and create stops" "exit=1" "$out"
+assert_eq "...applying nothing" "" "$(cat "$K_APPLIED")"
+for args in "--egress direct" "--egress=proxied"; do
+    # shellcheck disable=SC2086  # the flag and its value
+    out=$(run create demo --backend kubernetes $args)
+    assert_has "${args} is refused with the reason (the NetworkPolicy lockdown is always on)" \
+        "--egress is Docker's: a cluster session's NetworkPolicy lockdown is always on" "$out"
+    assert_has "...and create stops" "exit=1" "$out"
+    assert_eq "...applying nothing" "" "$(cat "$K_APPLIED")"
+done
+out=$(run create demo --backend kubernetes --no-such-flag)
+assert_has "a genuinely unknown flag is refused as unknown, by name" "unknown flag: --no-such-flag" "$out"
+assert_not_has "...not as something to come" "yet" "$out"
+assert_eq "...applying nothing" "" "$(cat "$K_APPLIED")"
+out=$(run create demo --backend kubernetes --egress-tcp db.example:5432)
+assert_not_has "--egress-tcp is not taken for --egress" "--egress is Docker's" "$out"
 
 echo "=== create at parity with Docker: repo config trust, resume ==="
 REPO_CFG="$HOME/code/proj/.aidc/config.yaml"

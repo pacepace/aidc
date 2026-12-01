@@ -1294,8 +1294,10 @@ aidc mcp stop               # tear down
 
 **On Kubernetes** (`backend: kubernetes` in your config, or `--backend kubernetes`) the same
 verbs run your own server in your namespace, so your sessions keep answering while your
-machines are off. `aidc mcp start` makes its token (a Secret in your namespace, copied to
-`~/.config/aidc/mcp-token` on this machine, mode 0600), its state claim (`aidc-mcp-state`, on
+machines are off. `aidc mcp start` puts its token in a Secret in your namespace: the one in
+`~/.config/aidc/mcp-token` on this machine (mode 0600), the same the Docker server takes, made
+when there is none and never written over by a start (a Secret holding another is replaced,
+and a running server restarted). It makes its state claim (`aidc-mcp-state`, on
 your disk's class; `kubernetes.mcp_state_size`, default 5Gi) and its config (yours, for the
 cluster), then the server: one replica of the `aidc/mcp` image from the cluster's registry
 (`aidc k8s build`), under the `aidc-mcp` ServiceAccount `aidc user add` made. It reads every

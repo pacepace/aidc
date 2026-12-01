@@ -6,8 +6,10 @@ is the tool's description; it calls the service and returns the service's envelo
 ({"ok": true, "data": ...} or {"ok": false, "error", "error_code", "data"?}). The base
 turns that into the tool's schema and its `ToolResult`: the envelope as JSON content,
 `success` equal to `ok`, and the aidc code also in `metadata["error_code"]`.
-`ToolResult.error_code` stays unset: aidc's codes are carried by the faces from the
-metadata, and none of the five platform codes means what an aidc code means.
+`ToolResult.error_code` stays unset here: the local MCP face carries aidc's own code as the
+protocol code (TRS-05), and 3tears' bridge would put a platform code in its place. The mesh
+face adds the platform code whose meaning matches the aidc code (`PLATFORM_CODES`,
+`with_platform_code`), since a mesh caller branches on 3tears' closed set of five.
 
 Nothing here imports an MCP type. A tool that talks to its caller while it runs (progress,
 log lines, cancellation) receives the face's call context as `ctx`; the context's type is
@@ -17,6 +19,7 @@ named for type checking only, so the faces without one (a test, the mesh) pass N
 from __future__ import annotations
 
 import annotationlib
+import dataclasses
 import inspect
 import json
 import re
@@ -27,6 +30,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import pydantic
 from threetears.observe import set_span_attribute, traced
 from threetears.tool_contract import MCPToolDefinition, TearsTool, ToolResult
+from threetears.tool_contract.tool import MALFORMED_REQUEST, PERMISSION_DENIED
 from threetears.tool_schema import self_contained_input_schema
 
 from aidc_mcp import __version__, observability
@@ -217,6 +221,62 @@ def envelope_result(envelope: dict[str, Any]) -> ToolResult:
     code = envelope.get("error_code")
     return ToolResult(success=False, content=content, error=str(envelope.get("error") or ""),
                       metadata={"error_code": code} if isinstance(code, str) else None)
+
+
+#: every aidc code (design-10 D6) and the 3tears platform code a mesh caller is given for it on
+#: `ToolResult.error_code`, or None where no platform code means what the aidc code means. The
+#: aidc code itself always stays in the content and in `metadata["error_code"]`. A platform code
+#: is named only for its own meaning, never stretched:
+#: - MALFORMED_REQUEST ("an argument names something the tool does not have, or a value it does
+#:   not take"; the same call meets the same refusal): an argument the tool refuses whatever
+#:   the state of the session, so the caller fixes the call;
+#: - PERMISSION_DENIED (the caller may not have what it asked for; the same call meets the same
+#:   refusal until what it may do changes): the authorizer's refusals, the session scope
+#:   (MCP-31) and the taint gate.
+#: Unmapped: a session, file or reply that is not there (not a malformed call), a busy or
+#: unfinished session (TOOL_NOT_READY is the tool not ready yet, and aidc does not call these
+#: retryable, or a headless run can last long), a failure inside the session or the CLI, a
+#: git answer read against the agent's open question (it depends on the agent's state), and
+#: the server's own configuration. CONFLICT (a lost compare-and-swap) and
+#: TOOL_AUTHORIZATION_UNAVAILABLE (the taint gate fails open) mean nothing aidc answers.
+PLATFORM_CODES: dict[str, str | None] = {
+    "invalid_argument": MALFORMED_REQUEST,
+    "outside_repo": MALFORMED_REQUEST,
+    "path_not_allowed": MALFORMED_REQUEST,
+    "out_of_scope": PERMISSION_DENIED,
+    "create_not_allowed": PERMISSION_DENIED,
+    "tainted": PERMISSION_DENIED,
+    "no_such_session": None,
+    "not_found": None,
+    "no_reply": None,
+    "queue_full": None,
+    "invoke_busy": None,
+    "session_not_ready": None,
+    "session_outdated": None,
+    "not_configured": None,
+    "cli_failed": None,
+    "command_failed": None,
+    "timeout": None,
+    "callback_failed": None,
+    "git_answer_unclear": None,
+    "git_request_ambiguous": None,
+    "git_request_not_waiting": None,
+    "git_request_not_named": None,
+    "git_requests_unreadable": None,
+    "git_transcript_unreadable": None,
+}
+
+
+def with_platform_code(result: ToolResult) -> ToolResult:
+    """`result` with the platform code of its aidc code (`PLATFORM_CODES`) on
+    `ToolResult.error_code`, for a face whose callers branch on 3tears' codes (the mesh).
+    A success, a result that already names a platform code, and an aidc code with no
+    platform code are returned unchanged."""
+    if result.success or result.error_code is not None:
+        return result
+    code = (result.metadata or {}).get("error_code")
+    platform = PLATFORM_CODES.get(code) if isinstance(code, str) else None
+    return result if platform is None else dataclasses.replace(result, error_code=platform)
 
 
 def _arguments_model(tool_name: str, call: Callable[..., Any]) -> type[pydantic.BaseModel]:

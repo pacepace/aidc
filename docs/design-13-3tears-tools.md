@@ -93,7 +93,7 @@ is not in the 3tears repo, so what it supports is unknown here.
 | aidc today | On 3tears | Recommendation |
 |---|---|---|
 | 23 tools | 23 `TearsTool`s over the core and service | Clean. Canonical names are namespaced (`aidc.session_send`) and used on the mesh; the local MCP face keeps the 1.x names, since LLM APIs reject a dot in a tool name (TRS-15, see "Contract"). |
-| Envelope with its closed set of error codes (design-10 D6) | `ToolResult` with 5 platform codes | Keep the envelope as the tool's content (JSON), unchanged for callers; `success` mirrors `ok`; the aidc code also in `metadata`. Use the 5 platform codes only for their own meaning (bad arguments, permission). |
+| Envelope with its closed set of error codes (design-10 D6) | `ToolResult` with 5 platform codes | Keep the envelope as the tool's content (JSON), unchanged for callers; `success` mirrors `ok`; the aidc code also in `metadata`. Use the 5 platform codes only for their own meaning (bad arguments, permission), on the mesh face (see "Errors on the mesh"). |
 | Progress during create and invoke | none | **Carry it** (owner ruling 2026-11-28): progress travels over the mesh through `TearsTool` and the registry (upstream U13), so a mesh caller sees `session_create`'s phases and an invoke's progress as a local one does. |
 | Resources | none in `3tears-mcp` | **Keep** (owner ruling 2026-11-24): add resource support upstream in `3tears-mcp` (item 4) and serve the same URIs through it (TRS-06). |
 | Dynamic descriptions + `tools/list_changed` (MCP-21) | stateless, not supported | **Keep** (owner ruling 2026-11-24): through upstream stateful mode (item 5) and `McpServer`'s live tool provider (TRS-07). |
@@ -253,7 +253,27 @@ rev (verify-api, chunk 20):
   - the description leaves out the list of watched sessions, because the registry keeps a
     tool's definition and the mesh has no `list_changed`;
   - `execute` takes the call context, so 3tears' mesh progress (U13) reaches the tool as on
-    MCP.
+    MCP;
+  - a failure keeps aidc's envelope as its content and aidc's code in
+    `metadata["error_code"]`, and `execute` adds on `ToolResult.error_code` the platform code
+    whose meaning matches that code (below).
+- **Errors on the mesh.** 3tears' `ToolCallClient` raises `ToolCallError` for a failed call:
+  `.error_code` is a platform code (3tears' closed set of five, or a registry or client code
+  such as `TOOL_NOT_AUTHORIZED`), or `UNKNOWN` when the answer named none; `.metadata` and
+  `.content` are the failed answer's. So a mesh caller reads aidc's own code from
+  `exc.metadata["error_code"]` and the envelope from `exc.content`, and can branch on the
+  platform code where there is one. `tearstools.PLATFORM_CODES` is the one table, holding
+  every aidc code (a test fails when one is missing):
+
+  | aidc code | `ToolResult.error_code` on the mesh | Why |
+  |---|---|---|
+  | `invalid_argument`, `outside_repo`, `path_not_allowed` | `MALFORMED_REQUEST` | an argument value the tool does not take, whatever the session's state: fix the call |
+  | `out_of_scope`, `create_not_allowed`, `tainted` | `PERMISSION_DENIED` | the authorizer's refusals (the session scope, the taint gate): the same call meets the same refusal until what may be done changes |
+  | every other code | none (the client shows `UNKNOWN`) | no platform code means the same: a session, file or reply not there is not a malformed call; a busy or unfinished session is not the tool not being ready (`TOOL_NOT_READY` is retryable, and aidc's codes there are not, or can last long); a failure in the session, the CLI or the git agent's answer has no platform kind. `CONFLICT` and `TOOL_AUTHORIZATION_UNAVAILABLE` mean nothing aidc answers (the taint gate fails open) |
+
+  Only the mesh face adds it. The local MCP face carries aidc's own code as the protocol code
+  (TRS-05), and 3tears-mcp's bridge prefers `ToolResult.error_code` over the metadata, so the
+  shared tools' own results name no platform code.
   Blocking `session_invoke` is not registered. `published-tools.json` gives it a null
   `mesh_name`.
 - **Audit.** The ToolServer publishes a `tool.call` agent-audit event for every dispatch.
@@ -264,9 +284,16 @@ rev (verify-api, chunk 20):
 - **Tests** (`mcp/tests/test_mesh.py`, over `tests/meshcall.py`): a mesh in one process with
   the real 3tears registry `CallProxy` (per-tool grants, a delegated-token signer and a
   proxy-assertion signer) in front of aidc's tool server. Calls are made through 3tears'
-  `ToolCallClient` with a hub-signed caller token. They check:
+  `ToolCallClient` with a hub-signed caller token, and a test asserts on what that client
+  hands a caller: the reply, or its `ToolCallError` (`error_code`, `metadata`, `content`),
+  never the raw reply on the hop. They check:
   - an ungranted caller is refused by the registry and never forwarded;
-  - a granted caller outside the scope is refused `out_of_scope`;
+  - a granted caller outside the scope is refused `PERMISSION_DENIED`, `out_of_scope` in its
+    metadata;
+  - a `conversation_id` argument is refused `MALFORMED_REQUEST`, `invalid_argument` in its
+    metadata;
+  - every aidc code reaches the caller in the metadata and the envelope, with its platform
+    code or `UNKNOWN` as the table says;
   - a granted call runs in the caller's signed conversation and is audited in both places;
   - an unproxied call is refused at the pod and logged;
   - a failed audit publish is counted;

@@ -3,6 +3,9 @@
 its real identity and proxy-assertion checks, joined by transports that deliver bytes and
 nothing else (as 3tears' own composed tests do). No NATS server, nothing on the network.
 
+The caller is 3tears' own `ToolCallClient`, so a test asserts on what a mesh caller is handed:
+the reply on a success, the client's `ToolCallError` on a failure.
+
 The proxy forwards each call with a delegated token the pod proves with its registration
 key, the way a production registry and a declaring pod do: the caller's identity, its
 conversation included, reaches aidc signed by the registry.
@@ -47,7 +50,7 @@ from threetears.registry.catalog import (
     ToolDefinition,
     ToolEndpoint,
 )
-from threetears.registry.client import ToolCallClient
+from threetears.registry.client import ToolCallClient, ToolCallError
 from threetears.registry.proxy import CallProxy, ProxyCallResponse
 
 from aidc_mcp import mesh
@@ -201,14 +204,22 @@ class Mesh:
 
     async def call(self, client: ToolCallClient, tool: str, arguments: dict[str, Any]
                    ) -> ProxyCallResponse:
-        """One call through the proxy: the proxy's answer, success or not (read off the
-        caller's side of the hop, so a failure's content and metadata are seen too)."""
-        before = len(self.hop.replies)
+        """One call through the proxy, as a mesh caller makes it: what 3tears'
+        `ToolCallClient` hands back for a success. A failure raises the client's
+        `ToolCallError` (`refused` returns it), so what a test sees is what a caller sees,
+        never the raw reply on the hop."""
+        return await client.call(tool, self.server_version, arguments)
+
+    async def refused(self, client: ToolCallClient, tool: str, arguments: dict[str, Any]
+                      ) -> ToolCallError:
+        """One call that must fail: the `ToolCallError` 3tears' client raised for it (its
+        platform `error_code`, the message, and the failed answer's `content` and
+        `metadata`)."""
         try:
-            await client.call(tool, self.server_version, arguments)
-        except Exception:  # noqa: BLE001 -- the answer is read below either way
-            pass
-        return self.hop.replies[before]
+            reply = await self.call(client, tool, arguments)
+        except ToolCallError as exc:
+            return exc
+        raise AssertionError(f"{tool} succeeded where a refusal was expected: {reply.content}")
 
     @property
     def server_version(self) -> str:

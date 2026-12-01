@@ -226,6 +226,17 @@ default is the MCP endpoint alone.
   the hub signed it into the call's identity: the mesh's schemas leave it out, and a call that
   sends one is refused with `invalid_argument`. A tool that reports back to a conversation
   (`session_invoke_async`) is refused the same way when the call carries none.
+- **How a mesh caller reads a failure.** On 3tears' `ToolCallClient` a failed call raises
+  `ToolCallError`. aidc's own code (design 10 D6) is `exc.metadata["error_code"]`, and
+  `exc.content` is the envelope `{ok: false, error, error_code, data?}`, unchanged. Where one
+  of 3tears' platform codes means the same thing, it is `exc.error_code`:
+  `MALFORMED_REQUEST` for `invalid_argument`, `outside_repo` and `path_not_allowed` (fix the
+  call), `PERMISSION_DENIED` for `out_of_scope`, `create_not_allowed` and `tainted` (the
+  authorizer's refusals). Every other aidc code has no platform code and arrives as
+  `UNKNOWN`, so branch on `exc.metadata["error_code"]`. Earlier builds left `exc.error_code`
+  `UNKNOWN` for every aidc failure, and the older 3tears client they were built on dropped
+  the metadata and content altogether. The MCP endpoint is unchanged: its protocol code stays
+  aidc's own.
 - **Progress and log lines** of `session_create` reach a mesh caller that asks for them, as
   they reach an MCP caller.
 - **Every mesh call is in the access log** (`mesh_call`: the tool, the outcome, the verified

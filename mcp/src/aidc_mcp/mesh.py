@@ -14,6 +14,11 @@ which tool from its per-tool grants, before a call reaches this pod. On top of t
 - `conversation_id` is the caller's conversation as the hub signed it into the call's
   identity, never an argument: a mesh tool's schema does not list it, and a call that sends
   one is refused (TRS-21);
+- a failure carries aidc's code as it does locally (the envelope as content, the code in
+  `metadata["error_code"]`), and also the 3tears platform code that means the same thing on
+  `error_code` where one does (`tearstools.PLATFORM_CODES`), so a caller on 3tears'
+  `ToolCallClient` branches on `ToolCallError.error_code` and reads aidc's own code from
+  `ToolCallError.metadata["error_code"]`;
 - blocking `session_invoke` is not offered (TRS-20): it cannot be cancelled from the mesh and
   would sit inside the registry's call deadline. `session_invoke_async` and
   `session_interrupt(target="headless")` are;
@@ -57,7 +62,7 @@ from threetears.tool_contract import MCPToolDefinition, TearsTool, ToolResult
 from aidc_mcp import audit, authz, faces
 from aidc_mcp.service import callbacks as cbk
 from aidc_mcp.service import common as com
-from aidc_mcp.tearstools import AidcTool, envelope_result
+from aidc_mcp.tearstools import AidcTool, envelope_result, with_platform_code
 
 #: the tools the mesh does not offer (TRS-20)
 NOT_ON_THE_MESH = faces.NOT_ON_THE_MESH
@@ -259,6 +264,12 @@ class MeshTool(TearsTool):
             output_schema=own.output_schema)
 
     async def execute(self, ctx: CallContext | None = None, **arguments: Any) -> ToolResult:
+        """The tool's result, with the platform code of a failure's aidc code on
+        `error_code` (`PLATFORM_CODES`): a mesh caller's client branches on 3tears' codes
+        and reads aidc's own from `metadata["error_code"]`."""
+        return with_platform_code(await self._execute(ctx, **arguments))
+
+    async def _execute(self, ctx: CallContext | None, **arguments: Any) -> ToolResult:
         name = self.tool.local_name
         caller = _caller()
         if CONVERSATION in arguments:

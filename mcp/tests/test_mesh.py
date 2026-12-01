@@ -1,8 +1,9 @@
 """The mesh face (TRS-19..22): aidc's tools on a 3tears mesh, behind the registry's grants.
 
-The calls go through a mesh in one process (tests/meshcall.py): a caller with a hub-signed
-identity, the real 3tears registry proxy with per-tool grants, and aidc's tool server with
-3tears' own identity and proxy-assertion checks.
+The calls go through a mesh in one process (tests/meshcall.py): a caller on 3tears' own
+`ToolCallClient` with a hub-signed identity, the real 3tears registry proxy with per-tool
+grants, and aidc's tool server with 3tears' own identity and proxy-assertion checks. A test
+reads what that client hands a caller: the reply, or its `ToolCallError`.
 """
 from __future__ import annotations
 
@@ -18,12 +19,15 @@ from threetears.agent.tools.call_scope import ToolCallScope, enter_call_scope
 from threetears.core.tool_wire import CallContext
 from threetears.nats import IncomingMessage
 from threetears.tool_contract.mcp_face import mesh_call_context, mesh_context_parameter
+from threetears.tool_contract.tool import TOOL_RESULT_ERROR_CODES
 
 from aidc_mcp import mesh, scope
+from aidc_mcp.service import common as com
 from aidc_mcp.service import config as orc
 from aidc_mcp.service import delivery as dlv
+from aidc_mcp.service import sessions as ses
 from aidc_mcp.service import state as ss
-from aidc_mcp.tearstools import build_tools, sessions
+from aidc_mcp.tearstools import PLATFORM_CODES, build_tools, sessions
 from tests import meshcall, toolcall
 
 
@@ -53,8 +57,9 @@ async def the_mesh(tmp_path):
     return await meshcall.build(tmp_path, mesh.mesh_tools(build_tools()))
 
 
-def _envelope(reply) -> dict[str, Any]:
-    return json.loads(reply.content)
+def _envelope(answer) -> dict[str, Any]:
+    """aidc's envelope: a reply's content, or a ToolCallError's (the failed answer's)."""
+    return json.loads(answer.content)
 
 
 # --- what the mesh is offered -------------------------------------------------------------------
@@ -94,9 +99,10 @@ async def test_an_ungranted_caller_is_refused_by_the_registry_and_never_reaches_
         the_mesh, tmp_path):
     m = the_mesh
     _caller, client = m.caller()
-    reply = await m.call(client, "aidc.session_list", {})
+    refused = await m.refused(client, "aidc.session_list", {})
     # 3tears' registry refuses an ungranted principal with this code, before forwarding
-    assert reply.success is False and reply.error_code == "TOOL_NOT_AUTHORIZED"
+    assert refused.error_code == "TOOL_NOT_AUTHORIZED"
+    assert refused.metadata is None                # nothing of aidc's: it never ran
     assert m.hop.forwarded == []
     assert events(tmp_path / "access.log", "mesh_call") == []
 
@@ -105,8 +111,9 @@ async def test_a_grant_for_one_tool_is_not_a_grant_for_another(the_mesh):
     m = the_mesh
     caller, client = m.caller()
     m.grant(caller, "aidc.session_list")
-    reply = await m.call(client, "aidc.file_put", {"name": "proj", "path": "x", "content": ""})
-    assert reply.error_code == "TOOL_NOT_AUTHORIZED"
+    refused = await m.refused(client, "aidc.file_put",
+                              {"name": "proj", "path": "x", "content": ""})
+    assert refused.error_code == "TOOL_NOT_AUTHORIZED"
     assert m.hop.forwarded == []
 
 
@@ -116,11 +123,13 @@ async def test_a_granted_caller_outside_the_scope_is_refused_out_of_scope(
     monkeypatch.setenv(scope.ENV, "other")
     caller, client = m.caller(uuid.uuid4())
     m.grant(caller, "aidc.session_status")
-    reply = await m.call(client, "aidc.session_status", {"name": "proj"})
+    refused = await m.refused(client, "aidc.session_status", {"name": "proj"})
     assert len(m.hop.forwarded) == 1               # the registry let it through: granted
-    assert reply.success is False
-    assert reply.metadata == {"error_code": "out_of_scope"}
-    assert _envelope(reply)["error_code"] == "out_of_scope"
+    # the platform code a scope refusal means, and aidc's own code beside it
+    assert refused.error_code == "PERMISSION_DENIED"
+    assert refused.metadata == {"error_code": "out_of_scope"}
+    assert _envelope(refused)["error_code"] == "out_of_scope"
+    assert "other" in str(refused)                 # the message names the allowed sessions
     refused = events(tmp_path / "access.log", "tool_call")
     assert refused and refused[-1]["refused"] == "out_of_scope"
     assert events(tmp_path / "access.log", "mesh_call")[-1]["outcome"] == "failure"
@@ -135,7 +144,7 @@ async def test_a_granted_call_runs_in_the_callers_conversation_and_is_audited_in
     caller, client = m.caller(conversation)
     m.grant(caller, "aidc.session_watch")
     reply = await m.call(client, "aidc.session_watch", {"name": "proj"})
-    assert reply.success is True, reply
+    assert reply.success is True and reply.error_code is None
     assert _envelope(reply)["data"]["status"] == "watching"
     # the webhook goes to the conversation the registry signed into the call's identity
     assert dlv.watched_conversation("proj") == str(conversation)
@@ -157,10 +166,12 @@ async def test_conversation_id_in_the_arguments_is_refused_on_the_mesh(
     m = the_mesh
     caller, client = m.caller(uuid.uuid4())
     m.grant(caller, "aidc.session_watch")
-    reply = await m.call(client, "aidc.session_watch",
-                         {"name": "proj", "conversation_id": "someone-elses"})
-    assert reply.success is False
-    assert _envelope(reply)["error_code"] == "invalid_argument"
+    refused = await m.refused(client, "aidc.session_watch",
+                              {"name": "proj", "conversation_id": "someone-elses"})
+    assert refused.error_code == "MALFORMED_REQUEST"
+    assert refused.metadata == {"error_code": "invalid_argument"}
+    assert _envelope(refused)["error_code"] == "invalid_argument"
+    assert "conversation_id is not an argument on the mesh" in str(refused)
     assert "proj" not in ss.session_watchers
 
 
@@ -168,10 +179,11 @@ async def test_a_call_that_needs_a_conversation_and_has_none_is_refused(the_mesh
     m = the_mesh
     caller, client = m.caller(None)
     m.grant(caller, "aidc.session_invoke_async")
-    reply = await m.call(client, "aidc.session_invoke_async", {"name": "proj", "prompt": "hi"})
-    assert reply.success is False
-    assert _envelope(reply)["error_code"] == "invalid_argument"
-    assert "conversation" in _envelope(reply)["error"]
+    refused = await m.refused(client, "aidc.session_invoke_async",
+                              {"name": "proj", "prompt": "hi"})
+    assert refused.error_code == "MALFORMED_REQUEST"
+    assert refused.metadata == {"error_code": "invalid_argument"}
+    assert "conversation" in _envelope(refused)["error"]
 
 
 # --- fail-closed at the pod, and audit failures counted (TRS-20, TRS-22) ------------------------
@@ -200,8 +212,83 @@ async def test_a_failed_audit_publish_is_counted_and_the_call_is_in_the_access_l
     before = audit_publish_failure_count()
     reply = await m.call(client, "aidc.session_unwatch", {"name": "proj"})
     assert reply.success is True                       # the call itself is not affected
+    assert _envelope(reply)["ok"] is True
     assert audit_publish_failure_count() == before + 1
     assert events(tmp_path / "access.log", "mesh_call")[-1]["outcome"] == "success"
+
+
+# --- what a mesh caller is handed for each aidc code (TRS-10) -------------------------------------
+
+def test_every_aidc_code_is_mapped_to_a_platform_code_or_deliberately_not():
+    """One table: every aidc code is in it, each with one of 3tears' platform codes or None."""
+    assert set(PLATFORM_CODES) == com.ERROR_CODES
+    assert set(PLATFORM_CODES.values()) - {None} <= TOOL_RESULT_ERROR_CODES
+    # the meanings this table is held to: a call to fix, and the authorizer's refusals
+    assert PLATFORM_CODES["invalid_argument"] == "MALFORMED_REQUEST"
+    assert {c for c, p in PLATFORM_CODES.items() if p == "PERMISSION_DENIED"} == {
+        "out_of_scope", "create_not_allowed", "tainted"}
+
+
+@pytest.fixture
+def status_answers(monkeypatch):
+    """session_status answering whatever envelope the test sets."""
+    answer: dict[str, Any] = {}
+
+    async def status(name):
+        return answer["envelope"]
+    monkeypatch.setattr(ses, "status", status)
+    return answer
+
+
+@pytest.mark.parametrize("code", sorted(com.ERROR_CODES))
+async def test_a_mesh_caller_gets_each_aidc_code_and_its_platform_code(
+        the_mesh, status_answers, code):
+    m = the_mesh
+    status_answers["envelope"] = com.envelope_err(f"failed with {code}", code=code)
+    caller, client = m.caller()
+    m.grant(caller, "aidc.session_status")
+    refused = await m.refused(client, "aidc.session_status", {"name": "proj"})
+    # the platform code where one means the same, else the client's placeholder for none
+    assert refused.error_code == (PLATFORM_CODES[code] or "UNKNOWN")
+    # aidc's own code, always: in the metadata and in the envelope, unchanged
+    assert refused.metadata == {"error_code": code}
+    assert _envelope(refused) == {"ok": False, "error": f"failed with {code}",
+                                  "error_code": code}
+    assert f"failed with {code}" in str(refused)
+
+
+async def test_an_aidc_code_with_no_platform_code_still_reaches_the_caller(
+        the_mesh, status_answers):
+    m = the_mesh
+    status_answers["envelope"] = com.envelope_err("There is no session named 'proj'.",
+                                                  code="no_such_session")
+    caller, client = m.caller()
+    m.grant(caller, "aidc.session_status")
+    refused = await m.refused(client, "aidc.session_status", {"name": "proj"})
+    assert PLATFORM_CODES["no_such_session"] is None
+    assert refused.error_code == "UNKNOWN"
+    assert refused.metadata == {"error_code": "no_such_session"}
+    assert _envelope(refused)["error_code"] == "no_such_session"
+
+
+async def test_a_mesh_success_carries_no_code_and_the_envelope_as_its_content(
+        the_mesh, status_answers):
+    m = the_mesh
+    status_answers["envelope"] = {"ok": True, "data": {"name": "proj", "running": True}}
+    caller, client = m.caller()
+    m.grant(caller, "aidc.session_status")
+    reply = await m.call(client, "aidc.session_status", {"name": "proj"})
+    assert reply.success is True and reply.error_code is None
+    assert _envelope(reply) == {"ok": True, "data": {"name": "proj", "running": True}}
+
+
+async def test_the_local_face_keeps_aidc_code_and_names_no_platform_code(status_answers):
+    """The platform code is the mesh face's: the shared tool's own result names none, so the
+    local MCP face carries aidc's code as the protocol code (TRS-05)."""
+    status_answers["envelope"] = com.envelope_err("not yours", code="out_of_scope")
+    result = await toolcall.instance("session_status").run(name="proj")
+    assert result.error_code is None
+    assert result.metadata == {"error_code": "out_of_scope"}
 
 
 # --- progress over the mesh (U13) ----------------------------------------------------------------

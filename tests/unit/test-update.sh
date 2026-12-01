@@ -83,6 +83,13 @@ eq "beta below rc (words compared as text)" -1 "$(aidc_semver_cmp v2.0.0-beta.3 
 eq "a number below a word"     -1 "$(aidc_semver_cmp v2.0.0-1 v2.0.0-alpha)"
 eq "a shorter list first"      -1 "$(aidc_semver_cmp v2.0.0-beta v2.0.0-beta.1)"
 eq "rc1 and rc2 without a dot" -1 "$(aidc_semver_cmp v1.3.1-rc1 v1.3.1-rc2)"
+yn() { if AIDC_VERSION_TAG="$1" aidc_newer_version_tag "$2"; then echo yes; else echo no; fi; }
+eq "newer: a later release"            yes "$(yn v2.0.0-beta.1 v2.0.0)"
+eq "newer: a later beta"               yes "$(yn v2.0.0-beta.1 v2.0.0-beta.2)"
+eq "newer: not the same version"       no  "$(yn v2.0.0-beta.1 v2.0.0-beta.1)"
+eq "newer: not an older one"           no  "$(yn v2.0.0-beta.1 v1.9.10)"
+eq "newer: a tag that is no version is never newer" no "$(yn v2.0.0-beta.1 dev-local-command)"
+eq "newer: build metadata in a docker tag (_ for +)" no "$(yn v2.0.0_b.2 v2.0.0_b.1)"
 eq "missing v prefix ok"   -1 "$(aidc_semver_cmp 1.2.3 v1.2.4)"
 
 # --- 3. dispatch ----------------------------------------------------------------

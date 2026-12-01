@@ -85,6 +85,14 @@ aidc_semver_cmp() { # a b
     done
 }
 
+# Succeed when tag $1 is a release version (vX.Y.Z, any suffix) newer than this aidc's
+# ($AIDC_VERSION_TAG, compared as aidc_semver_cmp does). A tag that is not a version is never
+# newer. `aidc images prune` keeps such images: an older CLI must not remove a newer release's.
+aidc_newer_version_tag() { # tag
+    printf '%s' "$1" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+([.+_-].*)?$' || return 1
+    [ "$(aidc_semver_cmp "${1//_/+}" "${AIDC_VERSION_TAG//_/+}")" = 1 ]
+}
+
 # Print the tag of the latest GitHub release for $1 (owner/repo), or nothing
 # if the API call fails. Same parse as install.sh's latest_tag.
 aidc_latest_release_tag() { # repo

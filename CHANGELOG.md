@@ -13,6 +13,14 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+### Added
+- **`aidc images prune [--dry-run] [--backend docker|kubernetes]`.** Removes aidc's images of
+  older versions, on either backend, keeping the current version's, any newer version's (an
+  older CLI must not remove them from a shared registry) and any a container or pod still uses.
+  Run again after a failure, it finishes the job. In a cluster it also removes the untagged builds a rebuild under the same version left
+  in the registry (keeping every manifest a kept image's index lists), collects their layers and
+  restarts the registry so it forgets them. It refuses while `aidc k8s build` is running.
+
 ## [2.0.0-beta.1] - 2026-12-01
 
 A beta of 2.0, published as a GitHub prerelease: the latest release stays 1.9.10. Install it with

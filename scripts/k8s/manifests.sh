@@ -1852,6 +1852,57 @@ spec:
 EOF
 }
 
+# The aidc images a session's pods run (k8s_render_session, and its relays: net.sh), each
+# under this version's tag. k8s_images_check (lib.sh) has the node pull every one before a
+# create applies anything.
+K8S_SESSION_IMAGE_ROLES="forwarder squid refresher policy audit dev-base"
+
+# k8s_render_image_check <session> <node-selector-json>: a one-replica Deployment,
+# <session>-image-check, whose pod has one container per K8S_SESSION_IMAGE_ROLES image, pulled as
+# the session's are (imagePullPolicy: Always, on the nodes sessions land on). A Deployment, not a
+# bare pod: the user's MCP server creates sessions too, and its rights make Deployments, never
+# pods (K8S_MCP_RULES). It runs nothing of the images': each container's command is `true`, and
+# one that cannot start has still been pulled, which is all that is asked. It carries the
+# session's label, so aidc kill removes one a create left behind. dev-base is last: a node pulls
+# one image at a time, and the large one must not hold back the answer for the others.
+k8s_render_image_check() {
+    local session="$1" sel="$2" ns role img
+    ns=$(k8s_user_ns "$AIDC_K8S_USER")
+    img="${AIDC_K8S_REGISTRY_PULL}/aidc"
+    local labels="${K8S_MANAGED_BY}, aidc/user: ${AIDC_K8S_USER}, aidc/session: ${session}, app: image-check"
+    cat <<EOF_C01_IMGCHK
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${session}-image-check
+  namespace: ${ns}
+  labels: {${labels}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {aidc/session: ${session}, app: image-check}}
+  template:
+    metadata:
+      labels: {${labels}}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 0
+      nodeSelector: ${sel}
+      tolerations: ${AIDC_K8S_TOLERATIONS}
+      containers:
+EOF_C01_IMGCHK
+    for role in $K8S_SESSION_IMAGE_ROLES; do
+        cat <<EOF_C01_IMGCHK_C
+        - name: ${role}
+          image: ${img}/${role}:${AIDC_VERSION_TAG}
+          imagePullPolicy: Always
+          command: ["true"]
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 1m, memory: 4Mi}}
+EOF_C01_IMGCHK_C
+    done
+}
+
 # --- The user's MCP server (K8S-07; MCP-02/03/05/06/13/14 as amended; TRS-23) -----------------
 #
 # The same server as Docker's aidc-mcp, from the same image, as one replica in the user's

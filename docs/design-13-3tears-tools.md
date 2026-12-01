@@ -198,8 +198,8 @@ agreed.
 - Local mode needs `3tears-mcp` and `3tears-observe` (light). Mesh mode needs
   `3tears-agent-tools` and its family (heavy: Postgres drivers, LangGraph and more), pinned to one
   3tears minor version (`>=0.95,<0.96`-style), so aidc's releases follow 3tears' minor releases.
-- **Open:** one image with both (simplest; larger), or a `mesh` extra and a second image (light
-  default for people who never join a mesh).
+- **Ruled 2026-12-01: one image with both**, local, mesh or both by configuration (one build and
+  one test matrix; the image is larger).
 
 ## Work, in order
 
@@ -222,7 +222,9 @@ agreed.
 1. ~~Progress on the mesh~~: answered 2026-11-28, carry it through `TearsTool` and the registry
    (upstream U13).
 2. Mesh delivery of finished turns: keep the webhook, or add a NATS subject the orchestrator
-   consumes (agreed with the orchestrator, design-10 D5)?
-3. Packaging: one image with mesh support, or a light default plus a mesh variant?
+   consumes (agreed with the orchestrator, design-10 D5)? **Answered 2026-12-01: both, the same
+   body each way with a `delivery_id` to drop the second copy (TRS-24, design-10 D5).**
+3. Packaging: one image with mesh support, or a light default plus a mesh variant? **Answered
+   2026-12-01: one image; local, mesh or both by configuration.**
 4. Durable state: an L1-on-a-file store in 3tears core (upstream item 8), or keep aidc's files? **Answered 2026-11-25: aidc's state moves onto a single SQLite file used as a proper 3tears L3 (no L2; L1 stays a cache)** (owner-rulings).
 5. `3tears-mcp`'s SDK 1.x support: keep building each feature twice, or drop 1.x first? **Answered 2026-11-25: drop 1.x first** (owner-rulings).

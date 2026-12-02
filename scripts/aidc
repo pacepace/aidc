@@ -196,15 +196,22 @@ if [ "$SUBCOMMAND" != audit ]; then
     [ "$CLUSTER_CMD" = 1 ] && { aidc_audit_warn_k8s || true; }
 fi
 
-if [ "${LIST_BOTH:-0}" = 1 ]; then
-    # The Docker list first; on a machine without Docker it says nothing.
-    if out=$(bash "$AIDC_SCRIPTS/cmd-list.sh" "$@" 2>/dev/null); then printf '%s\n\n' "$out"; fi
-    exec bash "$AIDC_SCRIPTS/k8s/session-list.sh"
-fi
-if [ "${STATUS_BOTH:-0}" = 1 ]; then
-    # Docker's sessions first; on a machine without Docker it says nothing.
-    if out=$(bash "$AIDC_SCRIPTS/cmd-status.sh" 2>/dev/null); then printf '%s\n\n' "$out"; fi
-    exec bash "$AIDC_SCRIPTS/k8s/session-status.sh"
+if [ "${LIST_BOTH:-0}" = 1 ] || [ "${STATUS_BOTH:-0}" = 1 ]; then
+    # One table for both: Docker's sessions (none on a machine without Docker) and the
+    # cluster's, each row saying where it runs (k8s/session-list.sh).
+    AIDC_LIST_DOCKER_ROWS=$(AIDC_LIST_ROWS=docker bash "$AIDC_SCRIPTS/cmd-list.sh" 2>/dev/null) || AIDC_LIST_DOCKER_ROWS=""
+    export AIDC_LIST_DOCKER_ROWS
+    [ "${STATUS_BOTH:-0}" = 1 ] || exec bash "$AIDC_SCRIPTS/k8s/session-list.sh"
+    # aidc status with no name: the same table and the count.
+    rc=0; out=$(bash "$AIDC_SCRIPTS/k8s/session-list.sh") || rc=$?
+    printf '%s\n' "$out"
+    [ "$rc" = 0 ] || exit "$rc"
+    here=$(printf '%s\n' "$out" | grep -c ' this machine$' || true)
+    # The cluster's count is its dev sessions, as `aidc status --backend kubernetes` counts them:
+    # not the git agent (the reserved name git, shown in the table all the same).
+    there=$(printf '%s\n' "$out" | grep ' cluster$' | grep -vc '^git ' || true)
+    printf '\nTotal sessions: %s (%s on this machine, %s in the cluster)\n' "$((here + there))" "$here" "$there"
+    exit 0
 fi
 # The commands that serve both backends themselves (lib/git-common.sh, aidc_default_backend;
 # cmd-audit.sh): the flag, if any, goes with them. `aidc claude-token` keeps one token file that

@@ -24,7 +24,7 @@ if [ -z "$NAME" ]; then
     # A cluster that does not answer is not a cluster with no sessions.
     sessions=$(k8s_kubectl -n "$ns" get statefulset -l app=dev -o name --request-timeout=10s) \
         || die "the cluster did not answer; its sessions are unknown (${ns})"
-    printf '\nTotal sessions: %s (kubernetes)\n' "$(printf '%s\n' "$sessions" | grep -c .)"
+    printf '\nTotal sessions: %s (in the cluster)\n' "$(printf '%s\n' "$sessions" | grep -c .)"
     exit 0
 fi
 validate_session_name "$NAME"

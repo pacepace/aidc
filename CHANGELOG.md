@@ -30,6 +30,10 @@ working on a repo is `aidc create <name> --repo <owner/name>` then `aidc attach 
   your machine with `aidc create --repo`).
 
 ### Fixed
+- **`aidc list` with both Docker and a cluster is one table**: each session's WHERE says `this
+  machine` or `cluster`, and STATUS is `running` or `stopped` on both. It no longer prints "No
+  active aidc sessions." above the cluster's sessions. `aidc status` with no name shows the same
+  table and one count (`Total sessions: 2 (1 on this machine, 1 in the cluster)`).
 - **A cluster service is never moved onto an image the cluster lacks.** `aidc mcp start`,
   `aidc claude broker start` and `aidc git setup` on a cluster check this version's image can be
   pulled before they touch the running service, and refuse, naming `aidc k8s build`, when it

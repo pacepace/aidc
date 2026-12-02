@@ -1202,7 +1202,7 @@ assert_eq "...in the user's namespace" "aidc-u-alice" "$(q '.metadata.namespace'
 
 echo "=== list, attach, status, logs ==="
 out=$(K_EXISTS=1 run list)
-assert_has "list shows cluster sessions with their backend" "kubernetes" "$out"
+assert_eq "list shows each cluster session saying where it runs" 1 "$(printf '%s\n' "$out" | grep '^demo ' | grep -c ' cluster$')"
 assert_has "the cluster row names the session" "demo" "$out"
 : > "$K_LOG"; K_EXISTS=1 run attach demo --backend kubernetes >/dev/null
 assert_has "attach runs tmux as the session user in the dev container" \

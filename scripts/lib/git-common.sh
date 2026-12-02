@@ -36,7 +36,10 @@ aidc_default_backend() {
 # asked first (k8s/session-where.sh: a quiet no when none is configured), and Docker otherwise. A
 # cluster that did not answer, or answered with an error rather than yes or no, is said on stderr
 # before Docker is tried, so a session in an unreachable cluster is never silently looked for on
-# Docker alone. Returns 1, saying why on stderr, for an unknown --backend name.
+# Docker alone. A name that is a session in the cluster and on this machine's Docker both is
+# never picked for the user: refused, saying how to name the one meant (--backend). The git agent
+# (the reserved name git), which each backend may run, goes to the cluster's as before. Returns
+# 1, saying why on stderr, for an unknown --backend name or a name on both.
 aidc_session_backend() {
     local name="${1:-}" where rc=0
     case "${AIDC_BACKEND_FLAG:-}" in
@@ -47,7 +50,13 @@ aidc_session_backend() {
     esac
     where=$(bash "${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}/k8s/session-where.sh" "$name") || rc=$?
     case "$rc" in
-        0) printf 'kubernetes'; return 0 ;;
+        0)
+            if [ "$name" != "${AIDC_GIT_SESSION:-git}" ] && command -v docker >/dev/null 2>&1 \
+                && [ -n "$(docker ps -a --filter "name=^aidc-${name}-dev\$" -q 2>/dev/null)" ]; then
+                printf "[aidc] error: '%s' is a session both on this machine and in the cluster: say which with --backend docker (this machine) or --backend kubernetes (the cluster)\n" "$name" >&2
+                return 1
+            fi
+            printf 'kubernetes'; return 0 ;;
         2) printf '[aidc] %s\n' "the configured cluster did not answer; trying Docker for '${name}' (--backend kubernetes to insist)" >&2 ;;
         3) printf '[aidc] %s\n' "the configured cluster answered with an error, not whether '${name}' is there (${where}); trying Docker (--backend kubernetes to insist)" >&2 ;;
     esac

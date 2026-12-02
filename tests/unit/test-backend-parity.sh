@@ -62,6 +62,10 @@ case "$1" in
             *"label=aidc.role=dev"*"--format"*) printf 'aidc-alpha-dev\tUp 1 day\n' ;;
             *"label=aidc.role=dev"*"-q"*) echo c0ffee ;;
             *"label=aidc.session=alpha"*) echo c0ffee ;;
+            # D_BOTH=1: this machine has a session named demo too (as the cluster does).
+            *"name=^aidc-demo-dev\$"*) [ "${D_BOTH:-}" = 1 ] && echo beef ;;
+            # D_BOTH=1 also: this machine runs a git agent (aidc-git-dev), as the cluster may.
+            *"name=^aidc-git-dev\$"*) [ "${D_BOTH:-}" = 1 ] && echo cafe ;;
         esac ;;
     inspect) case "$*" in
             *"aidc-alpha-audit"*"/var/aidc/audit"*) printf '%s' "$D_AUDIT" ;;
@@ -88,6 +92,7 @@ printf '%s\n' "$*" >> "$K_LOG"
 [ "${K_FORBID:-}" = 1 ] && { echo 'Error from server (Forbidden): not allowed' >&2; exit 1; }
 case "$*" in
     *"get deployment,statefulset -l aidc/session=demo,"*) echo "statefulset.apps/demo-dev" ;;
+    *"get deployment,statefulset -l aidc/session=git,"*) [ "${K_GIT:-}" = 1 ] && echo "deployment.apps/git" ;;
     *"get deployment,statefulset -l"*) : ;;
     *"get statefulset -l app=dev"*"jsonpath"*) printf 'demo\t1\tmulti\t2026-12-01T01:00:00Z\n' ;;
     *"get deployment -l app=git,aidc/session=git"*) [ "${K_GIT:-}" = 1 ] && printf '1\t2026-11-24T03:00:00Z\n' ;;
@@ -219,6 +224,19 @@ assert_has "...and Docker's snapshot shown" "profile: python" "$out"
 out=$(K_FORBID=1 run status alpha 2>&1)
 assert_has "the dispatcher says the same, from the same rule (lib/git-common.sh, aidc_session_backend)" \
     "the configured cluster answered with an error, not whether 'alpha' is there (Error from server (Forbidden): not allowed); trying Docker" "$out"
+out=$(D_BOTH=1 run status demo)
+assert_has "a name that is a session on this machine and in the cluster is never picked for you" \
+    "'demo' is a session both on this machine and in the cluster: say which with --backend docker (this machine) or --backend kubernetes (the cluster)" "$out"
+assert_has "...and nothing is run" "exit=2" "$out"
+out=$(D_BOTH=1 run config demo)
+assert_has "...aidc config says the same" "'demo' is a session both on this machine and in the cluster" "$out"
+out=$(D_BOTH=1 run status demo --backend kubernetes)
+assert_not_has "...--backend says which" "both on this machine and in the cluster" "$out"
+out=$(run status demo)
+assert_not_has "a name only in the cluster: no question" "both on this machine" "$out"
+out=$(D_BOTH=1 K_GIT=1 run status git)
+assert_not_has "the git agent on both backends: no question, the cluster's as before" "both on this machine" "$out"
+assert_has "...the cluster's git agent" "your git agent: the git container, kubernetes" "$out"
 out=$(run config alpha --backend bogus)
 assert_has "an unknown --backend is refused" "unknown backend: bogus" "$out"
 out=$(run config git --backend kubernetes)

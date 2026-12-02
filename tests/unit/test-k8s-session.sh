@@ -999,12 +999,13 @@ assert_has "an unknown backend is refused" "unknown backend: nonesuch" "$out"
 echo "=== routing by where the session lives (no --backend) ==="
 : > "$D_LOG"; out=$(K_EXISTS=1 run logs demo --component squid)
 assert_has "a session in the cluster gets the Kubernetes verb" "logs deployment/demo-proxy -c squid" "$(cat "$K_LOG")"
-assert_eq "and Docker is not asked" "" "$(cat "$D_LOG")"
+# Docker is asked only whether this machine has a session of that name too (aidc_session_backend).
+assert_eq "and nothing runs on Docker (asked only whether it has a demo too)" "LOOKUP" "$(sed 's/^.*docker ps -a --filter name=^aidc-demo-dev\$ -q$/LOOKUP/' "$D_LOG")"
 : > "$D_LOG"; out=$(run logs demo --component squid)
 assert_has "a session not in the cluster goes to Docker" "docker " "$(cat "$D_LOG")"
 : > "$D_LOG"; out=$(K_EXISTS=1 run network demo ls)
 assert_has "a cluster session's network verb goes to its cluster form" "no networks for session demo" "$out"
-assert_eq "  (and Docker is not asked)" "" "$(cat "$D_LOG")"
+assert_eq "  (and nothing runs on Docker)" "LOOKUP" "$(sed 's/^.*docker ps -a --filter name=^aidc-demo-dev\$ -q$/LOOKUP/' "$D_LOG")"
 out=$(K_EXISTS=1 run kill demo)
 assert_has "kill finds a cluster session without the flag" "session demo removed" "$out"
 : > "$D_LOG"; out=$(K_RELAY_LEFT=1 run logs demo --component squid)

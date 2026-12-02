@@ -30,6 +30,9 @@ working on a repo is `aidc create <name> --repo <owner/name>` then `aidc attach 
   your machine with `aidc create --repo`).
 
 ### Fixed
+- **A session name on both this machine and the cluster is never picked for you**: `aidc attach
+  <name>` (and every command naming a session) used to go to the cluster's silently; it now
+  refuses, saying to choose with `--backend docker` or `--backend kubernetes`.
 - **`aidc list` with both Docker and a cluster is one table**: each session's WHERE says `this
   machine` or `cluster`, and STATUS is `running` or `stopped` on both. It no longer prints "No
   active aidc sessions." above the cluster's sessions. `aidc status` with no name shows the same

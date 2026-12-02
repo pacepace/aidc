@@ -14,7 +14,8 @@ anything is made. A create from a plain folder behaves as before. Also: k8s_imag
 broker start and git setup run it for their own image before applying, so a failed build can no
 longer roll a running service onto a missing image (a live outage on 2026-12-02); the cluster
 create's attach hint is `aidc attach <name>`. `aidc list` (and `aidc status` with no name) with both Docker and a
-cluster is one table, each row's WHERE `this machine` or `cluster`, one combined count. The MCP server's session_create on the cluster passes an owner/name
+cluster is one table, each row's WHERE `this machine` or `cluster`, one combined count. A bare session name on both backends is refused,
+naming --backend (lib/git-common.sh, aidc_session_backend). The MCP server's session_create on the cluster passes an owner/name
 repo as --repo; in the server the create requires it already on the disk (git-repos list).
 
 ## Consumer note

@@ -224,8 +224,17 @@ k8s_kubectl() {
 # what a user's credentials may do with a volume, an Ingress, a Service, a Secret or a Traefik
 # Middleware (manifests.sh, k8s_render_user_shared).
 k8s_has_vap() {
-    k8s_kubectl api-resources --api-group=admissionregistration.k8s.io -o name 2>/dev/null \
-        | grep -q '^validatingadmissionpolicies'
+    # Asked up to three times: right after objects are made, one discovery answer can come back
+    # incomplete, and a single stale reply must not stop a user's setup half way.
+    local i
+    for i in 1 2 3; do
+        if k8s_kubectl api-resources --api-group=admissionregistration.k8s.io -o name 2>/dev/null \
+                | grep -q '^validatingadmissionpolicies'; then
+            return 0
+        fi
+        [ "$i" = 3 ] || sleep "${AIDC_K8S_DISCOVERY_RETRY_SLEEP:-2}"
+    done
+    return 1
 }
 
 # K8S_NO_VAP_WHY: why no user credentials are issued on a cluster without it (aidc user add and

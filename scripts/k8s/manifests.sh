@@ -802,8 +802,9 @@ EOF
 #     namespace. Credentials are issued only where those policies can exist
 #     (ValidatingAdmissionPolicy, Kubernetes 1.30; lib.sh, K8S_NO_VAP_WHY).
 #   serviceaccounts/token on aidc-user only: the user renews their own kubeconfig
-#   secrets get on aidc-mcp-token only: `aidc mcp` reads the user's MCP token into
-#     ~/.config/aidc/mcp-token (MCP-05), and no other Secret of the namespace
+#   secrets get on aidc-mcp-token only: `aidc mcp start` compares the Secret with the token file
+#     ~/.config/aidc/mcp-token, the source (MCP-05, amended 2026-12-01), and `aidc mcp token
+#     show` falls back to it when there is no file; no other Secret of the namespace
 K8S_USER_SA=aidc-user
 K8S_USER_RULES='core pods get,list,watch,create,patch,delete
 core pods/exec create,get

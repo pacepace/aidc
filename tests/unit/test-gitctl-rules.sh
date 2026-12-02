@@ -28,6 +28,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 GITCTL="$AIDC_ROOT/gitctl"
 S="$AIDC_ROOT/tests/scratch/gitctl-rules-$$"
+# git never climbs out of the scratch folder into the aidc repo around it: a folder the test has
+# not made a repo yet (or one an interrupted run left half made) must not be taken for it, or
+# its worktrees and branches land in the real repo.
+export GIT_CEILING_DIRECTORIES="$AIDC_ROOT"
 PASS=0
 FAIL=0
 trap 'rm -rf "$S"' EXIT INT TERM

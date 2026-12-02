@@ -91,6 +91,7 @@ exit 0
 STUB
 chmod +x "$SCRATCH/bin/kubectl"
 
+export AIDC_K8S_DISCOVERY_RETRY_SLEEP=0   # the admission-policy check retries; no waiting here
 export HOME="$SCRATCH/home" AIDC_SCRIPTS="$AIDC_ROOT/scripts" K_LOG="$SCRATCH/kubectl.log"
 # shellcheck source=lib/stub-tools.sh
 . "$SCRIPT_DIR/lib/stub-tools.sh"

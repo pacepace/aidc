@@ -258,8 +258,15 @@ if [ -n "$_repo" ]; then
     REPO_SLUG="${_repo%% *}"
     REPO_PATH="${_repo#* }"
     info "repo: ${REPO_SLUG} at ${REPO_PATH} on your disk"
-    "${AIDC_K8S_REPO_ADD:-$AIDC_SCRIPTS/k8s/repo-add.sh}" "$REPO_SLUG" --path "$REPO_PATH" </dev/null \
-        || die "could not put ${REPO_SLUG} on your disk (above); nothing of the session was made"
+    if ! bash "${AIDC_K8S_REPO_ADD:-$AIDC_SCRIPTS/k8s/repo-add.sh}" "$REPO_SLUG" --path "$REPO_PATH" </dev/null; then
+        # Asked for with --repo: no session without it. Picked up from the folder it was run in:
+        # the session starts at that folder's place on the disk, as before, saying why.
+        [ -z "${REPO_ARG:-}" ] || die "could not put ${REPO_SLUG} on your disk (above); nothing of the session was made"
+        info "WARNING: could not put ${REPO_SLUG} on your disk (above); the session starts at this folder's place on the disk instead (aidc create --repo ${REPO_SLUG} once it can)"
+        _repo=""
+    fi
+fi
+if [ -n "$_repo" ]; then
     # Started from a folder inside the local copy: the same folder inside the clone.
     if [ -z "${REPO_ARG:-}" ] && [ "$PWD" != "$_top" ]; then REPO_PATH="${REPO_PATH}${PWD#"$_top"}"; fi
 else

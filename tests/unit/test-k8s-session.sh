@@ -197,7 +197,8 @@ printf '%s\n' "$*" >> "$REPO_ADD_LOG"
 [ -z "${K_REPO_ADD_FAIL:-}" ] || { echo "[aidc] error: no running git container" >&2; exit 1; }
 exit 0
 STUB_REPO_ADD_x183
-chmod +x "$SCRATCH/repo-add"
+# Not executable on purpose: aidc runs its scripts with bash, as it must run repo-add.sh (the
+# repo does not keep exec bits).
 export AIDC_K8S_REPO_ADD="$SCRATCH/repo-add" REPO_ADD_LOG="$SCRATCH/repo-add.log"
 # shellcheck source=lib/stub-tools.sh
 . "$SCRIPT_DIR/lib/stub-tools.sh"
@@ -686,6 +687,10 @@ assert_eq "run inside a local working copy, no --repo: that repo is taken" \
     "o/tool --path /home/alice/src/tool" "$(cat "$REPO_ADD_LOG")"
 assert_eq "...the session starting in the same folder of the clone" /home/alice/src/tool/sub "$(started_in)"
 assert_not_has "...with no folder made on this machine for it" "mkdir" "$(cat "$K_LOG" | grep -v 'kubectl' || true)"
+out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && K_REPO_ADD_FAIL=1 "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
+assert_has "run inside a working copy whose clone cannot be made (no git container, say): the create goes on" "exit=0" "$out"
+assert_has "...warning why, and how to get the repo later" "WARNING: could not put o/tool on your disk (above); the session starts at this folder's place on the disk instead" "$out"
+assert_eq "...the session at that folder's place on the disk, as before --repo existed" /home/alice/src/tool/sub "$(started_in)"
 git -C "$WC" remote set-url origin https://gitlab.example.com/o/tool.git
 : > "$REPO_ADD_LOG"
 out=$(run create demo --backend kubernetes --repo "$WC")

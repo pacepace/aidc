@@ -571,10 +571,6 @@ k8s_git_pod() {
     return 1
 }
 
-# k8s_cluster_repo_path <path>: where <path> is on the user's disk. A path under this
-# machine's home directory maps to /home/<user>/..., so a Mac's /Users/<name>/x and a Linux
-# /home/<name>/x name the same repo and the same Claude history; /home/<user>/... is taken as
-# it is. Returns 1 for anything else.
 # k8s_github_slug <github-url|owner/name>: owner/name, from the forms a user copies from GitHub
 # (https, ssh, git@, with or without .git); returns 1 when it is not a GitHub repo.
 k8s_github_slug() {
@@ -615,6 +611,10 @@ k8s_repo_for() {
     printf '%s %s\n' "$slug" "$path"
 }
 
+# k8s_cluster_repo_path <path>: where <path> is on the user's disk. A path under this
+# machine's home directory maps to /home/<user>/..., so a Mac's /Users/<name>/x and a Linux
+# /home/<name>/x name the same repo and the same Claude history; /home/<user>/... is taken as
+# it is. Returns 1 for anything else.
 k8s_cluster_repo_path() {
     local p="$1" home="${HOME%/}"
     case "$p" in /*) ;; *) p="${PWD%/}/${p}" ;; esac

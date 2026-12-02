@@ -800,8 +800,8 @@ with `aidc git approve|deny`.
 | Command | What it does |
 |---------|--------------|
 | `aidc create <name> [--profile P] [--repo PATH] [--workspace PATH] [--port H:C ...] [--dns IP ...] [--network NET ...] [--egress-tcp HOST:PORT ...] [--egress proxied\|direct] [--trust-repo-config] [--cpu N] [--memory Q] [--cpu-limit N] [--memory-limit Q] [--gpu]` | Start a session. ~30s. `--port` declares published ports baked into compose. `--dns` overrides Quad9 for sessions needing overlay-network resolution (applies to both container and squid). `--network` attaches the dev container to an existing docker bridge so it can reach another stack's services; repeatable, merges with the `networks:` config list. `--egress-tcp` lets the session reach one TCP destination the host can reach (see "Reaching a database on another network"). `--egress direct` disables enforced egress (see "Egress is enforced"). `--trust-repo-config` applies the sandbox-widening settings in the repo's own `.aidc/config.yaml` (see "Config"). `--cpu`/`--memory` reserve, and `--cpu-limit`/`--memory-limit` cap, the dev container (the cluster's quantities: `2`, `1.5`, `500m`; `8Gi`, `512Mi`; the CPU request is the session's CPU weight, its share when CPUs are contended, since Docker keeps no CPU reservation outside swarm; the memory request a compose reservation, which Docker makes a soft limit; the limits compose limits); a request above its limit is refused; without them, no reservation and no limit. `--gpu` gives it one NVIDIA GPU (the host needs the NVIDIA Container Toolkit, or the session does not start). |
-| `aidc list` | All sessions; status + taint flag. |
-| `aidc status [<name>]` | No name: every session on both backends, as `aidc list`, with a count per backend. With a name: component health, taint, the malware feeds (a feed lost at 0 entries, a failed refresh, a list older than twice the refresh interval), declared + adhoc ports, TCP egress relays, attached networks, audit dir path. |
+| `aidc list` | All sessions, Docker's and the cluster's in one table: status, taint flag, and WHERE each runs (`this machine` or `cluster`). |
+| `aidc status [<name>]` | No name: every session on both backends, as `aidc list`, with one count saying how many are on this machine and how many in the cluster. With a name: component health, taint, the malware feeds (a feed lost at 0 entries, a failed refresh, a list older than twice the refresh interval), declared + adhoc ports, TCP egress relays, attached networks, audit dir path. |
 | `aidc attach <name>` | Into the session's tmux as `vscode`: `docker exec` on Docker, `kubectl exec` in a cluster (found where it lives). |
 | `aidc proxy <name> {add\|rm\|ls\|clear}` | Manage adhoc host->container port forwards (not persisted across restart/kill). On Kubernetes: tunnels to this machine, which come back after a restart; `up` starts the declared ones here. |
 | `aidc network <name> {add\|rm\|ls}` | Attach a running session's dev container to another docker bridge so it can reach that stack's services by name. Survives `restart`, not `upgrade`/`kill` — use `create --network` for permanent. Widens the sandbox: see "Reaching another stack's services". |
@@ -869,7 +869,7 @@ why. On a cluster:
   (umask 002), so the git container can tidy their worktrees. `aidc git status` warns when its
   private copies take more than `git.storage_warn` (default 1Gi; `kubernetes.git_storage_warn`
   is still read when that is not set).
-- `aidc create <name> --backend kubernetes [--profile P] [--cpu N] [--memory Q] [--cpu-limit N]
+- `aidc create <name> --backend kubernetes [--repo REPO] [--profile P] [--cpu N] [--memory Q] [--cpu-limit N]
   [--memory-limit Q] [--resume|--no-resume] [--trust-repo-config]`: a session in the cluster, in
   your namespace. `--cpu`/`--memory` are what
   it is guaranteed, the limits what it may use when the node has room (defaults below); a request
@@ -878,17 +878,25 @@ why. On a cluster:
   anything, create has a node pull this version's images and stops, saying to run `aidc k8s
   build`, when one is not in the cluster's registry; it warns when `taint_response: freeze` is set
   and your MCP server (which does the freeze) is not running, and says so when your config sets
-  `share_plugins` or `share_scratchpad`, which a cluster session cannot use. It sees your whole disk and starts at the current directory's place on it: a path
-  under your home directory is the same path under `/home/<user>` on the disk, so a repo's
-  Claude history has the same name everywhere. There is no `--repo` here: a session that works
-  on an added repo makes its own worktree and branch in it
+  `share_plugins` or `share_scratchpad`, which a cluster session cannot use.
+
+  **Working on a repo** is the same command as on Docker:
+  ```bash
+  aidc create app --repo owner/app   # or --repo <your local copy>, or run it inside one
+  aidc attach app
+  ```
+  Your git agent clones the repo from GitHub onto your cluster disk if it isn't there yet (at
+  `/home/<user>/<name>`, or for a local copy at the same path under your home), and the session
+  starts in it. Nothing is uploaded from your machine, so push local work first. Every session
+  sees your whole disk; one created without a repo starts at the current directory's place on it.
+  A session makes its own worktree and branch in the repo
   (`git -C <repo> worktree add -b <branch> <repo>/<folder> origin/HEAD`). Its commits carry your
   git identity (this machine's `git config user.name` and `user.email`), as on Docker. A top-level
   `backend: kubernetes` in the config makes the cluster the default for `create`, and for `aidc
   git` and `aidc repo` alike (one rule: `--backend`, else that line, else Docker; a
   `kubernetes:` block alone changes nothing).
 - `aidc attach | status | logs | kill <name>` find the session where it lives (the cluster is
-  asked first when one is configured); `aidc list` shows both backends. `kill` keeps the
+  asked first when one is configured); `aidc list` shows both backends in one table, each session saying where it runs. `kill` keeps the
   session's audit volume (`<name>-audit-<UTC time>`, named for when it was made, so a later
   session of the same name never writes over it) and your disk, and records the trail's size on
   the claim. Kept audit volumes add up: `aidc audit list` and `aidc audit trim` (see "Kept audit
@@ -1052,10 +1060,12 @@ selector and the runtime class's own scheduling do).
 The same commands, flags and settings work on both backends, with these differences, each for
 a reason:
 
-- **Where the session's files come from.** A cluster session sees your whole disk and starts at
-  the current directory's place on it, so there is no `--repo` or `--workspace` (repos come from
-  `aidc repo add`); `container_only_paths` and `aidc clean-env --project` exist only on Docker,
-  where a host folder is shared with a container of another architecture.
+- **Where the session's files come from.** `aidc create --repo` works on both. On Docker the
+  session works in your local copy; on the cluster your git agent clones the repo from GitHub
+  onto your cluster disk and the session works in that clone, so local work must be pushed first.
+  `--workspace` is Docker's only (a cluster session already sees your whole disk);
+  `container_only_paths` and `aidc clean-env --project` exist only on Docker, where a host
+  folder is shared with a container of another architecture.
 - **Egress.** A cluster's NetworkPolicy lockdown is always on: `--egress direct` and the `egress:`
   setting are Docker's. `--network` attaches a Docker bridge on Docker and reaches another
   namespace in a cluster (after `aidc user allow-network`); `--dns` there is IPv4, at most three,

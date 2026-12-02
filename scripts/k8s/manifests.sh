@@ -1868,8 +1868,12 @@ K8S_SESSION_IMAGE_ROLES="forwarder squid refresher policy audit dev-base"
 # create of that name (k8s_images_check); aidc kill does not, finding no session in it. dev-base
 # is last: a node pulls one image at a time, and the large one must not hold back the answer for
 # the others.
+# k8s_render_image_check <name> <node-selector-json> [roles]: the one-replica Deployment
+# <name>-image-check that has a node pull each image (roles, default every image a session runs)
+# at this version, for k8s_images_check: before a create, and before the MCP server, the broker or
+# the git container is moved onto this version.
 k8s_render_image_check() {
-    local session="$1" sel="$2" ns role img
+    local session="$1" sel="$2" roles="${3:-$K8S_SESSION_IMAGE_ROLES}" ns role img
     ns=$(k8s_user_ns "$AIDC_K8S_USER")
     img="${AIDC_K8S_REGISTRY_PULL}/aidc"
     local labels="${K8S_MANAGED_BY}, aidc/user: ${AIDC_K8S_USER}, aidc/session: ${session}, app: image-check"
@@ -1894,7 +1898,7 @@ spec:
       tolerations: ${AIDC_K8S_TOLERATIONS}
       containers:
 EOF_C01_IMGCHK
-    for role in $K8S_SESSION_IMAGE_ROLES; do
+    for role in $roles; do
         cat <<EOF_C01_IMGCHK_C
         - name: ${role}
           image: ${img}/${role}:${AIDC_VERSION_TAG}

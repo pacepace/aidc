@@ -73,6 +73,15 @@ def test_each_tool_declares_the_mcp_face():
 # orchestrator reads a field the description names, and on a new backend the field took a new
 # form. Every other word stays 1.x's (TRS-11), held exactly.
 EXTENDED_IN_2_0 = {
+    # a cluster session_create takes a repo, as `aidc create --repo` does (owner ruling
+    # 2026-12-02): an orchestrator must be told it may name one, and how
+    "session_create": [(
+        "On the\n        Kubernetes backend leave it and workspace empty: the session sees the\n"
+        "        user's whole disk, repos are added with `aidc repo add`, and the session\n"
+        "        makes its own worktree in one.",
+        "On the\n        Kubernetes backend, owner/name (or its GitHub URL) of a repo already on the\n"
+        "        user's disk, to start the session in; empty starts it in the user's home.\n"
+        "        The session makes its own worktree in the repo.")],
     "audit_get": [("audit_dir (where the session's audit trail is on the host)",
                    "audit_dir (where the session's audit trail is on the host; on Kubernetes\n"
                    "`pvc:<namespace>/<claim>`, its volume claim)")],

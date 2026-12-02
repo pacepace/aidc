@@ -8,9 +8,12 @@
 # /home/<user>/..., so a Mac's /Users/<name>/x and a Linux /home/<name>/x name the same folder
 # and the same Claude history.
 #
-# No --repo: aidc does not hand a session a repo here. Repos are added with `aidc repo add`
-# (the git container clones them onto the user's disk), and a session that works on one makes
-# its own worktree and branch in it (owner ruling 2026-11-24).
+# The repo, as on Docker (owner ruling 2026-12-02, superseding 2026-11-24's "no --repo"): --repo
+# names it (a local working copy, owner/name or a GitHub URL), or the current directory is inside
+# a local working copy whose origin is on GitHub. Either way the git container clones it onto the
+# user's disk if it is not there yet (scripts/k8s/repo-add.sh) and the session starts in it;
+# nothing is made on this machine. Otherwise the session starts at the current directory's place
+# on the disk.
 
 set -euo pipefail
 
@@ -42,9 +45,13 @@ aidc create <name> --backend kubernetes [--profile P] [--cpu N] [--memory Q]
 
 Starts a session in the cluster of the `kubernetes:` config, on your disk there
 (`aidc user add` makes it). The session sees your whole disk and starts in the current
-directory's place on it (made when missing). It takes no --repo: add repos with
-`aidc repo add`, and the session makes its own worktree and branch in one with
-`git worktree add`. P is the toolchain profile (default: the config's, else multi).
+directory's place on it (made when missing). --repo REPO starts it in a repo, as on Docker:
+a local working copy (its GitHub repo, at the same path under your home on the disk),
+owner/name or a GitHub URL (at /home/<user>/<name>). Run inside a local working copy of a
+GitHub repo, that repo is taken without --repo. Your git container clones the repo onto your
+disk first when it is not there (as aidc repo add does). Sessions make their own worktree
+and branch in it with `git worktree add`. P is the toolchain profile (default: the config's,
+else multi).
 
 Size: --cpu and --memory are what the session is guaranteed (default: the config's
 kubernetes.cpu and .memory, else 2 and 8Gi); --cpu-limit and --memory-limit what it may
@@ -81,7 +88,7 @@ Before anything is made, a short-lived pod checks the cluster can pull this vers
 USAGE
 }
 
-NAME="" PROFILE_OVERRIDE="" CPU="" MEMORY="" CPU_LIMIT="" MEMORY_LIMIT="" GPU=0 LOGIN=0
+NAME="" REPO_ARG="" PROFILE_OVERRIDE="" CPU="" MEMORY="" CPU_LIMIT="" MEMORY_LIMIT="" GPU=0 LOGIN=0
 RESUME_OVERRIDE=""            # "", "true" or "false": empty defers to claude_resume:
 AIDC_TRUST_REPO_CONFIG=false  # --trust-repo-config: a repo's sandbox-widening settings (SEC-09)
 PORT_FLAGS=() EXPOSE_FLAGS=() EGRESS_TCP_FLAGS=() DNS_FLAGS=() NETWORK_FLAGS=()
@@ -98,8 +105,8 @@ while [ $# -gt 0 ]; do
         --memory=*) MEMORY="${1#*=}"; shift ;;
         --cpu-limit=*) CPU_LIMIT="${1#*=}"; shift ;;
         --memory-limit=*) MEMORY_LIMIT="${1#*=}"; shift ;;
-        --repo|--repo=*)
-            die "--repo is not used on the kubernetes backend: the session sees your whole disk. Add the repo with \`aidc repo add <owner/name>\`; the session makes its own worktree and branch in it (git worktree add)" ;;
+        --repo) need_value "$1" "${2:-}"; REPO_ARG="$2"; shift 2 ;;
+        --repo=*) REPO_ARG="${1#--repo=}"; shift ;;
         --port|--expose|--egress-tcp|--dns|--network)
             need_value "$1" "${2:-}"
             case "$1" in
@@ -123,7 +130,7 @@ while [ $# -gt 0 ]; do
         # Docker's flags a cluster session deliberately lacks, each refused with its reason
         # (README, "Docker and Kubernetes").
         --workspace|--workspace=*)
-            die "--workspace is not used on the kubernetes backend: the session sees your whole disk and starts at the current directory's place on it. Add repos with \`aidc repo add <owner/name>\`" ;;
+            die "--workspace is not used on the kubernetes backend: the session sees your whole disk. Name the repo to work in with --repo <owner/name or your local copy>" ;;
         --egress|--egress=*)
             die "--egress is Docker's: a cluster session's NetworkPolicy lockdown is always on, so its traffic always goes through squid (--egress-tcp relays one TCP destination; --network reaches another namespace)" ;;
         -*) die "unknown flag: $1 (not supported on the kubernetes backend; see aidc create --backend kubernetes --help)" ;;
@@ -239,9 +246,38 @@ AIDC_K8S_GPU="$GPU"
 export AIDC_K8S_PORTS AIDC_K8S_DNS_SERVERS AIDC_K8S_GPU
 unset _seen _spec _hc _p _dns _d _n _why _ip
 
-REPO_PATH=$(k8s_cluster_repo_path "$PWD") \
-    || die "run aidc create from under your home directory (${HOME}) or /home/${AIDC_K8S_USER}: the session starts at the same place on your disk (got ${PWD})"
-case "$REPO_PATH" in *[\"\\]*|*$'\n'*) die "the repo path may not contain quotes, backslashes or newlines" ;; esac
+# The repo the session works in: --repo, else the local working copy the current directory is in
+# when its origin is on GitHub (lib.sh, k8s_repo_for: "<owner/name> <path on the disk>").
+_repo="" REPO_SLUG="" REPO_FALLBACK=""
+if [ -n "${REPO_ARG:-}" ]; then
+    _repo=$(k8s_repo_for "$REPO_ARG") || exit 1
+elif _top=$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null); then
+    if ! _repo=$(k8s_repo_for "$_top" 2>&1); then
+        # The folder is in a working copy the cluster cannot take (not from GitHub, not under
+        # home): said, and the session starts at the folder's place on the disk as before.
+        info "this folder's repo is not used: ${_repo#\[aidc\] error: }; the session starts at the folder's place on the disk"
+        _repo=""
+    fi
+fi
+if [ -n "$_repo" ]; then
+    REPO_SLUG="${_repo%% *}"
+    REPO_PATH="${_repo#* }"
+    # Started from a folder inside the local copy, no --repo: the same folder inside the clone
+    # (git's own prefix, so a symlink on the way here does not lose it).
+    if [ -z "${REPO_ARG:-}" ]; then
+        _pre=$(git -C "$PWD" rev-parse --show-prefix 2>/dev/null || true)
+        _pre="${_pre%/}"
+        [ -z "$_pre" ] || REPO_PATH="${REPO_PATH}/${_pre}"
+        # Should the clone not be made below, the session starts where it would have before.
+        REPO_FALLBACK=$(k8s_cluster_repo_path "$PWD" 2>/dev/null || true)
+    fi
+    info "repo: ${REPO_SLUG} at ${_repo#* } on your disk"
+else
+    REPO_PATH=$(k8s_cluster_repo_path "$PWD") \
+        || die "run aidc create from under your home directory (${HOME}) or /home/${AIDC_K8S_USER}, or name the repo with --repo: the session starts at the same place on your disk (got ${PWD})"
+fi
+REPO_DISK_PATH="${_repo#* }"
+unset _repo _top _pre
 
 ns=$(k8s_user_ns "$AIDC_K8S_USER")
 # Each read below tells "not there" (an empty answer) from "the cluster did not answer" (kubectl
@@ -293,9 +329,36 @@ sel=$(k8s_node_selector) || exit 1
 # A create stopped half way through the check removes its Deployment as it goes. One left anyway
 # is removed by `aidc clean-env <name>` (it carries the session's label) or by the next create of
 # that name (k8s_images_check deletes it first); not by aidc kill, which finds no session in it.
-trap 'k8s_kubectl -n "$ns" delete deployment "${NAME}-image-check" --ignore-not-found --wait=false >/dev/null || err "remove the image check by hand: kubectl -n ${ns} delete deployment ${NAME}-image-check"; exit 130' INT TERM
-k8s_images_check "$ns" "$NAME" "$sel" || exit 1
-trap - INT TERM
+k8s_images_check "$ns" "$NAME" "$sel" || die "nothing of the session was made"
+# The repo onto the disk, once every check above has passed, so a create that is refused never
+# clones first. In the user's MCP server (it creates sessions too) its credentials cannot run the
+# git container's one-shot pods: the repo must already be on the disk, added from a machine.
+if [ -n "$REPO_SLUG" ]; then
+    if [ -n "${AIDC_MCP_BACKEND:-}" ]; then
+        # The list of added repos holds names, not places: the git container is asked what is
+        # at the path the session would start in, and it must be that repo.
+        _not_there="${REPO_SLUG} is not at ${REPO_DISK_PATH} on your disk: add it once from your machine (aidc create <name> --repo ${REPO_SLUG}, or aidc repo add ${REPO_SLUG}); nothing of the session was made"
+        k8s_git_repos_read "$ns" || exit 1
+        printf '%s\n' "$K8S_GIT_REPOS" | grep -qixF -- "$REPO_SLUG" || die "$_not_there"
+        _gpod=$(k8s_git_pod "$ns") || die "cannot reach the git container to find ${REPO_SLUG} on your disk; nothing of the session was made"
+        case "$(k8s_repo_state "$ns" "$_gpod" "$REPO_DISK_PATH")" in
+            "repo https://github.com/${REPO_SLUG}"|"repo https://github.com/${REPO_SLUG}.git") ;;
+            unknown*) die "could not ask the git container what is at ${REPO_DISK_PATH} (aidc git status says whether it runs); nothing of the session was made" ;;
+            *) die "$_not_there" ;;
+        esac
+        unset _not_there _gpod
+    elif ! bash "${AIDC_K8S_REPO_ADD:-$AIDC_SCRIPTS/k8s/repo-add.sh}" "$REPO_SLUG" --path "$REPO_DISK_PATH" </dev/null; then
+        # Asked for with --repo: no session without it. Picked up from the folder it was run in:
+        # the session starts at that folder's place on the disk, as before, saying why.
+        [ -z "${REPO_ARG:-}" ] || die "could not put ${REPO_SLUG} on your disk (above); nothing of the session was made"
+        [ -n "$REPO_FALLBACK" ] || die "could not put ${REPO_SLUG} on your disk (above); nothing of the session was made"
+        info "WARNING: could not put ${REPO_SLUG} on your disk (above); the session starts at this folder's place on the disk instead (aidc create --repo ${REPO_SLUG} once it can)"
+        REPO_PATH="$REPO_FALLBACK"
+    fi
+fi
+# Every place REPO_PATH was set above (the clone's, the folder's, the fallback) is checked here,
+# before it goes into the session's manifest.
+case "$REPO_PATH" in *[\"\\]*|*$'\n'*) die "the repo path may not contain quotes, backslashes or newlines" ;; esac
 # A freeze on the cluster is done by the user's MCP server (it cuts a tainted session's egress
 # and marks it frozen: docs/design-12-kubernetes.md, the policy sidecar pokes it). With none
 # running a taint is detected but nothing freezes the session until one starts: said here, once.
@@ -497,7 +560,9 @@ if gpod=$(k8s_git_pod "$ns" 2>/dev/null) \
 else
     info "git container: not running, so ${NAME} is not registered yet: its requests wait for your approval until aidc git setup"
 fi
-info "attach: aidc attach ${NAME} --backend kubernetes (or: kubectl -n ${ns} exec -it ${pod} -c dev -- sudo -u vscode tmux attach -t main)"
+# aidc attach finds a session where it lives (the cluster is asked first when one is configured),
+# so the name is all it needs.
+info "attach: aidc attach ${NAME}"
 if [ "$EXPOSE_FAILED" = 1 ]; then
     err "session ${NAME} runs, but WITHOUT its pages: the login could not be confirmed (see above)"
     exit 1

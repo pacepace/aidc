@@ -13,6 +13,36 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.6] - 2026-12-02
+
+The sixth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10): on the cluster,
+working on a repo is `aidc create <name> --repo <owner/name>` then `aidc attach <name>`. From a
+2.0 beta, `aidc update` (on Homebrew from beta 4 or earlier, `brew update` first).
+
+### Added
+- **`aidc create <name> --repo <owner/name|GitHub URL|local copy>` on the cluster**, as on Docker,
+  and `aidc create <name>` run inside a local copy of a GitHub repo. Your git agent clones the
+  repo onto your cluster disk if it is not there yet, and the session starts in it: working on a
+  repo is `aidc create` then `aidc attach`, with no `aidc repo add` first and nothing made on
+  your machine.
+- **The orchestrator's `session_create` takes `repo` on the cluster too**, as `owner/name` or its
+  GitHub URL, for a repo already on your disk (the MCP server cannot clone: add a repo once from
+  your machine with `aidc create --repo`).
+
+### Fixed
+- **A session name on both this machine and the cluster is never picked for you**: `aidc attach
+  <name>` (and every command naming a session) used to go to the cluster's silently; it now
+  refuses, saying to choose with `--backend docker` or `--backend kubernetes`.
+- **`aidc list` with both Docker and a cluster is one table**: each session's WHERE says `this
+  machine` or `cluster`, and STATUS is `running` or `stopped` on both. It no longer prints "No
+  active aidc sessions." above the cluster's sessions. `aidc status` with no name shows the same
+  table and one count (`Total sessions: 2 (1 on this machine, 1 in the cluster)`).
+- **A cluster service is never moved onto an image the cluster lacks.** `aidc mcp start`,
+  `aidc claude broker start` and `aidc git setup` on a cluster check this version's image can be
+  pulled before they touch the running service, and refuse, naming `aidc k8s build`, when it
+  can't. A failed build no longer takes your MCP server, broker or git agent down.
+- **The cluster create's last line** is just `aidc attach <name>`.
+
 ## [2.0.0-beta.5] - 2026-12-02
 
 The fifth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10): `aidc update` on
@@ -2090,7 +2120,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.5...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.6...HEAD
+[2.0.0-beta.6]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.5...v2.0.0-beta.6
 [2.0.0-beta.5]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.4...v2.0.0-beta.5
 [2.0.0-beta.4]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.3...v2.0.0-beta.4
 [2.0.0-beta.3]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.2...v2.0.0-beta.3

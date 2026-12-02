@@ -105,6 +105,13 @@ session_exists() {
     docker inspect "aidc-${name}-dev" >/dev/null 2>&1
 }
 
+# docker_has_dev_container <name>: true when this machine's Docker holds session <name>'s dev
+# container. False, never an error, where there is no docker (a cluster-only machine).
+docker_has_dev_container() {
+    command -v docker >/dev/null 2>&1 || return 1
+    [ -n "$(docker ps -a --filter "name=^aidc-${1}-dev\$" -q 2>/dev/null)" ]
+}
+
 # ---- portable realpath -------------------------------------------------------
 #
 # macOS doesn't have GNU `realpath` by default; `readlink -f` is also a

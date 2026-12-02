@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import subprocess
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -26,6 +27,9 @@ from aidc_mcp.service import sending as snd
 from aidc_mcp.service import state as ss
 from aidc_mcp.service import tmux as tmx
 from aidc_mcp.service import turns as tn
+
+# A GitHub repo as a cluster session_create takes it: owner/name or its https URL.
+GITHUB_REPO = re.compile(r"(?:https://github\.com/)?[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+?(?:\.git)?/?")
 
 
 def under(parent: str, path: str) -> bool:
@@ -243,18 +247,23 @@ async def create(
     # the arguments built below are the ones that backend takes.
     create_backend = backend.create_backend()
     if backend.is_kubernetes(create_backend):
-        if repo or workspace:
+        # On the cluster the repo is a GitHub repo on the user's disk, named owner/name (or by
+        # its URL): `aidc create --repo` starts the session in it, as the CLI does. A path means
+        # nothing to a server in the cluster, and workspace is Docker's.
+        if workspace or (repo and not GITHUB_REPO.fullmatch(repo)):
             audit.log_event("tool_call", tool="session_create", session=name,
-                      refused="repo_on_kubernetes")
+                      refused="repo_on_kubernetes", repo=repo or "", workspace=workspace or "")
             return com.envelope_err(
-                "the configured backend is kubernetes, where a session is not given a "
-                "repo: it sees the user's whole disk. Add the repo with `aidc repo add "
-                "<owner/name>` and have the session make its own worktree in it (git "
-                "worktree add); call session_create again without repo and workspace",
-                code="invalid_argument")
-        args = ["create", name, "--profile", profile, "--backend", create_backend]
+                "the configured backend is kubernetes: name the repo as owner/name (or "
+                "https://github.com/owner/name); it must be on the user's disk already "
+                "(aidc create --repo or aidc repo add, from the user's machine). workspace "
+                "is not used there", code="invalid_argument")
+        args = ["create", name, "--profile", profile]
+        if repo:
+            args += ["--repo", repo]
+        args += ["--backend", create_backend]
         audit.log_event("tool_call", tool="session_create", session=name, profile=profile,
-                  backend=create_backend)
+                  backend=create_backend, repo=repo or "")
         return await create_session(name, args, progress, wants_mcp, mcp_server, mcp_path,
                                     mcp_bearer)
     if not repo:

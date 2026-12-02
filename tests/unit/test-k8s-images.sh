@@ -98,6 +98,9 @@ export HOME="$SCRATCH/home" AIDC_SCRIPTS="$AIDC_ROOT/scripts" K_LOG="$SCRATCH/ku
     K_APPLIED="$SCRATCH/applied.yaml" XDG_STATE_HOME="$SCRATCH/home/.local/state"
 # docker and kubectl first on PATH are the stubs above, or the test refuses to run.
 # shellcheck source=lib/stub-tools.sh
+# The image check before moving a service (lib.sh, k8s_images_check) gets no answer from the
+# stand-in cluster here: it goes on at once (its own tests: test-k8s-session.sh).
+export AIDC_K8S_IMAGE_CHECK_WAIT=0
 . "$SCRIPT_DIR/lib/stub-tools.sh"
 stub_tools "$SCRATCH/bin"
 cat > "$HOME/.config/aidc/config.yaml" <<'EOF'

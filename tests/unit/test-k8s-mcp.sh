@@ -65,6 +65,10 @@ cat > "$SCRATCH/bin/kubectl" <<'STUB_K8S_MCP_x41'
 #!/bin/sh
 printf '%s\n' "$*" >> "$K_LOG"
 case "$*" in
+    # K_IMG_MISSING: the image check finds this version's image missing (lib.sh, k8s_images_check).
+    # K_IMG_PENDING: the check's pod is still pulling (the check waits).
+    *"app=image-check"*) [ -n "${K_IMG_PENDING:-}" ] && { printf '%s\n' '{"items":[{"metadata":{},"status":{"containerStatuses":[{"name":"mcp","state":{"waiting":{"reason":"ContainerCreating"}}}]}}]}'; exit 0; }
+        [ -n "${K_IMG_MISSING:-}" ] && printf '%s\n' '{"items":[{"metadata":{},"status":{"containerStatuses":[{"name":"mcp","state":{"waiting":{"reason":"ErrImagePull","message":"not found"}}}]}}]}'; exit 0 ;;
     *"config view"*"certificate-authority-data"*) printf '%s' "${K_CA:-}" ;;
     *"config view"*) printf '%s' "${K_SERVER-https://192.0.2.10:6443}" ;;
     *"get runtimeclass"*) echo '{"scheduling":{"nodeSelector":{"kubernetes.io/hostname":"n1"}}}' ;;
@@ -164,6 +168,9 @@ export HOME="$SCRATCH/home" K_LOG="$SCRATCH/kubectl.log" K_APPLIED="$SCRATCH/app
     K_FAILING_CURL="$SCRATCH/failing-curl" XDG_STATE_HOME="$SCRATCH/home/.local/state"
 # docker and kubectl first on PATH are the stubs above, or the test refuses to run.
 # shellcheck source=lib/stub-tools.sh
+# The image check before moving a service (lib.sh, k8s_images_check) gets no answer from the
+# stand-in cluster here: it goes on at once (its own tests: test-k8s-session.sh).
+export AIDC_K8S_IMAGE_CHECK_WAIT=0
 . "$SCRIPT_DIR/lib/stub-tools.sh"
 stub_tools "$SCRATCH/bin"
 CFG="$HOME/.config/aidc/config.yaml"
@@ -939,6 +946,26 @@ assert_has "--backend kubernetes goes to the cluster" "aidc-mcp (kubernetes, aid
 out=$(run help --backend kubernetes)
 assert_has "help names the cluster form" "Your MCP server in the cluster" "$out"
 write_config
+
+echo "=== MCP server is never moved onto an image the cluster lacks ==="
+out=$(K_IMG_MISSING=1 AIDC_K8S_IMAGE_CHECK_WAIT=4 run start)
+assert_has "a missing image is refused, naming it" "the cluster cannot pull localhost:5000/aidc/mcp:" "$out"
+assert_has "...saying to build it" "run aidc k8s build" "$out"
+assert_eq "...and the running MCP server is not touched" "" "$(q 'select(.kind == "Deployment" and .metadata.name == "aidc-mcp") | .metadata.name')"
+# Stopped while the check waits, the check's Deployment goes with it (lib.sh, k8s_images_check's
+# own trap), and the MCP server is not touched.
+: > "$K_APPLIED"; : > "$K_LOG"
+# In its own process group, signalled as a whole, as a terminal's Ctrl-C or hang-up does.
+K_IMG_PENDING=1 AIDC_K8S_IMAGE_CHECK_WAIT=300 setsid "$AIDC_ROOT/scripts/aidc" mcp start > "$SCRATCH/stop.out" 2>&1 </dev/null &
+stop_pid=$!
+for _ in $(seq 1 100); do grep -q 'name: aidc-mcp-image-check' "$K_APPLIED" 2>/dev/null && break; sleep 0.2; done
+sleep 0.5
+kill -TERM -- "-$stop_pid" 2>/dev/null
+for _ in $(seq 1 100); do grep -q 'delete deployment aidc-mcp-image-check --ignore-not-found --wait=false' "$K_LOG" && break; sleep 0.2; done
+wait "$stop_pid" 2>/dev/null
+assert_has "mcp start stopped while the image check waits removes the check" \
+    "delete deployment aidc-mcp-image-check --ignore-not-found --wait=false" "$(cat "$K_LOG")"
+assert_eq "...and leaves the MCP server as it was" "" "$(q 'select(.kind == "Deployment" and .metadata.name == "aidc-mcp") | .metadata.name')"
 
 echo
 echo "passed: ${PASS}  failed: ${FAIL}"

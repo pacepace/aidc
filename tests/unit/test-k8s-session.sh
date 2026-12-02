@@ -71,6 +71,8 @@ pick() {
 }
 ARGS="$*"
 case "$*" in
+    # The list of added repos (lib.sh, k8s_git_repos_read): $K_REPOS, one owner/name a line.
+    *"get configmap git-repos"*) [ -n "${K_REPOS:-}" ] && jq -n -c --arg r "$K_REPOS" '{"metadata":{"resourceVersion":"1"},"data":{"repos":$r}}'; exit 0 ;;
     # The user's MCP server's Deployment (k8s_deployment_state): not there unless
     # K_MCP_RUNNING=1; K_MCP_READ_FAIL=1: no answer.
     *"get deployment aidc-mcp "*) [ "${K_MCP_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
@@ -111,6 +113,8 @@ case "$*" in
           [ "${K_RELAY_LEFT:-}" = 1 ] && echo "egress deployment.apps/demo-egress-db-lan-example-org"; } | pick ;;
     *"get deployment -l app=git,aidc/session=git"*) [ "${K_GIT:-}" = 1 ] && printf '1\t2026-11-24T03:00:00Z\n' ;;
     *"get pod -l app=git"*) echo '{"items":[{"metadata":{"name":"git-7d9f-abc"}}]}' ;;
+    # What the git container finds at a path (lib.sh, k8s_repo_state): $K_REPO_STATE.
+    *"exec git-7d9f-abc -c git -- sh -c"*) echo "state=${K_REPO_STATE:-empty}" ;;
     *"AIDC_TAINT_RESPONSE"*) printf '%s' "${K_RESPONSE:-freeze}" ;;
     # The user's MCP server's Service: K_NO_MCP_SVC=1 until something applies it (then it has
     # an address); K_MCP_SVC_FAIL=1: no answer.
@@ -186,6 +190,20 @@ chmod +x "$SCRATCH/bin/kubectl"
 export K_UID_FILE="$SCRATCH/dev-uid" AIDC_ROOT_FOR_STUB="$AIDC_ROOT" AIDC_K8S_READY_WAIT=4
 export HOME="$SCRATCH/home" AIDC_SCRIPTS="$AIDC_ROOT/scripts" K_LOG="$SCRATCH/kubectl.log" \
     K_APPLIED="$SCRATCH/applied.yaml" K_STATE_SEED="$SCRATCH/state-seed.json"
+# The scratch folders sit inside the aidc repo: git must not take them for it (a create inside a
+# local working copy of a GitHub repo starts in that repo).
+export GIT_CEILING_DIRECTORIES="$AIDC_ROOT"
+# repo-add stands in for scripts/k8s/repo-add.sh (its own tests: test-k8s-repo.sh): its argv to
+# $SCRATCH/repo-add.log; it fails when $K_REPO_ADD_FAIL is set.
+cat > "$SCRATCH/repo-add" <<'STUB_REPO_ADD_x183'
+#!/bin/sh
+printf '%s\n' "$*" >> "$REPO_ADD_LOG"
+[ -z "${K_REPO_ADD_FAIL:-}" ] || { echo "[aidc] error: no running git container" >&2; exit 1; }
+exit 0
+STUB_REPO_ADD_x183
+# Not executable on purpose: aidc runs its scripts with bash, as it must run repo-add.sh (the
+# repo does not keep exec bits).
+export AIDC_K8S_REPO_ADD="$SCRATCH/repo-add" REPO_ADD_LOG="$SCRATCH/repo-add.log"
 # shellcheck source=lib/stub-tools.sh
 . "$SCRIPT_DIR/lib/stub-tools.sh"
 stub_tools "$SCRATCH/bin"
@@ -600,9 +618,9 @@ assert_has "a create run outside the home directory is refused (the session star
     "run aidc create from under your home directory" "$out"
 assert_eq "and applies nothing" "" "$(cat "$K_APPLIED")"
 out=$(run create demo --backend kubernetes --workspace /tmp)
-assert_has "--workspace is refused with the reason (the session sees the whole disk; repos come from aidc repo add)" \
+assert_has "--workspace is refused with the reason (the session sees the whole disk)" \
     "--workspace is not used on the kubernetes backend: the session sees your whole disk" "$out"
-assert_has "...naming aidc repo add" "aidc repo add" "$out"
+assert_has "...pointing at --repo, the way to name the repo to work in" "with --repo <owner/name or your local copy>" "$out"
 assert_has "...and create stops" "exit=1" "$out"
 assert_eq "...applying nothing" "" "$(cat "$K_APPLIED")"
 for args in "--egress direct" "--egress=proxied"; do
@@ -645,7 +663,104 @@ assert_eq "--no-resume overrides the default (true)" "false" "$(resume_env)"
 out=$(run create demo --backend kubernetes)
 assert_eq "with neither, the default stays: resume" "true" "$(resume_env)"
 
+echo "=== create at parity: --repo, or the working copy it is run in, as on Docker ==="
+started_in() { q 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "dev") | .env[] | select(.name == "AIDC_REPO_PATH") | .value' | tr -d '"'; }
+: > "$REPO_ADD_LOG"
+out=$(run create demo --backend kubernetes)
+assert_eq "run in a plain folder: no repo is cloned" "" "$(cat "$REPO_ADD_LOG")"
+assert_eq "...and the session starts at that folder's place on the disk, as before" /home/alice/code/proj "$(started_in)"
+: > "$REPO_ADD_LOG"
+out=$(run create demo --backend kubernetes --repo owner/app)
+assert_eq "--repo owner/name: the git container clones it to /home/<user>/<name> first" \
+    "owner/app --path /home/alice/app" "$(cat "$REPO_ADD_LOG")"
+assert_eq "...and the session starts in it" /home/alice/app "$(started_in)"
+assert_eq "...with no folder made on this machine for it" "" "$(ls -d "$HOME/app" 2>/dev/null)"
+assert_has "...ending with the one command to get in" "attach: aidc attach demo" "$out"
+assert_has "...saying where" "repo: owner/app at /home/alice/app on your disk" "$out"
+: > "$REPO_ADD_LOG"
+out=$(run create demo --backend kubernetes --repo https://github.com/owner/app.git)
+assert_eq "--repo as a GitHub URL: the same" "owner/app --path /home/alice/app" "$(cat "$REPO_ADD_LOG")"
+WC="$HOME/src/tool"
+mkdir -p "$WC/sub" && git -C "$WC" init -q && git -C "$WC" remote add origin git@github.com:o/tool.git
+: > "$REPO_ADD_LOG"
+out=$(run create demo --backend kubernetes --repo "$WC")
+assert_eq "--repo a local working copy: its GitHub repo, at the same path under home" \
+    "o/tool --path /home/alice/src/tool" "$(cat "$REPO_ADD_LOG")"
+assert_eq "...and the session starts there" /home/alice/src/tool "$(started_in)"
+: > "$REPO_ADD_LOG"
+out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
+assert_eq "run inside a local working copy, no --repo: that repo is taken" \
+    "o/tool --path /home/alice/src/tool" "$(cat "$REPO_ADD_LOG")"
+assert_eq "...the session starting in the same folder of the clone" /home/alice/src/tool/sub "$(started_in)"
+assert_eq "...with nothing made on this machine for it" "sub" "$(ls "$WC")"
+out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && K_REPO_ADD_FAIL=1 "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
+assert_has "run inside a working copy whose clone cannot be made (no git container, say): the create goes on" "exit=0" "$out"
+assert_has "...warning why, and how to get the repo later" "WARNING: could not put o/tool on your disk (above); the session starts at this folder's place on the disk instead" "$out"
+assert_eq "...the session at that folder's place on the disk, as before --repo existed" /home/alice/src/tool/sub "$(started_in)"
+mkdir -p "$WC/we\"ird"
+out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/we\"ird" && K_REPO_ADD_FAIL=1 "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
+assert_has "a fallback start folder with a quote in its name is refused like any other" "may not contain quotes, backslashes or newlines" "$out"
+assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
+rmdir "$WC/we\"ird"
+ln -s "$WC/sub" "$HOME/sub-link"
+: > "$REPO_ADD_LOG"
+out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$HOME/sub-link" && "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
+assert_eq "run from a folder of the working copy reached through a symlink: still that folder of the clone" \
+    /home/alice/src/tool/sub "$(started_in)"
+rm -f "$HOME/sub-link"
+git -C "$WC" remote set-url origin https://gitlab.example.com/o/tool.git
+: > "$REPO_ADD_LOG"
+out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
+assert_has "run inside a working copy that is not from GitHub, no --repo: said why its repo is not used" \
+    "this folder's repo is not used:" "$out"
+assert_eq "...nothing cloned, the session at the folder's place as before" "|/home/alice/src/tool/sub" "$(cat "$REPO_ADD_LOG")|$(started_in)"
+: > "$REPO_ADD_LOG"
+out=$(run create demo --backend kubernetes --repo "$WC")
+assert_has "a working copy from somewhere other than GitHub is refused, saying why" "not GitHub: the cluster gets a repo from GitHub" "$out"
+assert_eq "...nothing cloned" "" "$(cat "$REPO_ADD_LOG")"
+assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
+out=$(run create demo --backend kubernetes --repo not/a/repo/at/all)
+assert_has "--repo that is neither a working copy nor a GitHub repo is refused" "neither a local working copy nor a GitHub repo" "$out"
+: > "$REPO_ADD_LOG"
+out=$(K_IMAGES=missing run create demo --backend kubernetes --repo owner/app)
+assert_has "a --repo create that is refused for its images..." "images are not in the cluster's registry" "$out"
+assert_eq "...never clones first" "" "$(cat "$REPO_ADD_LOG")"
+: > "$REPO_ADD_LOG"
+out=$(AIDC_MCP_BACKEND=kubernetes K_REPOS="owner/app" K_REPO_STATE="repo https://github.com/owner/app" run create demo --backend kubernetes --repo owner/app)
+assert_eq "made by the MCP server (no rights to clone): a repo on the disk is used as it is" "" "$(cat "$REPO_ADD_LOG")"
+assert_eq "...the session starting in it" /home/alice/app "$(started_in)"
+out=$(AIDC_MCP_BACKEND=kubernetes K_REPOS="other/repo" run create demo --backend kubernetes --repo owner/app)
+assert_has "...one not on the disk is refused, saying how to add it" "owner/app is not at /home/alice/app on your disk: add it once from your machine" "$out"
+out=$(AIDC_MCP_BACKEND=kubernetes K_REPOS="owner/app" K_REPO_STATE="empty" run create demo --backend kubernetes --repo owner/app)
+assert_has "...one on the list but cloned somewhere else (repo add --path) is refused, not started in an empty folder" \
+    "owner/app is not at /home/alice/app on your disk" "$out"
+assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
+out=$(AIDC_MCP_BACKEND=kubernetes K_REPOS="owner/app" K_REPO_STATE="unknown (the git container did not answer: x)" run create demo --backend kubernetes --repo owner/app)
+assert_has "...the git container not answering is said as that" "could not ask the git container what is at /home/alice/app" "$out"
+assert_not_has "...not as a repo to add (it may well be there)" "add it once" "$out"
+assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
+assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
+out=$(K_REPO_ADD_FAIL=1 run create demo --backend kubernetes --repo owner/app)
+assert_has "a clone that fails stops the create" "could not put owner/app on your disk" "$out"
+assert_eq "...before anything of the session is made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
+rm -rf "$HOME/src"
+
 echo "=== create at parity: this version's images, checked before anything is applied ==="
+# Stopped while the check waits, its Deployment goes with it (lib.sh, k8s_images_check's own trap).
+: > "$K_APPLIED"; : > "$K_LOG"
+# In its own process group, signalled as a whole, as a terminal's Ctrl-C or hang-up does.
+(cd "$HOME/code/proj" && K_IMAGES=pending AIDC_K8S_IMAGE_CHECK_WAIT=300 exec setsid "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes > "$SCRATCH/stop.out" 2>&1 </dev/null) &
+stop_pid=$!
+for _ in $(seq 1 100); do grep -q 'name: demo-image-check' "$K_APPLIED" 2>/dev/null && break; sleep 0.2; done
+sleep 0.5
+# bash runs its trap once the command in the foreground (the check's sleep between looks) returns,
+# so wait for it.
+kill -TERM -- "-$stop_pid" 2>/dev/null
+for _ in $(seq 1 100); do grep -q 'delete deployment demo-image-check --ignore-not-found --wait=false' "$K_LOG" && break; sleep 0.2; done
+wait "$stop_pid" 2>/dev/null
+assert_has "a create stopped while the image check waits removes the check" \
+    "delete deployment demo-image-check --ignore-not-found --wait=false" "$(cat "$K_LOG")"
+assert_eq "...and makes nothing of the session" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
 VER=$(head -n1 "$AIDC_ROOT/VERSION")
 out=$(run create demo --backend kubernetes)
 assert_eq "the first thing applied is the image check" "demo-image-check" \
@@ -884,12 +999,13 @@ assert_has "an unknown backend is refused" "unknown backend: nonesuch" "$out"
 echo "=== routing by where the session lives (no --backend) ==="
 : > "$D_LOG"; out=$(K_EXISTS=1 run logs demo --component squid)
 assert_has "a session in the cluster gets the Kubernetes verb" "logs deployment/demo-proxy -c squid" "$(cat "$K_LOG")"
-assert_eq "and Docker is not asked" "" "$(cat "$D_LOG")"
+# Docker is asked only whether this machine has a session of that name too (aidc_session_backend).
+assert_eq "and nothing runs on Docker (asked only whether it has a demo too)" "LOOKUP" "$(sed 's/^.*docker ps -a --filter name=^aidc-demo-dev\$ -q$/LOOKUP/' "$D_LOG")"
 : > "$D_LOG"; out=$(run logs demo --component squid)
 assert_has "a session not in the cluster goes to Docker" "docker " "$(cat "$D_LOG")"
 : > "$D_LOG"; out=$(K_EXISTS=1 run network demo ls)
 assert_has "a cluster session's network verb goes to its cluster form" "no networks for session demo" "$out"
-assert_eq "  (and Docker is not asked)" "" "$(cat "$D_LOG")"
+assert_eq "  (and nothing runs on Docker)" "LOOKUP" "$(sed 's/^.*docker ps -a --filter name=^aidc-demo-dev\$ -q$/LOOKUP/' "$D_LOG")"
 out=$(K_EXISTS=1 run kill demo)
 assert_has "kill finds a cluster session without the flag" "session demo removed" "$out"
 : > "$D_LOG"; out=$(K_RELAY_LEFT=1 run logs demo --component squid)
@@ -1087,7 +1203,7 @@ assert_eq "...in the user's namespace" "aidc-u-alice" "$(q '.metadata.namespace'
 
 echo "=== list, attach, status, logs ==="
 out=$(K_EXISTS=1 run list)
-assert_has "list shows cluster sessions with their backend" "kubernetes" "$out"
+assert_eq "list shows each cluster session saying where it runs" 1 "$(printf '%s\n' "$out" | grep '^demo ' | grep -c ' cluster$')"
 assert_has "the cluster row names the session" "demo" "$out"
 : > "$K_LOG"; K_EXISTS=1 run attach demo --backend kubernetes >/dev/null
 assert_has "attach runs tmux as the session user in the dev container" \

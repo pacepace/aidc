@@ -48,6 +48,8 @@ k8s_broker_start() {
     k8s_render_broker_config | k8s_kubectl apply -f - >/dev/null \
         || { err "could not write the Claude account broker's settings"; return 1; }
     sel=$(k8s_node_selector) || return 1
+    # Never moved onto an image the cluster cannot pull: a running broker would stop serving.
+    k8s_images_check "$ns" claude-broker "$sel" broker || { err "your Claude account broker is left as it is"; return 1; }
     applied=$(k8s_render_broker "$sel" | k8s_kubectl apply -f -) \
         || { err "could not apply the Claude account broker"; return 1; }
     printf '%s\n' "$applied" >&2

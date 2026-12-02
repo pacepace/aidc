@@ -571,6 +571,46 @@ k8s_git_pod() {
     return 1
 }
 
+# k8s_github_slug <github-url|owner/name>: owner/name, from the forms a user copies from GitHub
+# (https, ssh, git@, with or without .git); returns 1 when it is not a GitHub repo.
+k8s_github_slug() {
+    local slug="$1" name
+    case "$slug" in
+        https://github.com/*) slug="${slug#https://github.com/}" ;;
+        git@github.com:*) slug="${slug#git@github.com:}" ;;
+        ssh://git@github.com/*) slug="${slug#ssh://git@github.com/}" ;;
+        *://*|*@*) return 1 ;;
+    esac
+    slug="${slug%/}"; slug="${slug%.git}"
+    name="${slug#*/}"
+    printf '%s' "$slug" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$' || return 1
+    [ "$name" != . ] && [ "$name" != .. ] || return 1
+    printf '%s\n' "$slug"
+}
+
+# k8s_repo_for <local working copy|owner/name|github-url>: "<owner/name> <path on the disk>", the
+# repo a session works in (aidc create --repo, as on Docker). A local working copy is its GitHub
+# origin, at the same path under the home directory as on this machine; owner/name or a URL is at
+# /home/<user>/<name>, where aidc repo add puts it. Returns 1, saying why on stderr, otherwise.
+k8s_repo_for() {
+    local arg="$1" top origin slug path
+    if [ -d "$arg" ]; then
+        top=$(git -C "$arg" rev-parse --show-toplevel 2>/dev/null) \
+            || { printf '[aidc] error: %s is not a git working copy\n' "$arg" >&2; return 1; }
+        origin=$(git -C "$top" remote get-url origin 2>/dev/null) \
+            || { printf '[aidc] error: %s has no origin remote: the cluster gets a repo from GitHub\n' "$top" >&2; return 1; }
+        slug=$(k8s_github_slug "$origin") \
+            || { printf '[aidc] error: %s comes from %s, not GitHub: the cluster gets a repo from GitHub\n' "$top" "$origin" >&2; return 1; }
+        path=$(k8s_cluster_repo_path "$top") \
+            || { printf '[aidc] error: %s is not under your home directory (%s): the clone goes at the same path under it on your disk\n' "$top" "$HOME" >&2; return 1; }
+    else
+        slug=$(k8s_github_slug "$arg") \
+            || { printf '[aidc] error: %s is neither a local working copy nor a GitHub repo (owner/name or https://github.com/owner/name)\n' "$arg" >&2; return 1; }
+        path="/home/${AIDC_K8S_USER}/${slug#*/}"
+    fi
+    printf '%s %s\n' "$slug" "$path"
+}
+
 # k8s_cluster_repo_path <path>: where <path> is on the user's disk. A path under this
 # machine's home directory maps to /home/<user>/..., so a Mac's /Users/<name>/x and a Linux
 # /home/<name>/x name the same repo and the same Claude history; /home/<user>/... is taken as
@@ -678,9 +718,11 @@ k8s_repo_dir_step() {
     esac
 }
 
-# k8s_images_check <namespace> <session> <node-selector-json>: whether a node sessions land on
-# can pull every image a session runs, under this version's tag (K8S_SESSION_IMAGE_ROLES), asked
-# before a create applies anything. Returns 1, saying which and why on stderr, when one cannot be
+# k8s_images_check <namespace> <name> <node-selector-json> [roles]: whether a node sessions land on
+# can pull the images (roles, default every image a session runs: K8S_SESSION_IMAGE_ROLES) under
+# this version's tag, asked before a create applies anything, and before the MCP server, the
+# Claude account broker or the git container is moved onto this version (a running one moved
+# onto an image the registry lacks stops serving). Returns 1, saying which and why on stderr, when one cannot be
 # pulled; 0 when each was pulled, and 0 with a note when the answer did not come within
 # AIDC_K8S_IMAGE_CHECK_WAIT seconds (default 90: a node still pulling dev-base has found it).
 #
@@ -692,7 +734,7 @@ k8s_repo_dir_step() {
 # they need it, with rights every user and MCP server has. It is k8s_render_image_check's
 # Deployment, deleted when the answer is in.
 k8s_images_check() {
-    local ns="$1" session="$2" sel="$3" name out verdict="" missing pending wait_s i role
+    local ns="$1" session="$2" sel="$3" roles="${4:-$K8S_SESSION_IMAGE_ROLES}" name out verdict="" missing pending wait_s i role
     name="${session}-image-check"
     wait_s="${AIDC_K8S_IMAGE_CHECK_WAIT:-90}"
     # shellcheck source=manifests.sh
@@ -700,7 +742,12 @@ k8s_images_check() {
     # A check an interrupted create left (perhaps of another version) must not answer for this
     # one: it goes first.
     k8s_kubectl -n "$ns" delete deployment "$name" --ignore-not-found --wait=true >/dev/null 2>&1 || true
-    if ! k8s_render_image_check "$session" "$sel" | k8s_kubectl apply -f - >/dev/null; then
+    # Stopped while it waits (Ctrl-C, kill, a dropped connection), the check's Deployment goes with
+    # it, whoever called it: never left in the namespace retrying a pull.
+    # shellcheck disable=SC2064  # $ns and $name are this call's, fixed now
+    trap "k8s_kubectl -n '$ns' delete deployment '$name' --ignore-not-found --wait=false >/dev/null 2>&1 || printf '[aidc] error: remove the image check by hand: kubectl -n %s delete deployment %s\\n' '$ns' '$name' >&2; exit 130" INT TERM HUP
+    if ! k8s_render_image_check "$session" "$sel" "$roles" | k8s_kubectl apply -f - >/dev/null; then
+        trap - INT TERM HUP
         printf "[aidc] error: could not start the check of aidc %s's images in %s\n" "$AIDC_VERSION_TAG" "$ns" >&2
         return 1
     fi
@@ -717,7 +764,7 @@ k8s_images_check() {
                   then "pending \(.name)" else "ok \(.name)" end' 2>/dev/null) || verdict=""
             printf '%s\n' "$verdict" | grep -q '^missing ' && break
             pending=""
-            for role in $K8S_SESSION_IMAGE_ROLES; do
+            for role in $roles; do
                 printf '%s\n' "$verdict" | grep -qx "ok ${role}" || pending="${pending:+${pending} }${role}"
             done
             [ -n "$pending" ] || break
@@ -725,6 +772,7 @@ k8s_images_check() {
         sleep 2
         i=$((i + 2))
     done
+    trap - INT TERM HUP
     if ! out=$(k8s_kubectl -n "$ns" delete deployment "$name" --ignore-not-found --wait=false 2>&1 >/dev/null); then
         printf '[aidc] WARNING: the image check %s in %s could not be removed (%s): kubectl -n %s delete deployment %s\n' \
             "$name" "$ns" "$out" "$ns" "$name" >&2
@@ -734,11 +782,11 @@ k8s_images_check() {
         printf '%s\n' "$missing" | while read -r role why; do
             printf '[aidc] error: the cluster cannot pull %s/aidc/%s:%s: %s\n' "$AIDC_K8S_REGISTRY_PULL" "$role" "$AIDC_VERSION_TAG" "$why" >&2
         done
-        printf "[aidc] error: aidc %s's images are not in the cluster's registry: run aidc k8s build (an admin's step, after each aidc update); aidc k8s check says whether the registry runs. Nothing of the session was made.\n" "$AIDC_VERSION_TAG" >&2
+        printf "[aidc] error: aidc %s's images are not in the cluster's registry: run aidc k8s build (an admin's step, after each aidc update); aidc k8s check says whether the registry runs\n" "$AIDC_VERSION_TAG" >&2
         return 1
     fi
     pending=""
-    for role in $K8S_SESSION_IMAGE_ROLES; do
+    for role in $roles; do
         printf '%s\n' "$verdict" | grep -qx "ok ${role}" || pending="${pending:+${pending} }${role}"
     done
     if [ -n "$pending" ]; then

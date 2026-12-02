@@ -52,8 +52,8 @@ aidc_session_backend() {
     case "$rc" in
         0)
             # common.sh's Docker helper asks the Docker side; no docker call here.
-            if [ "$name" != "${AIDC_GIT_SESSION:-git}" ] && declare -F docker_has_dev_container >/dev/null \
-                && docker_has_dev_container "$name"; then
+            declare -F docker_has_dev_container >/dev/null || . "$AIDC_SCRIPTS/lib/common.sh"
+            if [ "$name" != "${AIDC_GIT_SESSION:-git}" ] && docker_has_dev_container "$name"; then
                 printf "[aidc] error: '%s' is a session both on this machine and in the cluster: say which with --backend docker (this machine) or --backend kubernetes (the cluster)\n" "$name" >&2
                 return 1
             fi

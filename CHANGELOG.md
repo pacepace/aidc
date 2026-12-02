@@ -13,6 +13,14 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+### Fixed
+- **`mcp.kubernetes.expose: ingress` on a network whose DNS answers for an Ingress's host only
+  once the Ingress exists.** `aidc mcp start` used to require the name to resolve before making
+  the Ingress, so it could never be exposed there. It now makes the Ingress, waits for the name
+  (up to `AIDC_K8S_EXPOSE_DNS_WAIT` seconds, 90 by default) and keeps it only at a private
+  address, removing it otherwise; a name that already resolves to a public address is still
+  refused before anything is made.
+
 ## [2.0.0-beta.3] - 2026-12-01
 
 The third 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10): Docker and

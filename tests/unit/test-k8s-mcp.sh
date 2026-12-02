@@ -140,7 +140,15 @@ case "$2" in
     api.cluster.test) echo "192.0.2.20      STREAM api.cluster.test" ;;
     orchestrator.example.org) echo "198.51.100.40   STREAM orchestrator.example.org" ;;
     local.test) echo "127.0.0.1       STREAM local.test" ;;
-    mcp-alice.pages.example.org) [ "${K_MCP_IP:-192.168.1.50}" = none ] || echo "${K_MCP_IP:-192.168.1.50}   STREAM mcp-alice.pages.example.org" ;;
+    # K_MCP_IP=after: no record until the server's Ingress is applied (a DNS server that answers
+    # for Ingress hosts), then 10.9.9.9.
+    mcp-alice.pages.example.org)
+        case "${K_MCP_IP:-192.168.1.50}" in
+            none) : ;;
+            after) grep -q 'kind: Ingress' "$K_APPLIED" 2>/dev/null && echo "10.9.9.9   STREAM mcp-alice.pages.example.org" ;;
+            after-public) grep -q 'kind: Ingress' "$K_APPLIED" 2>/dev/null && echo "203.0.113.9   STREAM mcp-alice.pages.example.org" ;;
+            *) echo "${K_MCP_IP:-192.168.1.50}   STREAM mcp-alice.pages.example.org" ;;
+        esac ;;
 esac
 GETENT_K8S_MCP_x41
 chmod +x "$SCRATCH/bin/kubectl" "$SCRATCH/bin/docker" "$SCRATCH/bin/getent"
@@ -338,8 +346,20 @@ out=$(K_MCP_IP=203.0.113.80 run start)
 assert_has "a name that resolves to a public address is refused (every session's proxy could reach it there)" \
     "mcp-alice.pages.example.org resolves to 203.0.113.80, a public address" "$out"
 assert_eq "...before anything is applied" "" "$(q 'select(.kind == "Deployment") | .metadata.name')"
-out=$(K_MCP_IP=none run start)
-assert_has "a name that does not resolve here is refused (aidc cannot tell it is private)" "cannot resolve mcp-alice.pages.example.org here" "$out"
+out=$(K_MCP_IP=after run start)
+assert_has "a name the network's DNS answers only once its Ingress exists is served" "exit=0" "$out"
+assert_has "...and said, with where" "on your network at https://mcp-alice.pages.example.org/mcp (10.9.9.9)" "$out"
+assert_not_has "...its Ingress kept" "delete ingress aidc-mcp" "$(cat "$K_LOG")"
+out=$(K_MCP_IP=none AIDC_K8S_EXPOSE_DNS_WAIT=0 run start)
+assert_has "a name that never resolves fails the start, saying why" \
+    "mcp-alice.pages.example.org did not resolve here within 0s of its Ingress being made" "$out"
+assert_has "...exit 1" "exit=1" "$out"
+assert_has "...and its Ingress is removed (aidc cannot tell it is private)" "delete ingress aidc-mcp --ignore-not-found" "$(cat "$K_LOG")"
+out=$(K_MCP_IP=after-public run start)
+assert_has "a name that appears with its Ingress but at a public address is refused" \
+    "mcp-alice.pages.example.org resolves to 203.0.113.9, a public address" "$out"
+assert_has "...its Ingress removed" "delete ingress aidc-mcp --ignore-not-found" "$(cat "$K_LOG")"
+assert_has "...exit 1" "exit=1" "$out"
 for ip in 10.1.2.3 172.20.0.9 100.100.1.2; do
     out=$(K_MCP_IP=$ip run start)
     assert_has "a name on the VPN/LAN (${ip}) is served" "exit=0" "$out"

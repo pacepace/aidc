@@ -345,17 +345,44 @@ mcp_expose_check() {
     fi
     # On the VPN/LAN only: a session's proxy may reach any public address (and no private one),
     # so a name that leads to a public address would let every session reach the server through
-    # its Squid (MCP-12, K8S-13). Checked where this machine resolves it.
-    local ip rc=0
-    ip=$(aidc_egress_resolve "$host") || rc=$?
-    if [ "$rc" != 0 ]; then
-        err "cannot resolve ${host} here, so cannot tell it is on your network only: the server is exposed only at a private address, which aidc checks (does your network's DNS answer for the pages' domain?)"
-        return 1
-    fi
-    if ! mcp_private_ipv4 "$ip"; then
+    # its Squid (MCP-12, K8S-13). A name that already resolves (a public wildcard, a stale
+    # record) is checked here, before anything is made. A name that does not resolve yet is the
+    # usual case where the network's DNS answers for an Ingress's host only once it exists (a
+    # k8s_gateway-style server): mcp_expose_verify checks it after the Ingress is applied.
+    local ip
+    if ip=$(aidc_egress_resolve "$host" 2>/dev/null) && ! mcp_private_ipv4 "$ip"; then
         err "${host} resolves to ${ip}, a public address: every session could reach your MCP server through its proxy there; expose it only where the name resolves to your VPN/LAN (mcp.kubernetes.expose: none keeps it in the cluster)"
         return 1
     fi
+}
+
+# mcp_expose_verify: after the server's Ingress is applied, wait for its name to resolve where
+# this machine resolves it (up to AIDC_K8S_EXPOSE_DNS_WAIT seconds, default 90) and keep the
+# Ingress only when it leads to a private address; otherwise remove it and return 1, saying why
+# (the server keeps running in the cluster). The order matters: a DNS server that answers for
+# Ingress hosts has no record for the name until the Ingress exists.
+mcp_expose_verify() {
+    local host ip="" waited=0 wait_s
+    host=$(k8s_mcp_host)
+    wait_s="${AIDC_K8S_EXPOSE_DNS_WAIT:-90}"
+    while :; do
+        if ip=$(aidc_egress_resolve "$host" 2>/dev/null) && [ -n "$ip" ]; then break; fi
+        ip=""
+        [ "$waited" -lt "$wait_s" ] || break
+        sleep 3; waited=$((waited + 3))
+    done
+    if [ -n "$ip" ] && mcp_private_ipv4 "$ip"; then
+        info "on your network at https://${host}/mcp (${ip})"
+        return 0
+    fi
+    k8s_kubectl -n "$ns" delete ingress "$K8S_MCP_NAME" --ignore-not-found >/dev/null \
+        || err "and could not remove the server's Ingress: the cluster did not answer (kubectl -n ${ns} delete ingress ${K8S_MCP_NAME})"
+    if [ -z "$ip" ]; then
+        err "${host} did not resolve here within ${wait_s}s of its Ingress being made, so aidc cannot tell it is on your network only; the Ingress is removed and the server runs in the cluster only (does your network's DNS answer for names under ${AIDC_K8S_INGRESS_DOMAIN}, and does this machine ask it?)"
+    else
+        err "${host} resolves to ${ip}, a public address: every session could reach your MCP server through its proxy there; the Ingress is removed and the server runs in the cluster only"
+    fi
+    return 1
 }
 
 # mcp_private_ipv4 <ipv4>: 0 when the address is in the ranges the session proxy's NetworkPolicy
@@ -579,6 +606,7 @@ mcp_start() {
     if [ "$expose" = ingress ]; then
         k8s_render_mcp_expose | k8s_kubectl apply -f - >/dev/null \
             || die "the cluster did not take the server's Ingress at $(k8s_mcp_host)"
+        mcp_expose_verify || exit 1
     else
         k8s_kubectl -n "$ns" delete ingress "$K8S_MCP_NAME" --ignore-not-found >/dev/null \
             || err "could not remove the server's Ingress (mcp.kubernetes.expose is off): the cluster did not answer"

@@ -747,6 +747,7 @@ k8s_images_check() {
     # shellcheck disable=SC2064  # $ns and $name are this call's, fixed now
     trap "k8s_kubectl -n '$ns' delete deployment '$name' --ignore-not-found --wait=false >/dev/null 2>&1 || printf '[aidc] error: remove the image check by hand: kubectl -n %s delete deployment %s\\n' '$ns' '$name' >&2; exit 130" INT TERM HUP
     if ! k8s_render_image_check "$session" "$sel" "$roles" | k8s_kubectl apply -f - >/dev/null; then
+        trap - INT TERM HUP
         printf "[aidc] error: could not start the check of aidc %s's images in %s\n" "$AIDC_VERSION_TAG" "$ns" >&2
         return 1
     fi

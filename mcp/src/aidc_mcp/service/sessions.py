@@ -252,7 +252,7 @@ async def create(
         # nothing to a server in the cluster, and workspace is Docker's.
         if workspace or (repo and not GITHUB_REPO.fullmatch(repo)):
             audit.log_event("tool_call", tool="session_create", session=name,
-                      refused="repo_on_kubernetes")
+                      refused="repo_on_kubernetes", repo=repo or "", workspace=workspace or "")
             return com.envelope_err(
                 "the configured backend is kubernetes: name the repo as owner/name (or "
                 "https://github.com/owner/name); it must be on the user's disk already "
@@ -263,7 +263,7 @@ async def create(
             args += ["--repo", repo]
         args += ["--backend", create_backend]
         audit.log_event("tool_call", tool="session_create", session=name, profile=profile,
-                  backend=create_backend)
+                  backend=create_backend, repo=repo or "")
         return await create_session(name, args, progress, wants_mcp, mcp_server, mcp_path,
                                     mcp_bearer)
     if not repo:

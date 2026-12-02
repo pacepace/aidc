@@ -113,6 +113,8 @@ case "$*" in
           [ "${K_RELAY_LEFT:-}" = 1 ] && echo "egress deployment.apps/demo-egress-db-lan-example-org"; } | pick ;;
     *"get deployment -l app=git,aidc/session=git"*) [ "${K_GIT:-}" = 1 ] && printf '1\t2026-11-24T03:00:00Z\n' ;;
     *"get pod -l app=git"*) echo '{"items":[{"metadata":{"name":"git-7d9f-abc"}}]}' ;;
+    # What the git container finds at a path (lib.sh, k8s_repo_state): $K_REPO_STATE.
+    *"exec git-7d9f-abc -c git -- sh -c"*) echo "state=${K_REPO_STATE:-empty}" ;;
     *"AIDC_TAINT_RESPONSE"*) printf '%s' "${K_RESPONSE:-freeze}" ;;
     # The user's MCP server's Service: K_NO_MCP_SVC=1 until something applies it (then it has
     # an address); K_MCP_SVC_FAIL=1: no answer.
@@ -695,6 +697,11 @@ out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && K_REPO_ADD_FAIL=1 "$AIDC_R
 assert_has "run inside a working copy whose clone cannot be made (no git container, say): the create goes on" "exit=0" "$out"
 assert_has "...warning why, and how to get the repo later" "WARNING: could not put o/tool on your disk (above); the session starts at this folder's place on the disk instead" "$out"
 assert_eq "...the session at that folder's place on the disk, as before --repo existed" /home/alice/src/tool/sub "$(started_in)"
+mkdir -p "$WC/we\"ird"
+out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/we\"ird" && K_REPO_ADD_FAIL=1 "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
+assert_has "a fallback start folder with a quote in its name is refused like any other" "may not contain quotes, backslashes or newlines" "$out"
+assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
+rmdir "$WC/we\"ird"
 ln -s "$WC/sub" "$HOME/sub-link"
 : > "$REPO_ADD_LOG"
 out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$HOME/sub-link" && "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
@@ -719,11 +726,19 @@ out=$(K_IMAGES=missing run create demo --backend kubernetes --repo owner/app)
 assert_has "a --repo create that is refused for its images..." "images are not in the cluster's registry" "$out"
 assert_eq "...never clones first" "" "$(cat "$REPO_ADD_LOG")"
 : > "$REPO_ADD_LOG"
-out=$(AIDC_MCP_BACKEND=kubernetes K_REPOS="owner/app" run create demo --backend kubernetes --repo owner/app)
+out=$(AIDC_MCP_BACKEND=kubernetes K_REPOS="owner/app" K_REPO_STATE="repo https://github.com/owner/app" run create demo --backend kubernetes --repo owner/app)
 assert_eq "made by the MCP server (no rights to clone): a repo on the disk is used as it is" "" "$(cat "$REPO_ADD_LOG")"
 assert_eq "...the session starting in it" /home/alice/app "$(started_in)"
 out=$(AIDC_MCP_BACKEND=kubernetes K_REPOS="other/repo" run create demo --backend kubernetes --repo owner/app)
-assert_has "...one not on the disk is refused, saying how to add it" "owner/app is not on your disk yet: add it once from your machine" "$out"
+assert_has "...one not on the disk is refused, saying how to add it" "owner/app is not at /home/alice/app on your disk: add it once from your machine" "$out"
+out=$(AIDC_MCP_BACKEND=kubernetes K_REPOS="owner/app" K_REPO_STATE="empty" run create demo --backend kubernetes --repo owner/app)
+assert_has "...one on the list but cloned somewhere else (repo add --path) is refused, not started in an empty folder" \
+    "owner/app is not at /home/alice/app on your disk" "$out"
+assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
+out=$(AIDC_MCP_BACKEND=kubernetes K_REPOS="owner/app" K_REPO_STATE="unknown (the git container did not answer: x)" run create demo --backend kubernetes --repo owner/app)
+assert_has "...the git container not answering is said as that" "could not ask the git container what is at /home/alice/app" "$out"
+assert_not_has "...not as a repo to add (it may well be there)" "add it once" "$out"
+assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
 assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
 out=$(K_REPO_ADD_FAIL=1 run create demo --backend kubernetes --repo owner/app)
 assert_has "a clone that fails stops the create" "could not put owner/app on your disk" "$out"
@@ -731,6 +746,21 @@ assert_eq "...before anything of the session is made" "" "$(q 'select(.kind == "
 rm -rf "$HOME/src"
 
 echo "=== create at parity: this version's images, checked before anything is applied ==="
+# Stopped while the check waits, its Deployment goes with it (lib.sh, k8s_images_check's own trap).
+: > "$K_APPLIED"; : > "$K_LOG"
+# In its own process group, signalled as a whole, as a terminal's Ctrl-C or hang-up does.
+(cd "$HOME/code/proj" && K_IMAGES=pending AIDC_K8S_IMAGE_CHECK_WAIT=300 exec setsid "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes > "$SCRATCH/stop.out" 2>&1 </dev/null) &
+stop_pid=$!
+for _ in $(seq 1 100); do grep -q 'name: demo-image-check' "$K_APPLIED" 2>/dev/null && break; sleep 0.2; done
+sleep 0.5
+# bash runs its trap once the command in the foreground (the check's sleep between looks) returns,
+# so wait for it.
+kill -TERM -- "-$stop_pid" 2>/dev/null
+for _ in $(seq 1 100); do grep -q 'delete deployment demo-image-check --ignore-not-found --wait=false' "$K_LOG" && break; sleep 0.2; done
+wait "$stop_pid" 2>/dev/null
+assert_has "a create stopped while the image check waits removes the check" \
+    "delete deployment demo-image-check --ignore-not-found --wait=false" "$(cat "$K_LOG")"
+assert_eq "...and makes nothing of the session" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
 VER=$(head -n1 "$AIDC_ROOT/VERSION")
 out=$(run create demo --backend kubernetes)
 assert_eq "the first thing applied is the image check" "demo-image-check" \

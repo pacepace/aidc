@@ -278,8 +278,11 @@ class TestSessionCreateBackend:
         for given in ("owner/app", "https://github.com/owner/app.git"):
             rec = []
             _patch_cli(monkeypatch, {"exit": 0, "stdout": "ready", "stderr": ""}, record=rec)
+            events = []
+            monkeypatch.setattr(ses.audit, "log_event", lambda kind, **f: events.append((kind, f)))
             res = await _create_tool(monkeypatch)(name="proj", repo=given, ctx=None)
             assert res["ok"] is True, given
+            assert ("tool_call", given) in [(k, f.get("repo")) for k, f in events], given
             assert rec[0][0] == ["create", "proj", "--profile", "multi", "--repo", given,
                                  "--backend", "kubernetes"]
 

@@ -278,7 +278,6 @@ else
 fi
 REPO_DISK_PATH="${_repo#* }"
 unset _repo _top _pre
-case "$REPO_PATH" in *[\"\\]*|*$'\n'*) die "the repo path may not contain quotes, backslashes or newlines" ;; esac
 
 ns=$(k8s_user_ns "$AIDC_K8S_USER")
 # Each read below tells "not there" (an empty answer) from "the cluster did not answer" (kubectl
@@ -336,9 +335,18 @@ k8s_images_check "$ns" "$NAME" "$sel" || die "nothing of the session was made"
 # git container's one-shot pods: the repo must already be on the disk, added from a machine.
 if [ -n "$REPO_SLUG" ]; then
     if [ -n "${AIDC_MCP_BACKEND:-}" ]; then
+        # The list of added repos holds names, not places: the git container is asked what is
+        # at the path the session would start in, and it must be that repo.
+        _not_there="${REPO_SLUG} is not at ${REPO_DISK_PATH} on your disk: add it once from your machine (aidc create <name> --repo ${REPO_SLUG}, or aidc repo add ${REPO_SLUG}); nothing of the session was made"
         k8s_git_repos_read "$ns" || exit 1
-        printf '%s\n' "$K8S_GIT_REPOS" | grep -qixF -- "$REPO_SLUG" \
-            || die "${REPO_SLUG} is not on your disk yet: add it once from your machine (aidc create <name> --repo ${REPO_SLUG}, or aidc repo add ${REPO_SLUG}); nothing of the session was made"
+        printf '%s\n' "$K8S_GIT_REPOS" | grep -qixF -- "$REPO_SLUG" || die "$_not_there"
+        _gpod=$(k8s_git_pod "$ns") || die "cannot reach the git container to find ${REPO_SLUG} on your disk; nothing of the session was made"
+        case "$(k8s_repo_state "$ns" "$_gpod" "$REPO_DISK_PATH")" in
+            "repo https://github.com/${REPO_SLUG}"|"repo https://github.com/${REPO_SLUG}.git") ;;
+            unknown*) die "could not ask the git container what is at ${REPO_DISK_PATH} (aidc git status says whether it runs); nothing of the session was made" ;;
+            *) die "$_not_there" ;;
+        esac
+        unset _not_there _gpod
     elif ! bash "${AIDC_K8S_REPO_ADD:-$AIDC_SCRIPTS/k8s/repo-add.sh}" "$REPO_SLUG" --path "$REPO_DISK_PATH" </dev/null; then
         # Asked for with --repo: no session without it. Picked up from the folder it was run in:
         # the session starts at that folder's place on the disk, as before, saying why.
@@ -348,6 +356,9 @@ if [ -n "$REPO_SLUG" ]; then
         REPO_PATH="$REPO_FALLBACK"
     fi
 fi
+# Every place REPO_PATH was set above (the clone's, the folder's, the fallback) is checked here,
+# before it goes into the session's manifest.
+case "$REPO_PATH" in *[\"\\]*|*$'\n'*) die "the repo path may not contain quotes, backslashes or newlines" ;; esac
 # A freeze on the cluster is done by the user's MCP server (it cuts a tainted session's egress
 # and marks it frozen: docs/design-12-kubernetes.md, the policy sidecar pokes it). With none
 # running a taint is detected but nothing freezes the session until one starts: said here, once.

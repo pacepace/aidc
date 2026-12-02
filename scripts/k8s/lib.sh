@@ -742,6 +742,10 @@ k8s_images_check() {
     # A check an interrupted create left (perhaps of another version) must not answer for this
     # one: it goes first.
     k8s_kubectl -n "$ns" delete deployment "$name" --ignore-not-found --wait=true >/dev/null 2>&1 || true
+    # Stopped while it waits (Ctrl-C, kill, a dropped connection), the check's Deployment goes with
+    # it, whoever called it: never left in the namespace retrying a pull.
+    # shellcheck disable=SC2064  # $ns and $name are this call's, fixed now
+    trap "k8s_kubectl -n '$ns' delete deployment '$name' --ignore-not-found --wait=false >/dev/null 2>&1 || printf '[aidc] error: remove the image check by hand: kubectl -n %s delete deployment %s\\n' '$ns' '$name' >&2; exit 130" INT TERM HUP
     if ! k8s_render_image_check "$session" "$sel" "$roles" | k8s_kubectl apply -f - >/dev/null; then
         printf "[aidc] error: could not start the check of aidc %s's images in %s\n" "$AIDC_VERSION_TAG" "$ns" >&2
         return 1
@@ -767,6 +771,7 @@ k8s_images_check() {
         sleep 2
         i=$((i + 2))
     done
+    trap - INT TERM HUP
     if ! out=$(k8s_kubectl -n "$ns" delete deployment "$name" --ignore-not-found --wait=false 2>&1 >/dev/null); then
         printf '[aidc] WARNING: the image check %s in %s could not be removed (%s): kubectl -n %s delete deployment %s\n' \
             "$name" "$ns" "$out" "$ns" "$name" >&2
@@ -776,7 +781,7 @@ k8s_images_check() {
         printf '%s\n' "$missing" | while read -r role why; do
             printf '[aidc] error: the cluster cannot pull %s/aidc/%s:%s: %s\n' "$AIDC_K8S_REGISTRY_PULL" "$role" "$AIDC_VERSION_TAG" "$why" >&2
         done
-        printf "[aidc] error: aidc %s's images are not in the cluster's registry: run aidc k8s build (an admin's step, after each aidc update); aidc k8s check says whether the registry runs. Nothing was made or changed.\n" "$AIDC_VERSION_TAG" >&2
+        printf "[aidc] error: aidc %s's images are not in the cluster's registry: run aidc k8s build (an admin's step, after each aidc update); aidc k8s check says whether the registry runs\n" "$AIDC_VERSION_TAG" >&2
         return 1
     fi
     pending=""

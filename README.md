@@ -869,7 +869,7 @@ why. On a cluster:
   (umask 002), so the git container can tidy their worktrees. `aidc git status` warns when its
   private copies take more than `git.storage_warn` (default 1Gi; `kubernetes.git_storage_warn`
   is still read when that is not set).
-- `aidc create <name> --backend kubernetes [--profile P] [--cpu N] [--memory Q] [--cpu-limit N]
+- `aidc create <name> --backend kubernetes [--repo REPO] [--profile P] [--cpu N] [--memory Q] [--cpu-limit N]
   [--memory-limit Q] [--resume|--no-resume] [--trust-repo-config]`: a session in the cluster, in
   your namespace. `--cpu`/`--memory` are what
   it is guaranteed, the limits what it may use when the node has room (defaults below); a request

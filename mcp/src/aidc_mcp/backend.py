@@ -454,7 +454,7 @@ def create_backend() -> str:
     the one the CLI this server runs would read (same HOME), not the /aidc-config mount:
     inside the aidc-mcp container the dispatcher does not see that mount and creates on
     Docker, and session_create must agree with it, because the two backends take different
-    create arguments (the Kubernetes create refuses --repo)."""
+    create arguments (the Kubernetes create takes --repo as owner/name)."""
     if _k8s():
         return KUBERNETES
     path = Path(os.environ.get("HOME", "")) / ".config" / "aidc" / "config.yaml"

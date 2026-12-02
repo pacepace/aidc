@@ -130,7 +130,7 @@ while [ $# -gt 0 ]; do
         # Docker's flags a cluster session deliberately lacks, each refused with its reason
         # (README, "Docker and Kubernetes").
         --workspace|--workspace=*)
-            die "--workspace is not used on the kubernetes backend: the session sees your whole disk and starts at the current directory's place on it. Add repos with \`aidc repo add <owner/name>\`" ;;
+            die "--workspace is not used on the kubernetes backend: the session sees your whole disk. Name the repo to work in with --repo <owner/name or your local copy>" ;;
         --egress|--egress=*)
             die "--egress is Docker's: a cluster session's NetworkPolicy lockdown is always on, so its traffic always goes through squid (--egress-tcp relays one TCP destination; --network reaches another namespace)" ;;
         -*) die "unknown flag: $1 (not supported on the kubernetes backend; see aidc create --backend kubernetes --help)" ;;
@@ -248,32 +248,36 @@ unset _seen _spec _hc _p _dns _d _n _why _ip
 
 # The repo the session works in: --repo, else the local working copy the current directory is in
 # when its origin is on GitHub (lib.sh, k8s_repo_for: "<owner/name> <path on the disk>").
-_repo=""
+_repo="" REPO_SLUG="" REPO_FALLBACK=""
 if [ -n "${REPO_ARG:-}" ]; then
     _repo=$(k8s_repo_for "$REPO_ARG") || exit 1
 elif _top=$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null); then
-    _repo=$(k8s_repo_for "$_top" 2>/dev/null) || _repo=""
-fi
-if [ -n "$_repo" ]; then
-    REPO_SLUG="${_repo%% *}"
-    REPO_PATH="${_repo#* }"
-    info "repo: ${REPO_SLUG} at ${REPO_PATH} on your disk"
-    if ! bash "${AIDC_K8S_REPO_ADD:-$AIDC_SCRIPTS/k8s/repo-add.sh}" "$REPO_SLUG" --path "$REPO_PATH" </dev/null; then
-        # Asked for with --repo: no session without it. Picked up from the folder it was run in:
-        # the session starts at that folder's place on the disk, as before, saying why.
-        [ -z "${REPO_ARG:-}" ] || die "could not put ${REPO_SLUG} on your disk (above); nothing of the session was made"
-        info "WARNING: could not put ${REPO_SLUG} on your disk (above); the session starts at this folder's place on the disk instead (aidc create --repo ${REPO_SLUG} once it can)"
+    if ! _repo=$(k8s_repo_for "$_top" 2>&1); then
+        # The folder is in a working copy the cluster cannot take (not from GitHub, not under
+        # home): said, and the session starts at the folder's place on the disk as before.
+        info "this folder's repo is not used: ${_repo#\[aidc\] error: }; the session starts at the folder's place on the disk"
         _repo=""
     fi
 fi
 if [ -n "$_repo" ]; then
-    # Started from a folder inside the local copy: the same folder inside the clone.
-    if [ -z "${REPO_ARG:-}" ] && [ "$PWD" != "$_top" ]; then REPO_PATH="${REPO_PATH}${PWD#"$_top"}"; fi
+    REPO_SLUG="${_repo%% *}"
+    REPO_PATH="${_repo#* }"
+    # Started from a folder inside the local copy, no --repo: the same folder inside the clone
+    # (git's own prefix, so a symlink on the way here does not lose it).
+    if [ -z "${REPO_ARG:-}" ]; then
+        _pre=$(git -C "$PWD" rev-parse --show-prefix 2>/dev/null || true)
+        _pre="${_pre%/}"
+        [ -z "$_pre" ] || REPO_PATH="${REPO_PATH}/${_pre}"
+        # Should the clone not be made below, the session starts where it would have before.
+        REPO_FALLBACK=$(k8s_cluster_repo_path "$PWD" 2>/dev/null || true)
+    fi
+    info "repo: ${REPO_SLUG} at ${_repo#* } on your disk"
 else
     REPO_PATH=$(k8s_cluster_repo_path "$PWD") \
         || die "run aidc create from under your home directory (${HOME}) or /home/${AIDC_K8S_USER}, or name the repo with --repo: the session starts at the same place on your disk (got ${PWD})"
 fi
-unset _repo _top
+REPO_DISK_PATH="${_repo#* }"
+unset _repo _top _pre
 case "$REPO_PATH" in *[\"\\]*|*$'\n'*) die "the repo path may not contain quotes, backslashes or newlines" ;; esac
 
 ns=$(k8s_user_ns "$AIDC_K8S_USER")
@@ -326,9 +330,24 @@ sel=$(k8s_node_selector) || exit 1
 # A create stopped half way through the check removes its Deployment as it goes. One left anyway
 # is removed by `aidc clean-env <name>` (it carries the session's label) or by the next create of
 # that name (k8s_images_check deletes it first); not by aidc kill, which finds no session in it.
-trap 'k8s_kubectl -n "$ns" delete deployment "${NAME}-image-check" --ignore-not-found --wait=false >/dev/null || err "remove the image check by hand: kubectl -n ${ns} delete deployment ${NAME}-image-check"; exit 130' INT TERM
-k8s_images_check "$ns" "$NAME" "$sel" || exit 1
-trap - INT TERM
+k8s_images_check "$ns" "$NAME" "$sel" || die "nothing of the session was made"
+# The repo onto the disk, once every check above has passed, so a create that is refused never
+# clones first. In the user's MCP server (it creates sessions too) its credentials cannot run the
+# git container's one-shot pods: the repo must already be on the disk, added from a machine.
+if [ -n "$REPO_SLUG" ]; then
+    if [ -n "${AIDC_MCP_BACKEND:-}" ]; then
+        k8s_git_repos_read "$ns" || exit 1
+        printf '%s\n' "$K8S_GIT_REPOS" | grep -qixF -- "$REPO_SLUG" \
+            || die "${REPO_SLUG} is not on your disk yet: add it once from your machine (aidc create <name> --repo ${REPO_SLUG}, or aidc repo add ${REPO_SLUG}); nothing of the session was made"
+    elif ! bash "${AIDC_K8S_REPO_ADD:-$AIDC_SCRIPTS/k8s/repo-add.sh}" "$REPO_SLUG" --path "$REPO_DISK_PATH" </dev/null; then
+        # Asked for with --repo: no session without it. Picked up from the folder it was run in:
+        # the session starts at that folder's place on the disk, as before, saying why.
+        [ -z "${REPO_ARG:-}" ] || die "could not put ${REPO_SLUG} on your disk (above); nothing of the session was made"
+        [ -n "$REPO_FALLBACK" ] || die "could not put ${REPO_SLUG} on your disk (above); nothing of the session was made"
+        info "WARNING: could not put ${REPO_SLUG} on your disk (above); the session starts at this folder's place on the disk instead (aidc create --repo ${REPO_SLUG} once it can)"
+        REPO_PATH="$REPO_FALLBACK"
+    fi
+fi
 # A freeze on the cluster is done by the user's MCP server (it cuts a tainted session's egress
 # and marks it frozen: docs/design-12-kubernetes.md, the policy sidecar pokes it). With none
 # running a taint is detected but nothing freezes the session until one starts: said here, once.

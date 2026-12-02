@@ -271,7 +271,20 @@ class TestSessionCreateBackend:
         assert res["ok"] is True and rec[0][0][-2:] == ["--backend", "k8s"]
         assert "--repo" not in rec[0][0]
 
-    async def test_a_repo_given_on_kubernetes_is_refused_naming_repo_add(self, monkeypatch):
+    async def test_a_github_repo_on_kubernetes_is_passed_on_as_the_cli_takes_it(self, monkeypatch):
+        """On the cluster session_create starts the session in a repo on the user's disk, named
+        owner/name or by its GitHub URL, as `aidc create --repo` does (owner ruling 2026-12-02)."""
+        _configure_backend("kubernetes")
+        for given in ("owner/app", "https://github.com/owner/app.git"):
+            rec = []
+            _patch_cli(monkeypatch, {"exit": 0, "stdout": "ready", "stderr": ""}, record=rec)
+            res = await _create_tool(monkeypatch)(name="proj", repo=given, ctx=None)
+            assert res["ok"] is True, given
+            assert rec[0][0] == ["create", "proj", "--profile", "multi", "--repo", given,
+                                 "--backend", "kubernetes"]
+
+    async def test_a_path_or_a_workspace_on_kubernetes_is_refused_saying_what_it_takes(
+            self, monkeypatch):
         _configure_backend("kubernetes")
 
         def boom(*a, **k):
@@ -279,10 +292,11 @@ class TestSessionCreateBackend:
 
         monkeypatch.setattr(com, "run_cli", boom)
         create = _create_tool(monkeypatch)
-        for kwargs in ({"repo": "/home/u/app"}, {"workspace": "/home/u"}):
+        for kwargs in ({"repo": "/home/u/app"}, {"workspace": "/home/u"},
+                       {"repo": "owner/app", "workspace": "/home/u"}):
             res = await create(name="proj", ctx=None, **kwargs)
             assert (res["ok"], res["error_code"]) == (False, "invalid_argument"), kwargs
-            assert "aidc repo add" in res["error"] and "worktree" in res["error"]
+            assert "owner/name" in res["error"], kwargs
 
     async def test_a_cluster_server_creates_in_its_cluster_with_time_to_wait(self, monkeypatch):
         """The per-user server in the cluster creates the user's sessions there, whatever a

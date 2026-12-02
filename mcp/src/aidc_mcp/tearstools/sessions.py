@@ -40,9 +40,9 @@ class SessionCreate(AidcTool):
             name: session name (must match `^[a-z0-9][a-z0-9-]{0,30}$`)
             profile: python|node|go|rust|multi (default: multi)
             repo: absolute host path to mount (required on the Docker backend). On the
-                Kubernetes backend leave it and workspace empty: the session sees the
-                user's whole disk, repos are added with `aidc repo add`, and the session
-                makes its own worktree in one.
+                Kubernetes backend, owner/name (or its GitHub URL) of a repo already on the
+                user's disk, to start the session in; empty starts it in the user's home.
+                The session makes its own worktree in the repo.
             workspace: optional parent dir for sibling-repo access (Docker only)
             mcp_server: optional. With mcp_path and mcp_bearer: an MCP server on your
                 own API for the session's Claude, as session_mcp_set gives one.

@@ -71,6 +71,8 @@ pick() {
 }
 ARGS="$*"
 case "$*" in
+    # The list of added repos (lib.sh, k8s_git_repos_read): $K_REPOS, one owner/name a line.
+    *"get configmap git-repos"*) [ -n "${K_REPOS:-}" ] && jq -n -c --arg r "$K_REPOS" '{"metadata":{"resourceVersion":"1"},"data":{"repos":$r}}'; exit 0 ;;
     # The user's MCP server's Deployment (k8s_deployment_state): not there unless
     # K_MCP_RUNNING=1; K_MCP_READ_FAIL=1: no answer.
     *"get deployment aidc-mcp "*) [ "${K_MCP_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
@@ -614,9 +616,9 @@ assert_has "a create run outside the home directory is refused (the session star
     "run aidc create from under your home directory" "$out"
 assert_eq "and applies nothing" "" "$(cat "$K_APPLIED")"
 out=$(run create demo --backend kubernetes --workspace /tmp)
-assert_has "--workspace is refused with the reason (the session sees the whole disk; repos come from aidc repo add)" \
+assert_has "--workspace is refused with the reason (the session sees the whole disk)" \
     "--workspace is not used on the kubernetes backend: the session sees your whole disk" "$out"
-assert_has "...naming aidc repo add" "aidc repo add" "$out"
+assert_has "...pointing at --repo, the way to name the repo to work in" "with --repo <owner/name or your local copy>" "$out"
 assert_has "...and create stops" "exit=1" "$out"
 assert_eq "...applying nothing" "" "$(cat "$K_APPLIED")"
 for args in "--egress direct" "--egress=proxied"; do
@@ -670,6 +672,8 @@ out=$(run create demo --backend kubernetes --repo owner/app)
 assert_eq "--repo owner/name: the git container clones it to /home/<user>/<name> first" \
     "owner/app --path /home/alice/app" "$(cat "$REPO_ADD_LOG")"
 assert_eq "...and the session starts in it" /home/alice/app "$(started_in)"
+assert_eq "...with no folder made on this machine for it" "" "$(ls -d "$HOME/app" 2>/dev/null)"
+assert_has "...ending with the one command to get in" "attach: aidc attach demo" "$out"
 assert_has "...saying where" "repo: owner/app at /home/alice/app on your disk" "$out"
 : > "$REPO_ADD_LOG"
 out=$(run create demo --backend kubernetes --repo https://github.com/owner/app.git)
@@ -686,12 +690,23 @@ out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && "$AIDC_ROOT/scripts/aidc" 
 assert_eq "run inside a local working copy, no --repo: that repo is taken" \
     "o/tool --path /home/alice/src/tool" "$(cat "$REPO_ADD_LOG")"
 assert_eq "...the session starting in the same folder of the clone" /home/alice/src/tool/sub "$(started_in)"
-assert_not_has "...with no folder made on this machine for it" "mkdir" "$(cat "$K_LOG" | grep -v 'kubectl' || true)"
+assert_eq "...with nothing made on this machine for it" "sub" "$(ls "$WC")"
 out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && K_REPO_ADD_FAIL=1 "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
 assert_has "run inside a working copy whose clone cannot be made (no git container, say): the create goes on" "exit=0" "$out"
 assert_has "...warning why, and how to get the repo later" "WARNING: could not put o/tool on your disk (above); the session starts at this folder's place on the disk instead" "$out"
 assert_eq "...the session at that folder's place on the disk, as before --repo existed" /home/alice/src/tool/sub "$(started_in)"
+ln -s "$WC/sub" "$HOME/sub-link"
+: > "$REPO_ADD_LOG"
+out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$HOME/sub-link" && "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
+assert_eq "run from a folder of the working copy reached through a symlink: still that folder of the clone" \
+    /home/alice/src/tool/sub "$(started_in)"
+rm -f "$HOME/sub-link"
 git -C "$WC" remote set-url origin https://gitlab.example.com/o/tool.git
+: > "$REPO_ADD_LOG"
+out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
+assert_has "run inside a working copy that is not from GitHub, no --repo: said why its repo is not used" \
+    "this folder's repo is not used:" "$out"
+assert_eq "...nothing cloned, the session at the folder's place as before" "|/home/alice/src/tool/sub" "$(cat "$REPO_ADD_LOG")|$(started_in)"
 : > "$REPO_ADD_LOG"
 out=$(run create demo --backend kubernetes --repo "$WC")
 assert_has "a working copy from somewhere other than GitHub is refused, saying why" "not GitHub: the cluster gets a repo from GitHub" "$out"
@@ -699,6 +714,17 @@ assert_eq "...nothing cloned" "" "$(cat "$REPO_ADD_LOG")"
 assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
 out=$(run create demo --backend kubernetes --repo not/a/repo/at/all)
 assert_has "--repo that is neither a working copy nor a GitHub repo is refused" "neither a local working copy nor a GitHub repo" "$out"
+: > "$REPO_ADD_LOG"
+out=$(K_IMAGES=missing run create demo --backend kubernetes --repo owner/app)
+assert_has "a --repo create that is refused for its images..." "images are not in the cluster's registry" "$out"
+assert_eq "...never clones first" "" "$(cat "$REPO_ADD_LOG")"
+: > "$REPO_ADD_LOG"
+out=$(AIDC_MCP_BACKEND=kubernetes K_REPOS="owner/app" run create demo --backend kubernetes --repo owner/app)
+assert_eq "made by the MCP server (no rights to clone): a repo on the disk is used as it is" "" "$(cat "$REPO_ADD_LOG")"
+assert_eq "...the session starting in it" /home/alice/app "$(started_in)"
+out=$(AIDC_MCP_BACKEND=kubernetes K_REPOS="other/repo" run create demo --backend kubernetes --repo owner/app)
+assert_has "...one not on the disk is refused, saying how to add it" "owner/app is not on your disk yet: add it once from your machine" "$out"
+assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
 out=$(K_REPO_ADD_FAIL=1 run create demo --backend kubernetes --repo owner/app)
 assert_has "a clone that fails stops the create" "could not put owner/app on your disk" "$out"
 assert_eq "...before anything of the session is made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"

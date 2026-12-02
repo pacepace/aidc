@@ -114,6 +114,7 @@ case "$*" in
     *"get ingress aidc-mcp"*) printf '%s' "${K_EXPOSED:-}" ;;
     *"get ingress -o json"*) printf '%s' "${K_INGRESSES:-{\"items\":[]\}}" ;;
     *"delete secret"*) [ "${K_DELETE_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; } ;;
+    *"delete ingress"*) [ "${K_INGRESS_DELETE_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; } ;;
     *" logs "*) echo "the server's log" ;;
 esac
 exit 0
@@ -140,7 +141,15 @@ case "$2" in
     api.cluster.test) echo "192.0.2.20      STREAM api.cluster.test" ;;
     orchestrator.example.org) echo "198.51.100.40   STREAM orchestrator.example.org" ;;
     local.test) echo "127.0.0.1       STREAM local.test" ;;
-    mcp-alice.pages.example.org) [ "${K_MCP_IP:-192.168.1.50}" = none ] || echo "${K_MCP_IP:-192.168.1.50}   STREAM mcp-alice.pages.example.org" ;;
+    # K_MCP_IP=after: no record until the server's Ingress is applied (a DNS server that answers
+    # for Ingress hosts), then 10.9.9.9.
+    mcp-alice.pages.example.org)
+        case "${K_MCP_IP:-192.168.1.50}" in
+            none) : ;;
+            after) grep -q 'kind: Ingress' "$K_APPLIED" 2>/dev/null && echo "10.9.9.9   STREAM mcp-alice.pages.example.org" ;;
+            after-public) grep -q 'kind: Ingress' "$K_APPLIED" 2>/dev/null && echo "203.0.113.9   STREAM mcp-alice.pages.example.org" ;;
+            *) echo "${K_MCP_IP:-192.168.1.50}   STREAM mcp-alice.pages.example.org" ;;
+        esac ;;
 esac
 GETENT_K8S_MCP_x41
 chmod +x "$SCRATCH/bin/kubectl" "$SCRATCH/bin/docker" "$SCRATCH/bin/getent"
@@ -338,8 +347,61 @@ out=$(K_MCP_IP=203.0.113.80 run start)
 assert_has "a name that resolves to a public address is refused (every session's proxy could reach it there)" \
     "mcp-alice.pages.example.org resolves to 203.0.113.80, a public address" "$out"
 assert_eq "...before anything is applied" "" "$(q 'select(.kind == "Deployment") | .metadata.name')"
-out=$(K_MCP_IP=none run start)
-assert_has "a name that does not resolve here is refused (aidc cannot tell it is private)" "cannot resolve mcp-alice.pages.example.org here" "$out"
+assert_has "...and an Ingress of the server's own left from before is removed, not left reachable" \
+    "delete ingress aidc-mcp --ignore-not-found" "$(cat "$K_LOG")"
+out=$(K_MCP_IP=after run start)
+assert_has "a name the network's DNS answers only once its Ingress exists is served" "exit=0" "$out"
+assert_has "...and said, with where" "on your network at https://mcp-alice.pages.example.org/mcp (10.9.9.9)" "$out"
+assert_not_has "...its Ingress kept" "delete ingress aidc-mcp" "$(cat "$K_LOG")"
+out=$(K_MCP_IP=none AIDC_K8S_EXPOSE_DNS_WAIT=0 run start)
+assert_has "a name that never resolves fails the start, saying why" \
+    "mcp-alice.pages.example.org did not resolve here within 0s of its Ingress being made" "$out"
+assert_has "...exit 1" "exit=1" "$out"
+assert_has "...and its Ingress is removed (aidc cannot tell it is private)" "delete ingress aidc-mcp --ignore-not-found" "$(cat "$K_LOG")"
+# Interrupted while it waits for the name, the unchecked Ingress goes (TERM: a background job
+# ignores INT). The start runs in the background until its Ingress is applied, then is stopped.
+: > "$K_APPLIED"; : > "$K_LOG"
+K_MCP_IP=none AIDC_K8S_EXPOSE_DNS_WAIT=300 "$AIDC_ROOT/scripts/aidc" mcp start > "$SCRATCH/trap.out" 2>&1 </dev/null &
+trap_pid=$!
+for _ in $(seq 1 100); do grep -q 'kind: Ingress' "$K_APPLIED" 2>/dev/null && break; sleep 0.2; done
+sleep 0.5
+kill -TERM "$trap_pid" 2>/dev/null
+wait "$trap_pid"; trap_rc=$?
+assert_eq "interrupted while it waits for the name: exit 130" 130 "$trap_rc"
+assert_has "...the unchecked Ingress is removed" "delete ingress aidc-mcp --ignore-not-found" "$(cat "$K_LOG")"
+assert_has "...and it says so" "stopped before its name was checked: the server's Ingress is removed" "$(cat "$SCRATCH/trap.out")"
+# stop_waiting_start <signal> [env...]: start in the background, waiting for a name that never
+# resolves, and send the signal once its Ingress is applied; the exit status in $stop_rc.
+stop_waiting_start() {
+    local sig="$1" pid; shift
+    : > "$K_APPLIED"; : > "$K_LOG"
+    env "$@" K_MCP_IP=none AIDC_K8S_EXPOSE_DNS_WAIT=300 "$AIDC_ROOT/scripts/aidc" mcp start > "$SCRATCH/trap.out" 2>&1 </dev/null &
+    pid=$!
+    for _ in $(seq 1 100); do grep -q 'kind: Ingress' "$K_APPLIED" 2>/dev/null && break; sleep 0.2; done
+    sleep 0.5
+    kill "-$sig" "$pid" 2>/dev/null
+    wait "$pid"; stop_rc=$?
+}
+stop_waiting_start HUP
+assert_eq "a dropped connection (HUP) while it waits: exit 130" 130 "$stop_rc"
+assert_has "...the unchecked Ingress is removed" "delete ingress aidc-mcp --ignore-not-found" "$(cat "$K_LOG")"
+stop_waiting_start TERM K_INGRESS_DELETE_FAIL=1
+assert_not_has "stopped while the cluster cannot delete the Ingress: it does not say it is removed" \
+    "the server's Ingress is removed" "$(cat "$SCRATCH/trap.out")"
+assert_has "...it gives the command to delete it by hand" \
+    "could not remove the server's Ingress (the cluster did not answer): kubectl -n aidc-u-alice delete ingress aidc-mcp" "$(cat "$SCRATCH/trap.out")"
+out=$(AIDC_K8S_EXPOSE_DNS_WAIT=30s run start)
+assert_has "a wait that is not a whole number of seconds is refused, not replaced" \
+    "AIDC_K8S_EXPOSE_DNS_WAIT 30s: expected a whole number of seconds" "$out"
+assert_eq "...before anything is applied" "" "$(q 'select(.kind == "Deployment") | .metadata.name')"
+out=$(K_MCP_IP=none AIDC_K8S_EXPOSE_DNS_WAIT=0 K_INGRESS_DELETE_FAIL=1 run start)
+assert_has "a name that never resolves while the Ingress cannot be deleted says so, not that it is removed" \
+    "the server's Ingress could not be removed (above)" "$out"
+out=$(K_MCP_IP=after-public run start)
+assert_has "a name that appears with its Ingress but at a public address is refused" \
+    "mcp-alice.pages.example.org resolves to 203.0.113.9, a public address" "$out"
+assert_has "...its Ingress removed" "delete ingress aidc-mcp --ignore-not-found" "$(cat "$K_LOG")"
+assert_has "...exit 1" "exit=1" "$out"
 for ip in 10.1.2.3 172.20.0.9 100.100.1.2; do
     out=$(K_MCP_IP=$ip run start)
     assert_has "a name on the VPN/LAN (${ip}) is served" "exit=0" "$out"

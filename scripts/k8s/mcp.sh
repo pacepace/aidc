@@ -326,6 +326,25 @@ mcp_expose_mode() {
     esac
 }
 
+# mcp_expose_remove: delete the server's Ingress. Returns 0 when it is gone (or was never
+# there); otherwise says so, with the command to delete it by hand, and returns 1. The one way the
+# server's Ingress is removed, so no caller reports it gone when the cluster did not answer.
+mcp_expose_remove() {
+    k8s_kubectl -n "$ns" delete ingress "$K8S_MCP_NAME" --ignore-not-found >/dev/null 2>&1 && return 0
+    err "could not remove the server's Ingress (the cluster did not answer): kubectl -n ${ns} delete ingress ${K8S_MCP_NAME}"
+    return 1
+}
+
+# mcp_expose_wait_seconds: AIDC_K8S_EXPOSE_DNS_WAIT (seconds, default 90); returns 1, saying why,
+# when it is not a whole number of seconds.
+mcp_expose_wait_seconds() {
+    local w="${AIDC_K8S_EXPOSE_DNS_WAIT:-90}"
+    case "$w" in
+        ''|*[!0-9]*) err "AIDC_K8S_EXPOSE_DNS_WAIT ${w}: expected a whole number of seconds (e.g. 90)"; return 1 ;;
+    esac
+    printf '%s' "$w"
+}
+
 # mcp_expose_check: whether the cluster can serve the server at k8s_mcp_host (MCP-11: an
 # exposure the config asks for that cannot be served is refused, not skipped). Returns 1, saying
 # why.
@@ -345,17 +364,45 @@ mcp_expose_check() {
     fi
     # On the VPN/LAN only: a session's proxy may reach any public address (and no private one),
     # so a name that leads to a public address would let every session reach the server through
-    # its Squid (MCP-12, K8S-13). Checked where this machine resolves it.
-    local ip rc=0
-    ip=$(aidc_egress_resolve "$host") || rc=$?
-    if [ "$rc" != 0 ]; then
-        err "cannot resolve ${host} here, so cannot tell it is on your network only: the server is exposed only at a private address, which aidc checks (does your network's DNS answer for the pages' domain?)"
-        return 1
-    fi
-    if ! mcp_private_ipv4 "$ip"; then
+    # its Squid (MCP-12, K8S-13). A name that already resolves (a public wildcard, a stale
+    # record) is checked here, before anything is made. A name that does not resolve yet is the
+    # usual case where the network's DNS answers for an Ingress's host only once it exists (a
+    # k8s_gateway-style server): mcp_expose_verify checks it after the Ingress is applied.
+    mcp_expose_wait_seconds >/dev/null || return 1
+    local ip
+    if ip=$(aidc_egress_resolve "$host" 2>/dev/null) && ! mcp_private_ipv4 "$ip"; then
         err "${host} resolves to ${ip}, a public address: every session could reach your MCP server through its proxy there; expose it only where the name resolves to your VPN/LAN (mcp.kubernetes.expose: none keeps it in the cluster)"
         return 1
     fi
+}
+
+# mcp_expose_verify: after the server's Ingress is applied, wait for its name to resolve where
+# this machine resolves it (up to AIDC_K8S_EXPOSE_DNS_WAIT seconds, default 90) and keep the
+# Ingress only when it leads to a private address; otherwise remove it and return 1, saying why
+# (the server keeps running in the cluster). The order matters: a DNS server that answers for
+# Ingress hosts has no record for the name until the Ingress exists.
+mcp_expose_verify() {
+    local host ip="" waited=0 wait_s
+    host=$(k8s_mcp_host)
+    wait_s=$(mcp_expose_wait_seconds) || return 1
+    while :; do
+        if ip=$(aidc_egress_resolve "$host" 2>/dev/null) && [ -n "$ip" ]; then break; fi
+        ip=""
+        [ "$waited" -lt "$wait_s" ] || break
+        sleep 3; waited=$((waited + 3))
+    done
+    if [ -n "$ip" ] && mcp_private_ipv4 "$ip"; then
+        info "on your network at https://${host}/mcp (${ip})"
+        return 0
+    fi
+    local gone="the Ingress is removed and the server runs in the cluster only"
+    mcp_expose_remove || gone="the server's Ingress could not be removed (above)"
+    if [ -z "$ip" ]; then
+        err "${host} did not resolve here within ${wait_s}s of its Ingress being made, so aidc cannot tell it is on your network only; ${gone} (does your network's DNS answer for names under ${AIDC_K8S_INGRESS_DOMAIN}, and does this machine ask it?)"
+    else
+        err "${host} resolves to ${ip}, a public address: every session could reach your MCP server through its proxy there; ${gone}"
+    fi
+    return 1
 }
 
 # mcp_private_ipv4 <ipv4>: 0 when the address is in the ranges the session proxy's NetworkPolicy
@@ -428,7 +475,12 @@ mcp_start() {
     api_eps="$eps" first=$(printf '%s\n' "$eps" | head -n1)
     mcp_callback || exit 1
     expose=$(mcp_expose_mode) || exit 1
-    [ "$expose" != ingress ] || mcp_expose_check || exit 1
+    # A refused exposure also removes an Ingress of the server's own left from before (a start
+    # interrupted while it waited for the name), so a refusal never leaves one reachable.
+    if [ "$expose" = ingress ] && ! mcp_expose_check; then
+        mcp_expose_remove || true
+        exit 1
+    fi
     # The API server's in-cluster address too, as the pod sees it: a network policy may judge a
     # connection before or after the Service's address is translated, so both are allowed. A
     # server that runs already says it, so its policy is applied once, never narrowed for a
@@ -577,11 +629,15 @@ mcp_start() {
     # On the user's network when the config asks (an Ingress on the pages' class and
     # certificate); its removal when it no longer does.
     if [ "$expose" = ingress ]; then
+        # Stopped (Ctrl-C, kill, a dropped ssh session) between applying the Ingress and its
+        # name's check, the unchecked Ingress goes: never left up unverified.
+        trap 'if mcp_expose_remove; then err "stopped before its name was checked: the server'"'"'s Ingress is removed"; fi; exit 130' INT TERM HUP
         k8s_render_mcp_expose | k8s_kubectl apply -f - >/dev/null \
             || die "the cluster did not take the server's Ingress at $(k8s_mcp_host)"
+        mcp_expose_verify || exit 1
+        trap - INT TERM HUP
     else
-        k8s_kubectl -n "$ns" delete ingress "$K8S_MCP_NAME" --ignore-not-found >/dev/null \
-            || err "could not remove the server's Ingress (mcp.kubernetes.expose is off): the cluster did not answer"
+        mcp_expose_remove || err "(mcp.kubernetes.expose is off, so it should not be there)"
     fi
     mcp_status
 }

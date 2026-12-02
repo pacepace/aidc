@@ -13,6 +13,21 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.4] - 2026-12-02
+
+The fourth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10): the cluster MCP
+server can be reached on your network (`mcp.kubernetes.expose: ingress`) where the network's DNS
+answers for a name once its Ingress exists. From a 2.0 beta, `aidc update`; then
+`aidc k8s build` and `aidc mcp start --backend kubernetes`.
+
+### Fixed
+- **`mcp.kubernetes.expose: ingress` on a network whose DNS answers for an Ingress's host only
+  once the Ingress exists.** `aidc mcp start` used to require the name to resolve before making
+  the Ingress, so it could never be exposed there. It now makes the Ingress, waits for the name
+  (up to `AIDC_K8S_EXPOSE_DNS_WAIT` seconds, 90 by default) and keeps it only at a private
+  address, removing it otherwise; a name that already resolves to a public address is still
+  refused before anything is made.
+
 ## [2.0.0-beta.3] - 2026-12-01
 
 The third 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10): Docker and
@@ -2060,7 +2075,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.3...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.4...HEAD
+[2.0.0-beta.4]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.3...v2.0.0-beta.4
 [2.0.0-beta.3]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.2...v2.0.0-beta.3
 [2.0.0-beta.2]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.1...v2.0.0-beta.2
 [2.0.0-beta.1]: https://github.com/pacepace/aidc/compare/v1.9.10...v2.0.0-beta.1

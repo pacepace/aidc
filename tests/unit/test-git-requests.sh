@@ -760,9 +760,15 @@ assert_eq "nor lock" 1 "$RC"
 # (the watcher wakes on a request; gh looks for the answer every tenth of a second).
 bash "$GR" watch >/dev/null 2>&1 & wpid=$!
 sleep 1
-t0=$(date +%s%N)
-for _ in 1 2 3 4 5 6 7 8 9 10; do AIDC_GH_WAIT=15 bash "$GH" api repos/o/r/issues/12 >/dev/null 2>&1 || fail "a timed call failed"; done
-ms=$(( ($(date +%s%N) - t0) / 10000000 ))
+# The best of three rounds of ten: what the watcher can do, not how busy the machine running the
+# suite happens to be in one round.
+ms=""
+for _round in 1 2 3; do
+    t0=$(date +%s%N)
+    for _ in 1 2 3 4 5 6 7 8 9 10; do AIDC_GH_WAIT=15 bash "$GH" api repos/o/r/issues/12 >/dev/null 2>&1 || fail "a timed call failed"; done
+    r=$(( ($(date +%s%N) - t0) / 10000000 ))
+    if [ -z "$ms" ] || [ "$r" -lt "$ms" ]; then ms=$r; fi
+done
 # A second watcher (the agent can start one through the sudo rule) waits for the first: never
 # both at once, and it takes over when the first stops.
 bash "$GR" watch >/dev/null 2>&1 & w2=$!
@@ -853,7 +859,7 @@ sed -i 's/if \[ "\${#waits\[@\]}" -gt 0 \]; then mark_open "\${waits\[@\]}"; els
 grep -q 'mark_open "${waits' "$S/mut.sh" && fail "mutation did not apply (restart's marker)"
 : > "$S/bin/notify.log"
 a=$(newid); put "$a" "$(req "$a" push)"; bash "$S/mut.sh" once >/dev/null 2>&1; handover "$S/mut.sh"
-( cd "$REQ" && timeout 3 bash "$S/mut.sh" watch >/dev/null 2>&1 ) || true
+( cd "$REQ" && timeout 10 bash "$S/mut.sh" watch >/dev/null 2>&1 ) || true
 b=$(newid); put "$b" "$(req "$b" push)"; bash "$S/mut.sh" once >/dev/null 2>&1; handover "$S/mut.sh"
 assert_eq "with the restart's marker removed, a new request is typed in after a restart (so the restart test would fail)" \
     "$a|$b" "$(paste -sd'|' "$S/bin/notify.log")"

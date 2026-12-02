@@ -85,6 +85,7 @@ chmod +x "$SCRATCH/bin/kubectl"
 # XDG_CONFIG_HOME is set and elsewhere, as on GitHub's runners (/home/runner/.config): aidc's
 # config, its kubeconfigs included, is ~/.config/aidc whatever it says, so nothing lands there.
 export XDG_CONFIG_HOME="$SCRATCH/xdg-elsewhere"
+export AIDC_K8S_DISCOVERY_RETRY_SLEEP=0   # the admission-policy check retries; no waiting here
 export HOME="$SCRATCH/home" AIDC_SCRIPTS="$AIDC_ROOT/scripts" K_LOG="$SCRATCH/kubectl.log" \
     K_APPLIED="$SCRATCH/applied.yaml" K_RAN="$SCRATCH/ran" PATH="$SCRATCH/bin:$PATH"
 # docker and kubectl first on PATH are stubs, or the test refuses to run (tests/unit/lib/stub-tools.sh).

@@ -8,9 +8,12 @@
 # /home/<user>/..., so a Mac's /Users/<name>/x and a Linux /home/<name>/x name the same folder
 # and the same Claude history.
 #
-# No --repo: aidc does not hand a session a repo here. Repos are added with `aidc repo add`
-# (the git container clones them onto the user's disk), and a session that works on one makes
-# its own worktree and branch in it (owner ruling 2026-11-24).
+# The repo, as on Docker (owner ruling 2026-12-02, superseding 2026-11-24's "no --repo"): --repo
+# names it (a local working copy, owner/name or a GitHub URL), or the current directory is inside
+# a local working copy whose origin is on GitHub. Either way the git container clones it onto the
+# user's disk if it is not there yet (scripts/k8s/repo-add.sh) and the session starts in it;
+# nothing is made on this machine. Otherwise the session starts at the current directory's place
+# on the disk.
 
 set -euo pipefail
 
@@ -42,9 +45,13 @@ aidc create <name> --backend kubernetes [--profile P] [--cpu N] [--memory Q]
 
 Starts a session in the cluster of the `kubernetes:` config, on your disk there
 (`aidc user add` makes it). The session sees your whole disk and starts in the current
-directory's place on it (made when missing). It takes no --repo: add repos with
-`aidc repo add`, and the session makes its own worktree and branch in one with
-`git worktree add`. P is the toolchain profile (default: the config's, else multi).
+directory's place on it (made when missing). --repo REPO starts it in a repo, as on Docker:
+a local working copy (its GitHub repo, at the same path under your home on the disk),
+owner/name or a GitHub URL (at /home/<user>/<name>). Run inside a local working copy of a
+GitHub repo, that repo is taken without --repo. Your git container clones the repo onto your
+disk first when it is not there (as aidc repo add does). Sessions make their own worktree
+and branch in it with `git worktree add`. P is the toolchain profile (default: the config's,
+else multi).
 
 Size: --cpu and --memory are what the session is guaranteed (default: the config's
 kubernetes.cpu and .memory, else 2 and 8Gi); --cpu-limit and --memory-limit what it may
@@ -81,7 +88,7 @@ Before anything is made, a short-lived pod checks the cluster can pull this vers
 USAGE
 }
 
-NAME="" PROFILE_OVERRIDE="" CPU="" MEMORY="" CPU_LIMIT="" MEMORY_LIMIT="" GPU=0 LOGIN=0
+NAME="" REPO_ARG="" PROFILE_OVERRIDE="" CPU="" MEMORY="" CPU_LIMIT="" MEMORY_LIMIT="" GPU=0 LOGIN=0
 RESUME_OVERRIDE=""            # "", "true" or "false": empty defers to claude_resume:
 AIDC_TRUST_REPO_CONFIG=false  # --trust-repo-config: a repo's sandbox-widening settings (SEC-09)
 PORT_FLAGS=() EXPOSE_FLAGS=() EGRESS_TCP_FLAGS=() DNS_FLAGS=() NETWORK_FLAGS=()
@@ -98,8 +105,8 @@ while [ $# -gt 0 ]; do
         --memory=*) MEMORY="${1#*=}"; shift ;;
         --cpu-limit=*) CPU_LIMIT="${1#*=}"; shift ;;
         --memory-limit=*) MEMORY_LIMIT="${1#*=}"; shift ;;
-        --repo|--repo=*)
-            die "--repo is not used on the kubernetes backend: the session sees your whole disk. Add the repo with \`aidc repo add <owner/name>\`; the session makes its own worktree and branch in it (git worktree add)" ;;
+        --repo) need_value "$1" "${2:-}"; REPO_ARG="$2"; shift 2 ;;
+        --repo=*) REPO_ARG="${1#--repo=}"; shift ;;
         --port|--expose|--egress-tcp|--dns|--network)
             need_value "$1" "${2:-}"
             case "$1" in
@@ -239,8 +246,27 @@ AIDC_K8S_GPU="$GPU"
 export AIDC_K8S_PORTS AIDC_K8S_DNS_SERVERS AIDC_K8S_GPU
 unset _seen _spec _hc _p _dns _d _n _why _ip
 
-REPO_PATH=$(k8s_cluster_repo_path "$PWD") \
-    || die "run aidc create from under your home directory (${HOME}) or /home/${AIDC_K8S_USER}: the session starts at the same place on your disk (got ${PWD})"
+# The repo the session works in: --repo, else the local working copy the current directory is in
+# when its origin is on GitHub (lib.sh, k8s_repo_for: "<owner/name> <path on the disk>").
+_repo=""
+if [ -n "${REPO_ARG:-}" ]; then
+    _repo=$(k8s_repo_for "$REPO_ARG") || exit 1
+elif _top=$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null); then
+    _repo=$(k8s_repo_for "$_top" 2>/dev/null) || _repo=""
+fi
+if [ -n "$_repo" ]; then
+    REPO_SLUG="${_repo%% *}"
+    REPO_PATH="${_repo#* }"
+    info "repo: ${REPO_SLUG} at ${REPO_PATH} on your disk"
+    "${AIDC_K8S_REPO_ADD:-$AIDC_SCRIPTS/k8s/repo-add.sh}" "$REPO_SLUG" --path "$REPO_PATH" </dev/null \
+        || die "could not put ${REPO_SLUG} on your disk (above); nothing of the session was made"
+    # Started from a folder inside the local copy: the same folder inside the clone.
+    if [ -z "${REPO_ARG:-}" ] && [ "$PWD" != "$_top" ]; then REPO_PATH="${REPO_PATH}${PWD#"$_top"}"; fi
+else
+    REPO_PATH=$(k8s_cluster_repo_path "$PWD") \
+        || die "run aidc create from under your home directory (${HOME}) or /home/${AIDC_K8S_USER}, or name the repo with --repo: the session starts at the same place on your disk (got ${PWD})"
+fi
+unset _repo _top
 case "$REPO_PATH" in *[\"\\]*|*$'\n'*) die "the repo path may not contain quotes, backslashes or newlines" ;; esac
 
 ns=$(k8s_user_ns "$AIDC_K8S_USER")

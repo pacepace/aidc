@@ -1,0 +1,17 @@
+---
+schema: 1
+type: feature
+scope: cluster-create-repo
+date: 2026-12-02
+title: aidc create --repo works on the cluster as on Docker; the git agent clones the repo if needed
+---
+Owner ruling 2026-12-02 (supersedes 2026-11-24's "no --repo on the cluster"): aidc must be usable,
+not just at parity. `scripts/k8s/session-create.sh` takes `--repo <owner/name|GitHub URL|local
+working copy>`, or the local working copy it is run in when its origin is on GitHub
+(`k8s_repo_for` in lib.sh, sharing `k8s_github_slug` with repo-add.sh). It runs repo-add.sh first
+(clone or adopt) and starts the session in the clone; a clone that fails stops the create before
+anything is made. A create from a plain folder behaves as before.
+
+## Consumer note
+On the cluster, working on a repo is `aidc create <name> --repo <owner/name>` then `aidc attach
+<name>`; no `aidc repo add` first and no local folders.

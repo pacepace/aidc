@@ -354,14 +354,14 @@ for p in /etc/x /home/alice "/home/alice/a/../b"; do
     assert_eq "remove '$p' is refused before anything runs" "" "$(cat "$K_APPLIED")$(grep 'remove-copy' "$K_LOG")"
 done
 
-echo "=== aidc create takes no --repo on kubernetes ==="
-# Sessions see the whole disk and make their own worktrees in added repos (owner ruling
-# 2026-11-24): a --repo that was quietly ignored would leave the user expecting a repo set up.
+echo "=== aidc create --repo on kubernetes takes only a working copy or a GitHub repo ==="
+# --repo starts the session in a repo, as on Docker (owner ruling 2026-12-02; test-k8s-session.sh
+# pins the clone and the start): anything else is refused before anything is applied.
 for form in "--repo hello" "--repo=/home/alice/hello"; do
     # shellcheck disable=SC2086  # the flag and its value, split on purpose
     out=$(run create demo --backend kubernetes $form)
-    assert_has "create $form is refused, pointing at aidc repo add and the session's own worktree" \
-        "the session makes its own worktree and branch in it (git worktree add)" "$out"
+    assert_has "create $form (neither a local working copy nor owner/name) is refused, saying what --repo takes" \
+        "neither a local working copy nor a GitHub repo" "$out"
     assert_eq "and nothing is applied" "" "$(cat "$K_APPLIED")"
 done
 out=$(run create demo --backend kubernetes)

@@ -566,6 +566,46 @@ k8s_git_pod() {
 # machine's home directory maps to /home/<user>/..., so a Mac's /Users/<name>/x and a Linux
 # /home/<name>/x name the same repo and the same Claude history; /home/<user>/... is taken as
 # it is. Returns 1 for anything else.
+# k8s_github_slug <github-url|owner/name>: owner/name, from the forms a user copies from GitHub
+# (https, ssh, git@, with or without .git); returns 1 when it is not a GitHub repo.
+k8s_github_slug() {
+    local slug="$1" name
+    case "$slug" in
+        https://github.com/*) slug="${slug#https://github.com/}" ;;
+        git@github.com:*) slug="${slug#git@github.com:}" ;;
+        ssh://git@github.com/*) slug="${slug#ssh://git@github.com/}" ;;
+        *://*|*@*) return 1 ;;
+    esac
+    slug="${slug%/}"; slug="${slug%.git}"
+    name="${slug#*/}"
+    printf '%s' "$slug" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$' || return 1
+    [ "$name" != . ] && [ "$name" != .. ] || return 1
+    printf '%s\n' "$slug"
+}
+
+# k8s_repo_for <local working copy|owner/name|github-url>: "<owner/name> <path on the disk>", the
+# repo a session works in (aidc create --repo, as on Docker). A local working copy is its GitHub
+# origin, at the same path under the home directory as on this machine; owner/name or a URL is at
+# /home/<user>/<name>, where aidc repo add puts it. Returns 1, saying why on stderr, otherwise.
+k8s_repo_for() {
+    local arg="$1" top origin slug path
+    if [ -d "$arg" ]; then
+        top=$(git -C "$arg" rev-parse --show-toplevel 2>/dev/null) \
+            || { printf '[aidc] error: %s is not a git working copy\n' "$arg" >&2; return 1; }
+        origin=$(git -C "$top" remote get-url origin 2>/dev/null) \
+            || { printf '[aidc] error: %s has no origin remote: the cluster gets a repo from GitHub\n' "$top" >&2; return 1; }
+        slug=$(k8s_github_slug "$origin") \
+            || { printf '[aidc] error: %s comes from %s, not GitHub: the cluster gets a repo from GitHub\n' "$top" "$origin" >&2; return 1; }
+        path=$(k8s_cluster_repo_path "$top") \
+            || { printf '[aidc] error: %s is not under your home directory (%s): the clone goes at the same path under it on your disk\n' "$top" "$HOME" >&2; return 1; }
+    else
+        slug=$(k8s_github_slug "$arg") \
+            || { printf '[aidc] error: %s is neither a local working copy nor a GitHub repo (owner/name or https://github.com/owner/name)\n' "$arg" >&2; return 1; }
+        path="/home/${AIDC_K8S_USER}/${slug#*/}"
+    fi
+    printf '%s %s\n' "$slug" "$path"
+}
+
 k8s_cluster_repo_path() {
     local p="$1" home="${HOME%/}"
     case "$p" in /*) ;; *) p="${PWD%/}/${p}" ;; esac

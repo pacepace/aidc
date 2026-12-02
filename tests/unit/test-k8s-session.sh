@@ -186,6 +186,19 @@ chmod +x "$SCRATCH/bin/kubectl"
 export K_UID_FILE="$SCRATCH/dev-uid" AIDC_ROOT_FOR_STUB="$AIDC_ROOT" AIDC_K8S_READY_WAIT=4
 export HOME="$SCRATCH/home" AIDC_SCRIPTS="$AIDC_ROOT/scripts" K_LOG="$SCRATCH/kubectl.log" \
     K_APPLIED="$SCRATCH/applied.yaml" K_STATE_SEED="$SCRATCH/state-seed.json"
+# The scratch folders sit inside the aidc repo: git must not take them for it (a create inside a
+# local working copy of a GitHub repo starts in that repo).
+export GIT_CEILING_DIRECTORIES="$AIDC_ROOT"
+# repo-add stands in for scripts/k8s/repo-add.sh (its own tests: test-k8s-repo.sh): its argv to
+# $SCRATCH/repo-add.log; it fails when $K_REPO_ADD_FAIL is set.
+cat > "$SCRATCH/repo-add" <<'STUB_REPO_ADD_x183'
+#!/bin/sh
+printf '%s\n' "$*" >> "$REPO_ADD_LOG"
+[ -z "${K_REPO_ADD_FAIL:-}" ] || { echo "[aidc] error: no running git container" >&2; exit 1; }
+exit 0
+STUB_REPO_ADD_x183
+chmod +x "$SCRATCH/repo-add"
+export AIDC_K8S_REPO_ADD="$SCRATCH/repo-add" REPO_ADD_LOG="$SCRATCH/repo-add.log"
 # shellcheck source=lib/stub-tools.sh
 . "$SCRIPT_DIR/lib/stub-tools.sh"
 stub_tools "$SCRATCH/bin"
@@ -644,6 +657,47 @@ out=$(run create demo --backend kubernetes --no-resume)
 assert_eq "--no-resume overrides the default (true)" "false" "$(resume_env)"
 out=$(run create demo --backend kubernetes)
 assert_eq "with neither, the default stays: resume" "true" "$(resume_env)"
+
+echo "=== create at parity: --repo, or the working copy it is run in, as on Docker ==="
+started_in() { q 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "dev") | .env[] | select(.name == "AIDC_REPO_PATH") | .value' | tr -d '"'; }
+: > "$REPO_ADD_LOG"
+out=$(run create demo --backend kubernetes)
+assert_eq "run in a plain folder: no repo is cloned" "" "$(cat "$REPO_ADD_LOG")"
+assert_eq "...and the session starts at that folder's place on the disk, as before" /home/alice/code/proj "$(started_in)"
+: > "$REPO_ADD_LOG"
+out=$(run create demo --backend kubernetes --repo owner/app)
+assert_eq "--repo owner/name: the git container clones it to /home/<user>/<name> first" \
+    "owner/app --path /home/alice/app" "$(cat "$REPO_ADD_LOG")"
+assert_eq "...and the session starts in it" /home/alice/app "$(started_in)"
+assert_has "...saying where" "repo: owner/app at /home/alice/app on your disk" "$out"
+: > "$REPO_ADD_LOG"
+out=$(run create demo --backend kubernetes --repo https://github.com/owner/app.git)
+assert_eq "--repo as a GitHub URL: the same" "owner/app --path /home/alice/app" "$(cat "$REPO_ADD_LOG")"
+WC="$HOME/src/tool"
+mkdir -p "$WC/sub" && git -C "$WC" init -q && git -C "$WC" remote add origin git@github.com:o/tool.git
+: > "$REPO_ADD_LOG"
+out=$(run create demo --backend kubernetes --repo "$WC")
+assert_eq "--repo a local working copy: its GitHub repo, at the same path under home" \
+    "o/tool --path /home/alice/src/tool" "$(cat "$REPO_ADD_LOG")"
+assert_eq "...and the session starts there" /home/alice/src/tool "$(started_in)"
+: > "$REPO_ADD_LOG"
+out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
+assert_eq "run inside a local working copy, no --repo: that repo is taken" \
+    "o/tool --path /home/alice/src/tool" "$(cat "$REPO_ADD_LOG")"
+assert_eq "...the session starting in the same folder of the clone" /home/alice/src/tool/sub "$(started_in)"
+assert_not_has "...with no folder made on this machine for it" "mkdir" "$(cat "$K_LOG" | grep -v 'kubectl' || true)"
+git -C "$WC" remote set-url origin https://gitlab.example.com/o/tool.git
+: > "$REPO_ADD_LOG"
+out=$(run create demo --backend kubernetes --repo "$WC")
+assert_has "a working copy from somewhere other than GitHub is refused, saying why" "not GitHub: the cluster gets a repo from GitHub" "$out"
+assert_eq "...nothing cloned" "" "$(cat "$REPO_ADD_LOG")"
+assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
+out=$(run create demo --backend kubernetes --repo not/a/repo/at/all)
+assert_has "--repo that is neither a working copy nor a GitHub repo is refused" "neither a local working copy nor a GitHub repo" "$out"
+out=$(K_REPO_ADD_FAIL=1 run create demo --backend kubernetes --repo owner/app)
+assert_has "a clone that fails stops the create" "could not put owner/app on your disk" "$out"
+assert_eq "...before anything of the session is made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
+rm -rf "$HOME/src"
 
 echo "=== create at parity: this version's images, checked before anything is applied ==="
 VER=$(head -n1 "$AIDC_ROOT/VERSION")

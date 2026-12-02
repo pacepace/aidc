@@ -13,6 +13,13 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+### Added
+- **`aidc create <name> --repo <owner/name|GitHub URL|local copy>` on the cluster**, as on Docker,
+  and `aidc create <name>` run inside a local copy of a GitHub repo. Your git agent clones the
+  repo onto your cluster disk if it is not there yet, and the session starts in it: working on a
+  repo is `aidc create` then `aidc attach`, with no `aidc repo add` first and nothing made on
+  your machine.
+
 ## [2.0.0-beta.4] - 2026-12-02
 
 The fourth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10): the cluster MCP

@@ -33,20 +33,10 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$SRC" ] || die "usage: aidc repo add <github-url|owner/name> [--path P]"
 
-# owner/name from the forms a user copies from GitHub. Only GitHub, and only one repo: the
-# git container's origin is always https://github.com/<owner>/<name>.
-slug="$SRC"
-case "$slug" in
-    https://github.com/*) slug="${slug#https://github.com/}" ;;
-    git@github.com:*) slug="${slug#git@github.com:}" ;;
-    ssh://git@github.com/*) slug="${slug#ssh://git@github.com/}" ;;
-    *://*|*@*) die "${SRC}: not a GitHub repo (https://github.com/<owner>/<name> or owner/name)" ;;
-esac
-slug="${slug%/}"; slug="${slug%.git}"
+# owner/name from the forms a user copies from GitHub (lib.sh, k8s_github_slug). Only GitHub, and
+# only one repo: the git container's origin is always https://github.com/<owner>/<name>.
+slug=$(k8s_github_slug "$SRC") || die "${SRC}: not a GitHub repo (https://github.com/<owner>/<name> or owner/name)"
 name="${slug#*/}"
-if ! printf '%s' "$slug" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$' || [ "$name" = . ] || [ "$name" = .. ]; then
-    die "${SRC}: not a GitHub repo (https://github.com/<owner>/<name> or owner/name)"
-fi
 
 k8s_require || exit 1
 if [ -n "$PATH_ARG" ]; then

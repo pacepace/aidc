@@ -878,10 +878,18 @@ why. On a cluster:
   anything, create has a node pull this version's images and stops, saying to run `aidc k8s
   build`, when one is not in the cluster's registry; it warns when `taint_response: freeze` is set
   and your MCP server (which does the freeze) is not running, and says so when your config sets
-  `share_plugins` or `share_scratchpad`, which a cluster session cannot use. It sees your whole disk and starts at the current directory's place on it: a path
-  under your home directory is the same path under `/home/<user>` on the disk, so a repo's
-  Claude history has the same name everywhere. There is no `--repo` here: a session that works
-  on an added repo makes its own worktree and branch in it
+  `share_plugins` or `share_scratchpad`, which a cluster session cannot use.
+
+  **Working on a repo** is the same command as on Docker:
+  ```bash
+  aidc create app --repo owner/app   # or --repo <your local copy>, or run it inside one
+  aidc attach app
+  ```
+  Your git agent clones the repo from GitHub onto your cluster disk if it isn't there yet (at
+  `/home/<user>/<name>`, or for a local copy at the same path under your home), and the session
+  starts in it. Nothing is uploaded from your machine, so push local work first. Every session
+  sees your whole disk; one created without a repo starts at the current directory's place on it.
+  A session makes its own worktree and branch in the repo
   (`git -C <repo> worktree add -b <branch> <repo>/<folder> origin/HEAD`). Its commits carry your
   git identity (this machine's `git config user.name` and `user.email`), as on Docker. A top-level
   `backend: kubernetes` in the config makes the cluster the default for `create`, and for `aidc
@@ -1052,10 +1060,12 @@ selector and the runtime class's own scheduling do).
 The same commands, flags and settings work on both backends, with these differences, each for
 a reason:
 
-- **Where the session's files come from.** A cluster session sees your whole disk and starts at
-  the current directory's place on it, so there is no `--repo` or `--workspace` (repos come from
-  `aidc repo add`); `container_only_paths` and `aidc clean-env --project` exist only on Docker,
-  where a host folder is shared with a container of another architecture.
+- **Where the session's files come from.** `aidc create --repo` works on both. On Docker the
+  session works in your local copy; on the cluster your git agent clones the repo from GitHub
+  onto your cluster disk and the session works in that clone, so local work must be pushed first.
+  `--workspace` is Docker's only (a cluster session already sees your whole disk);
+  `container_only_paths` and `aidc clean-env --project` exist only on Docker, where a host
+  folder is shared with a container of another architecture.
 - **Egress.** A cluster's NetworkPolicy lockdown is always on: `--egress direct` and the `egress:`
   setting are Docker's. `--network` attaches a Docker bridge on Docker and reaches another
   namespace in a cluster (after `aidc user allow-network`); `--dns` there is IPv4, at most three,

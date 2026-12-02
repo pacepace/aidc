@@ -56,13 +56,19 @@ cat > "$SCRATCH/bin/kubectl" <<'STUB_K8S_CLAUDE_m3'
 #!/bin/sh
 printf '%s\n' "$*" >> "$K_LOG"
 case "$*" in
+    # K_IMG_MISSING: the image check finds this version's image missing (lib.sh, k8s_images_check).
+    *"app=image-check"*) [ -n "${K_IMG_MISSING:-}" ] && printf '%s\n' '{"items":[{"metadata":{},"status":{"containerStatuses":[{"name":"broker","state":{"waiting":{"reason":"ErrImagePull","message":"not found"}}}]}}]}'; exit 0 ;;
     *"get runtimeclass"*) echo '{"scheduling":{"nodeSelector":{"kubernetes.io/hostname":"n1"}}}' ;;
     *"get deployment claude-broker"*)
         [ "${K_DOWN:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
         [ "${K_RUNNING:-}" = 1 ] && printf 'claude-broker|1' ;;
     *"get pvc claude-config"*|*"get pvc claude-accounts"*) [ "${K_NO_CLAIMS:-}" = 1 ] || echo "persistentvolumeclaim/x" ;;
     *"apply -f -"*)
-        { echo '---'; cat; } >> "$K_APPLIED"
+        # The image check before the broker is moved (lib.sh, k8s_images_check) is not the broker:
+        # kept apart, so what the broker is made of reads as before.
+        _doc=$(cat)
+        case "$_doc" in *"app: image-check"*) printf '%s\n' "$_doc" >> "${K_APPLIED}.image-check"; exit 0 ;; esac
+        { echo '---'; printf '%s\n' "$_doc"; } >> "$K_APPLIED"
         if [ "${K_UNCHANGED:-}" = 1 ]; then echo "deployment.apps/claude-broker unchanged"; else echo "deployment.apps/claude-broker configured"; fi ;;
     *"rollout status"*) [ "${K_ROLLOUT_FAIL:-}" = 1 ] && { echo 'timed out' >&2; exit 1; } ;;
     *"claude-broker list"*) echo "* work  switch at 90%" ;;
@@ -77,6 +83,9 @@ printf '#!/bin/sh\necho "Cannot connect to the Docker daemon" >&2\nexit 1\n' > "
 
 export HOME="$SCRATCH/home" K_LOG="$SCRATCH/kubectl.log" K_APPLIED="$SCRATCH/applied.yaml"
 # shellcheck source=lib/stub-tools.sh
+# The image check before moving a service (lib.sh, k8s_images_check) gets no answer from the
+# stand-in cluster here: it goes on at once (its own tests: test-k8s-session.sh).
+export AIDC_K8S_IMAGE_CHECK_WAIT=0
 . "$SCRIPT_DIR/lib/stub-tools.sh"
 stub_tools "$SCRATCH/bin"
 CFG="$HOME/.config/aidc/config.yaml"
@@ -210,6 +219,12 @@ assert_not_has "...and is not refused as cluster-only" "is for sessions in a clu
 assert_not_has "...it stops at the docker that does not answer" "exit=0" "$out"
 out=$("$AIDC_ROOT/scripts/aidc" claude help --backend docker 2>&1 </dev/null)
 assert_has "its help names the Docker broker" "aidc-claude-broker" "$out"
+
+echo "=== broker is never moved onto an image the cluster lacks ==="
+out=$(K_IMG_MISSING=1 AIDC_K8S_IMAGE_CHECK_WAIT=4 run broker start)
+assert_has "a missing image is refused, naming it" "the cluster cannot pull localhost:5000/aidc/broker:" "$out"
+assert_has "...saying to build it" "run aidc k8s build" "$out"
+assert_eq "...and the running broker is not touched" "" "$(q 'select(.kind == "Deployment" and .metadata.name == "claude-broker") | .metadata.name')"
 
 echo
 echo "k8s claude: passed: $PASS  failed: $FAIL"

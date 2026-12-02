@@ -718,9 +718,11 @@ k8s_repo_dir_step() {
     esac
 }
 
-# k8s_images_check <namespace> <session> <node-selector-json>: whether a node sessions land on
-# can pull every image a session runs, under this version's tag (K8S_SESSION_IMAGE_ROLES), asked
-# before a create applies anything. Returns 1, saying which and why on stderr, when one cannot be
+# k8s_images_check <namespace> <name> <node-selector-json> [roles]: whether a node sessions land on
+# can pull the images (roles, default every image a session runs: K8S_SESSION_IMAGE_ROLES) under
+# this version's tag, asked before a create applies anything, and before the MCP server, the
+# Claude account broker or the git container is moved onto this version (a running one moved
+# onto an image the registry lacks stops serving). Returns 1, saying which and why on stderr, when one cannot be
 # pulled; 0 when each was pulled, and 0 with a note when the answer did not come within
 # AIDC_K8S_IMAGE_CHECK_WAIT seconds (default 90: a node still pulling dev-base has found it).
 #
@@ -732,7 +734,7 @@ k8s_repo_dir_step() {
 # they need it, with rights every user and MCP server has. It is k8s_render_image_check's
 # Deployment, deleted when the answer is in.
 k8s_images_check() {
-    local ns="$1" session="$2" sel="$3" name out verdict="" missing pending wait_s i role
+    local ns="$1" session="$2" sel="$3" roles="${4:-$K8S_SESSION_IMAGE_ROLES}" name out verdict="" missing pending wait_s i role
     name="${session}-image-check"
     wait_s="${AIDC_K8S_IMAGE_CHECK_WAIT:-90}"
     # shellcheck source=manifests.sh
@@ -740,7 +742,7 @@ k8s_images_check() {
     # A check an interrupted create left (perhaps of another version) must not answer for this
     # one: it goes first.
     k8s_kubectl -n "$ns" delete deployment "$name" --ignore-not-found --wait=true >/dev/null 2>&1 || true
-    if ! k8s_render_image_check "$session" "$sel" | k8s_kubectl apply -f - >/dev/null; then
+    if ! k8s_render_image_check "$session" "$sel" "$roles" | k8s_kubectl apply -f - >/dev/null; then
         printf "[aidc] error: could not start the check of aidc %s's images in %s\n" "$AIDC_VERSION_TAG" "$ns" >&2
         return 1
     fi
@@ -757,7 +759,7 @@ k8s_images_check() {
                   then "pending \(.name)" else "ok \(.name)" end' 2>/dev/null) || verdict=""
             printf '%s\n' "$verdict" | grep -q '^missing ' && break
             pending=""
-            for role in $K8S_SESSION_IMAGE_ROLES; do
+            for role in $roles; do
                 printf '%s\n' "$verdict" | grep -qx "ok ${role}" || pending="${pending:+${pending} }${role}"
             done
             [ -n "$pending" ] || break
@@ -774,11 +776,11 @@ k8s_images_check() {
         printf '%s\n' "$missing" | while read -r role why; do
             printf '[aidc] error: the cluster cannot pull %s/aidc/%s:%s: %s\n' "$AIDC_K8S_REGISTRY_PULL" "$role" "$AIDC_VERSION_TAG" "$why" >&2
         done
-        printf "[aidc] error: aidc %s's images are not in the cluster's registry: run aidc k8s build (an admin's step, after each aidc update); aidc k8s check says whether the registry runs. Nothing of the session was made.\n" "$AIDC_VERSION_TAG" >&2
+        printf "[aidc] error: aidc %s's images are not in the cluster's registry: run aidc k8s build (an admin's step, after each aidc update); aidc k8s check says whether the registry runs. Nothing was made or changed.\n" "$AIDC_VERSION_TAG" >&2
         return 1
     fi
     pending=""
-    for role in $K8S_SESSION_IMAGE_ROLES; do
+    for role in $roles; do
         printf '%s\n' "$verdict" | grep -qx "ok ${role}" || pending="${pending:+${pending} }${role}"
     done
     if [ -n "$pending" ]; then

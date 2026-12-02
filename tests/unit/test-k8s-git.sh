@@ -79,6 +79,8 @@ pick() {
 ARGS="$*"
 [ "${K_DOWN:-}" = 1 ] && { echo 'Unable to connect to the server: dial tcp: i/o timeout' >&2; exit 1; }
 case "$*" in
+    # K_IMG_MISSING: the image check finds this version's image missing (lib.sh, k8s_images_check).
+    *"app=image-check"*) [ -n "${K_IMG_MISSING:-}" ] && printf '%s\n' '{"items":[{"metadata":{},"status":{"containerStatuses":[{"name":"gitctl","state":{"waiting":{"reason":"ErrImagePull","message":"not found"}}}]}}]}'; exit 0 ;;
     *"get runtimeclass"*"-o json"*) echo '{"scheduling":{"nodeSelector":{"kubernetes.io/hostname":"n1"}}}' ;;
     # aidc user add's kubeconfig (test-k8s-user.sh tests it): a token and the cluster's address.
     # prawduct:allow prawduct/credential-shape -- a made-up token: {"alg":"RS256"}, {"exp":...}, "sig"
@@ -89,7 +91,12 @@ case "$*" in
     *"get configmap git-repos"*)
         [ "${K_CM_EXISTS:-}" = 1 ] && echo '{"metadata":{"resourceVersion":"7"},"data":{"repos":"o/r\n"}}' ;;
     *"create -f -"*|*"replace -f -"*) cat >> "$K_CMS" ;;
-    *"apply -f -"*) { echo ---; cat; } >> "$K_APPLIED"
+    *"apply -f -"*)
+        # The image check before the git container is moved (lib.sh, k8s_images_check) is not the
+        # git container: kept apart, so what it is made of reads as before.
+        _doc=$(cat)
+        case "$_doc" in *"app: image-check"*) printf '%s\n' "$_doc" >> "${K_APPLIED}.image-check"; exit 0 ;; esac
+        { echo ---; printf '%s\n' "$_doc"; } >> "$K_APPLIED"
         [ "${K_UNCHANGED:-}" = 1 ] && echo "deployment.apps/git unchanged" || echo "deployment.apps/git configured" ;;
     *"get pod repo-dir-"*"jsonpath"*)
         case "$*" in *"repo-dir-${K_FAIL_STEP:-none}-"*) printf Failed ;; *) printf Succeeded ;; esac ;;
@@ -143,6 +150,9 @@ printf '#!/bin/sh\necho "Cannot connect to the Docker daemon" >&2\nexit 1\n' > "
 export HOME="$SCRATCH/home" AIDC_SCRIPTS="$AIDC_ROOT/scripts" K_LOG="$SCRATCH/kubectl.log" \
     K_APPLIED="$SCRATCH/applied.yaml" K_CMS="$SCRATCH/configmaps.json" TERM=xterm-test K_STDIN="$SCRATCH/stdin"
 # shellcheck source=lib/stub-tools.sh
+# The image check before moving a service (lib.sh, k8s_images_check) gets no answer from the
+# stand-in cluster here: it goes on at once (its own tests: test-k8s-session.sh).
+export AIDC_K8S_IMAGE_CHECK_WAIT=0
 . "$SCRIPT_DIR/lib/stub-tools.sh"
 stub_tools "$SCRATCH/bin"
 # backend: kubernetes: the cluster is this user's default (aidc_default_backend), so aidc git and
@@ -338,7 +348,7 @@ out=$(run git setup)
 assert_has "a second setup succeeds" "exit=0" "$out"
 assert_eq "it applies the same manifests (apply leaves what is right alone)" "$first" "$(nopod)"
 assert_not_has "and deletes nothing but its own one-shot folder pod (the home claim holds the user's secrets)" " delete " \
-    "$(grep -v ' delete pod repo-dir-requests-' "$K_LOG")"
+    "$(grep -v -e ' delete pod repo-dir-requests-' -e ' delete deployment git-image-check ' "$K_LOG")"
 
 out=$(K_CM_EXISTS=1 run git setup)
 assert_eq "run again with the list there, setup leaves it as it is" "" "$(cat "$K_CMS")$(grep -E 'create -f -|replace -f -' "$K_LOG")"
@@ -562,6 +572,12 @@ assert_eq "the gh download is checked against a pinned checksum" "1" "$(grep -c 
 assert_eq "gh is pinned to a version, not latest" "1" "$(grep -cE '^ARG GH_VERSION=[0-9]+\.[0-9]+\.[0-9]+$' "$df")"
 assert_has "the git user is uid 2000, own group, in the session group" \
     "useradd -m -u 2000 -g 2000 -G session" "$(cat "$df")"
+
+echo "=== git container is never moved onto an image the cluster lacks ==="
+out=$(K_IMG_MISSING=1 AIDC_K8S_IMAGE_CHECK_WAIT=4 run git setup)
+assert_has "a missing image is refused, naming it" "the cluster cannot pull localhost:5000/aidc/gitctl:" "$out"
+assert_has "...saying to build it" "run aidc k8s build" "$out"
+assert_eq "...and the running git container is not touched" "" "$(yq -N ea 'select(.kind == "Deployment" and .metadata.name == "git") | .metadata.name' "$K_APPLIED")"
 
 echo
 echo "passed: $PASS  failed: $FAIL"

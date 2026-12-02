@@ -20,6 +20,13 @@ Each release also has full notes on the [GitHub releases page](https://github.co
   repo is `aidc create` then `aidc attach`, with no `aidc repo add` first and nothing made on
   your machine.
 
+### Fixed
+- **A cluster service is never moved onto an image the cluster lacks.** `aidc mcp start`,
+  `aidc claude broker start` and `aidc git setup` on a cluster check this version's image can be
+  pulled before they touch the running service, and refuse, naming `aidc k8s build`, when it
+  can't. A failed build no longer takes your MCP server, broker or git agent down.
+- **The cluster create's last line** is just `aidc attach <name>`.
+
 ## [2.0.0-beta.5] - 2026-12-02
 
 The fifth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10): `aidc update` on

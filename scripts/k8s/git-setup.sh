@@ -41,6 +41,8 @@ k8s_ensure_transcripts "$ns" || exit 1
 # Its Claude config dir is its folder of claude-config, where the account broker writes its
 # credentials (made now when a broker runs, so the agent's Claude starts logged in).
 k8s_claude_session_ready "$ns" "$K8S_GIT_SESSION" || exit 1
+# Never moved onto an image the cluster cannot pull: a running git container would stop serving.
+k8s_images_check "$ns" "$K8S_GIT_SESSION" "$sel" gitctl || exit 1
 applied=$(k8s_render_git "$sel" | k8s_kubectl apply -f -) || die "could not apply the git container"
 printf '%s\n' "$applied" >&2
 # The image tag is aidc's version, so `aidc k8s build --force` replaces the image under the same

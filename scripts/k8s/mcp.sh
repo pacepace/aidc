@@ -575,6 +575,8 @@ mcp_start() {
     else
         info "session_create: not offered (set mcp.session_create: true to enable)"
     fi
+    # Never moved onto an image the cluster cannot pull: a running server would stop serving.
+    k8s_images_check "$ns" "$K8S_MCP_NAME" "$sel" mcp || exit 1
     info "starting your MCP server in ${ns}"
     # shellcheck disable=SC2086  # one endpoint per word
     k8s_render_mcp "$sel" $eps | k8s_kubectl apply -f - >&2 || die "could not apply the MCP server"

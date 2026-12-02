@@ -13,6 +13,11 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.5] - 2026-12-02
+
+The fifth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10): `aidc update` on
+Homebrew finds new betas by itself and ends cleanly. From a 2.0 beta, `aidc update`.
+
 ### Fixed
 - **`aidc update` on Homebrew refreshes Homebrew's copy of the tap first** (`brew update`), so a
   new release is there to install, and no longer prints an error after swapping itself out (it
@@ -2085,7 +2090,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.4...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.5...HEAD
+[2.0.0-beta.5]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.4...v2.0.0-beta.5
 [2.0.0-beta.4]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.3...v2.0.0-beta.4
 [2.0.0-beta.3]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.2...v2.0.0-beta.3
 [2.0.0-beta.2]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.1...v2.0.0-beta.2

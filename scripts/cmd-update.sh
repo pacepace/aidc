@@ -147,7 +147,9 @@ case "$KIND" in
         # Homebrew reads its own copy of the tap, which may be days old: refreshed first, or a
         # new release is not there to install.
         info "running: brew update"
-        brew update >/dev/null 2>&1 || info "brew update did not finish; going on with the tap as Homebrew has it"
+        if ! bu_out=$(brew update 2>&1); then
+            info "brew update did not finish (${bu_out##*$'\n'}); going on with the tap as Homebrew has it"
+        fi
         formula="$(aidc_brew_formula "$AIDC_ROOT")"
         target="$formula"
         if [ -n "$WANT" ] && ! aidc_is_prerelease "$WANT" && [ "$WANT" = "$STABLE" ]; then

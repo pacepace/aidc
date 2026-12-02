@@ -18,7 +18,7 @@ Each release also has full notes on the [GitHub releases page](https://github.co
   new release is there to install, and no longer prints an error after swapping itself out (it
   loads everything it needs before Homebrew removes the old keg).
 - **`aidc user add` and `aidc user creds` retry the cluster's admission-policy check**, so one
-  stale reply right after objects are made no longer aborts a user's setup half way.
+  stale reply from the cluster no longer stops a user's setup.
 - **Tests:** the git agent's rules test can no longer leave worktrees and branches in the real
   repo when interrupted, and the git requests test measures its timing so a busy machine cannot
   fail it.

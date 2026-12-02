@@ -132,6 +132,14 @@ cat > "$TMP/bin/brew" <<STUB_BREW_UPDATE_x89
 echo "brew \$*" >> "$TMP/calls.log"
 # --prefix: a prefix whose bin/aidc exists, unless BREW_NO_LINK (an older keg-only formula
 # links no command); list --versions prints \$BREW_GOT as the installed version.
+if [ "\$1" = update ] && [ -n "\${BREW_UPDATE_FAIL:-}" ]; then
+    echo "Error: Fetching /opt/homebrew/Library/Taps/pacepace/homebrew-aidc failed!" >&2
+    exit 1
+fi
+# upgrade/install: removes \$BREW_REMOVES (the old keg, as Homebrew does) before succeeding.
+if { [ "\$1" = upgrade ] || [ "\$1" = install ]; } && [ -n "\${BREW_REMOVES:-}" ]; then
+    rm -rf "\$BREW_REMOVES"
+fi
 if [ "\$1" = --prefix ]; then
     if [ -n "\${BREW_NO_LINK:-}" ]; then echo "$TMP/brew-nolink"; else echo "$TMP/brew-prefix"; fi
     exit 0
@@ -181,6 +189,21 @@ run_update "$TMP/Cellar/aidc/1.3.0/libexec" v1.3.0 v1.3.1
 eq "exit 0" 0 "$RC"
 eq "runs brew upgrade aidc" "brew upgrade aidc;" "$(calls)"
 eq "...after refreshing Homebrew's copy of the tap first" "brew update" "$(grep -m1 '^brew ' "$TMP/calls.log")"
+BREW_UPDATE_FAIL=1 run_update "$TMP/Cellar/aidc/1.3.0/libexec" v1.3.0 v1.3.1
+eq "a brew update that fails does not stop the update" "brew upgrade aidc;" "$(calls)"
+eq "...exit 0" 0 "$RC"
+eq "...and says it did not finish, with brew's own last line" 1 "$(said 'brew update did not finish (Error: Fetching')"
+# The old keg is removed while Homebrew installs the new one (as brew does): this copy of aidc
+# must have loaded everything it needs first, so it ends cleanly, not "No such file".
+KEG="$TMP/Cellar/aidc/1.3.0/libexec"
+rm -rf "$KEG"; mkdir -p "$KEG"; cp -R "$AIDC_SCRIPTS" "$KEG/scripts"; printf 'v1.3.0\n' > "$KEG/VERSION"
+: > "$TMP/calls.log"
+PATH="$TMP/bin:$PATH" LATEST_TAG=v1.3.1 HOME="$TMP/home" BREW_REMOVES="$KEG" \
+    AIDC_ROOT="$KEG" AIDC_SCRIPTS="$KEG/scripts" AIDC_VERSION=v1.3.0 \
+    bash "$KEG/scripts/cmd-update.sh" > "$TMP/out.log" 2>&1; RC=$?
+eq "the old keg removed during the upgrade: the update still ends cleanly" 0 "$RC"
+eq "...with no missing-file error" 0 "$(said 'No such file')"
+eq "...and gives its advice" 1 "$(said 'CLI updated')"
 run_update "$TMP/Cellar/aidc@1.3/1.3.0/libexec" v1.3.0 v1.3.1
 eq "versioned keg upgrades its own formula" "brew upgrade aidc@1.3;" "$(calls)"
 run_update "$TMP/Cellar/aidc/1.9.10/libexec" v1.9.10 v1.9.10 --version v2.0.0-beta.2

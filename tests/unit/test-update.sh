@@ -164,7 +164,7 @@ run_update() { # root current_version latest_tag args...
     RC=$?
 }
 # What was run, without the lookups (curl, brew --prefix, brew list --versions).
-calls() { grep -v -e '^curl ' -e '^brew --prefix' -e '^brew list --versions' "$TMP/calls.log" | tr '\n' ';'; }
+calls() { grep -v -e '^curl ' -e '^brew --prefix' -e '^brew list --versions' -e '^brew update$' "$TMP/calls.log" | tr '\n' ';'; }
 said() { grep -c -- "$1" "$TMP/out.log"; }
 
 echo
@@ -180,6 +180,7 @@ echo "-- dispatch: brew --"
 run_update "$TMP/Cellar/aidc/1.3.0/libexec" v1.3.0 v1.3.1
 eq "exit 0" 0 "$RC"
 eq "runs brew upgrade aidc" "brew upgrade aidc;" "$(calls)"
+eq "...after refreshing Homebrew's copy of the tap first" "brew update" "$(grep -m1 '^brew ' "$TMP/calls.log")"
 run_update "$TMP/Cellar/aidc@1.3/1.3.0/libexec" v1.3.0 v1.3.1
 eq "versioned keg upgrades its own formula" "brew upgrade aidc@1.3;" "$(calls)"
 run_update "$TMP/Cellar/aidc/1.9.10/libexec" v1.9.10 v1.9.10 --version v2.0.0-beta.2

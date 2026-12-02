@@ -27,6 +27,10 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/lib/common.sh"
 # shellcheck source=lib/update.sh
 . "$AIDC_SCRIPTS/lib/update.sh"
+# Loaded now, not after the update: Homebrew removes this copy's keg as it installs the new one,
+# so a file read after that is gone.
+# shellcheck source=lib/git-common.sh
+. "$AIDC_SCRIPTS/lib/git-common.sh"
 
 REPO="pacepace/aidc"
 INSTALLER_URL="https://github.com/${REPO}/releases/latest/download/install.sh"
@@ -140,6 +144,10 @@ case "$KIND" in
         ;;
     brew)
         require_cmd brew
+        # Homebrew reads its own copy of the tap, which may be days old: refreshed first, or a
+        # new release is not there to install.
+        info "running: brew update"
+        brew update >/dev/null 2>&1 || info "brew update did not finish; going on with the tap as Homebrew has it"
         formula="$(aidc_brew_formula "$AIDC_ROOT")"
         target="$formula"
         if [ -n "$WANT" ] && ! aidc_is_prerelease "$WANT" && [ "$WANT" = "$STABLE" ]; then
@@ -197,8 +205,6 @@ case "$KIND" in
 esac
 
 info "CLI updated. Images are built from the CLI's tree, so next:"
-# shellcheck source=lib/git-common.sh
-. "$AIDC_SCRIPTS/lib/git-common.sh"
 if advice=$(aidc_rebuild_advice); then
     printf '%s\n' "$advice" | while IFS= read -r line; do info "  ${line}"; done
 else

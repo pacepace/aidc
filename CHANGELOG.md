@@ -13,6 +13,16 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+### Fixed
+- **`aidc update` on Homebrew refreshes Homebrew's copy of the tap first** (`brew update`), so a
+  new release is there to install, and no longer prints an error after swapping itself out (it
+  loads everything it needs before Homebrew removes the old keg).
+- **`aidc user add` and `aidc user creds` retry the cluster's admission-policy check**, so one
+  stale reply right after objects are made no longer aborts a user's setup half way.
+- **Tests:** the git agent's rules test can no longer leave worktrees and branches in the real
+  repo when interrupted, and the git requests test measures its timing so a busy machine cannot
+  fail it.
+
 ## [2.0.0-beta.4] - 2026-12-02
 
 The fourth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10): the cluster MCP

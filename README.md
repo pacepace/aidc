@@ -1372,8 +1372,11 @@ sessions can), and on your network when `mcp.kubernetes.expose: ingress` at
 `https://mcp-<user>.<kubernetes.ingress.domain>/mcp`, an Ingress on the same class and wildcard
 certificate as your pages (the session name `mcp` is reserved for it). `aidc mcp start` refuses
 an exposure the cluster cannot serve (no pages domain, an IngressClass it lacks, the name
-taken), and one whose name resolves to a public address or not at all: only a VPN/LAN address
-keeps sessions, whose proxies reach public addresses, from reaching it. It may post replies to your `orchestrator.callback_url` host and port only, resolved on
+taken), and one whose name resolves to a public address: only a VPN/LAN address keeps sessions,
+whose proxies reach public addresses, from reaching it. A name your network's DNS answers only
+once its Ingress exists is fine: start makes the Ingress, waits for the name (up to
+`AIDC_K8S_EXPOSE_DNS_WAIT` seconds, 90 by default) and keeps it only at a private address,
+removing it otherwise. It may post replies to your `orchestrator.callback_url` host and port only, resolved on
 your machine (or `mcp.kubernetes.callback_address`) and put in the pod's hosts file, since it has
 no DNS.
 

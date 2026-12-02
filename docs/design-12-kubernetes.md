@@ -1582,9 +1582,14 @@ namespace (TRS-23, MCP-02/03 as amended):
   names, so the session name `mcp` is reserved on Kubernetes. `aidc mcp start` refuses an
   exposure the cluster cannot serve: no pages domain or class, an IngressClass it lacks, or the
   name another Ingress serves. It also refuses one whose name resolves (on the user's machine)
-  to a public address, or does not resolve: a session's proxy reaches any public address and
-  no private one, so only a VPN/LAN address keeps every session, the user's and other users',
-  from reaching the server through its Squid (MCP-12, K8S-13). Residual: the check is made at
+  to a public address, removing any Ingress of the server's own: a session's proxy reaches any
+  public address and no private one, so only a VPN/LAN address keeps every session, the user's
+  and other users', from reaching the server through its Squid (MCP-12, K8S-13). A name that
+  does not resolve yet is the usual case where the network's DNS answers for an Ingress's host
+  once it exists (amended 2026-12-02: the check used to require the name first, which such a
+  network can never give): start makes the Ingress, waits for the name (AIDC_K8S_EXPOSE_DNS_WAIT,
+  default 90s) and keeps it only at a private address, removing it otherwise and on an
+  interrupt. Residual: for that wait the Ingress is up unchecked; the check is made at
   start, on the first IPv4 answer the user's machine gets; a DNS answer changed to a public
   address afterwards, a name that also has a public answer elsewhere (split-horizon DNS, several
   addresses), or a controller that also listens at a public address, is not seen.

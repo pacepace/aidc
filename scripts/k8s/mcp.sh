@@ -351,6 +351,10 @@ mcp_expose_check() {
     # k8s_gateway-style server): mcp_expose_verify checks it after the Ingress is applied.
     local ip
     if ip=$(aidc_egress_resolve "$host" 2>/dev/null) && ! mcp_private_ipv4 "$ip"; then
+        # An Ingress of the server's own may be up from before (a start interrupted while it
+        # waited for the name): it goes too, or the refusal would leave it reachable.
+        k8s_kubectl -n "$ns" delete ingress "$K8S_MCP_NAME" --ignore-not-found >/dev/null \
+            || err "and could not remove the server's Ingress: the cluster did not answer (kubectl -n ${ns} delete ingress ${K8S_MCP_NAME})"
         err "${host} resolves to ${ip}, a public address: every session could reach your MCP server through its proxy there; expose it only where the name resolves to your VPN/LAN (mcp.kubernetes.expose: none keeps it in the cluster)"
         return 1
     fi
@@ -365,12 +369,16 @@ mcp_expose_verify() {
     local host ip="" waited=0 wait_s
     host=$(k8s_mcp_host)
     wait_s="${AIDC_K8S_EXPOSE_DNS_WAIT:-90}"
+    case "$wait_s" in ''|*[!0-9]*) wait_s=90 ;; esac
+    # Interrupted while it waits, the unchecked Ingress goes (never left up unverified).
+    trap 'k8s_kubectl -n "$ns" delete ingress "$K8S_MCP_NAME" --ignore-not-found >/dev/null 2>&1; err "interrupted: the server'"'"'s Ingress is removed"; exit 130' INT TERM
     while :; do
         if ip=$(aidc_egress_resolve "$host" 2>/dev/null) && [ -n "$ip" ]; then break; fi
         ip=""
         [ "$waited" -lt "$wait_s" ] || break
         sleep 3; waited=$((waited + 3))
     done
+    trap - INT TERM
     if [ -n "$ip" ] && mcp_private_ipv4 "$ip"; then
         info "on your network at https://${host}/mcp (${ip})"
         return 0

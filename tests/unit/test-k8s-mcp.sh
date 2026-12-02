@@ -346,6 +346,8 @@ out=$(K_MCP_IP=203.0.113.80 run start)
 assert_has "a name that resolves to a public address is refused (every session's proxy could reach it there)" \
     "mcp-alice.pages.example.org resolves to 203.0.113.80, a public address" "$out"
 assert_eq "...before anything is applied" "" "$(q 'select(.kind == "Deployment") | .metadata.name')"
+assert_has "...and an Ingress of the server's own left from before is removed, not left reachable" \
+    "delete ingress aidc-mcp --ignore-not-found" "$(cat "$K_LOG")"
 out=$(K_MCP_IP=after run start)
 assert_has "a name the network's DNS answers only once its Ingress exists is served" "exit=0" "$out"
 assert_has "...and said, with where" "on your network at https://mcp-alice.pages.example.org/mcp (10.9.9.9)" "$out"
@@ -355,6 +357,18 @@ assert_has "a name that never resolves fails the start, saying why" \
     "mcp-alice.pages.example.org did not resolve here within 0s of its Ingress being made" "$out"
 assert_has "...exit 1" "exit=1" "$out"
 assert_has "...and its Ingress is removed (aidc cannot tell it is private)" "delete ingress aidc-mcp --ignore-not-found" "$(cat "$K_LOG")"
+# Interrupted while it waits for the name, the unchecked Ingress goes (TERM: a background job
+# ignores INT). The start runs in the background until its Ingress is applied, then is stopped.
+: > "$K_APPLIED"; : > "$K_LOG"
+K_MCP_IP=none AIDC_K8S_EXPOSE_DNS_WAIT=300 "$AIDC_ROOT/scripts/aidc" mcp start > "$SCRATCH/trap.out" 2>&1 </dev/null &
+trap_pid=$!
+for _ in $(seq 1 100); do grep -q 'kind: Ingress' "$K_APPLIED" 2>/dev/null && break; sleep 0.2; done
+sleep 0.5
+kill -TERM "$trap_pid" 2>/dev/null
+wait "$trap_pid"; trap_rc=$?
+assert_eq "interrupted while it waits for the name: exit 130" 130 "$trap_rc"
+assert_has "...the unchecked Ingress is removed" "delete ingress aidc-mcp --ignore-not-found" "$(cat "$K_LOG")"
+assert_has "...and it says so" "interrupted: the server's Ingress is removed" "$(cat "$SCRATCH/trap.out")"
 out=$(K_MCP_IP=after-public run start)
 assert_has "a name that appears with its Ingress but at a public address is refused" \
     "mcp-alice.pages.example.org resolves to 203.0.113.9, a public address" "$out"

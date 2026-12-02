@@ -114,6 +114,7 @@ case "$*" in
     *"get ingress aidc-mcp"*) printf '%s' "${K_EXPOSED:-}" ;;
     *"get ingress -o json"*) printf '%s' "${K_INGRESSES:-{\"items\":[]\}}" ;;
     *"delete secret"*) [ "${K_DELETE_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; } ;;
+    *"delete ingress"*) [ "${K_INGRESS_DELETE_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; } ;;
     *" logs "*) echo "the server's log" ;;
 esac
 exit 0
@@ -368,7 +369,34 @@ kill -TERM "$trap_pid" 2>/dev/null
 wait "$trap_pid"; trap_rc=$?
 assert_eq "interrupted while it waits for the name: exit 130" 130 "$trap_rc"
 assert_has "...the unchecked Ingress is removed" "delete ingress aidc-mcp --ignore-not-found" "$(cat "$K_LOG")"
-assert_has "...and it says so" "interrupted: the server's Ingress is removed" "$(cat "$SCRATCH/trap.out")"
+assert_has "...and it says so" "stopped before its name was checked: the server's Ingress is removed" "$(cat "$SCRATCH/trap.out")"
+# stop_waiting_start <signal> [env...]: start in the background, waiting for a name that never
+# resolves, and send the signal once its Ingress is applied; the exit status in $stop_rc.
+stop_waiting_start() {
+    local sig="$1" pid; shift
+    : > "$K_APPLIED"; : > "$K_LOG"
+    env "$@" K_MCP_IP=none AIDC_K8S_EXPOSE_DNS_WAIT=300 "$AIDC_ROOT/scripts/aidc" mcp start > "$SCRATCH/trap.out" 2>&1 </dev/null &
+    pid=$!
+    for _ in $(seq 1 100); do grep -q 'kind: Ingress' "$K_APPLIED" 2>/dev/null && break; sleep 0.2; done
+    sleep 0.5
+    kill "-$sig" "$pid" 2>/dev/null
+    wait "$pid"; stop_rc=$?
+}
+stop_waiting_start HUP
+assert_eq "a dropped connection (HUP) while it waits: exit 130" 130 "$stop_rc"
+assert_has "...the unchecked Ingress is removed" "delete ingress aidc-mcp --ignore-not-found" "$(cat "$K_LOG")"
+stop_waiting_start TERM K_INGRESS_DELETE_FAIL=1
+assert_not_has "stopped while the cluster cannot delete the Ingress: it does not say it is removed" \
+    "the server's Ingress is removed" "$(cat "$SCRATCH/trap.out")"
+assert_has "...it gives the command to delete it by hand" \
+    "could not remove the server's Ingress (the cluster did not answer): kubectl -n aidc-u-alice delete ingress aidc-mcp" "$(cat "$SCRATCH/trap.out")"
+out=$(AIDC_K8S_EXPOSE_DNS_WAIT=30s run start)
+assert_has "a wait that is not a whole number of seconds is refused, not replaced" \
+    "AIDC_K8S_EXPOSE_DNS_WAIT 30s: expected a whole number of seconds" "$out"
+assert_eq "...before anything is applied" "" "$(q 'select(.kind == "Deployment") | .metadata.name')"
+out=$(K_MCP_IP=none AIDC_K8S_EXPOSE_DNS_WAIT=0 K_INGRESS_DELETE_FAIL=1 run start)
+assert_has "a name that never resolves while the Ingress cannot be deleted says so, not that it is removed" \
+    "the server's Ingress could not be removed (above)" "$out"
 out=$(K_MCP_IP=after-public run start)
 assert_has "a name that appears with its Ingress but at a public address is refused" \
     "mcp-alice.pages.example.org resolves to 203.0.113.9, a public address" "$out"

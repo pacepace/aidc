@@ -1588,8 +1588,9 @@ namespace (TRS-23, MCP-02/03 as amended):
   does not resolve yet is the usual case where the network's DNS answers for an Ingress's host
   once it exists (amended 2026-12-02: the check used to require the name first, which such a
   network can never give): start makes the Ingress, waits for the name (AIDC_K8S_EXPOSE_DNS_WAIT,
-  default 90s) and keeps it only at a private address, removing it otherwise and on an
-  interrupt. Residual: for that wait the Ingress is up unchecked; the check is made at
+  default 90s, a whole number) and keeps it only at a private address, removing it otherwise,
+  and when start is stopped once the Ingress is applied (Ctrl-C, kill, a dropped connection);
+  when the cluster cannot delete it, start says so and gives the kubectl command instead. Residual: for that wait the Ingress is up unchecked; the check is made at
   start, on the first IPv4 answer the user's machine gets; a DNS answer changed to a public
   address afterwards, a name that also has a public answer elsewhere (split-horizon DNS, several
   addresses), or a controller that also listens at a public address, is not seen.

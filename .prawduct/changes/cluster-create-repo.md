@@ -13,7 +13,8 @@ working copy>`, or the local working copy it is run in when its origin is on Git
 anything is made. A create from a plain folder behaves as before. Also: k8s_images_check takes a list of images, and mcp start,
 broker start and git setup run it for their own image before applying, so a failed build can no
 longer roll a running service onto a missing image (a live outage on 2026-12-02); the cluster
-create's attach hint is `aidc attach <name>`.
+create's attach hint is `aidc attach <name>`. The MCP server's session_create on the cluster passes an owner/name
+repo as --repo; in the server the create requires it already on the disk (git-repos list).
 
 ## Consumer note
 On the cluster, working on a repo is `aidc create <name> --repo <owner/name>` then `aidc attach

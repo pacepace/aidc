@@ -13,12 +13,21 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.6] - 2026-12-02
+
+The sixth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10): on the cluster,
+working on a repo is `aidc create <name> --repo <owner/name>` then `aidc attach <name>`. From a
+2.0 beta, `aidc update` (on Homebrew from beta 4 or earlier, `brew update` first).
+
 ### Added
 - **`aidc create <name> --repo <owner/name|GitHub URL|local copy>` on the cluster**, as on Docker,
   and `aidc create <name>` run inside a local copy of a GitHub repo. Your git agent clones the
   repo onto your cluster disk if it is not there yet, and the session starts in it: working on a
   repo is `aidc create` then `aidc attach`, with no `aidc repo add` first and nothing made on
   your machine.
+- **The orchestrator's `session_create` takes `repo` on the cluster too**, as `owner/name` or its
+  GitHub URL, for a repo already on your disk (the MCP server cannot clone: add a repo once from
+  your machine with `aidc create --repo`).
 
 ### Fixed
 - **A cluster service is never moved onto an image the cluster lacks.** `aidc mcp start`,
@@ -2104,7 +2113,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.5...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.6...HEAD
+[2.0.0-beta.6]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.5...v2.0.0-beta.6
 [2.0.0-beta.5]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.4...v2.0.0-beta.5
 [2.0.0-beta.4]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.3...v2.0.0-beta.4
 [2.0.0-beta.3]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.2...v2.0.0-beta.3

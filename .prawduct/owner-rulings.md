@@ -561,3 +561,6 @@ Owner: "I don't want update to put everyone on the beta, only if you put a switc
 
 ## 2026-12-02 aidc must be usable, not stupid: `aidc create --repo` on the cluster
 Owner: "I want command parity not stupid shit parity", "I said this has to be usable and not stupid", "you keep giving me 'do this and then change directories' and I keep asking 'why do I change directories'". Supersedes 2026-11-24's "no --repo on the cluster": `aidc create <name> --repo <owner/name|GitHub URL|local copy>` (or run inside a local copy of a GitHub repo) works on the cluster as on Docker; the git agent clones the repo onto the user's disk if needed and the session starts in it. No step in an aidc workflow may exist only because of how the code works.
+
+## 2026-12-02 The orchestrator may create sessions through the cluster MCP server
+Owner: "Yes" to enabling `mcp.session_create: true` on the cluster MCP server. On the cluster, session_create takes a GitHub owner/name (or URL) repo that is already on the user's disk and refuses a workspace or a local path; the server cannot clone, so a repo is added once from the user's machine with `aidc create --repo`.

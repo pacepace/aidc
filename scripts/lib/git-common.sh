@@ -51,8 +51,9 @@ aidc_session_backend() {
     where=$(bash "${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}/k8s/session-where.sh" "$name") || rc=$?
     case "$rc" in
         0)
-            if [ "$name" != "${AIDC_GIT_SESSION:-git}" ] && command -v docker >/dev/null 2>&1 \
-                && [ -n "$(docker ps -a --filter "name=^aidc-${name}-dev\$" -q 2>/dev/null)" ]; then
+            # common.sh's Docker helper asks the Docker side; no docker call here.
+            if [ "$name" != "${AIDC_GIT_SESSION:-git}" ] && declare -F docker_has_dev_container >/dev/null \
+                && docker_has_dev_container "$name"; then
                 printf "[aidc] error: '%s' is a session both on this machine and in the cluster: say which with --backend docker (this machine) or --backend kubernetes (the cluster)\n" "$name" >&2
                 return 1
             fi

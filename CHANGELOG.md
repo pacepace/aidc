@@ -13,6 +13,16 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.10] - 2026-12-03
+
+The tenth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
+`aidc update`.
+
+### Fixed
+- **`aidc mcp start` from a cluster user's machine** says only which image the running server
+  has, instead of advising `aidc k8s build` and a stop and start of the shared server, which a
+  cluster user cannot and need not do.
+
 ## [2.0.0-beta.9] - 2026-12-03
 
 The ninth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
@@ -2171,7 +2181,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.9...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.10...HEAD
+[2.0.0-beta.10]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.9...v2.0.0-beta.10
 [2.0.0-beta.9]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.8...v2.0.0-beta.9
 [2.0.0-beta.8]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.7...v2.0.0-beta.8
 [2.0.0-beta.7]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.6...v2.0.0-beta.7

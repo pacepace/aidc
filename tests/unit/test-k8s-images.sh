@@ -75,7 +75,7 @@ case "$*" in
         [ "${K_NO_DIGEST:-}" = 1 ] && exit 0
         for ref in "$@"; do :; done
         printf '%s@sha256:%s\n' "${ref%:*}" "$(printf '%s%s' "$ref" "${K_SALT:-}" | sha256sum | cut -c1-64)" ;;
-    *"auth can-i create pods"*) printf '%s\n' "${K_CAN_BUILD:-yes}"; [ "${K_CAN_BUILD:-yes}" = yes ] ;;
+    *"auth can-i create pods -n aidc-system"*) printf '%s\n' "${K_CAN_BUILD:-yes}"; [ "${K_CAN_BUILD:-yes}" = yes ] ;;
     *"app=image-check"*)
         if [ -n "${K_IMG_SLOW:-}" ]; then
             echo '{"items":[{"metadata":{},"status":{"containerStatuses":[{"name":"dev-base","state":{"waiting":{"reason":"ContainerCreating"}}}]}}]}'

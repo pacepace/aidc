@@ -381,6 +381,14 @@ k8s_image_digest_set() {
         || { rm -f "$tmp"; printf '[aidc] error: cannot write %s\n' "$f" >&2; return 1; }
 }
 
+# k8s_is_cluster_user: true when this machine's kubeconfig is a cluster user's, which may not run
+# pods in the system namespace (the registry and its builds are the admin's). An answer the
+# cluster does not give is not "user": the caller goes on as the admin would, and that step says
+# what fails. The one test of it (aidc k8s build, aidc images prune, aidc mcp start).
+k8s_is_cluster_user() {
+    [ "$(k8s_kubectl auth can-i create pods -n "$(k8s_system_ns)" 2>/dev/null)" = no ]
+}
+
 # k8s_get <namespace> <kubectl get args...>: the backend's one reader for a cluster object whose
 # absence is an answer. Prints the answer and returns 0, with "" for an object that is not there
 # (--ignore-not-found); when kubectl fails (the cluster did not answer, no rights, a timeout),

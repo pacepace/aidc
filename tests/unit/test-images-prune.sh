@@ -58,7 +58,7 @@ cat > "$SCRATCH/bin/kubectl" <<'STUB_KUBECTL_PRUNE_x70'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$K_LOG"
 case "$*" in
-    *"auth can-i create pods/exec"*) echo "${K_CAN:-yes}"; [ "${K_CAN:-yes}" = yes ]; exit ;;
+    *"auth can-i create pods -n aidc-system"*) echo "${K_CAN:-yes}"; [ "${K_CAN:-yes}" = yes ]; exit ;;
     *"get pods -l app=registry"*) echo registry-abc; exit 0 ;;
     *"get pods -o name"*) [ -n "${K_PODS_FAIL:-}" ] && exit 1
         [ -n "${K_BUILDER:-}" ] && echo pod/builder-1; echo pod/registry-abc; exit 0 ;;

@@ -49,8 +49,8 @@ fi
 # The backend: --backend (AIDC_BACKEND_FLAG), else the config's `backend:`, else docker.
 backend=$(aidc_default_backend) || exit 2
 if [ "$backend" = kubernetes ]; then
-    info "rebuilding the cluster's images: aidc k8s build --force"
-    exec bash "$AIDC_SCRIPTS/k8s/k8s-build.sh" --force
+    # k8s-build.sh says what it does: rebuild for the admin, or the images' check for a cluster user.
+    AIDC_K8S_BUILD_VIA_REBUILD=1 exec bash "$AIDC_SCRIPTS/k8s/k8s-build.sh" --force
 fi
 
 require_docker   # also verifies `docker` is on PATH

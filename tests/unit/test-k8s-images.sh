@@ -62,7 +62,7 @@ assert_not_has() {
 #                                 the ref and $K_SALT> (nothing when K_NO_DIGEST=1)
 #   auth can-i create pods        ${K_CAN_BUILD:-yes} (no: a cluster user's kubeconfig)
 #   get pod -l ...app=image-check the image check's pod: every image pulled, or with K_IMG_MISSING
-#                                 one that is not
+#                                 one that is not, or with K_IMG_SLOW one still pulling
 #   config view                   the kubeconfig's server: $K_SERVER (default https://192.0.2.10:6443)
 #   config view ... certificate-authority-data   its cluster CA, base64: $K_CA (default none)
 cat > "$SCRATCH/bin/kubectl" <<'STUB'
@@ -77,7 +77,9 @@ case "$*" in
         printf '%s@sha256:%s\n' "${ref%:*}" "$(printf '%s%s' "$ref" "${K_SALT:-}" | sha256sum | cut -c1-64)" ;;
     *"auth can-i create pods"*) printf '%s\n' "${K_CAN_BUILD:-yes}"; [ "${K_CAN_BUILD:-yes}" = yes ] ;;
     *"app=image-check"*)
-        if [ -n "${K_IMG_MISSING:-}" ]; then
+        if [ -n "${K_IMG_SLOW:-}" ]; then
+            echo '{"items":[{"metadata":{},"status":{"containerStatuses":[{"name":"dev-base","state":{"waiting":{"reason":"ContainerCreating"}}}]}}]}'
+        elif [ -n "${K_IMG_MISSING:-}" ]; then
             echo '{"items":[{"metadata":{},"status":{"containerStatuses":[{"name":"squid","state":{"waiting":{"reason":"ErrImagePull","message":"not found"}}}]}}]}'
         else
             printf '{"items":[{"metadata":{},"status":{"containerStatuses":['
@@ -174,6 +176,14 @@ assert_has "...naming the admin's step" "run aidc k8s build (an admin's step" "$
 out=$(K_CAN_BUILD=no "$AIDC_ROOT/scripts/aidc" rebuild --backend kubernetes 2>&1); rc=$?
 assert_eq "aidc rebuild on the cluster, from a cluster user: the same answer, not an error" 0 "$rc"
 assert_has "...the same answer" "building the cluster's images is its admin's" "$out"
+assert_not_has "...never saying it rebuilds what it cannot" "rebuilding the cluster's images" "$out"
+out=$(K_CAN_BUILD=no K_IMG_SLOW=1 AIDC_K8S_IMAGE_CHECK_WAIT=2 "$AIDC_ROOT/scripts/aidc" k8s build 2>&1); rc=$?
+assert_eq "no answer in time: still not an error (nothing a user can build)" 0 "$rc"
+assert_has "...saying it is not known yet, never that the images are there" "is not known yet" "$out"
+assert_not_has "...no upgrade advice as if confirmed" "aidc upgrade <session> moves" "$out"
+assert_has "every image of the build's inventory is checked, dev-base last" \
+    "squid refresher policy audit forwarder mcp gitctl broker dev-base" \
+    "$(bash -c '. "$1/scripts/lib/common.sh"; . "$1/scripts/k8s/manifests.sh"; AIDC_ROOT="$1" AIDC_VERSION_TAG=v0 k8s_all_image_roles' _ "$AIDC_ROOT" 2>/dev/null)"
 out=$(K_REGISTRY_READY="" "$AIDC_ROOT/scripts/aidc" k8s build 2>&1); rc=$?
 assert_has "no registry: says to run setup" "run \`aidc k8s setup\` first" "$out"
 assert_eq "no registry: exit 1" "1" "$rc"

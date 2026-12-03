@@ -52,11 +52,17 @@ ns=$(k8s_system_ns)
 if [ "$(k8s_kubectl auth can-i create pods -n "$ns" 2>/dev/null)" = no ]; then
     info "your kubeconfig is a cluster user's: building the cluster's images is its admin's (aidc k8s build with the admin's kubeconfig)"
     sel=$(k8s_node_selector) || exit 1
-    k8s_images_check "$(k8s_user_ns "$AIDC_K8S_USER")" aidc-build "$sel" \
-        "$K8S_SESSION_IMAGE_ROLES mcp broker gitctl" || exit 1
-    info "nothing to build from here: aidc upgrade <session> moves a running session onto this version's images"
+    checked=$(k8s_images_check "$(k8s_user_ns "$AIDC_K8S_USER")" aidc-build "$sel" "$(k8s_all_image_roles)" 2>&1) \
+        || { printf '%s\n' "$checked" >&2; exit 1; }
+    printf '%s\n' "$checked" >&2
+    case "$checked" in
+        *"images: aidc ${AIDC_VERSION_TAG}'s are in the cluster's registry"*)
+            info "nothing to build from here: aidc upgrade <session> moves a running session onto this version's images" ;;
+        *) info "nothing to build from here; whether every image of ${AIDC_VERSION_TAG} is in the cluster is not known yet (aidc rebuild again asks again)" ;;
+    esac
     exit 0
 fi
+[ -z "${AIDC_K8S_BUILD_VIA_REBUILD:-}" ] || info "rebuilding the cluster's images: aidc k8s build --force"
 if ! ready=$(k8s_kubectl -n "$ns" get deployment registry -o jsonpath='{.status.readyReplicas}' 2>/dev/null) \
         || [ "${ready:-0}" -lt 1 ]; then
     die "no ready registry in ${ns}: run \`aidc k8s setup\` first"

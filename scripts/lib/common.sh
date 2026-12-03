@@ -530,18 +530,35 @@ aidc_set_compose_dev_image() {
     mv -f "$tmp" "$file"
 }
 
-# aidc_set_compose_proxy_images <file> <version-tag>: the proxy sidecars' image lines (squid,
-# refresher, policy, audit) of a session's compose file pinned at <version-tag>, in place and
-# 0600 as aidc_set_compose_dev_image does, so `aidc upgrade` recreates them on this version
-# (owner ruling 2026-12-03: one command makes a session current). Returns 1 when the file names
-# none of them.
+# The proxy sidecars of a Docker session, by compose service and image role: the one list
+# (aidc upgrade moves them; aidc_set_compose_proxy_images pins them).
+AIDC_PROXY_ROLES="squid refresher policy audit"
+
+# aidc_set_compose_proxy_images <file> <version-tag>: the proxy sidecars' image lines
+# (AIDC_PROXY_ROLES) of a session's compose file pinned at <version-tag>, in place and 0600 as
+# aidc_set_compose_dev_image does, so `aidc upgrade` recreates them on this version (owner
+# ruling 2026-12-03: one command makes a session current). Returns 1 when the file names none.
 aidc_set_compose_proxy_images() {
-    local file="$1" tag="$2" tmp
-    grep -qE '^[[:space:]]*image:[[:space:]]*aidc/(squid|refresher|policy|audit):' "$file" 2>/dev/null || return 1
+    local file="$1" tag="$2" tmp roles
+    roles=$(printf '%s' "$AIDC_PROXY_ROLES" | tr ' ' '|')
+    grep -qE "^[[:space:]]*image:[[:space:]]*aidc/(${roles}):" "$file" 2>/dev/null || return 1
     tmp=$(umask 0077; mktemp "${file}.XXXXXX") || return 1
-    sed -E "s#^([[:space:]]*image:[[:space:]]*aidc/(squid|refresher|policy|audit)):[^[:space:]]+#\\1:${tag}#" "$file" > "$tmp" \
+    sed -E "s#^([[:space:]]*image:[[:space:]]*aidc/(${roles})):[^[:space:]]+#\\1:${tag}#" "$file" > "$tmp" \
         || { rm -f "$tmp"; return 1; }
     mv -f "$tmp" "$file"
+}
+
+# aidc_session_taint <session>: whether a Docker session is tainted, asked of its policy sidecar
+# (the flag is on its state volume): "yes", "no", or "unknown: <why>". `test -f` says no flag by
+# exiting 1 with nothing on stderr; docker exits 1 too when the sidecar is gone, stopped or
+# paused, but says why on stderr, and that is not knowing, which is never clean (SEC-06). The
+# one Docker reading (aidc list, status, upgrade).
+aidc_session_taint() {
+    local rc=0 err
+    err=$(docker exec "$(container_name "$1" policy)" test -f /var/state/tainted 2>&1 >/dev/null) || rc=$?
+    if [ "$rc" -eq 0 ]; then printf 'yes'
+    elif [ "$rc" -eq 1 ] && [ -z "$err" ]; then printf 'no'
+    else printf 'unknown: %s' "${err:-docker exec exited ${rc}}"; fi
 }
 
 # aidc_session_audit_dir <session>: the session's audit dir on the HOST, read from

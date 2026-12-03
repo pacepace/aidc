@@ -564,3 +564,6 @@ Owner: "I want command parity not stupid shit parity", "I said this has to be us
 
 ## 2026-12-02 The orchestrator may create sessions through the cluster MCP server
 Owner: "Yes" to enabling `mcp.session_create: true` on the cluster MCP server. On the cluster, session_create takes a GitHub owner/name (or URL) repo that is already on the user's disk and refuses a workspace or a local path; the server cannot clone, so a repo is added once from the user's machine with `aidc create --repo`.
+
+## 2026-12-03 aidc upgrade makes a session current: its proxy moves too
+Owner: "yes" to "Should `aidc upgrade` also roll the session's proxy pod? ... one command, `aidc upgrade`, always gets a session fully current." Supersedes CLI-17's "recreate ONLY the dev container, preserving the proxy stack" (2026-05-23). `aidc upgrade` moves the session's proxy onto this version's images first (squid, refresher, policy, audit; on the cluster the names forwarder too), then its dev container, on Docker and on the cluster. The proxy's state (the taint flag, the names it serves) is on volumes that outlive it and is kept; its settings stay the ones the session was made with, so only images move. A tainted session is refused (a recreated dev container would come back out of its freeze).

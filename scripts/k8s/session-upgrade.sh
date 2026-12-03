@@ -19,6 +19,8 @@ set -euo pipefail
 : "${AIDC_VERSION_TAG:?AIDC_VERSION_TAG not set}"
 # shellcheck source=lib.sh
 . "$AIDC_SCRIPTS/k8s/lib.sh"
+# shellcheck source=manifests.sh
+. "$AIDC_SCRIPTS/k8s/manifests.sh"
 # shellcheck source=../lib/testament.sh
 . "$AIDC_SCRIPTS/lib/testament.sh"
 
@@ -50,8 +52,14 @@ k8s_is_git_session "$NAME" \
     && die "git is your git agent (the git container), not a session aidc upgrade manages: aidc git setup starts or updates it"
 ns=$(k8s_user_ns "$AIDC_K8S_USER")
 k8s_require_session "$ns" "$NAME"
-# A tainted session gets nothing new (SEC-06): it is looked at, then killed.
-k8s_untainted "$ns" "$NAME" || die "${NAME} is left as it is"
+# A tainted session gets nothing new (SEC-06): it is looked at, then killed. Not knowing is never
+# clean (k8s_session_taint).
+taint=$(k8s_session_taint "$ns" "$NAME")
+case "$taint" in
+    no) ;;
+    yes*) die "${NAME} is tainted: it gets nothing new (aidc status ${NAME} says why; aidc kill ${NAME}, then aidc create)" ;;
+    *) die "cannot tell whether ${NAME} is tainted (${taint}); nothing changed" ;;
+esac
 pod="${NAME}-dev-0"
 img="${AIDC_K8S_REGISTRY_PULL}/aidc/dev-base:${AIDC_VERSION_TAG}"
 # The session's StatefulSet as manifests.sh rendered it: its dev container's image now, and
@@ -103,6 +111,12 @@ if [ "$YES" != 1 ]; then
     read -r REPLY || true
     case "$REPLY" in y|Y) ;; *) info "aborted"; exit 0 ;; esac
 fi
+
+# Every image the session runs (the proxy's and dev-base, at this version) is pulled by a node
+# before anything changes: the proxy is replaced outright (Recreate), so a missing image would
+# leave the session with no proxy and no network (as create and every service start ask).
+sel=$(k8s_node_selector) || exit 1
+k8s_images_check "$ns" "$NAME" "$sel" || die "${NAME} is left as it is"
 
 # The old pod's uid tells the new pod from it (the old one keeps its name and its ready line
 # while it terminates): a read that fails stops here, before anything changes.

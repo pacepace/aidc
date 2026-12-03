@@ -26,6 +26,7 @@ DOCKER_FILES="lib/network.sh lib/egress.sh"
 DOCKER_FUNCS="
 common.sh:session_exists
 common.sh:docker_has_dev_container
+common.sh:aidc_session_taint
 common.sh:require_docker
 common.sh:ensure_image
 common.sh:aidc_session_audit_dir

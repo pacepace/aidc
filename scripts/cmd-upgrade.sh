@@ -96,16 +96,14 @@ COMPOSE_FILE=$(aidc_session_compose_file "$NAME")
 # have taken it: nothing else records how the session was made, so recreate it.
 [ -f "$COMPOSE_FILE" ] || die "session ${NAME} has no compose file (looked for $(aidc_session_compose_path "$NAME") and $(aidc_legacy_compose_path "$NAME")); it was probably in /tmp and cleared. Recreate the session: aidc kill ${NAME} && aidc create ${NAME} ..."
 
-# A tainted session gets nothing new (SEC-06): it is looked at, then killed. `test -f` says "no
-# flag" by exiting 1 with nothing on stderr; anything else is not knowing, which is never clean.
-POLICY_CT="$(container_name "$NAME" policy)"
-taint_rc=0
-taint_err=$(docker exec "$POLICY_CT" test -f /var/state/tainted 2>&1 >/dev/null) || taint_rc=$?
-if [ "$taint_rc" -eq 0 ]; then
-    die "${NAME} is tainted: it gets nothing new (aidc status ${NAME} says why; aidc kill ${NAME}, then aidc create)"
-elif [ "$taint_rc" -ne 1 ] || [ -n "$taint_err" ]; then
-    die "cannot tell whether ${NAME} is tainted (${taint_err:-docker exec exited ${taint_rc}}); nothing changed"
-fi
+# A tainted session gets nothing new (SEC-06): it is looked at, then killed. Not knowing is never
+# clean (aidc_session_taint).
+taint=$(aidc_session_taint "$NAME")
+case "$taint" in
+    no) ;;
+    yes) die "${NAME} is tainted: it gets nothing new (aidc status ${NAME} says why; aidc kill ${NAME}, then aidc create)" ;;
+    *) die "cannot tell whether ${NAME} is tainted (${taint#unknown: }); nothing changed" ;;
+esac
 
 # Idempotency check: compare current dev container's image digest to the
 # tag's digest. If equal, no work to do.
@@ -118,7 +116,7 @@ OLD_DIGEST=$(docker inspect "$DEV_CT" --format '{{.Image}}' 2>/dev/null || true)
 # The proxy sidecars the session has, and those on another image than this version's: each one's
 # image must be here before anything changes.
 PROXY_STALE=""
-for role in squid refresher policy audit; do
+for role in $AIDC_PROXY_ROLES; do
     ct="$(container_name "$NAME" "$role")"
     have=$(docker inspect "$ct" --format '{{.Image}}' 2>/dev/null) || continue
     want=$(docker image inspect "aidc/${role}:${AIDC_VERSION_TAG}" --format '{{.Id}}' 2>/dev/null || true)
@@ -224,8 +222,9 @@ if [ -n "$PROXY_STALE" ]; then
         || die "could not point ${COMPOSE_FILE}'s proxy at ${AIDC_VERSION_TAG}; recreate the session instead (aidc kill ${NAME} && aidc create ${NAME} ...)"
     info "replacing ${NAME}'s proxy sidecars (${PROXY_STALE}) on aidc ${AIDC_VERSION_TAG}"
     # shellcheck disable=SC2086  # one service per word
-    docker compose -p "$PROJECT" -f "$COMPOSE_FILE" up -d --force-recreate --no-deps $PROXY_STALE >/dev/null 2>&1 \
-        || die "docker compose could not recreate ${NAME}'s proxy sidecars; see docker logs $(container_name "$NAME" squid)"
+    if ! out=$(docker compose -p "$PROJECT" -f "$COMPOSE_FILE" up -d --force-recreate --no-deps $PROXY_STALE 2>&1); then
+        die "docker compose could not recreate ${NAME}'s proxy sidecars ($(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -n1)); its dev container is left as it is"
+    fi
     for role in $PROXY_STALE; do
         ct="$(container_name "$NAME" "$role")"
         have=$(docker inspect "$ct" --format '{{.Image}}' 2>/dev/null || true)
@@ -233,6 +232,20 @@ if [ -n "$PROXY_STALE" ]; then
         [ -n "$have" ] && [ "$have" = "$want" ] \
             || die "${ct} came back on ${have:-(unknown)}, not aidc/${role}:${AIDC_VERSION_TAG}; its dev container is left as it is"
     done
+    # The dev container goes only once squid serves (as create waits): an unhealthy squid would
+    # leave the session with no network and nothing saying so.
+    SQUID_CT="$(container_name "$NAME" squid)"
+    if docker inspect "$SQUID_CT" >/dev/null 2>&1; then
+        info "waiting for ${SQUID_CT} to report healthy..."
+        i=0 status=""
+        while [ "$i" -lt "${AIDC_SQUID_WAIT_SECONDS:-60}" ]; do
+            status=$(docker inspect --format '{{.State.Health.Status}}' "$SQUID_CT" 2>/dev/null || printf 'none')
+            case "$status" in healthy|unhealthy) break ;; esac
+            i=$((i + 1)); sleep 1
+        done
+        [ "$status" = healthy ] \
+            || die "${SQUID_CT} is ${status:-not answering} on aidc ${AIDC_VERSION_TAG}, so the session has no network; its dev container is left as it is (docker logs ${SQUID_CT})"
+    fi
     info "proxy of ${NAME} is on aidc ${AIDC_VERSION_TAG}"
 fi
 
@@ -243,7 +256,7 @@ info "swapping ${DEV_CT} onto ${NEW_TAG}"
 #                       were moved above, each checked on this version's image,
 #                       and recreating them again would cut the network twice.
 if ! docker compose -p "$PROJECT" -f "$COMPOSE_FILE" up -d --force-recreate --no-deps dev >/dev/null 2>&1; then
-    die "docker compose up --force-recreate dev failed; check 'docker logs ${DEV_CT}'"
+    die "docker compose up --force-recreate dev failed${PROXY_STALE:+ (the proxy is already on aidc ${AIDC_VERSION_TAG}; aidc upgrade ${NAME} again finishes)}; check 'docker logs ${DEV_CT}'"
 fi
 
 # Wait for the new dev container's user-main ready marker.

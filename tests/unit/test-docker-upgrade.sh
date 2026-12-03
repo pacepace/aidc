@@ -37,8 +37,10 @@ assert_eq() {
 #                                                       (new for every sidecar with D_PROXY_NEW=1,
 #                                                       for every container with D_START=new)
 #   image inspect aidc/<role>:<tag> --format {{.Id}}    sha256:new-<role> (none for D_NO_IMAGE)
-#   compose ... up -d --force-recreate --no-deps <svc>  each service onto sha256:new-<svc>
+#   compose ... up -d --force-recreate --no-deps <svc>  each service onto sha256:new-<svc> (onto
+#                                                       another for D_WRONG_AFTER=<svc>)
 #   logs aidc-demo-dev                                  the ready line
+#   inspect --format {{.State.Health.Status}} aidc-demo-squid   ${D_SQUID_HEALTH:-healthy}
 cat > "$SCRATCH/bin/docker" <<'STUB_DOCKER_UPGRADE_u9'
 #!/bin/sh
 printf '%s\n' "$*" >> "$D_LOG"
@@ -61,9 +63,12 @@ case "$*" in
         [ "${D_COMPOSE_FAIL:-}" = 1 ] && exit 1
         for s in $(printf '%s' "$*" | sed 's/.*--no-deps //'); do
             [ "$s" = dev ] && s=dev-base
-            echo "sha256:new-${s}" > "$D_STATE/$s"
+            if [ "$s" = "${D_WRONG_AFTER:-}" ]; then echo "sha256:other-${s}" > "$D_STATE/$s"
+            else echo "sha256:new-${s}" > "$D_STATE/$s"; fi
         done; exit 0 ;;
     "logs aidc-demo-dev") echo '[aidc-user-main] ready'; exit 0 ;;
+    "inspect aidc-demo-squid") exit 0 ;;
+    "inspect --format {{.State.Health.Status}} aidc-demo-squid") echo "${D_SQUID_HEALTH:-healthy}"; exit 0 ;;
     "ps "*"fwd"*) exit 0 ;;
     ps*) echo 0123456789ab; exit 0 ;;
 esac
@@ -146,6 +151,20 @@ out=$(run D_NO_IMAGE=policy)
 assert_has "says which image and what to run" "no local image found for aidc/policy:${VER}; run 'aidc rebuild --backend docker' first" "$out"
 assert_not_has "...nothing recreated" "force-recreate" "$(cat "$D_LOG")"
 assert_has "...the compose file untouched" "image: aidc/policy:v0.0.1" "$(cat "$COMPOSE")"
+
+echo "=== squid does not come back healthy: the dev container is left as it is ==="
+out=$(run D_SQUID_HEALTH=unhealthy)
+assert_has "says the session has no network, and where to look" \
+    "aidc-demo-squid is unhealthy on aidc ${VER}, so the session has no network; its dev container is left as it is" "$out"
+assert_not_has "...no dev swap" "--no-deps dev" "$(cat "$D_LOG")"
+assert_has "...exit 1" "exit=1" "$out"
+out=$(run)
+assert_has "healthy: waited for, then the dev container" "waiting for aidc-demo-squid to report healthy" "$out"
+
+echo "=== a sidecar that comes back on another image: the dev container is left as it is ==="
+out=$(run D_WRONG_AFTER=policy)
+assert_has "says which and on what" "aidc-demo-policy came back on sha256:other-policy, not aidc/policy:${VER}; its dev container is left as it is" "$out"
+assert_not_has "...no dev swap" "--no-deps dev" "$(cat "$D_LOG")"
 
 echo "=== the sidecars cannot be recreated: the dev container is left as it is ==="
 out=$(run D_COMPOSE_FAIL=1)

@@ -152,29 +152,16 @@ mcp_config_endpoint() {
     return 0
 }
 
-# _mcp_kubeconfig_api_ip: the API server's IPv4 address as this machine's kubeconfig reaches it
-# ("" when it cannot tell): what this machine connects to, so the route to it is the one the
-# cluster answers along (kubernetes.api_endpoints are the addresses pods use, not this machine).
-_mcp_kubeconfig_api_ip() {
-    local server hostport host
-    server=$(k8s_kubectl config view --minify -o 'jsonpath={.clusters[0].cluster.server}' 2>/dev/null) || return 0
-    hostport="${server#*://}"; hostport="${hostport%%/*}"
-    case "$hostport" in \[*|"") return 0 ;; *:*) host="${hostport%:*}" ;; *) host="$hostport" ;; esac
-    aidc_egress_resolve "$host" 2>/dev/null || true
-    return 0
-}
-
 # mcp_callback: K8S_MCP_CALLBACK_IP, _PORT and _HOST, where the server posts finished turns
 # (orchestrator.callback_url), for its one egress rule and hosts entry. The name is resolved on
 # this machine, as relays' are (NET-15), unless mcp.kubernetes.callback_address gives the
 # address the cluster reaches it at. A name that is this machine is reached at the address this
-# machine reaches the cluster from (the route to the API server as the kubeconfig names it), not
-# the one it resolves to here:
+# machine reaches the cluster from (k8s_cluster_side_ip), not the one it resolves to here:
 # a machine on several networks resolves its own name to one the cluster may have no route to.
 # No callback_url: no callback egress, said once. Returns 1, saying why, for a URL or address
 # the server could not use.
 mcp_callback() {
-    local url rest hostport host port ip over src api_ip
+    local url rest hostport host port ip over
     K8S_MCP_CALLBACK_IP="" K8S_MCP_CALLBACK_PORT="" K8S_MCP_CALLBACK_HOST=""
     url=$(_k8s_cfg '.orchestrator.callback_url')
     if [ -z "$url" ]; then
@@ -206,19 +193,12 @@ mcp_callback() {
     case "$ip" in
         127.*) err "the callback host ${host} is ${ip} here, which the server's pod cannot reach: set mcp.kubernetes.callback_address"; return 1 ;;
     esac
-    if [ -z "$over" ] && aidc_local_ipv4s | grep -qxF "$ip"; then
-        api_ip=$(_mcp_kubeconfig_api_ip)
-        src=""
-        [ -z "$api_ip" ] || src=$(aidc_route_src "$api_ip")
-        if [ -n "$src" ] && [ "$src" != "$ip" ] && aidc_egress_is_ipv4 "$src"; then
-            case "$src" in
-                127.*) ;;
-                *) info "the callback host ${host} is this machine: the cluster reaches it at ${src}, the address this machine reaches the cluster from (mcp.kubernetes.callback_address sets another)"
-                   ip="$src" ;;
-            esac
-        elif [ -z "$src" ]; then
-            info "the callback host ${host} is this machine, and which of its addresses the cluster reaches could not be read here: ${ip} is used (mcp.kubernetes.callback_address sets another)"
-        fi
+    if [ -z "$over" ]; then
+        k8s_cluster_side_ip "$ip"; ip="$K8S_CLUSTER_SIDE_IP"
+        case "$K8S_CLUSTER_SIDE" in
+            moved) info "the callback host ${host} is this machine: the cluster reaches it at ${ip}, the address this machine reaches the cluster from (mcp.kubernetes.callback_address sets another)" ;;
+            unread) info "the callback host ${host} is this machine, and which of its addresses the cluster reaches could not be read here: ${ip} is used (mcp.kubernetes.callback_address sets another)" ;;
+        esac
     fi
     K8S_MCP_CALLBACK_IP="$ip" K8S_MCP_CALLBACK_PORT="$port"
     aidc_egress_is_ipv4 "$host" || K8S_MCP_CALLBACK_HOST="$host"

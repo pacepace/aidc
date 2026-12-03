@@ -123,7 +123,23 @@ for role in $AIDC_PROXY_ROLES; do
     [ -n "$want" ] || die "no local image found for aidc/${role}:${AIDC_VERSION_TAG}; run 'aidc rebuild --backend docker' first"
     [ "$have" = "$want" ] || PROXY_STALE="${PROXY_STALE:+${PROXY_STALE} }${role}"
 done
+# The compose file names every image by this version's tag, whether or not a container moves: a
+# release can leave an image byte-for-byte the same under a new tag (nothing in it changed), and a
+# file still naming the old tag would fail a later recreate once that tag is pruned.
+# pin_compose [strict]: strict (a container is about to be recreated) requires the dev image line;
+# otherwise only the lines the file has are moved.
+pin_compose() {
+    if [ "${1:-}" = strict ] || grep -qE '^[[:space:]]*image:[[:space:]]*aidc/dev-base:' "$COMPOSE_FILE"; then
+        aidc_set_compose_dev_image "$COMPOSE_FILE" "$NEW_TAG" \
+            || die "could not point ${COMPOSE_FILE} at ${NEW_TAG}; recreate the session instead (aidc kill ${NAME} && aidc create ${NAME} ...)"
+    fi
+    if grep -qE "^[[:space:]]*image:[[:space:]]*aidc/($(printf '%s' "$AIDC_PROXY_ROLES" | tr ' ' '|')):" "$COMPOSE_FILE"; then
+        aidc_set_compose_proxy_images "$COMPOSE_FILE" "$AIDC_VERSION_TAG" \
+            || die "could not point ${COMPOSE_FILE}'s proxy at ${AIDC_VERSION_TAG}; recreate the session instead (aidc kill ${NAME} && aidc create ${NAME} ...)"
+    fi
+}
 if [ -n "$OLD_DIGEST" ] && [ "$OLD_DIGEST" = "$NEW_DIGEST" ] && [ -z "$PROXY_STALE" ]; then
+    pin_compose
     info "${NAME} is already on this version's images (dev-base ${NEW_DIGEST}); nothing to do"
     info "(use 'aidc restart ${NAME}' for an in-place restart)"
     aidc_testament_install testament_copy testament_exec
@@ -213,13 +229,10 @@ if [ "$LEGACY_AUTH_MOUNTS" -eq 1 ]; then
     fi
 fi
 
-# The create-time compose file pins the dev image at the tag current back then;
-# left alone, --force-recreate would bring the container back on that OLD tag.
-aidc_set_compose_dev_image "$COMPOSE_FILE" "$NEW_TAG" \
-    || die "could not point ${COMPOSE_FILE} at ${NEW_TAG}; recreate the session instead (aidc kill ${NAME} && aidc create ${NAME} ...)"
+# The create-time compose file pins every image at the tag current back then; left alone,
+# --force-recreate would bring a container back on that OLD tag.
+pin_compose strict
 if [ -n "$PROXY_STALE" ]; then
-    aidc_set_compose_proxy_images "$COMPOSE_FILE" "$AIDC_VERSION_TAG" \
-        || die "could not point ${COMPOSE_FILE}'s proxy at ${AIDC_VERSION_TAG}; recreate the session instead (aidc kill ${NAME} && aidc create ${NAME} ...)"
     info "replacing ${NAME}'s proxy sidecars (${PROXY_STALE}) on aidc ${AIDC_VERSION_TAG}"
     # shellcheck disable=SC2086  # one service per word
     if ! out=$(docker compose -p "$PROJECT" -f "$COMPOSE_FILE" up -d --force-recreate --no-deps $PROXY_STALE 2>&1); then

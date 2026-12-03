@@ -97,6 +97,12 @@ do_add() {
         [ "$port" != "$want" ] || { info "${host}:${want} is already relayed (${kind})"; return 0; }
     done
     ip=$(aidc_egress_resolve_explained "$host") || die "egress: ${host} has no address to relay to"
+    # A host that is this machine is relayed to the address the cluster reaches it at.
+    k8s_cluster_side_ip "$ip"; ip="$K8S_CLUSTER_SIDE_IP"
+    case "$K8S_CLUSTER_SIDE" in
+        moved) info "egress: ${host} is this machine: the cluster reaches it at ${ip}, the address this machine reaches the cluster from" ;;
+        unread) info "egress: ${host} is this machine, and which of its addresses the cluster reaches could not be read here: ${ip} is used" ;;
+    esac
     if why=$(aidc_egress_refusal "$ip" "$want" ""); then die "refusing ${spec}: ${why}"; fi
     [ -z "$row" ] || info "adding port ${want} to the relay for ${host}: its open connections will drop"
     # shellcheck disable=SC2086  # one port per word

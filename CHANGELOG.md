@@ -13,6 +13,22 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.12] - 2026-12-03
+
+The twelfth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
+`aidc update`.
+
+### Fixed
+- **`aidc upgrade` on Docker names every image by this version's tag in the session's compose
+  file**, also when a sidecar's image did not change (a release can rebuild an image byte for byte
+  the same under a new tag, and then nothing is recreated). The file kept the old tag, and a later
+  recreate would have failed once `aidc images prune` removed it.
+- **`aidc egress <session> add` on the cluster reaches a destination that is your own machine**:
+  a name your machine resolves to one of its own addresses is relayed to the address your machine
+  reaches the cluster from, as the MCP server's callback already is, so a session can reach a
+  service on the machine you run aidc on (an orchestrator's own MCP server, say) when that machine
+  is on several networks and the cluster has no route to the address its name resolves to.
+
 ## [2.0.0-beta.11] - 2026-12-03
 
 The eleventh 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
@@ -2203,7 +2219,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.11...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.12...HEAD
+[2.0.0-beta.12]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.11...v2.0.0-beta.12
 [2.0.0-beta.11]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.10...v2.0.0-beta.11
 [2.0.0-beta.10]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.9...v2.0.0-beta.10
 [2.0.0-beta.9]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.8...v2.0.0-beta.9

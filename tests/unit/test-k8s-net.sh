@@ -90,6 +90,8 @@ ingress_json() {
     else echo '{"items":[]}'; fi
 }
 case "$*" in
+    # the kubeconfig's API server (the route a this-machine destination is asked from)
+    *"config view --minify -o jsonpath={.clusters[0].cluster.server}"*) printf 'https://192.0.2.10:6443'; exit 0 ;;
     *"auth can-i list services -n "*) echo "${K_CANI_SVC:-yes}"; [ "${K_CANI_SVC:-yes}" = yes ] ;;
     *"-A get ingress"*) [ "${K_INGRESS_A:-}" = forbidden ] && { echo 'Error from server (Forbidden): ingresses.networking.k8s.io is forbidden' >&2; exit 1; }
         ingress_json ;;
@@ -149,6 +151,17 @@ esac
 exit 0
 STUB
 chmod +x "$SCRATCH/bin/kubectl"
+# ip: this machine's addresses are $K_LOCAL_ADDRS (none by default) and it reaches every address
+# from $K_ROUTE_SRC (none by default), so a destination is not this machine unless a case says.
+cat > "$SCRATCH/bin/ip" <<'IP_K8S_NET_x7'
+#!/bin/sh
+case "$*" in
+    "-4 -o addr show") n=1; for a in ${K_LOCAL_ADDRS:-}; do echo "$n: eth$n    inet $a/24 brd x scope global eth$n"; n=$((n + 1)); done ;;
+    "-4 route get "*) echo "ip route get $4" >> "$K_LOG"; [ -z "${K_ROUTE_SRC:-}" ] || echo "$4 via 10.255.0.1 dev eth9 src ${K_ROUTE_SRC} uid 1000" ;;
+esac
+exit 0
+IP_K8S_NET_x7
+chmod +x "$SCRATCH/bin/ip"
 # curl stub: the status the page answers without a login, from $K_STATE/codes (one per call, the
 # last one repeating), logging each URL to $K_STATE/curl.log.
 cat > "$SCRATCH/bin/curl" <<'STUB'
@@ -489,6 +502,15 @@ assert_has "  its Deployment, Service and policies" "kind: Deployment" "$(cat "$
 assert_has "  writes its name into the responder" "exec -i pod/demo-proxy-abc -c names" "$(cat "$K_LOG")"
 assert_not_has "  and never touches the dev pod" "demo-dev-0 --" "$(grep -E 'delete|patch|rollout restart' "$K_LOG")"
 assert_not_has "  (no StatefulSet change)" "statefulset" "$(grep -E 'apply|patch' "$K_LOG")"
+rm -f "$K_STATE/relays.json"
+out=$(K_EXISTS=1 K_LOCAL_ADDRS=192.168.5.21 K_ROUTE_SRC=10.0.23.7 run egress demo add 192.168.5.21:443)
+assert_has "a destination that is this machine: relayed to the address the cluster reaches it at" \
+    "egress: 192.168.5.21 is this machine: the cluster reaches it at 10.0.23.7, the address this machine reaches the cluster from" "$out"
+assert_has "...the relay goes there" "-> 10.0.23.7:443 (live" "$out"
+assert_has "...the route asked is to the API server's address" "ip route get" "$(cat "$K_LOG")"
+out=$(K_EXISTS=1 K_LOCAL_ADDRS=192.168.5.21 run egress demo add 192.168.5.21:444)
+assert_has "this machine's, but the route unread: kept, said so" "which of its addresses the cluster reaches could not be read here: 192.168.5.21 is used" "$out"
+rm -f "$K_STATE/relays.json"
 out=$(K_EXISTS=1 run egress demo add 127.0.0.1:5432)
 assert_has "a loopback destination is refused" "is loopback" "$out"
 assert_eq "  and nothing is made" "" "$(cat "$K_APPLIED")"

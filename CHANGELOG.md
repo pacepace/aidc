@@ -27,6 +27,11 @@ The eleventh 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). Fr
   the ones the session was made with. The session has no network for the seconds the proxy takes.
 
 ### Fixed
+- **Your git container could not start once its home filled up.** Its Claude Code updates itself
+  and keeps its last versions (about 400 MB each) in the git container's 1Gi home; when it was
+  full, a restart left the git container failing to start ("Disk quota exceeded"), so
+  `aidc create --repo` and sessions' push and PR requests stopped. Its home is now 4Gi, and
+  `aidc git setup` grows a smaller one where the storage class allows it (never shrinking one).
 - **`aidc upgrade` refuses a tainted session**, on both backends. On Docker a recreated dev
   container came back out of its freeze; a tainted session is looked at, then killed.
 

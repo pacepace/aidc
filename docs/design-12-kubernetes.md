@@ -116,7 +116,9 @@ group-shared working copies), unprivileged (only SETUID, SETGID and AUDIT_WRITE,
 service-account token, no service links. It
 mounts the user's disk at `/home/<user>` and its own home claim `git-home` (on the retained
 `storage_class`: it holds the user's secrets) at `/home/git`, seeded once from the image as a
-session's home is. Its NetworkPolicy `git-egress` allows no ingress and egress to Quad9 DNS and
+session's home is. It is 4Gi (`K8S_GIT_HOME_DEFAULT`), as its Claude Code updates itself there
+and keeps its last few versions at about 400 MB each; `aidc git setup` grows a smaller one where
+the storage class allows it and never shrinks one. Its NetworkPolicy `git-egress` allows no ingress and egress to Quad9 DNS and
 public addresses only, the proxy's rule, and it resolves through Quad9 only. The user logs it
 in to GitHub with `aidc git login` (one `gh` login over HTTPS; no SSH key) and its Claude through
 `aidc git attach` (its tmux). Measured 2026-11-24 on

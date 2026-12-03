@@ -191,7 +191,7 @@ assert_eq "unconfigured: nothing goes into the session, the upgrade goes on" "0 
 assert_has "with the one line" "testament: not configured" "$(cat "$S/err")"
 
 echo "=== aidc upgrade (Docker) carries it into the session ==="
-# The session is already on the current image (nothing to swap): the testament step still runs,
+# The session is already on the current images (nothing to swap): the testament step still runs,
 # through docker cp and docker exec as the session user. docker is a stub that logs.
 printf 'testament:\n  repo: git@example.invalid:team/testament.git\n' > "$CFG"
 mkdir -p "$HOME/.local/state/aidc/sessions"; printf 'services: {}\n' > "$HOME/.local/state/aidc/sessions/demo.yaml"
@@ -201,8 +201,10 @@ printf '%s\n' "$*" >> "$D_LOG"
 case "$*" in
     info*) exit 0 ;;
     "ps -a --filter label=aidc.session=demo -q") echo 0123456789ab ;;
-    "image inspect aidc/dev-base:"*) echo sha256:same ;;
-    "inspect aidc-demo-dev --format {{.Image}}") echo sha256:same ;;
+    # clean (no taint flag), and every image, its proxy sidecars' too, already this version's
+    "exec aidc-demo-policy test -f /var/state/tainted") exit 1 ;;
+    "image inspect aidc/"*) echo sha256:same ;;
+    "inspect aidc-demo-"*" --format {{.Image}}") echo sha256:same ;;
     *"testament --version"*) : ;;
 esac
 exit 0

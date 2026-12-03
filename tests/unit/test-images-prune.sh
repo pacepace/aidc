@@ -58,6 +58,7 @@ cat > "$SCRATCH/bin/kubectl" <<'STUB_KUBECTL_PRUNE_x70'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$K_LOG"
 case "$*" in
+    *"auth can-i create pods/exec"*) echo "${K_CAN:-yes}"; [ "${K_CAN:-yes}" = yes ]; exit ;;
     *"get pods -l app=registry"*) echo registry-abc; exit 0 ;;
     *"get pods -o name"*) [ -n "${K_PODS_FAIL:-}" ] && exit 1
         [ -n "${K_BUILDER:-}" ] && echo pod/builder-1; echo pod/registry-abc; exit 0 ;;
@@ -228,6 +229,14 @@ out=$(K_BUILDER=1 run images prune --backend kubernetes)
 check "refused while a build runs" has "an image build is running" "$out"
 check "...nothing removed" test -d "$R/tags/v1.9.10"
 check "...exit 1" has "exit=1" "$out"
+
+
+echo "== from a cluster user's kubeconfig (no rights in aidc-system)"
+out=$(K_CAN=no run images prune)
+check "a cluster user's prune is not an error" has "exit=0" "$out"
+check "...it says the registry is the admin's, and that nothing was removed" has "the cluster's registry is its admin's to prune" "$out"
+check "...never that there is no registry" hasnt "no registry in" "$out"
+check "...and nothing in the system namespace is touched" hasnt "app=registry" "$(cat "$K_LOG")"
 
 echo
 echo "passed: ${PASS}  failed: ${FAIL}"

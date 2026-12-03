@@ -77,6 +77,8 @@ case "$*" in
         [ -z "${K_TOKEN:-}" ] || printf '%s' "$K_TOKEN" | base64 | tr -d '\n' ;;
     *"get pvc transcripts"*) [ "${K_NO_TRANSCRIPTS:-}" = 1 ] || echo "persistentvolumeclaim/transcripts" ;;
     *"get pvc aidc-mcp-state"*) [ "${K_NO_STATE:-}" = 1 ] || echo "persistentvolumeclaim/aidc-mcp-state" ;;
+    # the running server's session_create (K_HELD_SC), read when this machine's config names none
+    *"get deployment aidc-mcp"*"AIDC_MCP_SESSION_CREATE"*) printf '%s' "${K_HELD_SC:-}" ;;
     *"get deployment aidc-mcp"*"image-digest"*)
         [ "${K_DIGEST_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
         printf '%s' "${K_RUNNING_DIGEST:-}" ;;
@@ -96,6 +98,10 @@ case "$*" in
         # as kubectl exec does: the pod's own exit code, and a line of its own after the pod's
         [ "${K_CB_UNREACHABLE:-}" = 1 ] && { echo 'TimeoutError timed out'; echo 'command terminated with exit code 4' >&2; exit 4; }
         [ "${K_CB_REFUSED:-}" = 1 ] && { echo 'command terminated with exit code 3' >&2; exit 3; }
+        # K_CB_DOWN: addresses the pod times out on (the callback guard asks two)
+        for d in ${K_CB_DOWN:-}; do
+            case "$*" in *" $d "[0-9]*) echo 'TimeoutError timed out'; echo 'command terminated with exit code 4' >&2; exit 4 ;; esac
+        done
         exit 0 ;;
     *"exec deployment/aidc-mcp -c mcp -- printenv"*)
         [ "${K_PRINTENV_FAIL:-}" = 1 ] && { echo 'error: unable to upgrade connection: container not found ("mcp")' >&2; exit 1; }
@@ -117,6 +123,8 @@ case "$*" in
         printf '  faces:       both\n  mesh:        registered (pod 0000000a-0000-4000-8000-00000000000a)\n  mesh audit:  2 failed publish(es) since the server started\n' ;;
     *"exec deployment/aidc-mcp -c mcp -- df"*) printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x 5000 4000 1000 %s%% /var/lib/aidc-mcp\n' "${K_DF:-12}" ;;
     *"get configmap aidc-mcp-config"*) [ -z "${K_HELD:-}" ] || printf 'clusters:\n  - cluster: {server: "https://%s"}\n' "$K_HELD" ;;
+    # the running server's callback policy, read by the callback guard: "<cidr> <port>"
+    *"get networkpolicy aidc-mcp-callback -o jsonpath"*) printf '%s' "${K_CB_HELD:-}" ;;
     *"get networkpolicy aidc-mcp"*)
         [ "${K_POLICY_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
         [ -z "${K_POLICY:-}" ] || printf '%s' "$K_POLICY" ;;
@@ -397,6 +405,49 @@ yq -i '.mcp.kubernetes.callback_address = "10.20.30.40"' "$CFG"
 out=$(K_LOCAL_ADDRS="198.51.100.40" K_ROUTE_SRC=10.0.23.7 run start)
 assert_eq "mcp.kubernetes.callback_address wins over this machine's route" '["10.20.30.40/32:8443"]' "$(cpol)"
 assert_not_has "...nothing said of this machine" "is this machine" "$out"
+write_config
+
+echo "=== a running server keeps a callback it reaches over one the cluster does not reach ==="
+out=$(K_RUNNING=1 K_CB_HELD="203.0.113.7/32 8443" K_CB_DOWN="198.51.100.40" run start)
+assert_eq "this machine's address unreached, the held one reached: the server keeps the held one" \
+    '["203.0.113.7/32:8443"] [{"ip":"203.0.113.7","hostnames":["orchestrator.example.org"]}]' "$(cpol) $(pod '.hostAliases')"
+assert_has "...saying so, and what sets the address" "the server keeps 203.0.113.7:8443, which it reaches (mcp.kubernetes.callback_address" "$out"
+assert_has "...the new address was let out beside the held one for the asking" \
+    '["203.0.113.7/32:8443","198.51.100.40/32:8443"]' "$(q 'select(.kind == "NetworkPolicy" and .metadata.name == "aidc-mcp-callback") | [.spec.egress[] | .to[0].ipBlock.cidr + ":" + (.ports[0].port | tostring)]' | head -1)"
+assert_has "...and the start then says it reaches the kept one" "callback: the server reaches orchestrator.example.org at 203.0.113.7:8443" "$out"
+out=$(K_RUNNING=1 K_CB_HELD="203.0.113.7/32 8443" run start)
+assert_eq "the new address reached: it replaces the held one" '["198.51.100.40/32:8443"]' "$(cpol)"
+assert_not_has "...nothing said of keeping" "the server keeps" "$out"
+out=$(K_RUNNING=1 K_CB_HELD="203.0.113.7/32 8443" K_CB_DOWN="198.51.100.40 203.0.113.7" run start)
+assert_eq "neither reached: this start's address stands (nothing better to keep)" '["198.51.100.40/32:8443"]' "$(cpol)"
+assert_has "...and the check after says it is unreached" "callback: the server cannot reach orchestrator.example.org at 198.51.100.40:8443" "$out"
+out=$(K_RUNNING=1 K_CB_HELD="203.0.113.7/32 8443" K_CB_REFUSED=1 run start)
+assert_eq "the new address refused (reached, nothing listening): it stands" '["198.51.100.40/32:8443"]' "$(cpol)"
+out=$(K_RUNNING=1 K_CB_HELD="198.51.100.40/32 8443" run start)
+assert_not_has "the held address is this start's: nothing asked" "198.51.100.40/32:8443\",\"" "$(cat "$K_APPLIED")"
+out=$(K_CB_HELD="203.0.113.7/32 8443" K_CB_DOWN="198.51.100.40" run start)
+assert_eq "no server running: nothing to keep, this start's address is used" '["198.51.100.40/32:8443"]' "$(cpol)"
+assert_not_has "...the held policy is not read" "get networkpolicy aidc-mcp-callback -o jsonpath" "$(cat "$K_LOG")"
+
+echo "=== a setting this machine does not name keeps what the running server has ==="
+sc() { dep '.spec.template.spec.containers[0].env[] | select(.name == "AIDC_MCP_SESSION_CREATE") | .value' | tr -d '"'; }
+out=$(K_RUNNING=1 K_HELD_SC=true run start)
+assert_eq "session_create not set here, the server offers it: it keeps offering it" "true" "$(sc)"
+assert_has "...saying so, and what stops it" "mcp.session_create is not set here: the server keeps offering session_create" "$out"
+yq -i '.mcp.session_create = false' "$CFG"
+out=$(K_RUNNING=1 K_HELD_SC=true run start)
+assert_eq "session_create: false named here: it stops" "false" "$(sc)"
+write_config
+out=$(K_HELD_SC=true run start)
+assert_eq "no server running: this machine's config alone (off)" "false" "$(sc)"
+out=$(K_RUNNING=1 K_EXPOSED="ingress.networking.k8s.io/aidc-mcp" run start)
+assert_has "expose not set here, the server has its Ingress: it keeps it" "the server keeps its address on your network" "$out"
+assert_not_has "...never removed" "delete ingress aidc-mcp" "$(cat "$K_LOG")"
+assert_eq "...nor made again from this machine's settings (it may have none)" "" "$(q 'select(.kind == "Ingress") | .metadata.name')"
+assert_has "...and the start succeeds" "exit=0" "$out"
+yq -i '.mcp.kubernetes.expose = "none"' "$CFG"
+out=$(K_RUNNING=1 K_EXPOSED="ingress.networking.k8s.io/aidc-mcp" run start)
+assert_has "expose: none named here: the Ingress is removed" "delete ingress aidc-mcp" "$(cat "$K_LOG")"
 write_config
 
 echo "=== start asks the running server whether it reaches the callback ==="

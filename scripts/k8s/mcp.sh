@@ -505,6 +505,16 @@ mcp_start() {
     api_eps="$eps" first=$(printf '%s\n' "$eps" | head -n1)
     mcp_callback || exit 1
     expose=$(mcp_expose_mode) || exit 1
+    # One server, started from any of the user's machines: a setting this machine's config does
+    # not name keeps what the running server has, so a start from a machine set up with less
+    # (no expose, no session_create) never takes down what another machine's start put up. A
+    # setting the config names is applied, off as much as on.
+    if [ -z "$(_k8s_cfg '.mcp.kubernetes.expose')" ] && [ "$expose" = none ] \
+            && [ -n "$(k8s_get "$ns" ingress "$K8S_MCP_NAME" -o name 2>/dev/null)" ]; then
+        # Left exactly as it is: this machine may lack the pages' settings it was made from.
+        expose=keep
+        info "mcp.kubernetes.expose is not set here: the server keeps its address on your network (expose: none in this machine's config removes it)"
+    fi
     # A refused exposure also removes an Ingress of the server's own left from before (a start
     # interrupted while it waited for the name), so a refusal never leaves one reachable.
     if [ "$expose" = ingress ] && ! mcp_expose_check; then
@@ -524,6 +534,14 @@ mcp_start() {
             incluster=$(printf '%s\n' "$known" | grep -vxF -f <(printf '%s\n' "$eps") || true)
         fi
         eps=$(mcp_add_endpoints "$eps" "$incluster")
+        mcp_callback_guard
+        if [ -z "$(_k8s_cfg '.mcp.session_create')" ] && [ "${AIDC_MCP_SESSION_CREATE:-}" != true ] \
+                && [ "$(k8s_get "$ns" deployment "$K8S_MCP_NAME" \
+                    -o 'jsonpath={.spec.template.spec.containers[0].env[?(@.name=="AIDC_MCP_SESSION_CREATE")].value}' 2>/dev/null)" = true ]; then
+            AIDC_MCP_SESSION_CREATE=true
+            export AIDC_MCP_SESSION_CREATE
+            info "mcp.session_create is not set here: the server keeps offering session_create (session_create: false in this machine's config stops it)"
+        fi
     fi
     # The image. Its tag is aidc's version, so one rebuilt under it (aidc k8s build --force)
     # leaves the Deployment as it was, and a running server would keep the old one. The digest
@@ -668,26 +686,19 @@ mcp_start() {
             || die "the cluster did not take the server's Ingress at $(k8s_mcp_host)"
         mcp_expose_verify || exit 1
         trap - INT TERM HUP
-    else
+    elif [ "$expose" != keep ]; then
         mcp_expose_remove || err "(mcp.kubernetes.expose is off, so it should not be there)"
     fi
     mcp_callback_check
     mcp_status
 }
 
-# mcp_callback_check: asks the running server's pod whether it can open the orchestrator's
-# callback (K8S_MCP_CALLBACK_IP:_PORT), through the same egress rule its replies take. Unreached,
-# it says so with what to set: session_send and session_invoke_async replies would never arrive,
-# while every call that waits for its answer still works. Never fails the start.
-mcp_callback_check() {
-    local out rc where
-    [ -n "${K8S_MCP_CALLBACK_IP:-}" ] || return 0
-    # Asked of the pod this start made, not one it is replacing.
-    k8s_kubectl -n "$ns" rollout status "deployment/${K8S_MCP_NAME}" --timeout=120s >/dev/null 2>&1 || true
-    # The pod's answer is its exit code: 0 opened, 3 refused (reached, nothing listening), 4 not
-    # reached (a timeout or no route); anything else is the exec itself.
-    rc=0
-    out=$(k8s_kubectl -n "$ns" exec "deployment/${K8S_MCP_NAME}" -c mcp -- python -c \
+# _mcp_probe <ip> <port>: whether the running server's pod opens <ip>:<port>, through the egress
+# its policies allow now: 0 opened, 3 refused (reached, nothing listening), 4 not reached (a
+# timeout or no route), anything else the exec itself (MCP_PROBE_OUT: what the pod said).
+_mcp_probe() {
+    local rc=0
+    MCP_PROBE_OUT=$(k8s_kubectl -n "$ns" exec "deployment/${K8S_MCP_NAME}" -c mcp -- python -c \
         'import socket, sys
 try:
     socket.create_connection((sys.argv[1], int(sys.argv[2])), 5).close()
@@ -695,15 +706,64 @@ except ConnectionRefusedError:
     sys.exit(3)
 except OSError as e:
     print(type(e).__name__, e)
-    sys.exit(4)' "$K8S_MCP_CALLBACK_IP" "$K8S_MCP_CALLBACK_PORT" 2>&1) || rc=$?
+    sys.exit(4)' "$1" "$2" 2>&1) || rc=$?
+    return "$rc"
+}
+
+# mcp_callback_check: asks the running server's pod whether it can open the orchestrator's
+# callback (K8S_MCP_CALLBACK_IP:_PORT), through the same egress rule its replies take. Unreached,
+# it says so with what to set: session_send and session_invoke_async replies would never arrive,
+# while every call that waits for its answer still works. Never fails the start.
+mcp_callback_check() {
+    local rc=0 where
+    [ -n "${K8S_MCP_CALLBACK_IP:-}" ] || return 0
+    # Asked of the pod this start made, not one it is replacing.
+    k8s_kubectl -n "$ns" rollout status "deployment/${K8S_MCP_NAME}" --timeout=120s >/dev/null 2>&1 || true
+    _mcp_probe "$K8S_MCP_CALLBACK_IP" "$K8S_MCP_CALLBACK_PORT" || rc=$?
     where="${K8S_MCP_CALLBACK_HOST:-$K8S_MCP_CALLBACK_IP} at ${K8S_MCP_CALLBACK_IP}:${K8S_MCP_CALLBACK_PORT}"
     case "$rc" in
         0) info "callback: the server reaches ${where}"; return 0 ;;
         3) err "callback: the server reaches ${where}, but nothing answers there (connection refused): the address is right, and replies cannot be delivered until your orchestrator listens there"; return 0 ;;
-        4) err "callback: the server cannot reach ${where} from the cluster ($(printf '%s\n' "$out" | head -n1)): replies to session_send and session_invoke_async will not arrive. Set mcp.kubernetes.callback_address to the address the cluster reaches it at, then aidc mcp start again"; return 0 ;;
+        4) err "callback: the server cannot reach ${where} from the cluster ($(printf '%s\n' "$MCP_PROBE_OUT" | head -n1)): replies to session_send and session_invoke_async will not arrive. Set mcp.kubernetes.callback_address to the address the cluster reaches it at, then aidc mcp start again"; return 0 ;;
     esac
-    err "callback: could not ask the server whether it reaches ${K8S_MCP_CALLBACK_IP}:${K8S_MCP_CALLBACK_PORT} ($(printf '%s' "$out" | tail -n1))"
+    err "callback: could not ask the server whether it reaches ${K8S_MCP_CALLBACK_IP}:${K8S_MCP_CALLBACK_PORT} ($(printf '%s' "$MCP_PROBE_OUT" | tail -n1))"
     return 0
+}
+
+# mcp_callback_guard: a running server keeps the callback address it reaches when this start's
+# (K8S_MCP_CALLBACK_IP) is one the cluster does not reach. The server is shared by every machine
+# of the user, and each resolves the callback for itself, so a start from a machine that resolves
+# it to an address the cluster has no route to would otherwise stop every reply, saying so only
+# after. The new address is let out for the asking (its policy beside the old), asked from the
+# running pod, and kept unless it times out where the old one opens; refused, or not asked, it
+# stands.
+mcp_callback_guard() {
+    local held old oldport rc=0
+    [ -n "${K8S_MCP_CALLBACK_IP:-}" ] || return 0
+    held=$(k8s_get "$ns" networkpolicy "${K8S_MCP_NAME}-callback" \
+        -o 'jsonpath={.spec.egress[0].to[0].ipBlock.cidr} {.spec.egress[0].ports[0].port}' 2>/dev/null) || return 0
+    old="${held%%/*}" oldport="${held##* }"
+    aidc_egress_is_ipv4 "$old" && k8s_port_ok "$oldport" || return 0
+    [ "${old}:${oldport}" != "${K8S_MCP_CALLBACK_IP}:${K8S_MCP_CALLBACK_PORT}" ] || return 0
+    k8s_kubectl apply -f - >/dev/null 2>&1 <<EOF || return 0
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: ${K8S_MCP_NAME}-callback, namespace: ${ns}, labels: {${K8S_MANAGED_BY}, aidc/user: ${AIDC_K8S_USER}, app: ${K8S_MCP_NAME}}}
+spec:
+  podSelector: {matchLabels: {app: ${K8S_MCP_NAME}}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ipBlock: {cidr: ${old}/32}}]
+      ports: [{protocol: TCP, port: ${oldport}}]
+    - to: [{ipBlock: {cidr: ${K8S_MCP_CALLBACK_IP}/32}}]
+      ports: [{protocol: TCP, port: ${K8S_MCP_CALLBACK_PORT}}]
+EOF
+    _mcp_probe "$K8S_MCP_CALLBACK_IP" "$K8S_MCP_CALLBACK_PORT" || rc=$?
+    [ "$rc" = 4 ] || return 0
+    _mcp_probe "$old" "$oldport" || return 0
+    err "callback: the cluster does not reach ${K8S_MCP_CALLBACK_HOST:-the callback} at ${K8S_MCP_CALLBACK_IP}:${K8S_MCP_CALLBACK_PORT}, as this machine resolves it; the server keeps ${old}:${oldport}, which it reaches (mcp.kubernetes.callback_address on this machine sets the address the cluster reaches it at)"
+    K8S_MCP_CALLBACK_IP="$old" K8S_MCP_CALLBACK_PORT="$oldport"
+    export K8S_MCP_CALLBACK_IP K8S_MCP_CALLBACK_PORT
 }
 
 mcp_stop() {

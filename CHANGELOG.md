@@ -13,6 +13,25 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.9] - 2026-12-03
+
+The ninth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
+`aidc update`.
+
+### Fixed
+- **`aidc mcp start` from another of your machines no longer takes down your cluster MCP
+  server's setup.** The server is one, and each start applied that machine's config: a machine
+  with no `mcp.kubernetes.expose` removed the server's address on your network, one with no
+  `mcp.session_create` stopped offering `session_create`, and one that resolves the
+  orchestrator's callback to an address the cluster has no route to stopped every reply. Now a
+  setting the config does not name keeps what the running server has (a named one is applied),
+  and a running server keeps the callback address it reaches over one the cluster does not,
+  saying so and what sets it.
+- **`aidc git setup` says "Next: `aidc git login`" only when GitHub does not accept the login**;
+  logged in, it says so.
+- **`aidc images prune` from a cluster user's machine** says the cluster's registry is its
+  admin's to prune and that nothing was removed, instead of "no registry".
+
 ## [2.0.0-beta.8] - 2026-12-03
 
 The eighth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
@@ -2149,7 +2168,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.8...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.9...HEAD
+[2.0.0-beta.9]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.8...v2.0.0-beta.9
 [2.0.0-beta.8]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.7...v2.0.0-beta.8
 [2.0.0-beta.7]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.6...v2.0.0-beta.7
 [2.0.0-beta.6]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.5...v2.0.0-beta.6

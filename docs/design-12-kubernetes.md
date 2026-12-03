@@ -664,7 +664,7 @@ call needs a verb the Role lacks, or the Role grants one no call uses and no rea
 | events | get list watch | `kubectl describe`, which aidc's errors point to |
 | secrets | create delete | a page's login (`--expose --login`): made with `kubectl create`, removed by name; no get or list |
 | serviceaccounts/token (aidc-user only) | create | `aidc user creds`: the user renews their own kubeconfig |
-| deployments, statefulsets | get list watch create patch delete | create, kill, list, upgrade (set image, rollout restart), git setup |
+| deployments, statefulsets | get list watch create patch delete | create, kill, list, upgrade (patch the proxy Deployment and the dev StatefulSet, rollout status), git setup |
 | networkpolicies | get list watch create patch delete | create, kill, status, git setup, relays, `--network` |
 | ingresses | get list watch create patch delete | the pages (`--expose`): apply, the login check, status, kill |
 | middlewares.traefik.io | create delete | a page's login on Traefik: made with `kubectl create`, removed by name (a rule for a kind the cluster lacks grants nothing) |

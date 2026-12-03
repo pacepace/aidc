@@ -812,7 +812,7 @@ with `aidc git approve|deny`.
 | `aidc rebuild [--backend docker\|kubernetes]` | Rebuild all `aidc/*` images at the current VERSION, always fetching the current Claude Code release into `dev-base`. Does NOT touch any running session. Pair with `aidc upgrade`. On the kubernetes backend (the flag, or `backend: kubernetes`) it runs `aidc k8s build --force`; from a cluster user's kubeconfig, which cannot build (the admin's step), it says whether this version's images are in the cluster. |
 | `aidc update [--check]` | Update the aidc CLI itself to the latest release, by whichever method installed it (install.sh, Homebrew, or git). Then `aidc rebuild`. |
 | `aidc images prune [--dry-run] [--backend docker\|kubernetes]` | Remove aidc's images of older versions (and of no version), keeping this version's, any newer version's and any a container or pod uses. On Docker, `docker rmi`, aidc's untagged images too (a rebuild under the same version leaves the old one untagged; aidc labels its builds `org.aidc.image`, and a one-time `docker image prune` clears untagged ones built before that label); on a cluster, the old tags and builds in the shared registry, then its garbage collection and a restart (it waits for no build to be running, and needs the cluster credentials `aidc k8s build` uses). `--dry-run` only says what would go. |
-| `aidc upgrade <name> [--yes]` | Swap a session's dev container onto the freshly-rebuilt image. Proxy stack untouched; adhoc forwards removed. Recreates from the compose file rendered at create time, kept in `~/.local/state/aidc/sessions/<name>.yaml`. A session made before v1.9.9 kept it in `/tmp`: if that copy is still there it is moved into place and the upgrade goes ahead; if a reboot or a cleanup took it, the session can only be recreated. Does **not** replace the session's Claude Code: it lives in the dev-home volume and auto-updates in-session. Prompts before interrupting an in-flight claude conversation. |
+| `aidc upgrade <name> [--yes]` | Move a session onto this version's images: its proxy sidecars (squid, refresher, policy, audit) first, when any is on another image (the session has no network for the seconds it takes; their state, the taint flag included, is kept), then its dev container. A tainted session is refused: look at it, then kill it. Adhoc forwards removed. Recreates from the compose file rendered at create time, kept in `~/.local/state/aidc/sessions/<name>.yaml`. A session made before v1.9.9 kept it in `/tmp`: if that copy is still there it is moved into place and the upgrade goes ahead; if a reboot or a cleanup took it, the session can only be recreated. Does **not** replace the session's Claude Code: it lives in the dev-home volume and auto-updates in-session. Prompts before interrupting an in-flight claude conversation. |
 | `aidc kill <name>` | Tear down. Audit dir preserved. Overlay volumes (container-only paths) removed. |
 | `aidc audit list` / `aidc audit trim [--older-than <age>] [<name>...] [--yes] [--dry-run]` | List kept audit trails (both backends), or remove old or named ones; never a running session's (see "Kept audit trails"). |
 | `aidc clean-env <name>\|--project <path>` | Remove stray container-only-path overlay volumes after a botched session. On Kubernetes (`--backend kubernetes`, or `backend: kubernetes`): what a session that is no longer running left in the cluster, except its audit claim. |
@@ -902,9 +902,10 @@ why. On a cluster:
   the claim. Kept audit volumes add up: `aidc audit list` and `aidc audit trim` (see "Kept audit
   trails") remove them with their volume and data, whatever the storage class retains.
 - `aidc restart <name>` gives the session a new dev pod on the same image, `aidc upgrade <name>`
-  one on this aidc version's image (after `aidc k8s build`), and `aidc refresh <name>` re-pulls
-  its malware feeds. The proxy pod, the session home and your disk are kept, so Claude resumes
-  its conversation (`--continue`).
+  new proxy and dev pods on this aidc version's images (after `aidc k8s build`; the proxy first,
+  its state and the taint flag kept; a tainted session is refused), and `aidc refresh <name>`
+  re-pulls its malware feeds. The session home and your disk are kept, so Claude resumes its
+  conversation (`--continue`).
 - **Ports on your machine:** `aidc create ... --port H:C` (repeatable; also the `ports:` config)
   tunnels the session's port C to `localhost:H` here: a local process runs `kubectl
   port-forward` with your own cluster credentials, on 127.0.0.1, and starts it again when it

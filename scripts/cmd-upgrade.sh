@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# desc: Swap a session's dev container onto the latest local dev-base image.
+# desc: Move a session onto this aidc version's images: its proxy sidecars and dev container.
 #
 # Usage: aidc upgrade <session> [--yes]
 #
-# Replaces ONLY the dev container of the named session against the current
-# aidc/dev-base:${AIDC_VERSION_TAG} image. The proxy stack stays running
-# (squid never blinks; audit aggregator keeps collecting; taint flag is
-# preserved). The dev-home volume, workspace bind mount, Claude memory
-# mount, audit dir, and pyenv-versions volume all survive.
+# Replaces the session's containers on this version's images (owner ruling 2026-12-03: one
+# command makes a session current): the proxy sidecars (squid, refresher, policy, audit) when
+# any is on another image, then the dev container. The policy sidecar's state volume keeps the
+# taint flag; the audit dir is a host folder. A tainted session is refused: it is looked at,
+# then killed, never refreshed (a recreated dev container would come back out of its freeze).
+# The dev-home volume, workspace bind mount, Claude memory mount, audit dir, and pyenv-versions
+# volume all survive.
 #
 # Adhoc port forwards (aidc proxy) are removed; re-add explicitly post-upgrade.
 # Declared ports (--port at create time) survive.
@@ -48,8 +50,10 @@ usage() {
     cat <<'EOF'
 aidc upgrade <session> [--yes]
 
-Swaps just the dev container of <session> onto the current aidc/dev-base
-image. Proxy stack, dev-home, repo mount, memory, audit dir all survive.
+Moves <session> onto this aidc version's images: its proxy sidecars (squid,
+refresher, policy, audit; their state, taint flag included, is kept) and its dev
+container. dev-home, repo mount, memory, audit dir all survive. A tainted
+session is refused.
 Adhoc port forwards are removed (re-add via 'aidc proxy <session> add ...').
 Adhoc network attachments are removed too (re-add via 'aidc network <session>
 add ...'); declared --network attachments survive.
@@ -92,6 +96,17 @@ COMPOSE_FILE=$(aidc_session_compose_file "$NAME")
 # have taken it: nothing else records how the session was made, so recreate it.
 [ -f "$COMPOSE_FILE" ] || die "session ${NAME} has no compose file (looked for $(aidc_session_compose_path "$NAME") and $(aidc_legacy_compose_path "$NAME")); it was probably in /tmp and cleared. Recreate the session: aidc kill ${NAME} && aidc create ${NAME} ..."
 
+# A tainted session gets nothing new (SEC-06): it is looked at, then killed. `test -f` says "no
+# flag" by exiting 1 with nothing on stderr; anything else is not knowing, which is never clean.
+POLICY_CT="$(container_name "$NAME" policy)"
+taint_rc=0
+taint_err=$(docker exec "$POLICY_CT" test -f /var/state/tainted 2>&1 >/dev/null) || taint_rc=$?
+if [ "$taint_rc" -eq 0 ]; then
+    die "${NAME} is tainted: it gets nothing new (aidc status ${NAME} says why; aidc kill ${NAME}, then aidc create)"
+elif [ "$taint_rc" -ne 1 ] || [ -n "$taint_err" ]; then
+    die "cannot tell whether ${NAME} is tainted (${taint_err:-docker exec exited ${taint_rc}}); nothing changed"
+fi
+
 # Idempotency check: compare current dev container's image digest to the
 # tag's digest. If equal, no work to do.
 NEW_TAG="aidc/dev-base:${AIDC_VERSION_TAG}"
@@ -100,8 +115,18 @@ if [ -z "$NEW_DIGEST" ]; then
     die "no local image found for ${NEW_TAG}; run 'aidc rebuild --backend docker' first"
 fi
 OLD_DIGEST=$(docker inspect "$DEV_CT" --format '{{.Image}}' 2>/dev/null || true)
-if [ -n "$OLD_DIGEST" ] && [ "$OLD_DIGEST" = "$NEW_DIGEST" ]; then
-    info "${DEV_CT} is already on the current dev-base image (${NEW_DIGEST}); nothing to do"
+# The proxy sidecars the session has, and those on another image than this version's: each one's
+# image must be here before anything changes.
+PROXY_STALE=""
+for role in squid refresher policy audit; do
+    ct="$(container_name "$NAME" "$role")"
+    have=$(docker inspect "$ct" --format '{{.Image}}' 2>/dev/null) || continue
+    want=$(docker image inspect "aidc/${role}:${AIDC_VERSION_TAG}" --format '{{.Id}}' 2>/dev/null || true)
+    [ -n "$want" ] || die "no local image found for aidc/${role}:${AIDC_VERSION_TAG}; run 'aidc rebuild --backend docker' first"
+    [ "$have" = "$want" ] || PROXY_STALE="${PROXY_STALE:+${PROXY_STALE} }${role}"
+done
+if [ -n "$OLD_DIGEST" ] && [ "$OLD_DIGEST" = "$NEW_DIGEST" ] && [ -z "$PROXY_STALE" ]; then
+    info "${NAME} is already on this version's images (dev-base ${NEW_DIGEST}); nothing to do"
     info "(use 'aidc restart ${NAME}' for an in-place restart)"
     aidc_testament_install testament_copy testament_exec
     exit 0
@@ -128,7 +153,11 @@ if [ -n "$ADHOC_NETS" ]; then
     done
 fi
 printf '  - declared networks (--network at create time) survive\n' >&2
-printf '  - the proxy stack, dev-home volume, repo mount, memory, and audit dir all survive\n' >&2
+if [ -n "$PROXY_STALE" ]; then
+    printf '  - the proxy sidecars (%s) are replaced first: the session has no network for the\n' "$PROXY_STALE" >&2
+    printf '    seconds it takes; their state (taint flag) and settings are kept\n' >&2
+fi
+printf '  - dev-home volume, repo mount, memory, and audit dir all survive\n' >&2
 # NET-14: upgrade re-uses the compose file rendered at create time, so a session
 # created before v1.3.0 (or with --egress direct) keeps its NATed bridge. Say so
 # here rather than let someone upgrade and assume they gained enforcement.
@@ -190,17 +219,29 @@ fi
 # left alone, --force-recreate would bring the container back on that OLD tag.
 aidc_set_compose_dev_image "$COMPOSE_FILE" "$NEW_TAG" \
     || die "could not point ${COMPOSE_FILE} at ${NEW_TAG}; recreate the session instead (aidc kill ${NAME} && aidc create ${NAME} ...)"
+if [ -n "$PROXY_STALE" ]; then
+    aidc_set_compose_proxy_images "$COMPOSE_FILE" "$AIDC_VERSION_TAG" \
+        || die "could not point ${COMPOSE_FILE}'s proxy at ${AIDC_VERSION_TAG}; recreate the session instead (aidc kill ${NAME} && aidc create ${NAME} ...)"
+    info "replacing ${NAME}'s proxy sidecars (${PROXY_STALE}) on aidc ${AIDC_VERSION_TAG}"
+    # shellcheck disable=SC2086  # one service per word
+    docker compose -p "$PROJECT" -f "$COMPOSE_FILE" up -d --force-recreate --no-deps $PROXY_STALE >/dev/null 2>&1 \
+        || die "docker compose could not recreate ${NAME}'s proxy sidecars; see docker logs $(container_name "$NAME" squid)"
+    for role in $PROXY_STALE; do
+        ct="$(container_name "$NAME" "$role")"
+        have=$(docker inspect "$ct" --format '{{.Image}}' 2>/dev/null || true)
+        want=$(docker image inspect "aidc/${role}:${AIDC_VERSION_TAG}" --format '{{.Id}}' 2>/dev/null || true)
+        [ -n "$have" ] && [ "$have" = "$want" ] \
+            || die "${ct} came back on ${have:-(unknown)}, not aidc/${role}:${AIDC_VERSION_TAG}; its dev container is left as it is"
+    done
+    info "proxy of ${NAME} is on aidc ${AIDC_VERSION_TAG}"
+fi
 
 info "swapping ${DEV_CT} onto ${NEW_TAG}"
 # `up -d --force-recreate --no-deps dev` is the atomic swap primitive:
 #   --force-recreate    rebuild the dev container even if config looks fine
-#   --no-deps           CRITICAL: do NOT also recreate squid/refresher/etc.
-#                       even though dev depends_on them. Without --no-deps,
-#                       compose detects that the proxy images' content has
-#                       also changed (from a recent `aidc rebuild`) and would
-#                       recreate them too -- breaking our "proxy stack
-#                       untouched" guarantee. The proxy stack only gets
-#                       replaced via `aidc kill && aidc create`.
+#   --no-deps           do NOT also recreate squid/refresher/etc. here: they
+#                       were moved above, each checked on this version's image,
+#                       and recreating them again would cut the network twice.
 if ! docker compose -p "$PROJECT" -f "$COMPOSE_FILE" up -d --force-recreate --no-deps dev >/dev/null 2>&1; then
     die "docker compose up --force-recreate dev failed; check 'docker logs ${DEV_CT}'"
 fi

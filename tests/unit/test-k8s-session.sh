@@ -120,6 +120,14 @@ case "$*" in
     # an address); K_MCP_SVC_FAIL=1: no answer.
     *"get service aidc-mcp"*) [ "${K_MCP_SVC_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
         if [ "${K_NO_MCP_SVC:-}" != 1 ] || grep -q 'name: aidc-mcp$' "$K_APPLIED" 2>/dev/null; then printf '10.43.7.7'; fi ;;
+    # The session's proxy Deployment as JSON (aidc upgrade): its aidc images on v0.0.1, beside
+    # one that is not aidc's. K_PROXY_READ_FAIL=1: no answer.
+    *"get deployment demo-proxy -o json"*)
+        [ "${K_PROXY_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
+        [ "${K_EXISTS:-}" = 1 ] || exit 0
+        echo '{"spec":{"template":{"spec":{"initContainers":[{"name":"seed","image":"localhost:5000/aidc/squid:v0.0.1"}],"containers":[{"name":"squid","image":"localhost:5000/aidc/squid:v0.0.1"},{"name":"names","image":"localhost:5000/aidc/forwarder:v0.0.1"},{"name":"refresher","image":"localhost:5000/aidc/refresher:v0.0.1"},{"name":"policy","image":"localhost:5000/aidc/policy:v0.0.1"},{"name":"audit","image":"localhost:5000/aidc/audit:v0.0.1"},{"name":"other","image":"docker.io/library/busybox:1.36"}]}}}}' ;;
+    *"patch deployment demo-proxy"*) [ "${K_PROXY_PATCH_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; } ;;
+    *"rollout status deployment/demo-proxy"*) [ "${K_PROXY_ROLL_FAIL:-}" = 1 ] && { echo 'timed out' >&2; exit 1; } ;;
     *"get deployment "*"-proxy"*) [ "${K_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
         [ "${K_EXISTS:-}" = 1 ] && echo "deployment.apps/demo-proxy" ;;
     *"get service"*"clusterIP"*) printf '10.45.9.9' ;;
@@ -937,6 +945,37 @@ assert_has "it shows the image it replaces" "current image: localhost:5000/aidc/
 assert_has "and says it is done once the new pod is ready on that image" "upgraded demo to localhost:5000/aidc/dev-base:${ver}" "$out"
 assert_has "testament: not configured is one line, and the upgrade goes on" "testament: not configured" "$out"
 assert_has "exit 0" "exit=0" "$out"
+ppatch=$(grep "patch deployment demo-proxy --type=strategic -p " "$K_LOG" | sed "s/^.* -p //")
+assert_eq "the proxy moves too: every container on one of aidc's proxy images, to this version" \
+    "squid=localhost:5000/aidc/squid:${ver} names=localhost:5000/aidc/forwarder:${ver} refresher=localhost:5000/aidc/refresher:${ver} policy=localhost:5000/aidc/policy:${ver} audit=localhost:5000/aidc/audit:${ver} seed=localhost:5000/aidc/squid:${ver}" \
+    "$(printf '%s' "$ppatch" | jq -r '[.spec.template.spec.containers[], .spec.template.spec.initContainers[]] | map(.name + "=" + .image) | join(" ")')"
+assert_eq "...and nothing on an image that is not aidc's" "" \
+    "$(printf '%s' "$ppatch" | jq -r '.spec.template.spec.containers[] | select(.name == "other") | .name')"
+assert_eq "...with a restartedAt stamp" yes \
+    "$(printf '%s' "$ppatch" | jq -r '.spec.template.metadata.annotations["kubectl.kubernetes.io/restartedAt"] | test("^20[0-9-]+T") | if . then "yes" else "no" end')"
+assert_eq "the proxy is rolled and waited for before the dev pod is touched" \
+    "patch deployment demo-proxy|rollout status deployment/demo-proxy|patch statefulset demo-dev" \
+    "$(grep -oE 'patch deployment demo-proxy|rollout status deployment/demo-proxy|patch statefulset demo-dev' "$K_LOG" | paste -sd'|')"
+assert_has "it says the proxy is on the new version" "proxy of demo is on aidc ${ver}" "$out"
+assert_has "...and shows the proxy image it replaces" "current proxy: localhost:5000/aidc/squid:v0.0.1" "$out"
+rm -f "$K_UID_FILE"
+out=$(K_EXISTS=1 K_TAINTED=1 run upgrade demo --yes)
+assert_has "a tainted session is refused, saying why" "demo is tainted: it gets no new way out" "$out"
+assert_has "...exit 1" "exit=1" "$out"
+assert_not_has "...and nothing is patched or rolled" "patch " "$(cat "$K_LOG")"
+rm -f "$K_UID_FILE"
+out=$(K_EXISTS=1 K_POLICY_DOWN=1 run upgrade demo --yes)
+assert_has "a taint that cannot be read is not clean: refused" "cannot tell whether demo is tainted" "$out"
+assert_not_has "...nothing patched" "patch " "$(cat "$K_LOG")"
+rm -f "$K_UID_FILE"
+out=$(K_EXISTS=1 K_PROXY_READ_FAIL=1 run upgrade demo --yes)
+assert_has "the proxy unread: refused before anything changes" "cannot read demo's proxy: the cluster did not answer" "$out"
+assert_not_has "...nothing patched" "patch " "$(cat "$K_LOG")"
+rm -f "$K_UID_FILE"
+out=$(K_EXISTS=1 K_PROXY_ROLL_FAIL=1 run upgrade demo --yes)
+assert_has "a proxy that does not come back: the dev pod is left as it is, with where to look" \
+    "demo's proxy did not come back on aidc ${ver}; its dev pod is left as it is" "$out"
+assert_not_has "...no dev patch" "patch statefulset demo-dev" "$(cat "$K_LOG")"
 rm -f "$K_UID_FILE"
 out=$(K_EXISTS=1 K_POD_IMAGE=localhost:5000/aidc/dev-base:v0.0.1 run upgrade demo --yes)
 assert_has "a pod that came back on another image is an error" "came back on localhost:5000/aidc/dev-base:v0.0.1" "$out"

@@ -519,14 +519,28 @@ aidc_strip_legacy_auth_mounts() {
 # unchanged brings the container back on the OLD tag, so across a version bump
 # "upgrade" moved nothing (CLI-17 requires the CURRENT tag). Point the dev
 # service at the given tag, in place, via a temp file (sed -i is not portable;
-# the file stays 0600). The sidecar image lines are left alone: `--no-deps dev`
-# never recreates them, and only kill + create replaces the proxy stack.
+# the file stays 0600). The sidecar image lines are moved by
+# aidc_set_compose_proxy_images, below.
 aidc_set_compose_dev_image() {
     local file="$1" tag="$2" tmp
     tmp=$(umask 0077; mktemp "${file}.XXXXXX") || return 1
     sed -E "s|^([[:space:]]*image:[[:space:]]*)aidc/dev-base:[^[:space:]]+|\\1${tag}|" "$file" > "$tmp" \
         || { rm -f "$tmp"; return 1; }
     grep -q "image: ${tag}\$" "$tmp" || { rm -f "$tmp"; return 1; }
+    mv -f "$tmp" "$file"
+}
+
+# aidc_set_compose_proxy_images <file> <version-tag>: the proxy sidecars' image lines (squid,
+# refresher, policy, audit) of a session's compose file pinned at <version-tag>, in place and
+# 0600 as aidc_set_compose_dev_image does, so `aidc upgrade` recreates them on this version
+# (owner ruling 2026-12-03: one command makes a session current). Returns 1 when the file names
+# none of them.
+aidc_set_compose_proxy_images() {
+    local file="$1" tag="$2" tmp
+    grep -qE '^[[:space:]]*image:[[:space:]]*aidc/(squid|refresher|policy|audit):' "$file" 2>/dev/null || return 1
+    tmp=$(umask 0077; mktemp "${file}.XXXXXX") || return 1
+    sed -E "s#^([[:space:]]*image:[[:space:]]*aidc/(squid|refresher|policy|audit)):[^[:space:]]+#\\1:${tag}#" "$file" > "$tmp" \
+        || { rm -f "$tmp"; return 1; }
     mv -f "$tmp" "$file"
 }
 

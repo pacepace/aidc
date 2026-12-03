@@ -152,26 +152,15 @@ mcp_config_endpoint() {
     return 0
 }
 
-# _mcp_local_ipv4s: this machine's IPv4 addresses, one a line ("" when it cannot tell).
-_mcp_local_ipv4s() {
-    if command -v ip >/dev/null 2>&1; then
-        ip -4 -o addr show 2>/dev/null | awk '{ sub(/\/.*/, "", $4); print $4 }'
-    elif command -v ifconfig >/dev/null 2>&1; then
-        ifconfig 2>/dev/null | awk '$1 == "inet" { print $2 }'
-    fi
-    return 0
-}
-
-# _mcp_route_src <ipv4>: the address this machine sends from to reach <ipv4> ("" when it cannot
-# tell): what the cluster sees, and so can answer, when this machine connects to it.
-_mcp_route_src() {
-    local ifc
-    if command -v ip >/dev/null 2>&1; then
-        ip -4 route get "$1" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1
-    elif command -v route >/dev/null 2>&1; then
-        ifc=$(route -n get "$1" 2>/dev/null | awk '$1 == "interface:" { print $2 }')
-        [ -z "$ifc" ] || ipconfig getifaddr "$ifc" 2>/dev/null
-    fi
+# _mcp_kubeconfig_api_ip: the API server's IPv4 address as this machine's kubeconfig reaches it
+# ("" when it cannot tell): what this machine connects to, so the route to it is the one the
+# cluster answers along (kubernetes.api_endpoints are the addresses pods use, not this machine).
+_mcp_kubeconfig_api_ip() {
+    local server hostport host
+    server=$(k8s_kubectl config view --minify -o 'jsonpath={.clusters[0].cluster.server}' 2>/dev/null) || return 0
+    hostport="${server#*://}"; hostport="${hostport%%/*}"
+    case "$hostport" in \[*|"") return 0 ;; *:*) host="${hostport%:*}" ;; *) host="$hostport" ;; esac
+    aidc_egress_resolve "$host" 2>/dev/null || true
     return 0
 }
 
@@ -179,12 +168,13 @@ _mcp_route_src() {
 # (orchestrator.callback_url), for its one egress rule and hosts entry. The name is resolved on
 # this machine, as relays' are (NET-15), unless mcp.kubernetes.callback_address gives the
 # address the cluster reaches it at. A name that is this machine is reached at the address this
-# machine reaches the cluster from (<api ip>, the API server's), not the one it resolves to here:
+# machine reaches the cluster from (the route to the API server as the kubeconfig names it), not
+# the one it resolves to here:
 # a machine on several networks resolves its own name to one the cluster may have no route to.
 # No callback_url: no callback egress, said once. Returns 1, saying why, for a URL or address
 # the server could not use.
 mcp_callback() {
-    local api_ip="${1:-}" url rest hostport host port ip over src
+    local url rest hostport host port ip over src api_ip
     K8S_MCP_CALLBACK_IP="" K8S_MCP_CALLBACK_PORT="" K8S_MCP_CALLBACK_HOST=""
     url=$(_k8s_cfg '.orchestrator.callback_url')
     if [ -z "$url" ]; then
@@ -216,14 +206,18 @@ mcp_callback() {
     case "$ip" in
         127.*) err "the callback host ${host} is ${ip} here, which the server's pod cannot reach: set mcp.kubernetes.callback_address"; return 1 ;;
     esac
-    if [ -z "$over" ] && [ -n "$api_ip" ] && _mcp_local_ipv4s | grep -qxF "$ip"; then
-        src=$(_mcp_route_src "$api_ip")
+    if [ -z "$over" ] && aidc_local_ipv4s | grep -qxF "$ip"; then
+        api_ip=$(_mcp_kubeconfig_api_ip)
+        src=""
+        [ -z "$api_ip" ] || src=$(aidc_route_src "$api_ip")
         if [ -n "$src" ] && [ "$src" != "$ip" ] && aidc_egress_is_ipv4 "$src"; then
             case "$src" in
                 127.*) ;;
                 *) info "the callback host ${host} is this machine: the cluster reaches it at ${src}, the address this machine reaches the cluster from (mcp.kubernetes.callback_address sets another)"
                    ip="$src" ;;
             esac
+        elif [ -z "$src" ]; then
+            info "the callback host ${host} is this machine, and which of its addresses the cluster reaches could not be read here: ${ip} is used (mcp.kubernetes.callback_address sets another)"
         fi
     fi
     K8S_MCP_CALLBACK_IP="$ip" K8S_MCP_CALLBACK_PORT="$port"
@@ -509,7 +503,7 @@ mcp_start() {
     mcp_state_l3 || exit 1
     eps=$(mcp_api_endpoints) || exit 1
     api_eps="$eps" first=$(printf '%s\n' "$eps" | head -n1)
-    mcp_callback "${first%:*}" || exit 1
+    mcp_callback || exit 1
     expose=$(mcp_expose_mode) || exit 1
     # A refused exposure also removes an Ingress of the server's own left from before (a start
     # interrupted while it waited for the name), so a refusal never leaves one reachable.
@@ -686,19 +680,28 @@ mcp_start() {
 # it says so with what to set: session_send and session_invoke_async replies would never arrive,
 # while every call that waits for its answer still works. Never fails the start.
 mcp_callback_check() {
-    local out
+    local out rc where
     [ -n "${K8S_MCP_CALLBACK_IP:-}" ] || return 0
-    if out=$(k8s_kubectl -n "$ns" exec "deployment/${K8S_MCP_NAME}" -c mcp -- python -c \
-            'import socket, sys; socket.create_connection((sys.argv[1], int(sys.argv[2])), 5).close()' \
-            "$K8S_MCP_CALLBACK_IP" "$K8S_MCP_CALLBACK_PORT" 2>&1); then
-        info "callback: the server reaches ${K8S_MCP_CALLBACK_HOST:-$K8S_MCP_CALLBACK_IP} at ${K8S_MCP_CALLBACK_IP}:${K8S_MCP_CALLBACK_PORT}"
-        return 0
-    fi
-    # A connection the pod could not open is Python's traceback; anything else is the exec itself.
-    if printf '%s' "$out" | grep -q '^Traceback'; then
-        err "callback: the server cannot reach ${K8S_MCP_CALLBACK_HOST:-$K8S_MCP_CALLBACK_IP} at ${K8S_MCP_CALLBACK_IP}:${K8S_MCP_CALLBACK_PORT} from the cluster ($(printf '%s' "$out" | tail -n1)): replies to session_send and session_invoke_async will not arrive. Set mcp.kubernetes.callback_address to the address the cluster reaches it at, then aidc mcp start again"
-        return 0
-    fi
+    # Asked of the pod this start made, not one it is replacing.
+    k8s_kubectl -n "$ns" rollout status "deployment/${K8S_MCP_NAME}" --timeout=120s >/dev/null 2>&1 || true
+    # The pod's answer is its exit code: 0 opened, 3 refused (reached, nothing listening), 4 not
+    # reached (a timeout or no route); anything else is the exec itself.
+    rc=0
+    out=$(k8s_kubectl -n "$ns" exec "deployment/${K8S_MCP_NAME}" -c mcp -- python -c \
+        'import socket, sys
+try:
+    socket.create_connection((sys.argv[1], int(sys.argv[2])), 5).close()
+except ConnectionRefusedError:
+    sys.exit(3)
+except OSError as e:
+    print(type(e).__name__, e)
+    sys.exit(4)' "$K8S_MCP_CALLBACK_IP" "$K8S_MCP_CALLBACK_PORT" 2>&1) || rc=$?
+    where="${K8S_MCP_CALLBACK_HOST:-$K8S_MCP_CALLBACK_IP} at ${K8S_MCP_CALLBACK_IP}:${K8S_MCP_CALLBACK_PORT}"
+    case "$rc" in
+        0) info "callback: the server reaches ${where}"; return 0 ;;
+        3) err "callback: the server reaches ${where}, but nothing answers there (connection refused): the address is right, and replies cannot be delivered until your orchestrator listens there"; return 0 ;;
+        4) err "callback: the server cannot reach ${where} from the cluster ($(printf '%s\n' "$out" | head -n1)): replies to session_send and session_invoke_async will not arrive. Set mcp.kubernetes.callback_address to the address the cluster reaches it at, then aidc mcp start again"; return 0 ;;
+    esac
     err "callback: could not ask the server whether it reaches ${K8S_MCP_CALLBACK_IP}:${K8S_MCP_CALLBACK_PORT} ($(printf '%s' "$out" | tail -n1))"
     return 0
 }

@@ -112,6 +112,31 @@ docker_has_dev_container() {
     [ -n "$(docker ps -a --filter "name=^aidc-${1}-dev\$" -q 2>/dev/null)" ]
 }
 
+# aidc_local_ipv4s: this machine's IPv4 addresses, one a line ("" when it cannot tell). macOS
+# is asked with its own ifconfig (a Homebrew `ip` there is a shim that prints otherwise); other
+# systems with iproute2's ip, else ifconfig.
+aidc_local_ipv4s() {
+    if [ "$(uname -s 2>/dev/null)" != Darwin ] && command -v ip >/dev/null 2>&1; then
+        ip -4 -o addr show 2>/dev/null | awk '{ sub(/\/.*/, "", $4); print $4 }'
+    elif command -v ifconfig >/dev/null 2>&1; then
+        ifconfig 2>/dev/null | awk '$1 == "inet" { sub(/^addr:/, "", $2); print $2 }'
+    fi
+    return 0
+}
+
+# aidc_route_src <ipv4>: the address this machine sends from to reach <ipv4> ("" when it cannot
+# tell), the one the other end sees and can answer. Chosen as aidc_local_ipv4s chooses.
+aidc_route_src() {
+    local ifc
+    if [ "$(uname -s 2>/dev/null)" != Darwin ] && command -v ip >/dev/null 2>&1; then
+        ip -4 route get "$1" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n1
+    elif command -v route >/dev/null 2>&1; then
+        ifc=$(route -n get "$1" 2>/dev/null | awk '$1 == "interface:" { print $2 }')
+        [ -z "$ifc" ] || ipconfig getifaddr "$ifc" 2>/dev/null
+    fi
+    return 0
+}
+
 # ---- portable realpath -------------------------------------------------------
 #
 # macOS doesn't have GNU `realpath` by default; `readlink -f` is also a

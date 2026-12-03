@@ -381,6 +381,43 @@ k8s_image_digest_set() {
         || { rm -f "$tmp"; printf '[aidc] error: cannot write %s\n' "$f" >&2; return 1; }
 }
 
+# k8s_kubeconfig_api_ip: the API server's IPv4 address as this machine's kubeconfig reaches it
+# ("" when it cannot tell): what this machine connects to, so the route to it is the one the
+# cluster answers along (kubernetes.api_endpoints are the addresses pods use, not this machine).
+k8s_kubeconfig_api_ip() {
+    local server hostport host
+    server=$(k8s_kubectl config view --minify -o 'jsonpath={.clusters[0].cluster.server}' 2>/dev/null) || return 0
+    hostport="${server#*://}"; hostport="${hostport%%/*}"
+    case "$hostport" in \[*|"") return 0 ;; *:*) host="${hostport%:*}" ;; *) host="$hostport" ;; esac
+    aidc_egress_resolve "$host" 2>/dev/null || true
+    return 0
+}
+
+# k8s_cluster_side_ip <ipv4>: the address the cluster reaches <ipv4> at, in K8S_CLUSTER_SIDE_IP
+# (set, not printed: called in this shell, so K8S_CLUSTER_SIDE is the caller's). An address of
+# this machine's own (a name resolved here to it) is replaced by the one this machine sends from
+# to reach the API server: a machine on several networks resolves its own names to one the
+# cluster may have no route to (found 2026-12-03: a machine's LAN address, the callback and a
+# session's relay to it timing out). K8S_CLUSTER_SIDE says what happened: "" (not this machine's,
+# or already the one), moved, or unread (this machine's, but the route could not be read; kept).
+# The one rule for every address the cluster is sent to on this machine's word (the MCP server's
+# callback, a session's egress relay).
+k8s_cluster_side_ip() {
+    local ip="$1" api_ip src=""
+    K8S_CLUSTER_SIDE="" K8S_CLUSTER_SIDE_IP="$1"
+    if aidc_local_ipv4s | grep -qxF "$ip"; then
+        api_ip=$(k8s_kubeconfig_api_ip)
+        [ -z "$api_ip" ] || src=$(aidc_route_src "$api_ip")
+        if [ -z "$src" ]; then
+            K8S_CLUSTER_SIDE=unread
+        elif [ "$src" != "$ip" ] && aidc_egress_is_ipv4 "$src"; then
+            # shellcheck disable=SC2034  # read by the caller (mcp.sh, session-egress.sh)
+            case "$src" in 127.*) ;; *) K8S_CLUSTER_SIDE=moved K8S_CLUSTER_SIDE_IP="$src" ;; esac
+        fi
+    fi
+    return 0
+}
+
 # k8s_is_cluster_user: true when this machine's kubeconfig is a cluster user's, which may not run
 # pods in the system namespace (the registry and its builds are the admin's). An answer the
 # cluster does not give is not "user": the caller goes on as the admin would, and that step says

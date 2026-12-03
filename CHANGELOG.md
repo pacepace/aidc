@@ -23,6 +23,11 @@ The twelfth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). Fro
   file**, also when a sidecar's image did not change (a release can rebuild an image byte for byte
   the same under a new tag, and then nothing is recreated). The file kept the old tag, and a later
   recreate would have failed once `aidc images prune` removed it.
+- **`aidc egress <session> add` on the cluster reaches a destination that is your own machine**:
+  a name your machine resolves to one of its own addresses is relayed to the address your machine
+  reaches the cluster from, as the MCP server's callback already is, so a session can reach a
+  service on the machine you run aidc on (an orchestrator's own MCP server, say) when that machine
+  is on several networks and the cluster has no route to the address its name resolves to.
 
 ## [2.0.0-beta.11] - 2026-12-03
 

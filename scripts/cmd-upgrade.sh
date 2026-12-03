@@ -133,7 +133,7 @@ pin_compose() {
         aidc_set_compose_dev_image "$COMPOSE_FILE" "$NEW_TAG" \
             || die "could not point ${COMPOSE_FILE} at ${NEW_TAG}; recreate the session instead (aidc kill ${NAME} && aidc create ${NAME} ...)"
     fi
-    if grep -qE '^[[:space:]]*image:[[:space:]]*aidc/(squid|refresher|policy|audit):' "$COMPOSE_FILE"; then
+    if grep -qE "^[[:space:]]*image:[[:space:]]*aidc/($(printf '%s' "$AIDC_PROXY_ROLES" | tr ' ' '|')):" "$COMPOSE_FILE"; then
         aidc_set_compose_proxy_images "$COMPOSE_FILE" "$AIDC_VERSION_TAG" \
             || die "could not point ${COMPOSE_FILE}'s proxy at ${AIDC_VERSION_TAG}; recreate the session instead (aidc kill ${NAME} && aidc create ${NAME} ...)"
     fi

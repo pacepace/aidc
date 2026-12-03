@@ -37,7 +37,9 @@ setup`; the broker, `aidc claude broker start`.
 
 On the kubernetes backend (--backend kubernetes, or `backend: kubernetes` in
 the config) it runs `aidc k8s build --force`: every image built again in the
-cluster and pushed to its registry, with the current Claude Code.
+cluster and pushed to its registry, with the current Claude Code. From a cluster
+user's kubeconfig, which cannot build (that is the admin's), it says whether
+this version's images are in the cluster instead.
 EOF
             exit 0 ;;
         *) die "aidc rebuild takes no arguments (got: $1)" ;;

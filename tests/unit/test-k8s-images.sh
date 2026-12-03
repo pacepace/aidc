@@ -60,6 +60,9 @@ assert_not_has() {
 #   exec -i ...                   drains stdin, as the real kubectl does
 #   exec ... -- docker image inspect <ref>  the pushed image's repo digest, <repo>@sha256:<sha256 of
 #                                 the ref and $K_SALT> (nothing when K_NO_DIGEST=1)
+#   auth can-i create pods        ${K_CAN_BUILD:-yes} (no: a cluster user's kubeconfig)
+#   get pod -l ...app=image-check the image check's pod: every image pulled, or with K_IMG_MISSING
+#                                 one that is not
 #   config view                   the kubeconfig's server: $K_SERVER (default https://192.0.2.10:6443)
 #   config view ... certificate-authority-data   its cluster CA, base64: $K_CA (default none)
 cat > "$SCRATCH/bin/kubectl" <<'STUB'
@@ -72,6 +75,16 @@ case "$*" in
         [ "${K_NO_DIGEST:-}" = 1 ] && exit 0
         for ref in "$@"; do :; done
         printf '%s@sha256:%s\n' "${ref%:*}" "$(printf '%s%s' "$ref" "${K_SALT:-}" | sha256sum | cut -c1-64)" ;;
+    *"auth can-i create pods"*) printf '%s\n' "${K_CAN_BUILD:-yes}"; [ "${K_CAN_BUILD:-yes}" = yes ] ;;
+    *"app=image-check"*)
+        if [ -n "${K_IMG_MISSING:-}" ]; then
+            echo '{"items":[{"metadata":{},"status":{"containerStatuses":[{"name":"squid","state":{"waiting":{"reason":"ErrImagePull","message":"not found"}}}]}}]}'
+        else
+            printf '{"items":[{"metadata":{},"status":{"containerStatuses":['
+            sep=""; for r in forwarder squid refresher policy audit dev-base mcp broker gitctl; do
+                printf '%s{"name":"%s","state":{"running":{}}}' "$sep" "$r"; sep=","; done
+            printf ']}}]}\n'
+        fi ;;
     *"get runtimeclass"*"-o json"*)
         echo '{"handler":"sysbox-runc","scheduling":{"nodeSelector":{"kubernetes.io/hostname":"n1"}}}' ;;
     *"get deployment registry"*)
@@ -144,6 +157,23 @@ assert_eq "the system namespace, and only it, allows the privileged builder" "pr
     "$(yq -N ea 'select(.kind == "Namespace") | .metadata.labels["pod-security.kubernetes.io/enforce"]' "$K_APPLIED")"
 
 echo "=== aidc k8s build ==="
+
+echo "--- from a cluster user's kubeconfig (no rights in aidc-system) ---"
+: > "$K_LOG"
+out=$(K_CAN_BUILD=no K_REGISTRY_READY="" AIDC_K8S_IMAGE_CHECK_WAIT=6 "$AIDC_ROOT/scripts/aidc" k8s build --force 2>&1); rc=$?
+assert_eq "a cluster user's build succeeds when this version's images are in the cluster" 0 "$rc"
+assert_has "...saying building is the admin's" "your kubeconfig is a cluster user's: building the cluster's images is its admin's" "$out"
+assert_has "...and that they are there" "images: aidc v" "$out"
+assert_has "...and what moves a session onto them" "aidc upgrade <session> moves a running session onto this version's images" "$out"
+assert_not_has "...never the registry it cannot see" "no ready registry" "$out"
+assert_has "...asked in the user's own namespace" "-n aidc-u-" "$(grep 'image-check' "$K_LOG")"
+assert_not_has "...and no builder pod in the system namespace" "builder-" "$(cat "$K_LOG")"
+out=$(K_CAN_BUILD=no K_IMG_MISSING=1 AIDC_K8S_IMAGE_CHECK_WAIT=6 "$AIDC_ROOT/scripts/aidc" k8s build 2>&1); rc=$?
+assert_eq "a cluster user's build fails when an image is missing" 1 "$rc"
+assert_has "...naming the admin's step" "run aidc k8s build (an admin's step" "$out"
+out=$(K_CAN_BUILD=no "$AIDC_ROOT/scripts/aidc" rebuild --backend kubernetes 2>&1); rc=$?
+assert_eq "aidc rebuild on the cluster, from a cluster user: the same answer, not an error" 0 "$rc"
+assert_has "...the same answer" "building the cluster's images is its admin's" "$out"
 out=$(K_REGISTRY_READY="" "$AIDC_ROOT/scripts/aidc" k8s build 2>&1); rc=$?
 assert_has "no registry: says to run setup" "run \`aidc k8s setup\` first" "$out"
 assert_eq "no registry: exit 1" "1" "$rc"

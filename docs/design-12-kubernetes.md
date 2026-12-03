@@ -1602,7 +1602,9 @@ namespace (TRS-23, MCP-02/03 as amended):
   proxy, public addresses only). The readiness probe is an exec from inside the pod, since some
   network plugins would judge a node's tcpSocket probe by the same policy.
 - **Callback egress:** the one host and port of `orchestrator.callback_url`, resolved on the
-  user's machine as relays are (or `mcp.kubernetes.callback_address`), refused when loopback or
+  user's machine as relays are (or `mcp.kubernetes.callback_address`; a host that is the user's
+  machine is given the address that machine reaches the API server from, and start asks the running
+  pod whether it opens the callback, saying so when it cannot), refused when loopback or
   unresolvable, in a NetworkPolicy of its own (`aidc-mcp-callback`, replaced on every start, so a
   changed callback leaves no old way out, and kept apart from the API server's addresses, which
   start reads back from the `aidc-mcp` policy); the name goes in the pod's hosts file, since the

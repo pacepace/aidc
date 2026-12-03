@@ -89,6 +89,12 @@ case "$*" in
         [ "${K_CREATE_FAIL:-}" = 1 ] && case "$*" in *"create -f -"*) cat >/dev/null; exit 1 ;; esac
         { echo '---'; cat; } >> "$K_APPLIED" ;;
     *"rollout status"*) [ "${K_ROLLOUT_FAIL:-}" = 1 ] && { echo 'timed out' >&2; exit 1; } ;;
+    # the callback reachability check (mcp_callback_check): K_CB_UNREACHABLE=1 the connection
+    # times out in the pod; K_CB_EXEC_FAIL=1 the exec itself fails.
+    *"exec deployment/aidc-mcp -c mcp -- python -c"*)
+        [ "${K_CB_EXEC_FAIL:-}" = 1 ] && { echo 'error: unable to upgrade connection: container not found ("mcp")' >&2; exit 1; }
+        [ "${K_CB_UNREACHABLE:-}" = 1 ] && { printf 'Traceback (most recent call last):\n  File "<string>", line 1\nTimeoutError: timed out\n' >&2; exit 1; }
+        exit 0 ;;
     *"exec deployment/aidc-mcp -c mcp -- printenv"*)
         [ "${K_PRINTENV_FAIL:-}" = 1 ] && { echo 'error: unable to upgrade connection: container not found ("mcp")' >&2; exit 1; }
         printf '%s\n%s\n' "${K_SVC_HOST:-10.43.0.1}" "${K_SVC_PORT:-443}" ;;
@@ -156,7 +162,17 @@ case "$2" in
         esac ;;
 esac
 GETENT_K8S_MCP_x41
-chmod +x "$SCRATCH/bin/kubectl" "$SCRATCH/bin/docker" "$SCRATCH/bin/getent"
+# ip: this machine's addresses are $K_LOCAL_ADDRS (none by default), and it reaches every
+# address from $K_ROUTE_SRC (none by default), so a machine is not the callback unless a test says.
+cat > "$SCRATCH/bin/ip" <<'IP_K8S_MCP_x41'
+#!/bin/sh
+case "$*" in
+    "-4 -o addr show") n=1; for a in ${K_LOCAL_ADDRS:-}; do echo "$n: eth$n    inet $a/24 brd x scope global eth$n"; n=$((n + 1)); done ;;
+    "-4 route get "*) echo "ip route get $4" >> "$K_LOG"; [ -z "${K_ROUTE_SRC:-}" ] || echo "$4 via 10.255.0.1 dev eth9 src ${K_ROUTE_SRC} uid 1000" ;;
+esac
+exit 0
+IP_K8S_MCP_x41
+chmod +x "$SCRATCH/bin/kubectl" "$SCRATCH/bin/docker" "$SCRATCH/bin/getent" "$SCRATCH/bin/ip"
 
 # a curl that fails as a server that does not answer makes it fail: no output, exit 22
 mkdir -p "$SCRATCH/failing-curl"
@@ -320,6 +336,40 @@ out=$(run start)
 assert_has "no callback_url: started, saying no replies are delivered until one is set" "no orchestrator.callback_url" "$out"
 assert_eq "...and no callback egress: no callback policy applied" "" "$(cpol)"
 assert_has "...and an old one removed" "delete networkpolicy aidc-mcp-callback --ignore-not-found" "$(cat "$K_LOG")"
+write_config
+
+echo "=== a callback on this machine: reached at the address this machine reaches the cluster from ==="
+out=$(K_LOCAL_ADDRS="10.0.70.16 198.51.100.40" K_ROUTE_SRC=10.0.23.7 run start)
+assert_eq "the callback host is this machine: the cluster is sent to the address it is reached from" \
+    '["10.0.23.7/32:8443"] [{"ip":"10.0.23.7","hostnames":["orchestrator.example.org"]}]' "$(cpol) $(pod '.hostAliases')"
+assert_has "...saying so, and what sets another" "the callback host orchestrator.example.org is this machine: the cluster reaches it at 10.0.23.7" "$out"
+assert_has "...the route asked is to the API server's address (the kubeconfig's)" "ip route get 192.0.2.10" "$(cat "$K_LOG")"
+out=$(K_LOCAL_ADDRS="198.51.100.40" K_ROUTE_SRC=198.51.100.40 run start)
+assert_eq "the route's address is the one it resolves to: kept, nothing said" '["198.51.100.40/32:8443"]' "$(cpol)"
+assert_not_has "...nothing said" "is this machine" "$out"
+out=$(K_ROUTE_SRC=10.0.23.7 run start)
+assert_eq "a callback host that is not this machine keeps its own address" '["198.51.100.40/32:8443"]' "$(cpol)"
+yq -i '.mcp.kubernetes.callback_address = "10.20.30.40"' "$CFG"
+out=$(K_LOCAL_ADDRS="198.51.100.40" K_ROUTE_SRC=10.0.23.7 run start)
+assert_eq "mcp.kubernetes.callback_address wins over this machine's route" '["10.20.30.40/32:8443"]' "$(cpol)"
+assert_not_has "...nothing said of this machine" "is this machine" "$out"
+write_config
+
+echo "=== start asks the running server whether it reaches the callback ==="
+out=$(run start)
+assert_has "reached: said, with the address" "callback: the server reaches orchestrator.example.org at 198.51.100.40:8443" "$out"
+assert_has "...asked from the server's own pod, at the callback's address and port" \
+    "exec deployment/aidc-mcp -c mcp -- python -c" "$(grep -- '198.51.100.40 8443' "$K_LOG")"
+out=$(K_CB_UNREACHABLE=1 run start)
+assert_has "unreached: said, with what does not arrive" "callback: the server cannot reach orchestrator.example.org at 198.51.100.40:8443 from the cluster (TimeoutError: timed out): replies to session_send and session_invoke_async will not arrive" "$out"
+assert_has "...and what to set" "Set mcp.kubernetes.callback_address to the address the cluster reaches it at" "$out"
+assert_has "...and the start still succeeds (every call that waits for its answer works)" "exit=0" "$out"
+out=$(K_CB_EXEC_FAIL=1 run start)
+assert_has "the pod could not be asked: said as that, never as unreachable" "callback: could not ask the server whether it reaches 198.51.100.40:8443" "$out"
+assert_not_has "...not as unreachable" "cannot reach" "$out"
+yq -i 'del(.orchestrator)' "$CFG"
+out=$(run start)
+assert_not_has "no callback_url: nothing is asked" "python -c" "$(cat "$K_LOG")"
 write_config
 
 echo "=== on the user's network: mcp.kubernetes.expose ingress ==="

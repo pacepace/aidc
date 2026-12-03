@@ -381,13 +381,6 @@ k8s_image_digest_set() {
         || { rm -f "$tmp"; printf '[aidc] error: cannot write %s\n' "$f" >&2; return 1; }
 }
 
-# k8s_get <namespace> <kubectl get args...>: the backend's one reader for a cluster object whose
-# absence is an answer. Prints the answer and returns 0, with "" for an object that is not there
-# (--ignore-not-found); when kubectl fails (the cluster did not answer, no rights, a timeout),
-# prints kubectl's last stderr line instead and returns 2, so a failed read is never "not
-# there". kubectl's stderr is kept apart from the answer: a warning on a read that worked must
-# not read as a value. Use it as an assignment, so a caller's set -e or || sees the failure:
-#   v=$(k8s_get "$ns" pvc disk -o jsonpath='{.status.phase}') || die "...: the cluster did not answer (${v})"
 # k8s_is_cluster_user: true when this machine's kubeconfig is a cluster user's, which may not run
 # pods in the system namespace (the registry and its builds are the admin's). An answer the
 # cluster does not give is not "user": the caller goes on as the admin would, and that step says
@@ -396,6 +389,13 @@ k8s_is_cluster_user() {
     [ "$(k8s_kubectl auth can-i create pods -n "$(k8s_system_ns)" 2>/dev/null)" = no ]
 }
 
+# k8s_get <namespace> <kubectl get args...>: the backend's one reader for a cluster object whose
+# absence is an answer. Prints the answer and returns 0, with "" for an object that is not there
+# (--ignore-not-found); when kubectl fails (the cluster did not answer, no rights, a timeout),
+# prints kubectl's last stderr line instead and returns 2, so a failed read is never "not
+# there". kubectl's stderr is kept apart from the answer: a warning on a read that worked must
+# not read as a value. Use it as an assignment, so a caller's set -e or || sees the failure:
+#   v=$(k8s_get "$ns" pvc disk -o jsonpath='{.status.phase}') || die "...: the cluster did not answer (${v})"
 k8s_get() {
     local ns="$1" out errf rc=0
     shift

@@ -45,6 +45,22 @@ done
 
 k8s_require || exit 1
 ns=$(k8s_system_ns)
+# A cluster user's kubeconfig can neither see the registry nor run a builder in the system
+# namespace: building is the admin's. What the user needs to know is whether this version's images
+# are in the cluster, which the node answers by pulling them in the user's own namespace
+# (k8s_images_check, as every create and service start asks).
+if [ "$(k8s_kubectl auth can-i create pods -n "$ns" 2>/dev/null)" = no ]; then
+    info "your kubeconfig is a cluster user's: building the cluster's images is its admin's (aidc k8s build with the admin's kubeconfig)"
+    sel=$(k8s_node_selector) || exit 1
+    k8s_images_check "$(k8s_user_ns "$AIDC_K8S_USER")" aidc-build "$sel" "$(k8s_all_image_roles)" || exit 1
+    if [ "${K8S_IMAGES_CHECK_RESULT:-}" = ok ]; then
+        info "nothing to build from here: aidc upgrade <session> moves a running session onto this version's images"
+    else
+        info "nothing to build from here; whether every image of ${AIDC_VERSION_TAG} is in the cluster is not known yet (aidc rebuild again asks again)"
+    fi
+    exit 0
+fi
+[ -z "${AIDC_K8S_BUILD_VIA_REBUILD:-}" ] || info "rebuilding the cluster's images: aidc k8s build --force"
 if ! ready=$(k8s_kubectl -n "$ns" get deployment registry -o jsonpath='{.status.readyReplicas}' 2>/dev/null) \
         || [ "${ready:-0}" -lt 1 ]; then
     die "no ready registry in ${ns}: run \`aidc k8s setup\` first"

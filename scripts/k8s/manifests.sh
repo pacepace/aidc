@@ -1858,6 +1858,15 @@ EOF
 # create applies anything.
 K8S_SESSION_IMAGE_ROLES="forwarder squid refresher policy audit dev-base"
 
+# k8s_all_image_roles: every aidc image's role, from aidc_image_inventory (what aidc k8s build
+# builds), for one k8s_images_check of them all; dev-base last, as the node pulls one at a time
+# and the largest must not hold up the answer for the rest.
+k8s_all_image_roles() {
+    aidc_image_inventory | awk -F'|' '{ r = $1; sub(/^aidc\//, "", r); sub(/:.*/, "", r)
+        if (r == "dev-base") last = r; else printf "%s ", r }
+        END { if (last != "") printf "%s", last; print "" }'
+}
+
 # k8s_render_image_check <session> <node-selector-json>: a one-replica Deployment,
 # <session>-image-check, whose pod has one container per K8S_SESSION_IMAGE_ROLES image, pulled as
 # the session's are (imagePullPolicy: Always, on the nodes sessions land on). A Deployment, not a

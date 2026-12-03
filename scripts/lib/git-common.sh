@@ -75,10 +75,10 @@ aidc_rebuild_advice() {
     if [ "$def" = docker ]; then
         printf '%s\n' "aidc rebuild                 # bake the Docker images at the new version"
         if [ -f "$cfg" ] && grep -q '^kubernetes:' "$cfg"; then
-            printf '%s\n' "aidc k8s build --force       # and the cluster's (aidc rebuild --backend kubernetes)"
+            printf '%s\n' "aidc rebuild --backend kubernetes   # and the cluster's (a cluster user: whether they are there)"
         fi
     else
-        printf '%s\n' "aidc k8s build --force       # bake the cluster's images at the new version (aidc rebuild)"
+        printf '%s\n' "aidc rebuild                 # the cluster's images at the new version (a cluster user: whether they are there)"
     fi
     printf '%s\n' "aidc upgrade <session>       # per running session"
 }

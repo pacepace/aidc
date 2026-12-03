@@ -725,6 +725,8 @@ k8s_repo_dir_step() {
 # onto an image the registry lacks stops serving). Returns 1, saying which and why on stderr, when one cannot be
 # pulled; 0 when each was pulled, and 0 with a note when the answer did not come within
 # AIDC_K8S_IMAGE_CHECK_WAIT seconds (default 90: a node still pulling dev-base has found it).
+# K8S_IMAGES_CHECK_RESULT is left as "ok" (every image pulled), "pending" (no answer in time) or
+# "missing", for a caller that says more than whether to go on.
 #
 # Why the node is asked, not this machine's record of builds (k8s_image_digest) or the registry:
 # the record holds only images built from this machine, so it knows nothing on a user's machine
@@ -735,6 +737,8 @@ k8s_repo_dir_step() {
 # Deployment, deleted when the answer is in.
 k8s_images_check() {
     local ns="$1" session="$2" sel="$3" roles="${4:-$K8S_SESSION_IMAGE_ROLES}" name out verdict="" missing pending wait_s i role
+    # shellcheck disable=SC2034  # K8S_IMAGES_CHECK_RESULT is read by callers (k8s-build.sh)
+    K8S_IMAGES_CHECK_RESULT=missing
     name="${session}-image-check"
     wait_s="${AIDC_K8S_IMAGE_CHECK_WAIT:-90}"
     # shellcheck source=manifests.sh
@@ -791,7 +795,11 @@ k8s_images_check() {
     done
     if [ -n "$pending" ]; then
         printf '[aidc] images: no answer within %ss for %s (a node still pulling, or none free to run the check); going on\n' "$wait_s" "$pending" >&2
+        # shellcheck disable=SC2034  # read by callers
+        K8S_IMAGES_CHECK_RESULT=pending
     else
+        # shellcheck disable=SC2034  # read by callers
+        K8S_IMAGES_CHECK_RESULT=ok
         printf "[aidc] images: aidc %s's are in the cluster's registry\n" "$AIDC_VERSION_TAG" >&2
     fi
     return 0

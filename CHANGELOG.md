@@ -13,6 +13,20 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.8] - 2026-12-03
+
+The eighth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
+`aidc update`.
+
+### Fixed
+- **`aidc rebuild` (and `aidc k8s build`) from a cluster user's machine** no longer fails with
+  "no ready registry": a user's kubeconfig cannot see the registry or build, which is the
+  cluster admin's step. It now says so, checks that this version's images are in the cluster
+  (as `aidc create` does), and says `aidc upgrade <session>` moves a session onto them; it fails
+  only when an image is missing, naming the admin's step.
+- **`aidc update`'s advice** names `aidc rebuild` for the cluster, which works for an admin and
+  a user alike, not the admin-only `aidc k8s build --force`.
+
 ## [2.0.0-beta.7] - 2026-12-03
 
 The seventh 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
@@ -2135,7 +2149,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.7...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.8...HEAD
+[2.0.0-beta.8]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.7...v2.0.0-beta.8
 [2.0.0-beta.7]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.6...v2.0.0-beta.7
 [2.0.0-beta.6]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.5...v2.0.0-beta.6
 [2.0.0-beta.5]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.4...v2.0.0-beta.5

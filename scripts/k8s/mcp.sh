@@ -565,8 +565,15 @@ mcp_start() {
     # shellcheck disable=SC2034  # read by k8s_render_mcp
     K8S_MCP_IMAGE_DIGEST="${digest:-$running_digest}"
     if [ -z "$digest" ]; then
-        [ "$state" = "NOT RUNNING" ] \
-            || info "no record here of the ${image} image's last build (aidc k8s build on this machine makes one): your running MCP server keeps the image it runs; aidc mcp stop, then start, puts it on one rebuilt since"
+        # A cluster user's machine never builds (that is the admin's), so it never has a record:
+        # there is nothing for it to do about the image, and it is told only what runs.
+        if [ "$state" = "NOT RUNNING" ]; then
+            :
+        elif [ "$(k8s_kubectl auth can-i create pods -n "$(k8s_system_ns)" 2>/dev/null)" = no ]; then
+            info "image: ${image}, as your running MCP server has it (its builds are the cluster admin's)"
+        else
+            info "no record here of the ${image} image's last build (aidc k8s build on this machine makes one): your running MCP server keeps the image it runs; aidc mcp stop, then start, puts it on one rebuilt since"
+        fi
     elif [ "$state" != "NOT RUNNING" ] && [ -z "$running_digest" ]; then
         info "your MCP server is restarted onto ${image} at ${digest} (which build it runs is not known)"
     elif [ "$state" != "NOT RUNNING" ] && [ "$digest" != "$running_digest" ]; then

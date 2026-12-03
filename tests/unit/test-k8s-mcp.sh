@@ -71,6 +71,8 @@ case "$*" in
         [ -n "${K_IMG_MISSING:-}" ] && printf '%s\n' '{"items":[{"metadata":{},"status":{"containerStatuses":[{"name":"mcp","state":{"waiting":{"reason":"ErrImagePull","message":"not found"}}}]}}]}'; exit 0 ;;
     *"config view"*"certificate-authority-data"*) printf '%s' "${K_CA:-}" ;;
     *"config view"*) printf '%s' "${K_SERVER-https://192.0.2.10:6443}" ;;
+    # auth can-i create pods (in the system namespace): ${K_CAN_BUILD:-yes}; no is a cluster user
+    *"auth can-i create pods"*) echo "${K_CAN_BUILD:-yes}"; [ "${K_CAN_BUILD:-yes}" = yes ]; exit ;;
     *"get runtimeclass"*) echo '{"scheduling":{"nodeSelector":{"kubernetes.io/hostname":"n1"}}}' ;;
     *"get secret aidc-mcp-token"*)
         [ "${K_SECRET_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
@@ -775,6 +777,10 @@ assert_not_has "a running server that reaches the address it holds is not restar
 assert_has "...and, with no record of the mcp image's build here, start says it keeps the image it runs" \
     "no record here of the aidc/mcp:${VERSION_TAG} image's last build (aidc k8s build on this machine makes one): your running MCP server keeps the image it runs; aidc mcp stop, then start" "$out"
 assert_eq "...and its pod template carries no digest" "null" "$(pod_meta '.annotations')"
+out=$(K_CAN_BUILD=no K_RUNNING=1 K_TOKEN=kept-token K_HELD=192.0.2.10:6443 K_CP_NODES='192.0.2.11 192.0.2.10 192.0.2.12' run start)
+assert_has "a cluster user's machine (it never builds): told only what runs" \
+    "image: aidc/mcp:${VERSION_TAG}, as your running MCP server has it (its builds are the cluster admin's)" "$out"
+assert_not_has "...never sent to build or to stop the shared server" "no record here" "$out"
 
 echo "=== aidc mcp start: the image's digest, as aidc k8s build recorded it ==="
 RECORD="$XDG_STATE_HOME/aidc/k8s-images"

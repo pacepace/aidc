@@ -72,7 +72,7 @@ case "$*" in
     *"config view"*"certificate-authority-data"*) printf '%s' "${K_CA:-}" ;;
     *"config view"*) printf '%s' "${K_SERVER-https://192.0.2.10:6443}" ;;
     # auth can-i create pods (in the system namespace): ${K_CAN_BUILD:-yes}; no is a cluster user
-    *"auth can-i create pods"*) echo "${K_CAN_BUILD:-yes}"; [ "${K_CAN_BUILD:-yes}" = yes ]; exit ;;
+    *"auth can-i create pods -n aidc-system"*) echo "${K_CAN_BUILD:-yes}"; [ "${K_CAN_BUILD:-yes}" = yes ]; exit ;;
     *"get runtimeclass"*) echo '{"scheduling":{"nodeSelector":{"kubernetes.io/hostname":"n1"}}}' ;;
     *"get secret aidc-mcp-token"*)
         [ "${K_SECRET_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }

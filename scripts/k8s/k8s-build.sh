@@ -49,7 +49,7 @@ ns=$(k8s_system_ns)
 # namespace: building is the admin's. What the user needs to know is whether this version's images
 # are in the cluster, which the node answers by pulling them in the user's own namespace
 # (k8s_images_check, as every create and service start asks).
-if [ "$(k8s_kubectl auth can-i create pods -n "$ns" 2>/dev/null)" = no ]; then
+if k8s_is_cluster_user; then
     info "your kubeconfig is a cluster user's: building the cluster's images is its admin's (aidc k8s build with the admin's kubeconfig)"
     sel=$(k8s_node_selector) || exit 1
     k8s_images_check "$(k8s_user_ns "$AIDC_K8S_USER")" aidc-build "$sel" "$(k8s_all_image_roles)" || exit 1

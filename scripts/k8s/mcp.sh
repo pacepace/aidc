@@ -569,7 +569,7 @@ mcp_start() {
         # there is nothing for it to do about the image, and it is told only what runs.
         if [ "$state" = "NOT RUNNING" ]; then
             :
-        elif [ "$(k8s_kubectl auth can-i create pods -n "$(k8s_system_ns)" 2>/dev/null)" = no ]; then
+        elif k8s_is_cluster_user; then
             info "image: ${image}, as your running MCP server has it (its builds are the cluster admin's)"
         else
             info "no record here of the ${image} image's last build (aidc k8s build on this machine makes one): your running MCP server keeps the image it runs; aidc mcp stop, then start, puts it on one rebuilt since"

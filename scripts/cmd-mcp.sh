@@ -67,19 +67,10 @@ mcp_validate_bind_address() {
     # Accept localhost.
     [ "$addr" = "127.0.0.1" ] && return 0
     # Otherwise verify the address belongs to a real host interface.
-    if command -v ifconfig >/dev/null 2>&1; then
-        ifconfig 2>/dev/null | grep -E "inet[^6]* ${addr//./\\.}( |$)" >/dev/null && return 0
-    fi
-    if command -v ip >/dev/null 2>&1; then
-        ip -4 addr 2>/dev/null | grep -E "inet ${addr//./\\.}/" >/dev/null && return 0
-    fi
+    aidc_local_ipv4s | grep -qxF "$addr" && return 0
     err "mcp.bind_address '$addr' does not match any host interface."
     err "available interface addresses:"
-    if command -v ifconfig >/dev/null 2>&1; then
-        ifconfig 2>/dev/null | awk '/inet [0-9]/ { print "  " $2 }' >&2 || true
-    elif command -v ip >/dev/null 2>&1; then
-        ip -4 -br addr 2>/dev/null | awk '{ print "  " $1 " " $3 }' >&2 || true
-    fi
+    aidc_local_ipv4s | sed 's/^/  /' >&2
     return 1
 }
 

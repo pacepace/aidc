@@ -13,6 +13,21 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.7] - 2026-12-03
+
+The seventh 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
+`aidc update`, then `aidc mcp start` so your cluster MCP server takes the fix.
+
+### Fixed
+- **Replies from your cluster MCP server reach an orchestrator on your own machine.** When
+  `orchestrator.callback_url` names your machine, the server was given the address your machine
+  resolves its name to, which on a machine on several networks can be one the cluster has no
+  route to: `session_send` and `session_invoke_async` replies then timed out and never arrived,
+  with nothing said. `aidc mcp start` now gives it the address your machine reaches the cluster
+  from (`mcp.kubernetes.callback_address` still sets another).
+- **`aidc mcp start` checks the callback from inside the cluster**, and says when the server
+  cannot reach it, with what to set: a callback the cluster cannot reach no longer goes unseen.
+
 ## [2.0.0-beta.6] - 2026-12-02
 
 The sixth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10): on the cluster,
@@ -2120,7 +2135,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.6...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.7...HEAD
+[2.0.0-beta.7]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.6...v2.0.0-beta.7
 [2.0.0-beta.6]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.5...v2.0.0-beta.6
 [2.0.0-beta.5]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.4...v2.0.0-beta.5
 [2.0.0-beta.4]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.3...v2.0.0-beta.4

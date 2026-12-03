@@ -1278,8 +1278,8 @@ mcp:
   kubernetes:                         # your MCP server in the cluster (backend: kubernetes)
     expose: none                      # ingress: also at https://mcp-<user>.<kubernetes.ingress.domain>/mcp on your
                                       # network, on the pages' class and certificate (none: in the cluster only)
-    callback_address: ""              # the orchestrator's IPv4 as the cluster reaches it, when its callback_url
-                                      # names a host this machine cannot resolve (default: resolved here)
+    callback_address: ""              # the orchestrator's IPv4 as the cluster reaches it (default: resolved here;
+                                      # a host that is this machine: the address it reaches the cluster from)
     nats_address: ""                  # mesh: NATS's IPv4 as the cluster reaches it (a Service's cluster address)
     nats_namespace: ""                # mesh: the namespace NATS runs in, when it runs in the cluster
     nats_pod_label: ""                # mesh: NATS's pods there, as <key>=<value> (e.g. app=nats)
@@ -1388,7 +1388,10 @@ once its Ingress exists is fine: start makes the Ingress, waits for the name (up
 `AIDC_K8S_EXPOSE_DNS_WAIT` seconds, 90 by default) and keeps it only at a private address,
 removing it otherwise. It may post replies to your `orchestrator.callback_url` host and port only, resolved on
 your machine (or `mcp.kubernetes.callback_address`) and put in the pod's hosts file, since it has
-no DNS.
+no DNS. When that host is your machine itself, the server is given the address your machine reaches
+the cluster from, since a machine on several networks resolves its own name to one the cluster may
+have no route to. `aidc mcp start` then asks the running server whether it can open the callback, and
+says so when it cannot: replies to `session_send` and `session_invoke_async` would never arrive.
 
 **Logs and telemetry:** the server logs through 3tears-observe to `aidc mcp logs`, each tool call's lines carrying one correlation id (`cid`); the access log (`access.log`) stays the record of every request. Nothing is exported unless asked: `AIDC_MCP_OTEL_ENDPOINT` (an OTLP/HTTP collector's base URL) exports one span per tool call, and `AIDC_MCP_METRICS=true` serves per-tool call counts and durations at `/metrics` behind the bearer; they need the server's `otel` and `prometheus` extras, which the default image leaves out.
 

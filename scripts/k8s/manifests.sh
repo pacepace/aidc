@@ -2111,6 +2111,29 @@ _k8s_mcp_peer_alias() {
 # k8s_render_mcp <node-selector-json> [<ip>:<port> ...]: the server's Service, its NetworkPolicy
 # (who may connect; egress to the API server at those addresses only), the callback's policy
 # when there is a callback, and its Deployment.
+# k8s_render_mcp_callback <ip:port>...: the server's callback egress (NetworkPolicy
+# aidc-mcp-callback), one rule per address: the callback alone, or the held one beside a new one
+# while the callback guard (mcp.sh) asks which the server reaches.
+k8s_render_mcp_callback() {
+    local ns a rules=""
+    ns=$(k8s_user_ns "$AIDC_K8S_USER")
+    for a in "$@"; do
+        rules="${rules}    - to: [{ipBlock: {cidr: ${a%:*}/32}}]
+      ports: [{protocol: TCP, port: ${a##*:}}]
+"
+    done
+    cat <<EOF
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: ${K8S_MCP_NAME}-callback, namespace: ${ns}, labels: {${K8S_MANAGED_BY}, aidc/user: ${AIDC_K8S_USER}, app: ${K8S_MCP_NAME}}}
+spec:
+  podSelector: {matchLabels: {app: ${K8S_MCP_NAME}}}
+  policyTypes: [Egress]
+  egress:
+${rules%$'\n'}
+EOF
+}
+
 k8s_render_mcp() {
     local sel="$1" ns ep egress="" session_create="false"
     shift
@@ -2131,15 +2154,7 @@ k8s_render_mcp() {
         [ -z "${K8S_MCP_CALLBACK_HOST:-}" ] \
             || aliases="[{ip: \"${K8S_MCP_CALLBACK_IP}\", hostnames: [\"${K8S_MCP_CALLBACK_HOST}\"]}]"
         callback="---
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: ${K8S_MCP_NAME}-callback, namespace: ${ns}, labels: {${K8S_MANAGED_BY}, aidc/user: ${AIDC_K8S_USER}, app: ${K8S_MCP_NAME}}}
-spec:
-  podSelector: {matchLabels: {app: ${K8S_MCP_NAME}}}
-  policyTypes: [Egress]
-  egress:
-    - to: [{ipBlock: {cidr: ${K8S_MCP_CALLBACK_IP}/32}}]
-      ports: [{protocol: TCP, port: ${K8S_MCP_CALLBACK_PORT:?}}]
+$(k8s_render_mcp_callback "${K8S_MCP_CALLBACK_IP}:${K8S_MCP_CALLBACK_PORT:?}")
 "
     fi
     # The mesh's NATS (aidc-mcp-nats, while the mesh face is on) and the state store's Postgres

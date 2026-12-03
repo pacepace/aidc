@@ -776,19 +776,8 @@ mcp_callback_guard() {
     old="${held%%/*}" oldport="${held##* }"
     aidc_egress_is_ipv4 "$old" && k8s_port_ok "$oldport" || return 0
     [ "${old}:${oldport}" != "${K8S_MCP_CALLBACK_IP}:${K8S_MCP_CALLBACK_PORT}" ] || return 0
-    k8s_kubectl apply -f - >/dev/null 2>&1 <<EOF || return 0
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: ${K8S_MCP_NAME}-callback, namespace: ${ns}, labels: {${K8S_MANAGED_BY}, aidc/user: ${AIDC_K8S_USER}, app: ${K8S_MCP_NAME}}}
-spec:
-  podSelector: {matchLabels: {app: ${K8S_MCP_NAME}}}
-  policyTypes: [Egress]
-  egress:
-    - to: [{ipBlock: {cidr: ${old}/32}}]
-      ports: [{protocol: TCP, port: ${oldport}}]
-    - to: [{ipBlock: {cidr: ${K8S_MCP_CALLBACK_IP}/32}}]
-      ports: [{protocol: TCP, port: ${K8S_MCP_CALLBACK_PORT}}]
-EOF
+    k8s_render_mcp_callback "${old}:${oldport}" "${K8S_MCP_CALLBACK_IP}:${K8S_MCP_CALLBACK_PORT}" \
+        | k8s_kubectl apply -f - >/dev/null 2>&1 || return 0
     _mcp_probe "$K8S_MCP_CALLBACK_IP" "$K8S_MCP_CALLBACK_PORT" || rc=$?
     [ "$rc" = 4 ] || return 0
     _mcp_probe "$old" "$oldport" || return 0

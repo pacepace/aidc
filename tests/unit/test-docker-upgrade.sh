@@ -131,11 +131,15 @@ out=$(run D_PROXY_NEW=1)
 assert_eq "only the dev container is recreated" "up -d --force-recreate --no-deps dev" \
     "$(grep -oE 'up -d --force-recreate --no-deps .*' "$D_LOG" | paste -sd'|')"
 assert_not_has "...nothing said of the proxy" "proxy sidecars" "$out"
+assert_eq "...yet the compose file names the sidecars by this version's tag (the same image under a new tag; a later recreate must not need the old tag)" 4 \
+    "$(grep -cE "image: aidc/(squid|refresher|policy|audit):${VER}\$" "$COMPOSE")"
 
 echo "=== everything already current: nothing to do ==="
 out=$(run D_START=new)
 assert_has "dev current and every sidecar current: nothing to do" "demo is already on this version's images" "$out"
 assert_not_has "...nothing recreated" "force-recreate" "$(cat "$D_LOG")"
+assert_eq "...and the compose file names every image by this version's tag all the same" 5 \
+    "$(grep -cE "image: aidc/(squid|refresher|policy|audit|dev-base):${VER}\$" "$COMPOSE")"
 
 echo "=== a tainted session is refused ==="
 out=$(run D_TAINTED=1)

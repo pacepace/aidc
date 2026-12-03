@@ -116,7 +116,9 @@ group-shared working copies), unprivileged (only SETUID, SETGID and AUDIT_WRITE,
 service-account token, no service links. It
 mounts the user's disk at `/home/<user>` and its own home claim `git-home` (on the retained
 `storage_class`: it holds the user's secrets) at `/home/git`, seeded once from the image as a
-session's home is. Its NetworkPolicy `git-egress` allows no ingress and egress to Quad9 DNS and
+session's home is. It is 4Gi (`K8S_GIT_HOME_DEFAULT`), as its Claude Code updates itself there
+and keeps its last few versions at about 400 MB each; `aidc git setup` grows a smaller one where
+the storage class allows it and never shrinks one. Its NetworkPolicy `git-egress` allows no ingress and egress to Quad9 DNS and
 public addresses only, the proxy's rule, and it resolves through Quad9 only. The user logs it
 in to GitHub with `aidc git login` (one `gh` login over HTTPS; no SSH key) and its Claude through
 `aidc git attach` (its tmux). Measured 2026-11-24 on
@@ -664,7 +666,7 @@ call needs a verb the Role lacks, or the Role grants one no call uses and no rea
 | events | get list watch | `kubectl describe`, which aidc's errors point to |
 | secrets | create delete | a page's login (`--expose --login`): made with `kubectl create`, removed by name; no get or list |
 | serviceaccounts/token (aidc-user only) | create | `aidc user creds`: the user renews their own kubeconfig |
-| deployments, statefulsets | get list watch create patch delete | create, kill, list, upgrade (set image, rollout restart), git setup |
+| deployments, statefulsets | get list watch create patch delete | create, kill, list, upgrade (patch the proxy Deployment and the dev StatefulSet, rollout status), git setup |
 | networkpolicies | get list watch create patch delete | create, kill, status, git setup, relays, `--network` |
 | ingresses | get list watch create patch delete | the pages (`--expose`): apply, the login check, status, kill |
 | middlewares.traefik.io | create delete | a page's login on Traefik: made with `kubectl create`, removed by name (a rule for a kind the cluster lacks grants nothing) |

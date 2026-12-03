@@ -1,18 +1,26 @@
 #!/usr/bin/env bash
-# aidc upgrade <name> [--yes] (a Kubernetes session): its dev pod onto this aidc version's image.
+# aidc upgrade <name> [--yes] (a Kubernetes session): its proxy and dev pods onto this aidc
+# version's images.
 #
-# As on Docker, only the dev pod is replaced: its StatefulSet is pointed at this version's
-# dev-base image (from the cluster's registry; `aidc k8s build` puts it there) and rolled, so
-# the pod is new even when the tag is the same (a forced rebuild keeps the tag; the image is
-# pulled every time). The proxy pod, the session home (Claude's conversation and login) and the
-# user's disk are kept, and Claude resumes its conversation (--continue). Then testament's
-# newest release goes into the session when the config names its repo (lib/testament.sh).
+# As on Docker, the whole session moves (owner ruling 2026-12-03: one command makes a session
+# current). The proxy Deployment first: its aidc images (squid, refresher, policy, audit, the
+# names forwarder) are pointed at this version and it is rolled and waited for; its state (the
+# taint flag, the names it serves) is on the session's state claim, so the new pod keeps it.
+# Then the dev pod's StatefulSet is pointed at this version's dev-base image and rolled, so the
+# pod is new even when the tag is the same (a forced rebuild keeps the tag; images are pulled
+# every time). The proxy's settings are the ones the session was made with: only images move.
+# The session home (Claude's conversation and login) and the user's disk are kept, and Claude
+# resumes its conversation (--continue). A tainted session is refused: it is looked at, then
+# killed, never refreshed. Then testament's newest release goes into the session when the
+# config names its repo (lib/testament.sh).
 
 set -euo pipefail
 : "${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}"
 : "${AIDC_VERSION_TAG:?AIDC_VERSION_TAG not set}"
 # shellcheck source=lib.sh
 . "$AIDC_SCRIPTS/k8s/lib.sh"
+# shellcheck source=manifests.sh
+. "$AIDC_SCRIPTS/k8s/manifests.sh"
 # shellcheck source=../lib/testament.sh
 . "$AIDC_SCRIPTS/lib/testament.sh"
 
@@ -20,11 +28,12 @@ usage() {
     cat <<'USAGE'
 aidc upgrade <name> [--yes]
 
-Moves the session's dev pod onto this aidc version's dev-base image (run `aidc k8s build`
-first for a new version; `--force` there for a new Claude Code or testament release under
-the same version). The proxy pod, the session home and your disk are kept; an in-flight
-Claude turn is interrupted, and Claude resumes the conversation (--continue). testament's
-newest release goes into the session too, when your config names its repo.
+Moves the session onto this aidc version's images: its proxy pod first (its state, taint flag
+included, is kept), then its dev pod (run `aidc k8s build` first for a new version; `--force`
+there for a new Claude Code or testament release under the same version). The session home and
+your disk are kept; an in-flight Claude turn is interrupted, and Claude resumes the conversation
+(--continue). A tainted session is refused. testament's newest release goes into the session
+too, when your config names its repo.
 USAGE
 }
 NAME="" YES=0
@@ -43,6 +52,14 @@ k8s_is_git_session "$NAME" \
     && die "git is your git agent (the git container), not a session aidc upgrade manages: aidc git setup starts or updates it"
 ns=$(k8s_user_ns "$AIDC_K8S_USER")
 k8s_require_session "$ns" "$NAME"
+# A tainted session gets nothing new (SEC-06): it is looked at, then killed. Not knowing is never
+# clean (k8s_session_taint).
+taint=$(k8s_session_taint "$ns" "$NAME")
+case "$taint" in
+    no) ;;
+    yes*) die "${NAME} is tainted: it gets nothing new (aidc status ${NAME} says why; aidc kill ${NAME}, then aidc create)" ;;
+    *) die "cannot tell whether ${NAME} is tainted (${taint}); nothing changed" ;;
+esac
 pod="${NAME}-dev-0"
 img="${AIDC_K8S_REGISTRY_PULL}/aidc/dev-base:${AIDC_VERSION_TAG}"
 # The session's StatefulSet as manifests.sh rendered it: its dev container's image now, and
@@ -63,11 +80,30 @@ patch=$(printf '%s' "$sts" | jq -c --arg img "$img" --arg at "$(date -u +%Y-%m-%
     || die "cannot read session '${NAME}': its StatefulSet is not what aidc renders"
 printf '%s' "$patch" | jq -e '[.spec.template.spec.containers[].name] | index("dev")' >/dev/null 2>&1 \
     || die "session '${NAME}' has no dev container on aidc's dev-base image: create it again (aidc kill ${NAME}; aidc create ${NAME})"
+# The proxy Deployment the same way: every container and init container on one of aidc's proxy
+# images moves to this version's tag in its own registry path, with a restartedAt stamp.
+proxy=$(k8s_get "$ns" deployment "${NAME}-proxy" -o json) \
+    || die "cannot read ${NAME}'s proxy: the cluster did not answer (${proxy}); nothing changed"
+[ -n "$proxy" ] || die "session '${NAME}' has no proxy in ${ns}: create it again (aidc kill ${NAME}; aidc create ${NAME})"
+proxy_cur=$(printf '%s' "$proxy" | jq -r '[.spec.template.spec.containers[]? | select((.image // "") | test("/aidc/squid:")) | .image][0] // ""' 2>/dev/null || true)
+proxy_patch=$(printf '%s' "$proxy" | jq -c --arg tag "$AIDC_VERSION_TAG" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
+    def aidc: [.[]? | select((.image // "") | test("/aidc/(squid|refresher|policy|audit|forwarder):"))
+        | {name: .name, image: (.image | sub(":[^:/]+$"; ":" + $tag))}];
+    {spec: {template: {metadata: {annotations: {"kubectl.kubernetes.io/restartedAt": $at}},
+        spec: {containers: (.spec.template.spec.containers | aidc),
+               initContainers: (.spec.template.spec.initContainers | aidc)}}}}
+    | if (.spec.template.spec.initContainers | length) == 0 then del(.spec.template.spec.initContainers) else . end') \
+    || die "cannot read ${NAME}'s proxy: its Deployment is not what aidc renders"
+printf '%s' "$proxy_patch" | jq -e '[.spec.template.spec.containers[].name] | length > 0' >/dev/null 2>&1 \
+    || die "${NAME}'s proxy runs none of aidc's proxy images: create the session again (aidc kill ${NAME}; aidc create ${NAME})"
 
-printf '\nThis replaces the dev pod of %s:\n' "$NAME" >&2
+printf '\nThis replaces the proxy and dev pods of %s:\n' "$NAME" >&2
+printf '  - the proxy first: the session has no network for the seconds it takes; its state (taint\n' >&2
+printf '    flag, the names it serves) is kept, and its settings stay the ones it was made with\n' >&2
 printf '  - an in-flight Claude turn is interrupted; Claude resumes the conversation (--continue)\n' >&2
-printf '  - processes started in the pod and its inner Docker containers stop\n' >&2
-printf '  - the proxy pod, the session home, your disk and the audit trail are kept\n' >&2
+printf '  - processes started in the dev pod and its inner Docker containers stop\n' >&2
+printf '  - the session home, your disk and the audit trail are kept\n' >&2
+printf '  current proxy: %s\n' "${proxy_cur:-unknown}" >&2
 printf '  current image: %s\n  new image:     %s (pulled again)\n\n' "${cur:-unknown}" "$img" >&2
 if [ "$YES" != 1 ]; then
     printf 'Proceed? [y/N] ' >&2
@@ -76,12 +112,24 @@ if [ "$YES" != 1 ]; then
     case "$REPLY" in y|Y) ;; *) info "aborted"; exit 0 ;; esac
 fi
 
+# Every image the session runs (the proxy's and dev-base, at this version) is pulled by a node
+# before anything changes: the proxy is replaced outright (Recreate), so a missing image would
+# leave the session with no proxy and no network (as create and every service start ask).
+sel=$(k8s_node_selector) || exit 1
+k8s_images_check "$ns" "$NAME" "$sel" || die "${NAME} is left as it is"
+
 # The old pod's uid tells the new pod from it (the old one keeps its name and its ready line
 # while it terminates): a read that fails stops here, before anything changes.
 old=$(k8s_dev_pod_uid "$ns" "$NAME") \
     || die "cannot read ${NAME}'s dev pod in ${ns}: the cluster did not answer (${old}); nothing changed"
+info "rolling ${NAME}'s proxy onto aidc ${AIDC_VERSION_TAG}"
+k8s_kubectl -n "$ns" patch deployment "${NAME}-proxy" --type=strategic -p "$proxy_patch" </dev/null >/dev/null \
+    || die "the cluster did not take the proxy's new images; nothing changed"
+k8s_kubectl -n "$ns" rollout status "deployment/${NAME}-proxy" --timeout="${AIDC_K8S_READY_WAIT:-600}s" >/dev/null 2>&1 \
+    || die "${NAME}'s proxy did not come back on aidc ${AIDC_VERSION_TAG}; its dev pod is left as it is (see: kubectl -n ${ns} describe pod -l aidc/session=${NAME},app=proxy)"
+info "proxy of ${NAME} is on aidc ${AIDC_VERSION_TAG}"
 k8s_kubectl -n "$ns" patch statefulset "${NAME}-dev" --type=strategic -p "$patch" </dev/null >/dev/null \
-    || die "the cluster did not take the new image; nothing changed"
+    || die "the cluster did not take the new image; the proxy is on aidc ${AIDC_VERSION_TAG}, the dev pod is left as it is: run aidc upgrade ${NAME} again"
 info "rolling ${NAME}'s dev pod onto ${img}"
 k8s_wait_dev_ready "$ns" "$NAME" "$old" "${AIDC_K8S_READY_WAIT:-600}" || exit 1
 # The pod that said it was ready, read again with its uid: only a new pod's image is an answer.

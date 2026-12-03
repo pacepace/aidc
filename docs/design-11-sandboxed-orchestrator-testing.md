@@ -124,8 +124,10 @@ failure to avoid. `tests/unit/test-squid-entrypoint.sh` covers the rendering, an
 is accepted by the image's `squid -k parse`.
 
 The rule is rendered into a session's compose file at create time, and `aidc upgrade` reuses that
-file and replaces only the dev container, so a session created before this change does not get it
-from an upgrade. Two ways to apply it:
+file: since 2.0.0-beta.11 it moves the proxy sidecars onto the new images too (CLI-17, amended
+2026-12-03), but their settings, this rule's `AIDC_MCP_DENY` among them, stay the ones the
+session was made with, so a session created before this change does not get it from an upgrade.
+Two ways to apply it:
 
 - `aidc kill` + `aidc create`. This loses the session's volumes (Claude login, the container's home
   directory, images built inside it).

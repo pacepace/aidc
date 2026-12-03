@@ -67,15 +67,15 @@ while IFS="$(printf '\t')" read -r ct_name status; do
 
     started=$(docker inspect "$ct_name" --format '{{.State.StartedAt}}' 2>/dev/null || printf '?')
 
-    # Taint marker lives at /var/state/tainted inside the policy sidecar's
-    # state volume. Probe via the policy container.
-    policy_ct="aidc-${session}-policy"
+    # The taint flag, from the policy sidecar (aidc_session_taint); one that cannot be read is "?".
     tainted="no"
     if aidc_is_git_session "$session"; then
         # The git agent (aidc git setup): trusted, no sandbox proxy and no policy sidecar.
         tainted="-"
-    elif docker exec "$policy_ct" test -f /var/state/tainted >/dev/null 2>&1; then
-        tainted="YES"
+    else
+        case "$(aidc_session_taint "$session")" in
+            yes) tainted="YES" ;; no) ;; *) tainted="?" ;;
+        esac
     fi
 
     if [ -n "$ROWS_ONLY" ]; then

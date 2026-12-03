@@ -85,19 +85,14 @@ done
 # Taint detail.
 POLICY_CT="$(container_name "$NAME" policy)"
 printf '\n-- taint status --\n'
-# `test -f` says "no flag" by exiting 1 with nothing on stderr. docker exits 1 too when the
-# policy container is gone, stopped or paused, but says why on stderr: that is not a clean
-# session, and is said as such.
-taint_rc=0
-taint_err=$(docker exec "$POLICY_CT" test -f /var/state/tainted 2>&1 >/dev/null) || taint_rc=$?
-if [ "$taint_rc" -eq 0 ]; then
-    printf 'TAINTED.\n'
-    docker exec "$POLICY_CT" cat /var/state/tainted 2>/dev/null || true
-elif [ "$taint_rc" -eq 1 ] && [ -z "$taint_err" ]; then
-    printf 'clean.\n'
-else
-    printf 'unknown: the policy sidecar did not answer (%s).\n' "${taint_err:-docker exec exited ${taint_rc}}"
-fi
+# aidc_session_taint: a policy sidecar that does not answer is not a clean session.
+taint=$(aidc_session_taint "$NAME")
+case "$taint" in
+    yes) printf 'TAINTED.\n'
+         docker exec "$POLICY_CT" cat /var/state/tainted 2>/dev/null || true ;;
+    no) printf 'clean.\n' ;;
+    *) printf 'unknown: the policy sidecar did not answer (%s).\n' "${taint#unknown: }" ;;
+esac
 
 # The malware feeds behind the blocklist (#60): a lost feed or a refresh that stopped, from the
 # refresher's state file. A refresher that cannot be asked is unknown, never fine.

@@ -118,6 +118,11 @@ case "$*" in
     *"rollout status"*) [ "${K_ROLLOUT_FAIL:-}" = 1 ] && { echo 'timed out' >&2; exit 1; } ;;
     *"get pvc transcripts"*) [ "${K_TRANSCRIPTS_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
         [ "${K_NO_TRANSCRIPTS:-}" = 1 ] || echo "persistentvolumeclaim/transcripts" ;;
+    # git-home's size now (K_GIT_HOME; none by default: a first setup), and whether the storage
+    # class grows claims (K_SC_EXPAND, true by default). K_GIT_HOME_READ_FAIL=1: no answer.
+    *"get pvc git-home -o jsonpath"*) [ "${K_GIT_HOME_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
+        printf '%s' "${K_GIT_HOME:-}" ;;
+    *"get storageclass"*"allowVolumeExpansion"*) printf '%s' "${K_SC_EXPAND:-true}" ;;
     *"get pvc claude-config"*) [ "${K_NO_CLAUDE_CONFIG:-}" = 1 ] || echo "persistentvolumeclaim/claude-config" ;;
     *"get deployment claude-broker"*) [ "${K_BROKER:-}" = 1 ] && printf 'claude-broker|1' ;;
     *"exec deployment/claude-broker"*) : ;;
@@ -175,6 +180,22 @@ q() { yq -N ea "$1" -o=json -I=0 "$K_APPLIED"; }
 VERSION_TAG=$(head -n1 "$AIDC_ROOT/VERSION" | tr '+' '_')
 
 echo "=== aidc git setup: the manifest ==="
+gh_size() { q 'select(.kind == "PersistentVolumeClaim" and .metadata.name == "git-home") | .spec.resources.requests.storage' | tail -1 | tr -d '"'; }
+out=$(run git setup)
+assert_eq "a first setup: git-home at the default, room for Claude Code's kept versions" "4Gi" "$(gh_size)"
+out=$(K_GIT_HOME=1Gi run git setup)
+assert_eq "a smaller git-home grows to the default where its class allows it" "4Gi" "$(gh_size)"
+assert_has "...said once" "your git container's home grows from 1Gi to 4Gi" "$out"
+out=$(K_GIT_HOME=1Gi K_SC_EXPAND=false run git setup)
+assert_eq "a class that cannot grow it: it stays (never applied smaller or refused)" "1Gi" "$(gh_size)"
+assert_has "...with a warning saying why it matters" "cannot grow it to 4Gi: Claude Code's updates may fill it" "$out"
+out=$(K_GIT_HOME=8Gi run git setup)
+assert_eq "a larger git-home is never shrunk" "8Gi" "$(gh_size)"
+out=$(K_GIT_HOME=2Gi run git setup)
+assert_eq "...nor one grown by hand to between (2Gi grows to the default)" "4Gi" "$(gh_size)"
+out=$(K_GIT_HOME_READ_FAIL=1 run git setup)
+assert_has "its size unread: refused, nothing applied" "cannot read your git container's home" "$out"
+assert_eq "...nothing applied" "" "$(gh_size)"
 out=$(run git setup)
 assert_has "setup reports the container ready" "the git container is ready" "$out"
 assert_has "and exits 0" "exit=0" "$out"

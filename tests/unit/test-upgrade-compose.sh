@@ -59,7 +59,7 @@ services:
 EOF
 chmod 600 "$COMPOSE"
 
-echo "[1/2] aidc_strip_legacy_auth_mounts"
+echo "[1/3] aidc_strip_legacy_auth_mounts"
 assert "strip reports it removed something" "aidc_strip_legacy_auth_mounts '$COMPOSE'"
 assert "the credentials mount is gone" "! grep -q '.credentials.json' '$COMPOSE'"
 assert "the ~/.claude.json mount is gone" "! grep -q '/home/vscode/.claude.json:ro' '$COMPOSE'"
@@ -70,11 +70,11 @@ assert "no temp file is left behind" "[ \"\$(ls '$SCRATCH' | wc -l)\" -eq 1 ]"
 assert "a second strip finds nothing and returns 1" "! aidc_strip_legacy_auth_mounts '$COMPOSE'"
 echo
 
-echo "[2/2] aidc_set_compose_dev_image"
+echo "[2/3] aidc_set_compose_dev_image"
 assert "rewrite succeeds" "aidc_set_compose_dev_image '$COMPOSE' aidc/dev-base:v1.5.0"
 assert "the dev service now pins the new tag" "grep -q '^    image: aidc/dev-base:v1.5.0$' '$COMPOSE'"
 assert "the old dev tag is gone" "! grep -q 'aidc/dev-base:v1.4.1' '$COMPOSE'"
-assert "sidecar images are untouched (--no-deps never recreates them)" "grep -q '^    image: aidc/squid:v1.4.1$' '$COMPOSE'"
+assert "sidecar images are untouched by it (aidc_set_compose_proxy_images moves those)" "grep -q '^    image: aidc/squid:v1.4.1$' '$COMPOSE'"
 assert "the file keeps its 0600 mode" "[ \"\$(mode_of '$COMPOSE')\" = 600 ]"
 assert "no temp file is left behind" "[ \"\$(ls '$SCRATCH' | wc -l)\" -eq 1 ]"
 assert "rewriting to the same tag is a no-op success" \
@@ -82,6 +82,34 @@ assert "rewriting to the same tag is a no-op success" \
 printf 'services:\n  dev:\n    image: something-else:1\n' > "$SCRATCH/odd.yaml"
 assert "a file with no dev-base image line fails loudly" "! aidc_set_compose_dev_image '$SCRATCH/odd.yaml' aidc/dev-base:v1.5.0"
 assert "and is left unchanged" "grep -q 'something-else:1' '$SCRATCH/odd.yaml'"
+echo
+
+echo "[3/3] aidc_set_compose_proxy_images"
+cat > "$COMPOSE" <<'EOF_PROXY_IMAGES_u3'
+services:
+  squid:
+    image: aidc/squid:v1.4.1
+  refresher:
+    image: aidc/refresher:v1.4.1
+  policy:
+    image: aidc/policy:v1.4.1
+  audit:
+    image: aidc/audit:v1.4.1
+  dev:
+    image: aidc/dev-base:v1.5.0
+  other:
+    image: aidc/forwarder:v1.4.1
+EOF_PROXY_IMAGES_u3
+chmod 600 "$COMPOSE"
+assert "rewrite succeeds" "aidc_set_compose_proxy_images '$COMPOSE' v1.5.0"
+assert "every proxy sidecar now pins the new tag" \
+    "[ \"\$(grep -cE '^    image: aidc/(squid|refresher|policy|audit):v1.5.0$' '$COMPOSE')\" = 4 ]"
+assert "no old proxy tag is left" "! grep -qE 'aidc/(squid|refresher|policy|audit):v1.4.1' '$COMPOSE'"
+assert "the dev line and other images are its own business" \
+    "grep -q '^    image: aidc/dev-base:v1.5.0$' '$COMPOSE' && grep -q '^    image: aidc/forwarder:v1.4.1$' '$COMPOSE'"
+assert "the file keeps its 0600 mode" "[ \"\$(mode_of '$COMPOSE')\" = 600 ]"
+assert "no temp file is left behind" "[ \"\$(ls '$SCRATCH' | grep -vc odd.yaml)\" -eq 1 ]"
+assert "a file with no proxy image line fails loudly" "! aidc_set_compose_proxy_images '$SCRATCH/odd.yaml' v1.5.0"
 echo
 
 echo "passed: $PASS"

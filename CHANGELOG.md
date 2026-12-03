@@ -13,6 +13,28 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.11] - 2026-12-03
+
+The eleventh 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
+`aidc update`, then `aidc upgrade <session>` for each session.
+
+### Changed
+- **`aidc upgrade` moves the whole session onto this version's images**, on Docker and on the
+  cluster: its proxy (squid, refresher, policy, audit, and on the cluster the names forwarder)
+  first, then its dev container. Before, only the dev container moved and the proxy stayed on
+  the version the session was made with until `aidc kill` and `aidc create`. The proxy's state,
+  the taint flag included, is kept (it is on a volume that outlives the proxy); its settings stay
+  the ones the session was made with. The session has no network for the seconds the proxy takes.
+
+### Fixed
+- **Your git container could not start once its home filled up.** Its Claude Code updates itself
+  and keeps its last versions (about 400 MB each) in the git container's 1Gi home; when it was
+  full, a restart left the git container failing to start ("Disk quota exceeded"), so
+  `aidc create --repo` and sessions' push and PR requests stopped. Its home is now 4Gi, and
+  `aidc git setup` grows a smaller one where the storage class allows it (never shrinking one).
+- **`aidc upgrade` refuses a tainted session**, on both backends. On Docker a recreated dev
+  container came back out of its freeze; a tainted session is looked at, then killed.
+
 ## [2.0.0-beta.10] - 2026-12-03
 
 The tenth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
@@ -2181,7 +2203,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.10...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.11...HEAD
+[2.0.0-beta.11]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.10...v2.0.0-beta.11
 [2.0.0-beta.10]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.9...v2.0.0-beta.10
 [2.0.0-beta.9]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.8...v2.0.0-beta.9
 [2.0.0-beta.8]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.7...v2.0.0-beta.8

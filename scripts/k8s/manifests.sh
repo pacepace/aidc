@@ -388,6 +388,12 @@ k8s_claim_missing() {
     [ -z "$have" ]
 }
 
+# The git container's home (git-home): its Claude Code updates itself there and keeps its last
+# few versions, about 400 MB each (a 1Gi home filled on 2026-12-03 and the pod could not start),
+# so it is sized for them with room to grow. git setup renders the larger of this and the claim's
+# size now (git-setup.sh, before it applies k8s_render_git), as a claim is never shrunk.
+K8S_GIT_HOME_DEFAULT=4Gi
+
 # k8s_ensure_claude_config <namespace> / k8s_ensure_claude_accounts <namespace>: the claim, made
 # when missing. Return 1, saying why on stderr, when the cluster cannot be asked or does not
 # take it.
@@ -1578,7 +1584,7 @@ metadata: {name: git-home, namespace: ${ns}, labels: {${labels}, app: git}}
 spec:
   storageClassName: ${AIDC_K8S_STORAGE_CLASS}
   accessModes: [ReadWriteOnce]
-  resources: {requests: {storage: 1Gi}}
+  resources: {requests: {storage: ${K8S_GIT_HOME_SIZE:-${K8S_GIT_HOME_DEFAULT}}}}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

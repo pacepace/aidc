@@ -43,6 +43,22 @@ k8s_ensure_transcripts "$ns" || exit 1
 k8s_claude_session_ready "$ns" "$K8S_GIT_SESSION" || exit 1
 # Never moved onto an image the cluster cannot pull: a running git container would stop serving.
 k8s_images_check "$ns" "$K8S_GIT_SESSION" "$sel" gitctl || die "your git container is left as it is"
+# git-home's size: the larger of the default and what it is now (a claim is never shrunk). A
+# smaller one grows to the default where its storage class allows it, else stays, said once.
+have=$(k8s_get "$ns" pvc git-home -o 'jsonpath={.spec.resources.requests.storage}') \
+    || die "cannot read your git container's home in ${ns}: the cluster did not answer (${have})"
+K8S_GIT_HOME_SIZE="$K8S_GIT_HOME_DEFAULT"
+if [ -n "$have" ] && hb=$(aidc_bytes "$have") && db=$(aidc_bytes "$K8S_GIT_HOME_DEFAULT"); then
+    if [ "$hb" -ge "$db" ]; then
+        K8S_GIT_HOME_SIZE="$have"
+    elif [ "$(k8s_kubectl get storageclass "$AIDC_K8S_STORAGE_CLASS" -o 'jsonpath={.allowVolumeExpansion}' 2>/dev/null)" = true ]; then
+        info "your git container's home grows from ${have} to ${K8S_GIT_HOME_DEFAULT} (its Claude Code keeps its last versions there)"
+    else
+        K8S_GIT_HOME_SIZE="$have"
+        info "warning: your git container's home is ${have}, and its storage class (${AIDC_K8S_STORAGE_CLASS}) cannot grow it to ${K8S_GIT_HOME_DEFAULT}: Claude Code's updates may fill it"
+    fi
+fi
+export K8S_GIT_HOME_SIZE
 applied=$(k8s_render_git "$sel" | k8s_kubectl apply -f -) || die "could not apply the git container"
 printf '%s\n' "$applied" >&2
 # The image tag is aidc's version, so `aidc k8s build --force` replaces the image under the same

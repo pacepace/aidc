@@ -33,7 +33,8 @@ assert_eq() {
 # docker stub. `ps` prints $PS_OUT (name<TAB>status lines) for the label filter
 # and nothing for the name fallback; `inspect` answers the profile label and the
 # start time; `exec ... test -f /var/state/tainted` succeeds only for the policy
-# container named in $TAINTED. Every call is appended to $DOCKER_LOG.
+# container named in $TAINTED, and fails as docker does (an error on stderr) for the one named in
+# $UNREADABLE. Every call is appended to $DOCKER_LOG.
 cat > "$SCRATCH/bin/docker" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$*" >> "$DOCKER_LOG"
@@ -50,6 +51,7 @@ case "$1" in
         exit 0 ;;
     exec)
         [ "$2" = "${TAINTED:-}" ] && exit 0
+        [ "$2" = "${UNREADABLE:-}" ] && { echo 'Error response from daemon: container is not running' >&2; exit 1; }
         exit 1 ;;
 esac
 exit 0
@@ -84,6 +86,13 @@ assert_eq "running session row" "alpha Up 6 days python 2026-09-22T04:49:18Z no"
     "$(printf '%s\n' "$out" | sed -n 2p | tr -s ' ')"
 assert_eq "exited, tainted session row" "beta Exited (0) 2 hours ago python 2026-09-22T04:49:18Z YES" \
     "$(printf '%s\n' "$out" | sed -n 3p | tr -s ' ')"
+
+echo "test: a taint that cannot be read is never shown as clean"
+out=$(run_list PS_OUT='aidc-alpha-dev\tUp 6 days\naidc-beta-dev\tUp 1 hour\n' UNREADABLE=aidc-beta-policy)
+assert_eq "the policy sidecar did not answer: ?" "beta Up 1 hour python 2026-09-22T04:49:18Z ?" \
+    "$(printf '%s\n' "$out" | sed -n 3p | tr -s ' ')"
+assert_eq "...while a clean one still says no" "alpha Up 6 days python 2026-09-22T04:49:18Z no" \
+    "$(printf '%s\n' "$out" | sed -n 2p | tr -s ' ')"
 
 echo "test: no sessions"
 out=$(run_list PS_OUT='')

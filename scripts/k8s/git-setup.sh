@@ -72,4 +72,10 @@ if sessions=$(gb_sessions); then
 else
     info "warning: the cluster did not list the sessions; their git modes are left as they were"
 fi
-info "the git container is ready (git mode: ${AIDC_K8S_GIT_MODE}). Next: \`aidc git login\` (a device code you approve in your browser)."
+# The next step only when there is one: `gitctl status` says whether GitHub accepts the login
+# (yes, no, or unknown when GitHub could not confirm it), as aidc git status asks.
+case "$(gb_exec sh -c 'gitctl status 2>/dev/null' 2>/dev/null)" in
+    yes) info "the git container is ready (git mode: ${AIDC_K8S_GIT_MODE}), logged in to GitHub." ;;
+    no) info "the git container is ready (git mode: ${AIDC_K8S_GIT_MODE}). Next: \`aidc git login\` (a device code you approve in your browser)." ;;
+    *) info "the git container is ready (git mode: ${AIDC_K8S_GIT_MODE}); whether GitHub accepts its login is not known now (aidc git status asks again; aidc git login if it is not)." ;;
+esac

@@ -128,6 +128,9 @@ case "$*" in
         if [ "${K_NO_POD:-}" = 1 ]; then echo '{"items":[]}'
         else echo '{"items":[{"metadata":{"name":"git-old","deletionTimestamp":"2026-11-24T00:00:00Z"}},{"metadata":{"name":"git-7d9f-abc"}}]}'; fi ;;
     *"get deployment git"*) [ "${K_NO_DEP:-}" = 1 ] || echo "deployment.apps/git" ;;
+    # git setup's closing question (gitctl status: yes, no, unknown), from the same K_GH
+    *"exec git-7d9f-abc -c git -- sh -c gitctl status 2>/dev/null")
+        case "${K_GH:-no}" in yes) echo yes ;; no) echo no ;; *) echo unknown ;; esac ;;
     *"exec git-7d9f-abc -c git -- sh -c"*)
         [ "${K_EXEC_FAIL:-}" = 1 ] && { echo 'error: unable to upgrade connection' >&2; exit 1; }
         if [ -n "${K_STATUS_REAL:-}" ]; then
@@ -176,6 +179,12 @@ out=$(run git setup)
 assert_has "setup reports the container ready" "the git container is ready" "$out"
 assert_has "and exits 0" "exit=0" "$out"
 assert_has "and points the user at adding their own GitHub login" "aidc git login" "$out"
+out=$(K_GH=yes run git setup)
+assert_has "logged in already: setup says so" "the git container is ready (git mode: ask), logged in to GitHub." "$out"
+assert_not_has "...and never sends the user to log in again" "aidc git login" "$out"
+out=$(K_GH=stored run git setup)
+assert_has "GitHub did not confirm the login: said as not known, never as not logged in" "whether GitHub accepts its login is not known now" "$out"
+out=$(run git setup)
 assert_eq "it applies the egress policy, the request holder's settings, the home, login and private-copy claims and the Deployment, nothing else" \
     "NetworkPolicy/git-egress ConfigMap/git-settings PersistentVolumeClaim/git-home PersistentVolumeClaim/git-cred PersistentVolumeClaim/git-run Deployment/git" \
     "$(yq -N e 'select(.kind != "Pod" and .kind != null) | [.kind, .metadata.name] | join("/")' "$K_APPLIED" | grep . | paste -sd' ' -)"

@@ -93,6 +93,8 @@ case "$a" in
     "exec -u git aidc-git-dev stat -c %d:%i -- "*) # what the container sees at a mounted path
         [ -n "${D_SEEN:-}" ] && { echo "$D_SEEN"; exit 0; }
         stat -c %d:%i -- "${a##* }"; exit 0 ;;
+    # git setup's closing question (gitctl status: yes, no, unknown), from the same D_GH
+    "exec -u git aidc-git-dev sh -c gitctl status 2>/dev/null") echo "${D_GH:-no}"; exit 0 ;;
     "exec -u git aidc-git-dev sh -c "*)
         echo "github=${D_GH:-no}"
         if [ -n "${D_REQERR:-}" ]; then echo "requests-error=${D_REQERR}"; else echo "waiting=${D_WAITING:-0}"; fi
@@ -214,6 +216,11 @@ assert_eq "it is mounted once, and only read-only" 1 "$(printf '%s\n' "$git_run"
 assert_eq "setup made the folder and an empty list (so Docker makes no root-owned folder in its place)" "yes 0" \
     "$([ -d "$HOMEP/.config/aidc/git-added" ] && echo yes) $(wc -c < "$HOMEP/.config/aidc/git-added/repos" | tr -d ' ')"
 assert_has "it says what comes next" "aidc git login" "$out"
+out=$(D_NET=0 D_GH=yes run git setup)
+assert_has "logged in already: setup says so" "It is logged in to GitHub." "$out"
+assert_not_has "...and never sends the user to log in again" "aidc git login" "$out"
+out=$(D_NET=0 D_GH=unknown run git setup)
+assert_has "GitHub did not confirm the login: said as not known" "Whether GitHub accepts its login is not known now" "$out"
 out=$(D_VOLS="aidc-git-home aidc-git-cred aidc-git-run aidc-git-requests" run git setup)
 assert_not_has "run again, the volumes (the login, the private copies) are kept" "volume create" "$(calls)"
 assert_not_has "and the networks" "network create" "$(calls)"

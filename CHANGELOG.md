@@ -22,13 +22,16 @@ The ninth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From 
 - **`aidc mcp start` from another of your machines no longer takes down your cluster MCP
   server's setup.** The server is one, and each start applied that machine's config: a machine
   with no `mcp.kubernetes.expose` removed the server's address on your network, one with no
-  `mcp.session_create` stopped offering `session_create`, and one that resolves the
-  orchestrator's callback to an address the cluster has no route to stopped every reply. Now a
-  setting the config does not name keeps what the running server has (a named one is applied),
-  and a running server keeps the callback address it reaches over one the cluster does not,
-  saying so and what sets it.
-- **`aidc git setup` says "Next: `aidc git login`" only when GitHub does not accept the login**;
-  logged in, it says so.
+  `mcp.session_create` stopped offering `session_create`, one with no `orchestrator.callback_url`
+  removed the callback, and one that resolves the callback to an address the cluster has no
+  route to stopped every reply. Now `mcp.kubernetes.expose` and `mcp.session_create`, when this
+  machine's config does not set them, keep what the running server has; the callback, the mesh
+  face and the Postgres state store, when this machine's config lacks what the running server
+  uses, refuse the start and name what to set; and a running server keeps the callback address
+  it reaches over one the cluster does not (unless `mcp.kubernetes.callback_address` names it),
+  saying so. A read the cluster does not answer refuses the start.
+- **`aidc git setup` says "Next: `aidc git login`" only when GitHub does not accept the login**,
+  on Docker and on the cluster; logged in, it says so.
 - **`aidc images prune` from a cluster user's machine** says the cluster's registry is its
   admin's to prune and that nothing was removed, instead of "no registry".
 

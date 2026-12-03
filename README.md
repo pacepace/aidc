@@ -1393,9 +1393,11 @@ the cluster from, since a machine on several networks resolves its own name to o
 have no route to. `aidc mcp start` then asks the running server whether it can open the callback, and
 says so when it cannot: replies to `session_send` and `session_invoke_async` would never arrive.
 The server is one, started from any of your machines: a start keeps the callback address the
-running server reaches when the one this machine gives is one the cluster does not reach, and a
-setting this machine's config does not name (`mcp.kubernetes.expose`, `mcp.session_create`)
-keeps what the running server has; one it names is applied, off as much as on.
+running server reaches when the one this machine gives is one the cluster does not reach (unless
+`mcp.kubernetes.callback_address` names it); `mcp.kubernetes.expose` and `mcp.session_create`,
+not set in this machine's config, keep what the running server has (set, they are applied, off as
+much as on); and a start from a machine whose config lacks what the running server uses for its
+callback, mesh face or Postgres state store is refused, naming what to set.
 
 **Logs and telemetry:** the server logs through 3tears-observe to `aidc mcp logs`, each tool call's lines carrying one correlation id (`cid`); the access log (`access.log`) stays the record of every request. Nothing is exported unless asked: `AIDC_MCP_OTEL_ENDPOINT` (an OTLP/HTTP collector's base URL) exports one span per tool call, and `AIDC_MCP_METRICS=true` serves per-tool call counts and durations at `/metrics` behind the bearer; they need the server's `otel` and `prometheus` extras, which the default image leaves out.
 

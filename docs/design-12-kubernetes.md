@@ -1609,6 +1609,17 @@ namespace (TRS-23, MCP-02/03 as amended):
   changed callback leaves no old way out, and kept apart from the API server's addresses, which
   start reads back from the `aidc-mcp` policy); the name goes in the pod's hosts file, since the
   pod has no DNS. No callback URL: no callback egress (its policy removed), and start says so.
+  A running server keeps the address it reaches when this start's differs and times out from
+  its pod where the held one opens (both let out for the asking, just before the apply that
+  replaces the policy; never when `mcp.kubernetes.callback_address` names the address).
+- **One server, any of the user's machines:** each start applies that machine's config, so
+  what a start would take from a running server is decided per setting. `mcp.kubernetes.expose`
+  and `mcp.session_create`, unset in this machine's config, keep the running server's (the
+  Ingress left exactly as it is, never re-made from this machine's settings); set, they are
+  applied, off as much as on. The callback, the mesh face's NATS and the Postgres state store,
+  unset here while the running server has their egress, refuse the start, naming each
+  (`mcp_shared_settings_check`, the one list of them); `aidc mcp stop` first drops one on
+  purpose. A read the cluster does not answer refuses the start; nothing is guessed.
 - **Network:** a NetworkPolicy on top of the namespace's default-deny: ingress as above, egress
   to the callback and to the API server only, at the addresses of "API server reach" below
   (the user's kubeconfig's, resolved on their machine and refused when it is loopback, with the

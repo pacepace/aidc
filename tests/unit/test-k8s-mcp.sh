@@ -78,7 +78,9 @@ case "$*" in
     *"get pvc transcripts"*) [ "${K_NO_TRANSCRIPTS:-}" = 1 ] || echo "persistentvolumeclaim/transcripts" ;;
     *"get pvc aidc-mcp-state"*) [ "${K_NO_STATE:-}" = 1 ] || echo "persistentvolumeclaim/aidc-mcp-state" ;;
     # the running server's session_create (K_HELD_SC), read when this machine's config names none
-    *"get deployment aidc-mcp"*"AIDC_MCP_SESSION_CREATE"*) printf '%s' "${K_HELD_SC:-}" ;;
+    *"get deployment aidc-mcp"*"AIDC_MCP_SESSION_CREATE"*)
+        [ "${K_SC_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
+        printf '%s' "${K_HELD_SC:-}" ;;
     *"get deployment aidc-mcp"*"image-digest"*)
         [ "${K_DIGEST_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
         printf '%s' "${K_RUNNING_DIGEST:-}" ;;
@@ -125,13 +127,21 @@ case "$*" in
     *"get configmap aidc-mcp-config"*) [ -z "${K_HELD:-}" ] || printf 'clusters:\n  - cluster: {server: "https://%s"}\n' "$K_HELD" ;;
     # the running server's callback policy, read by the callback guard: "<cidr> <port>"
     *"get networkpolicy aidc-mcp-callback -o jsonpath"*) printf '%s' "${K_CB_HELD:-}" ;;
+    # the running server's own egress policies (K_HELD_POLICIES: callback nats state-l3), read by
+    # the shared-settings check; K_SHARED_READ_FAIL=1 the cluster does not answer
+    *"get networkpolicy aidc-mcp-"*" -o name"*)
+        [ "${K_SHARED_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
+        for p in ${K_HELD_POLICIES:-}; do
+            case "$*" in *"get networkpolicy aidc-mcp-${p} "*) echo "networkpolicy.networking.k8s.io/aidc-mcp-${p}" ;; esac
+        done ;;
     *"get networkpolicy aidc-mcp"*)
         [ "${K_POLICY_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
         [ -z "${K_POLICY:-}" ] || printf '%s' "$K_POLICY" ;;
     *"get pod -l app=aidc-mcp"*) printf '%s' "${K_WAITING:-}" ;;
     *"get ingressclass"*) [ "${K_NO_IC:-}" = 1 ] && { echo 'Error from server (NotFound): ingressclasses.networking.k8s.io "web" not found' >&2; exit 1; }
         printf 'traefik.io/ingress-controller' ;;
-    *"get ingress aidc-mcp"*) printf '%s' "${K_EXPOSED:-}" ;;
+    *"get ingress aidc-mcp"*) [ "${K_INGRESS_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
+        printf '%s' "${K_EXPOSED:-}" ;;
     *"get ingress -o json"*) printf '%s' "${K_INGRESSES:-{\"items\":[]\}}" ;;
     *"delete secret"*) [ "${K_DELETE_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; } ;;
     *"delete ingress"*) [ "${K_INGRESS_DELETE_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; } ;;
@@ -413,7 +423,7 @@ assert_eq "this machine's address unreached, the held one reached: the server ke
     '["203.0.113.7/32:8443"] [{"ip":"203.0.113.7","hostnames":["orchestrator.example.org"]}]' "$(cpol) $(pod '.hostAliases')"
 assert_has "...saying so, and what sets the address" "the server keeps 203.0.113.7:8443, which it reaches (mcp.kubernetes.callback_address" "$out"
 assert_has "...the new address was let out beside the held one for the asking" \
-    '["203.0.113.7/32:8443","198.51.100.40/32:8443"]' "$(q 'select(.kind == "NetworkPolicy" and .metadata.name == "aidc-mcp-callback") | [.spec.egress[] | .to[0].ipBlock.cidr + ":" + (.ports[0].port | tostring)]' | head -1)"
+    '["203.0.113.7/32:8443","198.51.100.40/32:8443"]' "$(q 'select(.kind == "NetworkPolicy" and .metadata.name == "aidc-mcp-callback") | [.spec.egress[] | .to[0].ipBlock.cidr + ":" + (.ports[0].port | tostring)]')"
 assert_has "...and the start then says it reaches the kept one" "callback: the server reaches orchestrator.example.org at 203.0.113.7:8443" "$out"
 out=$(K_RUNNING=1 K_CB_HELD="203.0.113.7/32 8443" run start)
 assert_eq "the new address reached: it replaces the held one" '["198.51.100.40/32:8443"]' "$(cpol)"
@@ -449,6 +459,36 @@ yq -i '.mcp.kubernetes.expose = "none"' "$CFG"
 out=$(K_RUNNING=1 K_EXPOSED="ingress.networking.k8s.io/aidc-mcp" run start)
 assert_has "expose: none named here: the Ingress is removed" "delete ingress aidc-mcp" "$(cat "$K_LOG")"
 write_config
+
+echo "=== what the running server runs with and this machine's config does not set: refused ==="
+yq -i 'del(.orchestrator)' "$CFG"
+out=$(K_RUNNING=1 K_HELD_POLICIES="callback" run start)
+assert_has "no callback_url here, the server delivers replies: refused, naming it" "your MCP server runs with what this machine's config does not set (orchestrator.callback_url)" "$out"
+assert_has "...exit 1" "exit=1" "$out"
+assert_eq "...and nothing applied" "" "$(q 'select(.kind == "Deployment") | .metadata.name')"
+assert_not_has "...nor its callback removed" "delete networkpolicy aidc-mcp-callback" "$(cat "$K_LOG")"
+out=$(K_RUNNING=1 K_HELD_POLICIES="callback nats state-l3" run start)
+assert_has "every one is named" "orchestrator.callback_url; mcp.faces with the mesh's mcp.mesh_* settings; mcp.state_l3_url_file" "$out"
+out=$(K_RUNNING=1 K_SHARED_READ_FAIL=1 run start)
+assert_has "the cluster does not say: refused, never guessed" "cannot read what your MCP server runs with: the cluster did not answer" "$out"
+out=$(K_HELD_POLICIES="callback" run start)
+assert_has "no server running: nothing to take away, it starts" "exit=0" "$out"
+write_config
+out=$(K_RUNNING=1 K_SC_READ_FAIL=1 run start)
+assert_has "session_create unread: refused, never turned off" "cannot tell whether your MCP server offers session_create" "$out"
+assert_eq "...nothing applied" "" "$(q 'select(.kind == "Deployment") | .metadata.name')"
+out=$(K_RUNNING=1 K_INGRESS_READ_FAIL=1 run start)
+assert_has "the Ingress unread: refused, never said kept" "cannot tell whether your MCP server is on your network" "$out"
+
+echo "=== the callback guard: a named address is the user's; nothing widened by a start that stops ==="
+yq -i '.mcp.kubernetes.callback_address = "10.20.30.40"' "$CFG"
+out=$(K_RUNNING=1 K_CB_HELD="203.0.113.7/32 8443" K_CB_DOWN="10.20.30.40" run start)
+assert_eq "mcp.kubernetes.callback_address named here: applied as named, never replaced by the held one" '["10.20.30.40/32:8443"]' "$(cpol)"
+assert_not_has "...nothing kept" "the server keeps" "$out"
+write_config
+out=$(K_RUNNING=1 K_IMG_MISSING=1 AIDC_K8S_IMAGE_CHECK_WAIT=4 K_CB_HELD="203.0.113.7/32 8443" run start)
+assert_has "a start that stops at the image check" "exit=1" "$out"
+assert_eq "...never widened the callback policy first" "" "$(q 'select(.kind == "NetworkPolicy" and .metadata.name == "aidc-mcp-callback") | .metadata.name')"
 
 echo "=== start asks the running server whether it reaches the callback ==="
 out=$(run start)

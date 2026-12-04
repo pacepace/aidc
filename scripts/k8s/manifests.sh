@@ -1141,8 +1141,8 @@ YAML
 #
 # The lockdown is the one measured on the reference cluster (docs/design-12-kubernetes.md,
 # "Egress"): the dev pod may open TCP 3128 to its own session's proxy and nothing else, and has
-# no DNS; the proxy pod takes connections only from its own dev pod and may reach Quad9 for DNS
-# and public addresses only. The rules live in the node's network namespace, which the Sysbox
+# no DNS; the proxy pod takes connections only from its own dev pod and may reach Quad9 for DNS,
+# public addresses, and the session's own relays (each relay's policy, k8s/net.sh). The rules live in the node's network namespace, which the Sysbox
 # dev pod does not share.
 # A session's names: the names container of its proxy pod runs aidc-names (in the forwarder image,
 # proxy/forwarder/aidc-names.sh says how), which serves the names aidc writes into the names
@@ -1344,7 +1344,7 @@ spec:
           image: ${img}/forwarder:${AIDC_VERSION_TAG}
           imagePullPolicy: Always
           command: $(k8s_names_command)
-          env: [{name: AIDC_NAMES_SESSION, value: "1"}, {name: AIDC_RESOLVER_UPSTREAM, value: "${dns_list:-9.9.9.9 149.112.112.112}"}]
+          env: [{name: AIDC_NAMES_SESSION, value: "1"}, {name: AIDC_RESOLVER_UPSTREAM, value: "$(aidc_names_upstream kubernetes "$dns_list")"}]
           resources: {requests: {cpu: 10m, memory: 16Mi}}
           volumeMounts: [{name: state, mountPath: /var/aidc/names, subPath: names}]
         - name: refresher
@@ -1961,7 +1961,7 @@ EOF_C01_IMGCHK_C
 #   amended, owner ruling Q-M1): it is always reachable in the cluster by its Service,
 #   aidc-mcp.<namespace>.svc:7878, from every namespace but the user's own, so no session of the
 #   user reaches it (another user's sessions reach no pod address: their egress is their own
-#   proxy, which goes to public addresses only); on the VPN/LAN through an Ingress at
+#   proxy, which goes to public addresses and their own relays only); on the VPN/LAN through an Ingress at
 #   mcp-<user>.<domain> when mcp.kubernetes.expose is `ingress` (k8s_render_mcp_expose; aidc mcp
 #   start refuses a name that resolves to a public address, which sessions' proxies reach); every
 #   path behind its bearer token. It reaches the API server and the orchestrator's callback

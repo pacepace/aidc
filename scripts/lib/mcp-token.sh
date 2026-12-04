@@ -21,7 +21,8 @@ _AIDC_MCP_TOKEN_BACKEND=docker
 aidc_mcp_token_file_of() {
     case "$1" in
         kubernetes) printf '%s' "${HOME}/.config/aidc/mcp-token-kubernetes" ;;
-        *) printf '%s' "${HOME}/.config/aidc/mcp-token" ;;
+        docker) printf '%s' "${HOME}/.config/aidc/mcp-token" ;;
+        *) printf '[aidc] error: no MCP token file for backend %s\n' "'$1'" >&2; return 1 ;;
     esac
 }
 
@@ -79,7 +80,7 @@ _aidc_mcp_token_tmp() {
 
 # aidc_mcp_token_file_create <token>: the first write: <token> to the file when there is none
 # (or an empty one), mode 0600 from the start. A link, not a rename, so a file another start
-# wrote meanwhile is kept, and its token is the one both servers take (read it back). Returns
+# wrote meanwhile is kept, and its token is the one this backend's server takes (read it back). Returns
 # 1, saying so, when nothing could be written.
 aidc_mcp_token_file_create() {
     local f tmp

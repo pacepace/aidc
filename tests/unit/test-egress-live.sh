@@ -64,6 +64,7 @@ case "$1" in
     inspect)
         case "$*" in
             *aidc-s1-audit*) printf '%s' "$FAKE_AUDIT" ;;
+            *aidc-s1-names*) [ "${FAKE_NO_NAMES:-}" = 1 ] && exit 1; exit 0 ;;
             *aidc-mcp*) exit 1 ;;
             *) exit 0 ;;
         esac ;;
@@ -88,7 +89,7 @@ egress() {
     out=$(env -i PATH="$SCRATCH/bin:/usr/bin:/bin" HOME="$SCRATCH/home" \
         AIDC_ROOT="$AIDC_ROOT" AIDC_SCRIPTS="$AIDC_ROOT/scripts" AIDC_VERSION_TAG=v0.0.0 \
         FAKE_LOG="$SCRATCH/log" FAKE_AUDIT="$audit" FAKE_PORTS="${FAKE_PORTS:-5432}" \
-        FAKE_JOIN_OK="${FAKE_JOIN_OK:-}" FAKE_TARGETS="$SCRATCH/targets" \
+        FAKE_JOIN_OK="${FAKE_JOIN_OK:-}" FAKE_TARGETS="$SCRATCH/targets" FAKE_NO_NAMES="${FAKE_NO_NAMES:-}" \
         bash "$AIDC_ROOT/scripts/cmd-egress.sh" "$@" 2>&1) || rc=$?
     printf '%s|%s' "$rc" "$out"
 }
@@ -130,6 +131,16 @@ has "...each by the name the session uses, to its relay container" \
     "aidc-s1-egress-10-1-2-3 aidc-s1-egressx-10-1-2-3" "$(cat "$SCRATCH/targets")"
 got=$(FAKE_JOIN_OK=1 egress /audit s1 add db.example.org:5432)
 has "a host relay keeps its name on the session's network" "network connect --alias db.example.org aidc-s1-net aidc-s1-egressx-db-example-org" "$(cat "$SCRATCH/log")"
+rm -f "$SCRATCH/targets"
+got=$(FAKE_JOIN_OK=1 FAKE_PORTS="5432 6379" egress /audit s1 rm 10.1.2.3:5432)
+eq "rm: done" "0" "${got%%|*}"
+has "...and the resolver told" "exec -i aidc-s1-names sh -c" "$(cat "$SCRATCH/log")"
+got=$(FAKE_JOIN_OK=1 egress /audit s1 clear)
+has "clear: the resolver told too" "exec -i aidc-s1-names sh -c" "$(cat "$SCRATCH/log")"
+got=$(FAKE_JOIN_OK=1 FAKE_NO_NAMES=1 egress /audit s1 add db.example.org:5433)
+eq "a session made before squid had its resolver: the relay still works" "0" "${got%%|*}"
+has "...and it says how to have it through the proxy too" "aidc upgrade s1 gives it one" "$got"
+hasnt "...writing nothing into a container that is not there" "exec -i aidc-s1-names" "$(cat "$SCRATCH/log")"
 
 echo
 echo "egress live: ${PASS} passed, ${FAIL} failed"

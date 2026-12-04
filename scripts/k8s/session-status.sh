@@ -90,7 +90,7 @@ if have=$(k8s_kubectl -n "$ns" get networkpolicy -o name --request-timeout=10s 2
     missing=""
     for p in $want; do case " $have " in *" $p "*) ;; *) missing="${missing} ${p}" ;; esac; done
     if [ -z "$missing" ]; then
-        printf 'egress:   enforced: NetworkPolicy, dev pod -> its proxy only (and the relays and networks below), proxy -> public addresses only; no cluster DNS in the dev pod\n'
+        printf 'egress:   enforced: NetworkPolicy, dev pod -> its proxy only (and the relays and networks below), proxy -> public addresses and the relays below only; no cluster DNS in the dev pod\n'
     else
         printf 'egress:   NOT ENFORCED: NetworkPolicy missing:%s\n' "$missing"
     fi

@@ -221,11 +221,6 @@ eq "its slug starts with a hyphen, apart from the domain's own name's" "-sites-e
     "$(aidc_egress_slug '*.sites.example.org')|$(aidc_egress_slug sites.example.org)"
 eq "it is resolved by its domain's own name" "sites.example.org" "$(aidc_egress_apex '*.sites.example.org')"
 eq "...a host by itself" "db.example" "$(aidc_egress_apex db.example)"
-ok "it covers its domain" aidc_egress_covers '*.sites.example.org' sites.example.org
-ok "...and every name under it" aidc_egress_covers '*.sites.example.org' a.b.sites.example.org
-notok "...not a name that only ends the same" aidc_egress_covers '*.sites.example.org' evilsites.example.org
-ok "a host relay covers its name" aidc_egress_covers db.example db.example
-notok "...and no name under it" aidc_egress_covers db.example x.db.example
 eq "it is reached as its names, as given" '*.sites.example.org' "$(aidc_egress_reach_as demo '*.sites.example.org')"
 msg=$(PATH=/nonexistent aidc_egress_resolve_explained '*.sites.example.org' 2>&1 >/dev/null)
 eq "a failed lookup names the domain it asked for" "cannot resolve *.sites.example.org: no resolver tool here (needs getent or python3)" "$msg"

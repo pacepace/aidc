@@ -16,6 +16,23 @@
 # until docker's own timeout kills us with an ambiguous result.
 set -eu
 
+# With the session's resolver (AIDC_SQUID_RESOLVER), it must answer too: a squid that cannot
+# resolve serves nothing, and on Docker the resolver is a container of its own (names) that can be
+# lost. Any answer to a query for one name will do (an answer that it is unknown included).
+if [ -n "${AIDC_SQUID_RESOLVER:-}" ]; then
+    AIDC_SQUID_RESOLVER="$AIDC_SQUID_RESOLVER" perl -MIO::Socket::INET -e '
+        $SIG{ALRM} = sub { exit 1 };
+        alarm 3;
+        my $s = IO::Socket::INET->new(PeerAddr => $ENV{AIDC_SQUID_RESOLVER}, PeerPort => 53, Proto => "udp") or exit 1;
+        # id 0x6169, recursion desired, one question: "aidc-health" A IN
+        my $q = pack("n6", 0x6169, 0x0100, 1, 0, 0, 0) . chr(11) . "aidc-health" . chr(0) . pack("n2", 1, 1);
+        $s->send($q) or exit 1;
+        my $a;
+        defined $s->recv($a, 512) or exit 1;
+        exit(length($a) >= 12 && unpack("n", $a) == 0x6169 ? 0 : 1);
+    ' || exit 1
+fi
+
 exec perl -MIO::Socket::INET -e '
     $SIG{ALRM} = sub { exit 1 };
     alarm 3;

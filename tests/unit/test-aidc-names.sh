@@ -64,7 +64,9 @@ case "$1" in
     *) exit 1 ;;
 esac
 STUB_NSLOOKUP_g2
-chmod +x "$SCRATCH/bin/dnsmasq" "$SCRATCH/bin/nslookup"
+# socat (the follow check): answers while $S/squid-up exists.
+printf '#!/bin/sh\n[ -e "$S/squid-up" ]\n' > "$SCRATCH/bin/socat"
+chmod +x "$SCRATCH/bin/dnsmasq" "$SCRATCH/bin/nslookup" "$SCRATCH/bin/socat"
 export S="$SCRATCH"
 
 start() {
@@ -126,8 +128,21 @@ assert_eq "one dnsmasq: no dev-pod nameserver on Docker" 1 "$(ls "$SCRATCH/runs"
 resolver=$(run_with --listen-address=127.0.0.1)
 assert_has "a domain relay's names go to its relay container" "address=/sites.example.org/172.30.0.9" "$resolver"
 assert_has "a host relay's name too, that name only" "host-record=db.example,172.30.0.8" "$resolver"
-assert_not_has "a relay Docker's DNS does not know is left out" "gone.example" "$resolver"
+assert_has "a relay Docker's DNS does not know gets no answer, never its address outside (passed upstream)" "$(printf '%s\n' "$resolver" | grep -x 'address=/gone.example/')" "$resolver"
 assert_has "other names go to Docker's DNS (the session's own resolvers behind it)" "--server=127.0.0.11" "$resolver"
+stop
+
+
+echo "=== on Docker: it follows squid's network namespace ==="
+rm -f "$SCRATCH/names/relay/targets" "$SCRATCH/squid-up"
+start AIDC_RESOLVER_UPSTREAM="127.0.0.11" AIDC_NAMES_FOLLOW=127.0.0.1:3128
+sleep 7
+assert_eq "squid not yet up: it waits, it does not exit" yes "$(kill -0 "$RUNNER" 2>/dev/null && echo yes || echo no)"
+touch "$SCRATCH/squid-up"; sleep 3; rm -f "$SCRATCH/squid-up"
+i=0; while kill -0 "$RUNNER" 2>/dev/null && [ $i -lt 60 ]; do sleep 0.25; i=$((i + 1)); done
+wait "$RUNNER" 2>/dev/null; rc=$?
+assert_eq "squid seen, then gone three checks in a row: it exits, to be started again in squid's new namespace" 1 "$rc"
+RUNNER=""
 stop
 
 echo

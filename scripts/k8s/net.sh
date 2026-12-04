@@ -314,7 +314,9 @@ k8s_names_hosts() {
 # (aidc-names in the forwarder image, proxy/forwarder/aidc-names.sh), which reads them again as soon as they change: the hosts
 # file (every name but a domain relay's), relay/domains ("<ip> <domain>" for each domain relay)
 # and relay/relays (each relayed name, "*.<domain>" for a domain relay, for squid). Each is
-# written aside, then renamed into place. Returns 1, saying why on stderr, when it could not.
+# written aside, then renamed into place, the relays last: squid lets a name through only once it
+# resolves to its relay (a name removed goes from squid's list first in the same way, its old
+# answer pointing at a relay that is gone). Returns 1, saying why on stderr, when it could not.
 k8s_names_sync() {
     local ns="$1" s="$2" all hosts domains relays proxy
     all=$(k8s_names_hosts "$ns" "$s") || return 1
@@ -331,8 +333,8 @@ k8s_names_sync() {
             umask 022; d=/var/aidc/names; mkdir -p "$d/relay" || exit 1
             awk -v d="$d" '"'"'/^== / { f = $2; o = (f == "hosts") ? d "/.hosts.new" : d "/relay/." f ".new"; printf "" > o; next }
                  NF { print > o }'"'"' || exit 1
-            mv "$d/relay/.domains.new" "$d/relay/domains" && mv "$d/relay/.relays.new" "$d/relay/relays" \
-                && mv "$d/.hosts.new" "$d/hosts"' >&2 \
+            mv "$d/.hosts.new" "$d/hosts" && mv "$d/relay/.domains.new" "$d/relay/domains" \
+                && mv "$d/relay/.relays.new" "$d/relay/relays"' >&2 \
         || { printf 'could not write the names of %s into its proxy pod\n' "$s" >&2; return 1; }
 }
 

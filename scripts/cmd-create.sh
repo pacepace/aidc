@@ -998,8 +998,7 @@ unset _dns_list _ip
 # squid's resolver (the names service) passes the names it does not answer itself on to Quad9, or,
 # with the session's own servers, to Docker's DNS, which forwards to them with the failover squid's
 # own resolver lacks (proxy/squid/aidc-entrypoint.sh says why).
-RESOLVER_UPSTREAM="9.9.9.9 149.112.112.112"
-[ -z "$DNS_SERVERS" ] || RESOLVER_UPSTREAM="127.0.0.11"
+RESOLVER_UPSTREAM=$(aidc_names_upstream docker "$DNS_SERVERS")
 export DNS_SERVERS DNS_BLOCK RESOLVER_UPSTREAM
 
 # ---- keep the dev container away from aidc-mcp (MCP-12) ---------------------

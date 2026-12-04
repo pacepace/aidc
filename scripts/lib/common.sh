@@ -554,6 +554,18 @@ aidc_proxy_image_roles() {
     printf '%s' "$out"
 }
 
+# aidc_names_upstream <docker|kubernetes> [the session's own DNS servers, space-separated]: where
+# squid's resolver (aidc-names) passes on the names it does not answer itself, the one rule for a
+# new session and an upgraded one on both backends: Quad9, as squid's own config has it, unless the
+# session has servers of its own. Then on Docker its DNS (127.0.0.11), which forwards to them
+# with the failover squid's own resolver lacks (proxy/squid/aidc-entrypoint.sh); on Kubernetes
+# the servers themselves (the proxy pod has no cluster DNS).
+aidc_names_upstream() {
+    if [ -z "${2:-}" ]; then printf '9.9.9.9 149.112.112.112'
+    elif [ "$1" = docker ]; then printf '127.0.0.11'
+    else printf '%s' "$2"; fi
+}
+
 # aidc_compose_add_names <file> <session> <version-tag> <template>: a session's compose file made
 # before squid had its own resolver (aidc 2.0.0-beta.13) given it, as <template>
 # (proxy/compose.yaml.template) renders it: the names service and its volume, and squid told to
@@ -566,8 +578,7 @@ aidc_compose_add_names() {
     grep -q "^    container_name: aidc-${s}-names\$" "$file" && return 0
     grep -q '^      AIDC_MCP_DENY:' "$file" && grep -q '^  refresher:$' "$file" && grep -q '^volumes:$' "$file" \
         || return 1
-    up="9.9.9.9 149.112.112.112"
-    grep -qE '^      AIDC_DNS_SERVERS: "[^"]+"' "$file" && up="127.0.0.11"
+    up=$(aidc_names_upstream docker "$(sed -n 's/^      AIDC_DNS_SERVERS: "\(.*\)"$/\1/p' "$file" | head -n1)")
     # The service as the template has it: from its line under services: to the blank line after.
     block=$(awk '/^services:/ { s = 1 } s && /^  names:$/ { p = 1 } p && /^$/ { exit } p' "$tmpl" \
         | sed -e "s|\${AIDC_VERSION_TAG}|${tag}|g" -e "s|\${SESSION}|${s}|g" -e "s|\${RESOLVER_UPSTREAM}|${up}|g")

@@ -93,11 +93,11 @@ proxy=$(k8s_get "$ns" deployment "${NAME}-proxy" -o json) \
     || die "cannot read ${NAME}'s proxy: the cluster did not answer (${proxy}); nothing changed"
 [ -n "$proxy" ] || die "session '${NAME}' has no proxy in ${ns}: create it again (aidc kill ${NAME}; aidc create ${NAME})"
 proxy_cur=$(printf '%s' "$proxy" | jq -r '[.spec.template.spec.containers[]? | select((.image // "") | test("/aidc/squid:")) | .image][0] // ""' 2>/dev/null || true)
+proxy_dns=$(printf '%s' "$proxy" | jq -r '[.spec.template.spec.containers[]? | select(.name == "squid") | .env[]? | select(.name == "AIDC_DNS_SERVERS") | .value][0] // ""' 2>/dev/null || true)
 proxy_patch=$(printf '%s' "$proxy" | jq -c --arg tag "$AIDC_VERSION_TAG" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    --argjson ncmd "$(k8s_names_command)" --argjson senv "[${K8S_SQUID_RELAY_ENV}]" --argjson smount "${K8S_SQUID_NAMES_MOUNT}" '
-    ([.spec.template.spec.containers[]? | select(.name == "squid") | .env[]? | select(.name == "AIDC_DNS_SERVERS") | .value][0] // "") as $dns
-    | (if $dns == "" then "9.9.9.9 149.112.112.112" else $dns end) as $up
-    | def aidc: [.[]? | select((.image // "") | test("/aidc/(squid|refresher|policy|audit|forwarder):"))
+    --argjson ncmd "$(k8s_names_command)" --argjson senv "[${K8S_SQUID_RELAY_ENV}]" --argjson smount "${K8S_SQUID_NAMES_MOUNT}" \
+    --arg up "$(aidc_names_upstream kubernetes "$proxy_dns")" '
+    def aidc: [.[]? | select((.image // "") | test("/aidc/(squid|refresher|policy|audit|forwarder):"))
         | {name: .name, image: (.image | sub(":[^:/]+$"; ":" + $tag))}
         + (if .name == "names" then {command: $ncmd, env: [{name: "AIDC_NAMES_SESSION", value: "1"}, {name: "AIDC_RESOLVER_UPSTREAM", value: $up}]}
            elif .name == "squid" then {env: $senv, volumeMounts: [$smount]} else {} end)];

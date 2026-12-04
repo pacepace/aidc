@@ -85,18 +85,6 @@ aidc_egress_apex() {
     if aidc_egress_is_wild "$1"; then printf '%s' "${1#\*.}"; else printf '%s' "$1"; fi
 }
 
-# aidc_egress_covers <relay-host> <name>: whether <name> goes to that relay: the same name, or for
-# a domain relay its domain or any name under it.
-aidc_egress_covers() {
-    local d
-    if aidc_egress_is_wild "$1"; then
-        d=$(aidc_egress_apex "$1")
-        case "$2" in "$d"|*".$d") return 0 ;; esac
-        return 1
-    fi
-    [ "$1" = "$2" ]
-}
-
 # aidc_egress_valid_port <s>: 1-65535, no leading zero.
 aidc_egress_valid_port() {
     case "$1" in

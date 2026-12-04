@@ -95,6 +95,9 @@ ${DNS_BLOCK}
     entrypoint: ["/usr/local/bin/aidc-names"]
     environment:
       AIDC_RESOLVER_UPSTREAM: "${RESOLVER_UPSTREAM}"
+      # It lives in squid's network namespace: when squid is restarted on its own, it exits, and
+      # its restart policy starts it again in squid's new one (aidc-names.sh says how).
+      AIDC_NAMES_FOLLOW: "127.0.0.1:3128"
     volumes:
       - names:/var/aidc/names
     depends_on:

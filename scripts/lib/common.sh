@@ -124,6 +124,25 @@ aidc_local_ipv4s() {
     return 0
 }
 
+# aidc_docker_side_ip <ipv4>: where a Docker session's relay reaches <ipv4>: itself, or for a
+# loopback address (a name for this machine in /etc/hosts, as 127.0.1.1 is on Debian and Ubuntu)
+# this machine's own outbound address, since from the relay loopback is the relay itself. Sets
+# AIDC_DOCKER_SIDE_IP, and AIDC_DOCKER_SIDE=moved when it moved it ("" otherwise). Never in $( ):
+# the results are variables.
+aidc_docker_side_ip() {
+    local src
+    AIDC_DOCKER_SIDE="" AIDC_DOCKER_SIDE_IP="$1"
+    case "$1" in
+        127.*)
+            src=$(aidc_route_src 9.9.9.9)
+            case "$src" in
+                ''|127.*) ;;
+                *) AIDC_DOCKER_SIDE=moved AIDC_DOCKER_SIDE_IP="$src" ;;
+            esac ;;
+    esac
+    return 0
+}
+
 # aidc_route_src <ipv4>: the address this machine sends from to reach <ipv4> ("" when it cannot
 # tell), the one the other end sees and can answer. Chosen as aidc_local_ipv4s chooses.
 aidc_route_src() {

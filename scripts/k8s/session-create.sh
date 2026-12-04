@@ -237,6 +237,8 @@ EGRESS_LINES=""
 for _spec in ${EGRESS_TCP_FLAGS[@]+"${EGRESS_TCP_FLAGS[@]}"} ${AIDC_EGRESS_TCP:-}; do
     aidc_egress_parse "$_spec" || die "invalid --egress-tcp/egress_tcp entry: ${_spec}"
     _ip=$(aidc_egress_resolve_explained "$AIDC_EGRESS_HOST") || die "egress: ${AIDC_EGRESS_HOST} has no address to relay to"
+    # A host that is this machine is relayed to the address the cluster reaches it at (as egress add).
+    k8s_cluster_side_ip "$_ip"; _ip="$K8S_CLUSTER_SIDE_IP"
     if _why=$(aidc_egress_refusal "$_ip" "$AIDC_EGRESS_PORT" ""); then die "refusing ${_spec}: ${_why}"; fi
     EGRESS_LINES="${EGRESS_LINES}${AIDC_EGRESS_HOST} ${AIDC_EGRESS_PORT} ${_ip}
 "

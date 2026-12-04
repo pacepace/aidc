@@ -136,6 +136,11 @@ do_add() {
     fi
 
     ip=$(aidc_egress_resolve_explained "$host") || die "egress: ${host} has no address to relay to"
+    aidc_docker_side_ip "$ip"
+    if [ "$AIDC_DOCKER_SIDE" = moved ]; then
+        info "egress: ${host} is this machine (${ip}): relayed to ${AIDC_DOCKER_SIDE_IP}, its own address"
+        ip="$AIDC_DOCKER_SIDE_IP"
+    fi
     if why=$(aidc_egress_refusal "$ip" "$want" "$(aidc_mcp_deny_target)"); then
         die "refusing ${spec}: ${why}"
     fi

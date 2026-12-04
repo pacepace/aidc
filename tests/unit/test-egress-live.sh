@@ -116,9 +116,11 @@ has "and names only the port meant to stay" "port(s) 6379 are no longer relayed"
 
 echo "=== aidc egress: a domain relay, and squid's resolver told (owner ruling 2026-12-04) ==="
 # This machine resolves the names (getent is a stub: sites.example.org is 10.9.9.9,
-# db.example.org 10.9.9.10).
-printf '#!/bin/sh\ncase "$2" in sites.example.org) echo "10.9.9.9 STREAM $2" ;; db.example.org) echo "10.9.9.10 STREAM $2" ;; *) exit 2 ;; esac\n' > "$SCRATCH/bin/getent"
-chmod +x "$SCRATCH/bin/getent"
+# db.example.org 10.9.9.10, self.example.org loopback, as /etc/hosts names this machine), and
+# sends from 10.9.9.1 (ip is a stub).
+printf '#!/bin/sh\ncase "$2" in sites.example.org) echo "10.9.9.9 STREAM $2" ;; db.example.org) echo "10.9.9.10 STREAM $2" ;; self.example.org) echo "127.0.1.1 STREAM $2" ;; *) exit 2 ;; esac\n' > "$SCRATCH/bin/getent"
+printf '#!/bin/sh\n[ "$1 $2 $3" = "-4 route get" ] && echo "$4 via 10.9.9.254 dev eth0 src 10.9.9.1 uid 1000"\n' > "$SCRATCH/bin/ip"
+chmod +x "$SCRATCH/bin/getent" "$SCRATCH/bin/ip"
 got=$(FAKE_JOIN_OK=1 egress /audit s1 add '*.sites.example.org:443')
 eq "a domain relay is added" "0" "${got%%|*}"
 log=$(cat "$SCRATCH/log")
@@ -132,6 +134,10 @@ has "...each by the name the session uses, to its relay container" \
 got=$(FAKE_JOIN_OK=1 egress /audit s1 add db.example.org:5432)
 has "a host relay keeps its name on the session's network" "network connect --alias db.example.org aidc-s1-net aidc-s1-egressx-db-example-org" "$(cat "$SCRATCH/log")"
 rm -f "$SCRATCH/targets"
+got=$(FAKE_JOIN_OK=1 egress /audit s1 add self.example.org:443)
+eq "a name for this machine (loopback in /etc/hosts) is relayed" "0" "${got%%|*}"
+has "...to this machine's own address, not loopback (from the relay that is the relay itself)" "TCP:10.9.9.1:443" "$(cat "$SCRATCH/log")"
+has "...saying so" "self.example.org is this machine (127.0.1.1): relayed to 10.9.9.1" "$got"
 got=$(FAKE_JOIN_OK=1 FAKE_PORTS="5432 6379" egress /audit s1 rm 10.1.2.3:5432)
 eq "rm: done" "0" "${got%%|*}"
 has "...and the resolver told" "exec -i -u 0 aidc-s1-squid perl -e" "$(cat "$SCRATCH/log")"

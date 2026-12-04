@@ -455,6 +455,7 @@ if [ -n "$_etcp_specs" ]; then
         aidc_egress_parse "$_spec" || die "invalid --egress-tcp/egress_tcp entry: ${_spec}"
         _ip=$(aidc_egress_resolve_explained "$AIDC_EGRESS_HOST") || \
             die "egress_tcp: ${AIDC_EGRESS_HOST} has no address to relay to"
+        aidc_docker_side_ip "$_ip"; _ip="$AIDC_DOCKER_SIDE_IP"
         if _why=$(aidc_egress_refusal "$_ip" "$AIDC_EGRESS_PORT" "$_etcp_deny"); then
             die "egress_tcp: refusing ${_spec}: ${_why}"
         fi

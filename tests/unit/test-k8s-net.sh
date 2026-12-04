@@ -570,8 +570,12 @@ assert_has "...the route asked is to the API server's address" "ip route get" "$
 out=$(K_EXISTS=1 K_LOCAL_ADDRS=192.168.5.21 run egress demo add 192.168.5.21:444)
 assert_has "this machine's, but the route unread: kept, said so" "which of its addresses the cluster reaches could not be read here: 192.168.5.21 is used" "$out"
 rm -f "$K_STATE/relays.json"
+out=$(K_EXISTS=1 K_ROUTE_SRC=10.0.23.7 run egress demo add 127.0.1.1:443)
+assert_has "a loopback address is this machine (a name for it in /etc/hosts): relayed to where the cluster reaches it" \
+    "-> 10.0.23.7:443 (live" "$out"
+rm -f "$K_STATE/relays.json"
 out=$(K_EXISTS=1 run egress demo add 127.0.0.1:5432)
-assert_has "a loopback destination is refused" "is loopback" "$out"
+assert_has "a loopback destination whose route cannot be read is refused" "is loopback" "$out"
 assert_eq "  and nothing is made" "" "$(cat "$K_APPLIED")"
 k8s_render_relay demo 192.168.5.21 192.168.5.21 live a "$SEL" 22 \
     | yq -N ea 'select(.kind == "Deployment")' -o=json - | jq -s '{items: [.[] | .status = {readyReplicas: 1}]}' > "$K_STATE/relays.json"

@@ -72,6 +72,7 @@ case "$*" in
         args=(); for a in "$@"; do args+=("${a//\/var\/lib\/registry/$K_REG}"); done
         case "${args[0]}" in
             registry) echo gc >> "$K_LOG"; [ -n "${K_GC_FAIL:-}" ] && exit 1; exit 0 ;;
+            sh) case "$*" in *"echo checked"*) [ -n "${K_EXEC_CHECK_FAIL:-}" ] && exit 1 ;; esac ;;
             du) printf '1.0G\t/var/lib/registry\n'; exit 0 ;;
         esac
         exec "${args[@]}" ;;
@@ -152,6 +153,8 @@ make_registry() {
     blob "$N1" '{}' 
     blob "$I1" "{\"manifests\":[{\"digest\":\"sha256:${C1}\"},{\"digest\":\"sha256:${C2}\"}]}"
     blob "$U1" "{\"manifests\":[{\"digest\":\"sha256:${UC}\"}]}"
+    # The platform manifests the kept indexes list: stored, with nothing more of their own.
+    blob "$C1" '{"layers":[]}'; blob "$C2" '{"layers":[]}'; blob "$UC" '{"layers":[]}'
     tag aidc/squid "$V" "$S1"; rev aidc/squid "$S1"; blob "$S1" '{}'
     gone aidc/squid "$(h 9)"
 }
@@ -196,6 +199,46 @@ check "...and still collects" has gc "$(cat "$K_LOG")"
 check "...and restarts the registry (a re-run finishes a failed prune)" has "rollout restart deployment registry" "$(cat "$K_LOG")"
 check "...exit 0" has "exit=0" "$out"
 check "...leaving the record alone" has "https://lab:6443 aidc/mcp:${V} sha256:b" "$(cat "$REC")"
+
+# A kept image missing a part afterwards (found 2026-12-04: a platform manifest of beta.14's squid
+# and broker gone after a prune, the cluster unable to pull them): said, with the build that
+# mends it, and the prune fails.
+make_registry; write_record
+B="$K_REG/docker/registry/v2/blobs/sha256"
+rm -rf -- "${B:?}/${C2:0:2}/${C2}"
+out=$(run images prune --backend kubernetes)
+check "a kept image missing a part afterwards: it says which, and that the cluster cannot pull it" \
+    has "after the prune, these kept images are missing parts in the registry: mcp; the cluster cannot pull them" "$out"
+check "...with the build that mends it" has "mend: aidc k8s build --force --only mcp" "$out"
+check "...and fails" has "exit=1" "$out"
+check "...naming what is missing" has "aidc/mcp at sha256:${I1}: missing in the registry: ${C2:0:12}" "$out"
+check "...after it trimmed this machine's record and said what it removed (a re-run could not)" \
+    hasnt "https://lab:6443 aidc/mcp:v1.9.10" "$(cat "$REC")"
+check "..." has "removed 1 tag(s)" "$out"
+make_registry; write_record
+rm -f -- "$K_REG/docker/registry/v2/repositories/aidc/mcp/_manifests/revisions/sha256/${C1}/link"
+out=$(run images prune --backend kubernetes)
+check "a part whose link in the repository is gone counts as missing too (the registry will not serve it)" \
+    has "missing parts in the registry: mcp" "$out"
+# An image manifest (not an index) is checked by its config and layers' files.
+make_registry; write_record
+B="$K_REG/docker/registry/v2/blobs/sha256"
+L1=$(h 11) L2=$(h 12) CF=$(h 13)
+mkdir -p "$B/${L1:0:2}/$L1" "$B/${CF:0:2}/$CF"; printf 'layer' > "$B/${L1:0:2}/$L1/data"; printf '{}' > "$B/${CF:0:2}/$CF/data"
+printf '{"config":{"digest":"sha256:%s"},"layers":[{"digest":"sha256:%s"},{"digest":"sha256:%s"}]}' "$CF" "$L1" "$L2" > "$B/${S1:0:2}/$S1/data"
+out=$(run images prune --backend kubernetes)
+check "an image manifest whose layer is gone: the image is missing a part" has "aidc/squid at sha256:${S1}: missing in the registry: ${L2:0:12}" "$out"
+check "...and only that one" hasnt "aidc/mcp at" "$out"
+mkdir -p "$B/${L2:0:2}/$L2"; printf 'layer' > "$B/${L2:0:2}/$L2/data"
+out=$(run images prune --backend kubernetes)
+check "...with every layer and its config there: whole" hasnt "missing" "$out"
+check "...exit 0" has "exit=0" "$out"
+# A check that cannot run (the registry pod does not answer) is said as such, never as a broken image.
+make_registry; write_record
+out=$(K_EXEC_CHECK_FAIL=1 run images prune --backend kubernetes)
+check "a check that could not run: said so, and how to look" has "could not check that these kept images are whole: mcp squid" "$out"
+check "...never as missing parts, with no rebuild advised" hasnt "mend:" "$out"
+check "...and the prune fails" has "exit=1" "$out"
 
 make_registry; write_record
 out=$(K_GC_FAIL=1 run images prune --backend kubernetes)

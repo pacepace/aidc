@@ -13,6 +13,19 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.15] - 2026-12-04
+
+The fifteenth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
+`aidc update`.
+
+### Fixed
+- **`aidc images prune --backend kubernetes` checks every image it kept is whole afterwards.**
+  After beta.14's release prune, the cluster's registry still held beta.14's squid and broker
+  tags but not one of the platform images each pointed to, and the cluster could not pull them
+  (mended by building them again). The prune now checks each kept image, every manifest it
+  lists and every layer, and fails naming the build that mends one with a part missing, instead
+  of leaving it for a session's pull to find.
+
 ## [2.0.0-beta.14] - 2026-12-04
 
 The fourteenth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,

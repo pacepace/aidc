@@ -43,7 +43,10 @@ picks the other. The cluster's registry is shared by everyone who uses that clus
 needs the cluster credentials `aidc k8s build` uses: it keeps every image anything in the
 cluster runs or names, and a newer version's, but another user's older version that nothing
 runs goes (they rebuild it with `aidc k8s build`). If a prune fails part way, run it again: it
-always finishes by collecting and restarting the registry.
+always finishes by collecting and restarting the registry. Last, it checks every image it kept
+is whole (each manifest and layer still in the registry): one missing a part fails the prune,
+naming it and the `aidc k8s build --force --only <image>` that mends it; one it could not check
+fails it too, saying so (aidc k8s check says whether the registry answers).
 EOF
 }
 

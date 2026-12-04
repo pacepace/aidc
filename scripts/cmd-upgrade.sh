@@ -117,33 +117,21 @@ fi
 OLD_DIGEST=$(docker inspect "$DEV_CT" --format '{{.Image}}' 2>/dev/null || true)
 # The proxy sidecars the session has, and those on another image than this version's: each one's
 # image must be here before anything changes.
-# A session made before squid had its own resolver (aidc 2.0.0-beta.13) gets it: the names
-# service is added to its compose file (aidc_compose_add_names, just before the recreate), and
-# squid, told to use it, is recreated with it.
-ADD_NAMES=0
-grep -q "^    container_name: aidc-${NAME}-names\$" "$COMPOSE_FILE" || ADD_NAMES=1
+# A session made before squid had its own resolver (aidc 2.0.0-beta.13) gets it: squid's service
+# in its compose file is given it (aidc_compose_add_resolver, just before the recreate), and squid
+# is recreated to run it, its image current or not.
+ADD_RESOLVER=0
+grep -q '^      AIDC_SQUID_SELF_RESOLVER: "1"$' "$COMPOSE_FILE" || ADD_RESOLVER=1
 PROXY_STALE=""
 for role in $AIDC_PROXY_ROLES; do
     ct="$(container_name "$NAME" "$role")"
-    img="$(aidc_proxy_image "$role"):${AIDC_VERSION_TAG}"
-    want=$(docker image inspect "$img" --format '{{.Id}}' 2>/dev/null || true)
-    if ! have=$(docker inspect "$ct" --format '{{.Image}}' 2>/dev/null); then
-        if [ "$ADD_NAMES" = 1 ] && { [ "$role" = names ] || [ "$role" = squid ]; }; then
-            [ -n "$want" ] || die "no local image found for ${img}; run 'aidc rebuild --backend docker' first"
-            PROXY_STALE="${PROXY_STALE:+${PROXY_STALE} }${role}"
-        fi
-        continue
-    fi
-    [ -n "$want" ] || die "no local image found for ${img}; run 'aidc rebuild --backend docker' first"
-    if [ "$have" != "$want" ] || { [ "$ADD_NAMES" = 1 ] && [ "$role" = squid ]; }; then
+    have=$(docker inspect "$ct" --format '{{.Image}}' 2>/dev/null) || continue
+    want=$(docker image inspect "aidc/${role}:${AIDC_VERSION_TAG}" --format '{{.Id}}' 2>/dev/null || true)
+    [ -n "$want" ] || die "no local image found for aidc/${role}:${AIDC_VERSION_TAG}; run 'aidc rebuild --backend docker' first"
+    if [ "$have" != "$want" ] || { [ "$ADD_RESOLVER" = 1 ] && [ "$role" = squid ]; }; then
         PROXY_STALE="${PROXY_STALE:+${PROXY_STALE} }${role}"
     fi
 done
-# names lives in squid's network namespace (network_mode: service:squid): a squid made again takes
-# a new one, so names is made again with it, or squid would be left with no resolver.
-case " ${PROXY_STALE} " in
-    *" squid "*) case " ${PROXY_STALE} " in *" names "*) ;; *) PROXY_STALE="${PROXY_STALE} names" ;; esac ;;
-esac
 # The compose file names every image by this version's tag, whether or not a container moves: a
 # release can leave an image byte-for-byte the same under a new tag (nothing in it changed), and a
 # file still naming the old tag would fail a later recreate once that tag is pruned.
@@ -154,7 +142,7 @@ pin_compose() {
         aidc_set_compose_dev_image "$COMPOSE_FILE" "$NEW_TAG" \
             || die "could not point ${COMPOSE_FILE} at ${NEW_TAG}; recreate the session instead (aidc kill ${NAME} && aidc create ${NAME} ...)"
     fi
-    if grep -qE "^[[:space:]]*image:[[:space:]]*aidc/($(aidc_proxy_image_roles)):" "$COMPOSE_FILE"; then
+    if grep -qE "^[[:space:]]*image:[[:space:]]*aidc/($(printf '%s' "$AIDC_PROXY_ROLES" | tr ' ' '|')):" "$COMPOSE_FILE"; then
         aidc_set_compose_proxy_images "$COMPOSE_FILE" "$AIDC_VERSION_TAG" \
             || die "could not point ${COMPOSE_FILE}'s proxy at ${AIDC_VERSION_TAG}; recreate the session instead (aidc kill ${NAME} && aidc create ${NAME} ...)"
     fi
@@ -250,8 +238,8 @@ if [ "$LEGACY_AUTH_MOUNTS" -eq 1 ]; then
     fi
 fi
 
-if [ "$ADD_NAMES" = 1 ]; then
-    aidc_compose_add_names "$COMPOSE_FILE" "$NAME" "$AIDC_VERSION_TAG" "$AIDC_ROOT/proxy/compose.yaml.template" \
+if [ "$ADD_RESOLVER" = 1 ]; then
+    aidc_compose_add_resolver "$COMPOSE_FILE" \
         || die "could not give ${COMPOSE_FILE} squid's resolver; recreate the session instead (aidc kill ${NAME} && aidc create ${NAME} ...)"
     info "${NAME}'s proxy gets its own resolver, so its relays are reached through it too"
 fi
@@ -267,10 +255,9 @@ if [ -n "$PROXY_STALE" ]; then
     for role in $PROXY_STALE; do
         ct="$(container_name "$NAME" "$role")"
         have=$(docker inspect "$ct" --format '{{.Image}}' 2>/dev/null || true)
-        img="$(aidc_proxy_image "$role"):${AIDC_VERSION_TAG}"
-        want=$(docker image inspect "$img" --format '{{.Id}}' 2>/dev/null || true)
+        want=$(docker image inspect "aidc/${role}:${AIDC_VERSION_TAG}" --format '{{.Id}}' 2>/dev/null || true)
         [ -n "$have" ] && [ "$have" = "$want" ] \
-            || die "${ct} came back on ${have:-(unknown)}, not ${img}; its dev container is left as it is"
+            || die "${ct} came back on ${have:-(unknown)}, not aidc/${role}:${AIDC_VERSION_TAG}; its dev container is left as it is"
     done
     # The dev container goes only once squid serves (as create waits): an unhealthy squid would
     # leave the session with no network and nothing saying so.
@@ -287,7 +274,8 @@ if [ -n "$PROXY_STALE" ]; then
             || die "${SQUID_CT} is ${status:-not answering} on aidc ${AIDC_VERSION_TAG}, so the session has no network; its dev container is left as it is (docker logs ${SQUID_CT})"
     fi
     info "proxy of ${NAME} is on aidc ${AIDC_VERSION_TAG}"
-    # Its relays, told to the resolver (a new one starts with none).
+    # Its relays, told to the resolver (its names volume keeps them; a squid given its resolver by
+    # this upgrade starts with none).
     aidc_egress_names_sync "$NAME" || info "WARNING: ${NAME}'s relays are reached directly, but not through its proxy yet (above): aidc egress ${NAME} ls, then rm and add one"
 fi
 

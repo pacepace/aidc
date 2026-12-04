@@ -33,6 +33,7 @@ COPY --chown=584792:584792 --chmod=0644 blocklist.txt        /etc/squid/blocklis
 COPY --chmod=0755 healthcheck.sh /usr/local/bin/healthcheck.sh
 COPY --chmod=0755 aidc-blocklist-helper.pl /usr/local/bin/aidc-blocklist-helper
 COPY --chmod=0755 aidc-relay-helper.pl /usr/local/bin/aidc-relay-helper
+COPY --chmod=0755 aidc-squid-resolver.pl /usr/local/bin/aidc-squid-resolver
 
 # Entrypoint wrapper: applies per-session DNS override (AIDC_DNS_SERVERS env)
 # to squid.conf before chaining to the base image's entrypoint.

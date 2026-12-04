@@ -64,7 +64,7 @@ case "$1" in
     inspect)
         case "$*" in
             *aidc-s1-audit*) printf '%s' "$FAKE_AUDIT" ;;
-            *aidc-s1-names*) [ "${FAKE_NO_NAMES:-}" = 1 ] && exit 1; exit 0 ;;
+            *"aidc-s1-squid --format {{range .Config.Env}}"*) [ "${FAKE_NO_NAMES:-}" = 1 ] || echo AIDC_SQUID_SELF_RESOLVER=1 ;;
             *aidc-mcp*) exit 1 ;;
             *) exit 0 ;;
         esac ;;
@@ -126,7 +126,7 @@ has "...to the address of the domain's own name, on that port" "TCP:10.9.9.9:443
 has "...labelled with the domain" "aidc.egress.host=*.sites.example.org" "$log"
 has "...joined to the session's network" "network connect aidc-s1-net aidc-s1-egressx--sites-example-org" "$log"
 hasnt "...with no alias (Docker's DNS has no form for every name under a domain)" "--alias" "$(grep '^network connect' "$SCRATCH/log")"
-has "...and the relays are told to squid's resolver" "exec -i aidc-s1-names sh -c" "$log"
+has "...and the relays are told to squid's resolver" "exec -i -u 0 aidc-s1-squid perl -e" "$log"
 has "...each by the name the session uses, to its relay container" \
     "aidc-s1-egress-10-1-2-3 aidc-s1-egressx-10-1-2-3" "$(cat "$SCRATCH/targets")"
 got=$(FAKE_JOIN_OK=1 egress /audit s1 add db.example.org:5432)
@@ -134,13 +134,13 @@ has "a host relay keeps its name on the session's network" "network connect --al
 rm -f "$SCRATCH/targets"
 got=$(FAKE_JOIN_OK=1 FAKE_PORTS="5432 6379" egress /audit s1 rm 10.1.2.3:5432)
 eq "rm: done" "0" "${got%%|*}"
-has "...and the resolver told" "exec -i aidc-s1-names sh -c" "$(cat "$SCRATCH/log")"
+has "...and the resolver told" "exec -i -u 0 aidc-s1-squid perl -e" "$(cat "$SCRATCH/log")"
 got=$(FAKE_JOIN_OK=1 egress /audit s1 clear)
-has "clear: the resolver told too" "exec -i aidc-s1-names sh -c" "$(cat "$SCRATCH/log")"
+has "clear: the resolver told too" "exec -i -u 0 aidc-s1-squid perl -e" "$(cat "$SCRATCH/log")"
 got=$(FAKE_JOIN_OK=1 FAKE_NO_NAMES=1 egress /audit s1 add db.example.org:5433)
 eq "a session made before squid had its resolver: the relay still works" "0" "${got%%|*}"
 has "...and it says how to have it through the proxy too" "aidc upgrade s1 gives it one" "$got"
-hasnt "...writing nothing into a container that is not there" "exec -i aidc-s1-names" "$(cat "$SCRATCH/log")"
+hasnt "...writing nothing into a container that is not there" "exec -i -u 0 aidc-s1-squid" "$(cat "$SCRATCH/log")"
 
 echo
 echo "egress live: ${PASS} passed, ${FAIL} failed"

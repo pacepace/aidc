@@ -196,7 +196,7 @@ echo "=== aidc upgrade (Docker) carries it into the session ==="
 printf 'testament:\n  repo: git@example.invalid:team/testament.git\n' > "$CFG"
 # (with squid's resolver, as a session made from 2.0.0-beta.13 on has it, so nothing is added)
 mkdir -p "$HOME/.local/state/aidc/sessions"
-printf 'services:\n  names:\n    container_name: aidc-demo-names\n' > "$HOME/.local/state/aidc/sessions/demo.yaml"
+printf 'services:\n  squid:\n    environment:\n      AIDC_SQUID_SELF_RESOLVER: "1"\n' > "$HOME/.local/state/aidc/sessions/demo.yaml"
 cat > "$S/bin/docker" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$*" >> "$D_LOG"

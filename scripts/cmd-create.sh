@@ -995,7 +995,7 @@ EOFDNS
     info "dns: ${DNS_SERVERS} (overriding Quad9 default for this session)"
 fi
 unset _dns_list _ip
-# squid's resolver (the names service) passes the names it does not answer itself on to Quad9, or,
+# squid's resolver (aidc-squid-resolver, in its container) passes the names it does not answer itself on to Quad9, or,
 # with the session's own servers, to Docker's DNS, which forwards to them with the failover squid's
 # own resolver lacks (proxy/squid/aidc-entrypoint.sh says why).
 RESOLVER_UPSTREAM=$(aidc_names_upstream docker "$DNS_SERVERS")

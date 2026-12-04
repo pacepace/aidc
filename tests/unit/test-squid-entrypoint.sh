@@ -197,6 +197,15 @@ assert "relays without the resolver are refused (a relayed name would resolve ou
 run_entry relays-relative AIDC_SQUID_RESOLVER=127.0.0.1 AIDC_SQUID_RELAYS=relays
 assert "a relays file that is not an absolute path is refused" "[ '$RC' != 0 ] && [ -z '$CONF_USED' ]"
 
+echo "=== the resolver in squid's container (Docker) ==="
+printf 'print STDERR "stub resolver\\n"; open my $f, ">>", $ENV{RES_MARK} or die; print $f "started\\n"; close $f; sleep 30;\n' > "$SCRATCH/res-stub.pl"
+run_entry self AIDC_SQUID_RESOLVER=127.0.0.1 AIDC_SQUID_SELF_RESOLVER=1 AIDC_SQUID_RESOLVER_BIN="$SCRATCH/res-stub.pl" RES_MARK="$SCRATCH/self/mark"
+sleep 1
+assert "it starts the resolver before squid" "grep -qx started '$SCRATCH/self/mark'"
+assert "...and squid from the derived config, through it" "[ '$CONF_USED' = '$SCRATCH/self/derived.conf' ] && grep -qx 'dns_nameservers 127.0.0.1' '$SCRATCH/self/derived.conf'"
+run_entry self-bad AIDC_SQUID_RESOLVER=10.0.0.1 AIDC_SQUID_SELF_RESOLVER=1 AIDC_SQUID_RESOLVER_BIN="$SCRATCH/res-stub.pl" RES_MARK="$SCRATCH/self-bad/mark"
+assert "its own resolver while squid is told another address: refused" "[ '$RC' != 0 ] && [ -z '$CONF_USED' ] && [ ! -e '$SCRATCH/self-bad/mark' ]"
+
 echo "=== the relay helper ==="
 mkdir -p "$SCRATCH/helper"
 printf 'db.example\n*.sites.example.org\n' > "$SCRATCH/helper/relays"

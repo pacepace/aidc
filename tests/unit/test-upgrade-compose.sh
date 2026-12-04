@@ -105,11 +105,8 @@ assert "rewrite succeeds" "aidc_set_compose_proxy_images '$COMPOSE' v1.5.0"
 assert "every proxy sidecar now pins the new tag" \
     "[ \"\$(grep -cE '^    image: aidc/(squid|refresher|policy|audit):v1.5.0$' '$COMPOSE')\" = 4 ]"
 assert "no old proxy tag is left" "! grep -qE 'aidc/(squid|refresher|policy|audit):v1.4.1' '$COMPOSE'"
-assert "the dev line is its own business" "grep -q '^    image: aidc/dev-base:v1.5.0$' '$COMPOSE'"
-# squid's resolver (names) runs aidc/forwarder, as a declared relay does: every forwarder line moves
-# with the proxy, so a later recreate never needs a tag that was pruned (2.0.0-beta.13).
-assert "a forwarder line (squid's resolver, a declared relay) moves with the proxy" \
-    "grep -q '^    image: aidc/forwarder:v1.5.0$' '$COMPOSE' && ! grep -q 'aidc/forwarder:v1.4.1' '$COMPOSE'"
+assert "the dev line and other images are its own business" \
+    "grep -q '^    image: aidc/dev-base:v1.5.0$' '$COMPOSE' && grep -q '^    image: aidc/forwarder:v1.4.1$' '$COMPOSE'"
 assert "the file keeps its 0600 mode" "[ \"\$(mode_of '$COMPOSE')\" = 600 ]"
 assert "no temp file is left behind" "[ \"\$(ls '$SCRATCH' | grep -vc odd.yaml)\" -eq 1 ]"
 assert "a file with no proxy image line fails loudly" "! aidc_set_compose_proxy_images '$SCRATCH/odd.yaml' v1.5.0"

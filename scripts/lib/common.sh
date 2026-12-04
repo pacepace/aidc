@@ -530,29 +530,9 @@ aidc_set_compose_dev_image() {
     mv -f "$tmp" "$file"
 }
 
-# The proxy sidecars of a Docker session, by compose service: the one list (aidc upgrade moves
-# them; aidc_set_compose_proxy_images pins their images). Each runs aidc/<service>, except names
-# (squid's resolver), which runs aidc/forwarder (aidc_proxy_image).
-AIDC_PROXY_ROLES="squid refresher policy audit names"
-
-# aidc_proxy_image <service>: the aidc image a proxy sidecar runs, without its tag.
-aidc_proxy_image() {
-    case "$1" in
-        names) printf 'aidc/forwarder' ;;
-        *) printf 'aidc/%s' "$1" ;;
-    esac
-}
-
-# aidc_proxy_image_roles: the image roles of the proxy sidecars, as an extended-regex
-# alternation (squid|refresher|...|forwarder). A declared relay runs aidc/forwarder too, so its
-# line is pinned with them, which is this version's relay.
-aidc_proxy_image_roles() {
-    local r out=""
-    for r in $AIDC_PROXY_ROLES; do
-        out="${out:+${out}|}$(aidc_proxy_image "$r" | sed 's|^aidc/||')"
-    done
-    printf '%s' "$out"
-}
+# The proxy sidecars of a Docker session, by compose service and image role: the one list
+# (aidc upgrade moves them; aidc_set_compose_proxy_images pins them).
+AIDC_PROXY_ROLES="squid refresher policy audit"
 
 # aidc_names_upstream <docker|kubernetes> [the session's own DNS servers, space-separated]: where
 # squid's resolver (aidc-names) passes on the names it does not answer itself, the one rule for a
@@ -566,31 +546,34 @@ aidc_names_upstream() {
     else printf '%s' "$2"; fi
 }
 
-# aidc_compose_add_names <file> <session> <version-tag> <template>: a session's compose file made
-# before squid had its own resolver (aidc 2.0.0-beta.13) given it, as <template>
-# (proxy/compose.yaml.template) renders it: the names service and its volume, and squid told to
-# resolve through it (owner ruling 2026-12-04: a relayed host is reached through squid too). The
-# resolver passes other names on as squid did: to Quad9, or to Docker's DNS when the session has
-# its own dns: servers. Text edits (yq is optional on Docker), in place, 0600. Returns 1 when the
-# file is not one aidc renders; 0 at once when it has the service already.
-aidc_compose_add_names() {
-    local file="$1" s="$2" tag="$3" tmpl="$4" tmp up block
-    grep -q "^    container_name: aidc-${s}-names\$" "$file" && return 0
-    grep -q '^      AIDC_MCP_DENY:' "$file" && grep -q '^  refresher:$' "$file" && grep -q '^volumes:$' "$file" \
-        || return 1
+# aidc_compose_add_resolver <file>: a session's compose file made before squid had its own
+# resolver (aidc 2.0.0-beta.13) given it, as proxy/compose.yaml.template has it: squid told to run
+# aidc-squid-resolver and resolve through it (its environment), allowed to listen on port 53 as
+# its own user (sysctls), and the names volume it keeps the relays on (owner ruling 2026-12-04: a
+# relayed host is reached through squid too). The resolver passes other names on as squid did
+# (aidc_names_upstream). Text edits inside the squid service (yq is optional on Docker), in place,
+# 0600. Returns 1 when the file is not one aidc renders; 0 at once when it has it already.
+aidc_compose_add_resolver() {
+    local file="$1" tmp up
+    grep -q '^      AIDC_SQUID_SELF_RESOLVER: "1"$' "$file" && return 0
     up=$(aidc_names_upstream docker "$(sed -n 's/^      AIDC_DNS_SERVERS: "\(.*\)"$/\1/p' "$file" | head -n1)")
-    # The service as the template has it: from its line under services: to the blank line after.
-    block=$(awk '/^services:/ { s = 1 } s && /^  names:$/ { p = 1 } p && /^$/ { exit } p' "$tmpl" \
-        | sed -e "s|\${AIDC_VERSION_TAG}|${tag}|g" -e "s|\${SESSION}|${s}|g" -e "s|\${RESOLVER_UPSTREAM}|${up}|g")
-    case "$block" in ''|*'${'*) return 1 ;; esac
     tmp=$(umask 0077; mktemp "${file}.XXXXXX") || return 1
-    if ! S="$s" BLOCK="$block" awk '
-            /^volumes:$/ && !v { print; print "  names:"; print "    name: aidc-" ENVIRON["S"] "-names"; v = 1; next }
-            /^      AIDC_MCP_DENY:/ && !e { print; print "      AIDC_SQUID_RESOLVER: \"127.0.0.1\""; e = 1; next }
-            /^  refresher:$/ && !b { print ENVIRON["BLOCK"]; print ""; b = 1 }
-            { print }' "$file" > "$tmp" \
-        || ! grep -q "^    container_name: aidc-${s}-names\$" "$tmp" \
-        || ! grep -q '^      AIDC_SQUID_RESOLVER: "127.0.0.1"$' "$tmp"; then
+    # Within the squid service only (from "  squid:" to the next service): its environment after
+    # AIDC_MCP_DENY, sysctls before its healthcheck, the volume after its log volume.
+    if ! UP="$up" awk '
+            /^volumes:$/ && !v { print; print "  names:"; print "    name: " NAMESVOL; v = 1; next }
+            /^  [a-z][a-z0-9_-]*:$/ { sq = ($0 == "  squid:") }
+            sq && /^      AIDC_MCP_DENY:/ && !e {
+                print
+                print "      AIDC_SQUID_RESOLVER: \"127.0.0.1\""
+                print "      AIDC_SQUID_SELF_RESOLVER: \"1\""
+                print "      AIDC_RESOLVER_UPSTREAM: \"" ENVIRON["UP"] "\""
+                e = 1; next }
+            sq && /^    healthcheck:$/ && !c { print "    sysctls:"; print "      net.ipv4.ip_unprivileged_port_start: \"0\""; c = 1 }
+            sq && /^      - squid-log:\/var\/log\/squid$/ && !m { print; print "      - names:/var/aidc/names"; m = 1; next }
+            { print }
+            END { if (!(v && e && c && m)) exit 1 }' NAMESVOL="$(sed -n 's/^name: \(aidc-.*\)$/\1-names/p' "$file" | head -n1)" "$file" > "$tmp" \
+        || ! grep -q '^    name: aidc-.*-names$' "$tmp"; then
         rm -f "$tmp"; return 1
     fi
     mv -f "$tmp" "$file"
@@ -602,7 +585,7 @@ aidc_compose_add_names() {
 # ruling 2026-12-03: one command makes a session current). Returns 1 when the file names none.
 aidc_set_compose_proxy_images() {
     local file="$1" tag="$2" tmp roles
-    roles=$(aidc_proxy_image_roles)
+    roles=$(printf '%s' "$AIDC_PROXY_ROLES" | tr ' ' '|')
     grep -qE "^[[:space:]]*image:[[:space:]]*aidc/(${roles}):" "$file" 2>/dev/null || return 1
     tmp=$(umask 0077; mktemp "${file}.XXXXXX") || return 1
     sed -E "s#^([[:space:]]*image:[[:space:]]*aidc/(${roles})):[^[:space:]]+#\\1:${tag}#" "$file" > "$tmp" \

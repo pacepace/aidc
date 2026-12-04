@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Unit test: aidc-names (proxy/forwarder/aidc-names.sh), a session's names beside its squid. It
-# runs dnsmasq as squid's resolver (127.0.0.1, other names passed upstream) and, on Kubernetes, as
-# the dev pod's nameserver (no upstream), serving the names aidc writes; a domain relay and a
-# Docker relay's target become dnsmasq options, and dnsmasq is restarted when they change.
+# Unit test: aidc-names (proxy/forwarder/aidc-names.sh), a Kubernetes session's names in its proxy
+# pod. It runs dnsmasq as squid's resolver (127.0.0.1, other names passed upstream) and as the dev
+# pod's nameserver (no upstream), serving the names aidc writes; a domain relay becomes a dnsmasq
+# option, and dnsmasq is restarted when the domains change.
 #
-# dnsmasq and nslookup are stubs: dnsmasq records its arguments and the options file it was given,
-# then waits; nslookup answers for one relay container. No container, no network.
+# dnsmasq is a stub: it records its arguments and the options file it was given, then waits. No
+# container, no network.
 
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -52,21 +52,7 @@ mv "$f.tmp" "$f"
 echo $$ > "$S/pids/$$"
 exec sleep 300
 STUB_DNSMASQ_g2
-# nslookup <name> 127.0.0.11: busybox's form, for the relay container aidc-demo-egressx--sites-example-org
-# (and aidc-demo-egress-db-example).
-cat > "$SCRATCH/bin/nslookup" <<'STUB_NSLOOKUP_g2'
-#!/bin/sh
-[ "$2" = 127.0.0.11 ] || exit 1
-printf 'Server:\t\t127.0.0.11\nAddress:\t127.0.0.11:53\n\nNon-authoritative answer:\n'
-case "$1" in
-    aidc-demo-egressx--sites-example-org) printf 'Name:\t%s\nAddress: 172.30.0.9\n' "$1" ;;
-    aidc-demo-egress-db-example) printf 'Name:\t%s\nAddress: 172.30.0.8\n' "$1" ;;
-    *) exit 1 ;;
-esac
-STUB_NSLOOKUP_g2
-# socat (the follow check): answers while $S/squid-up exists.
-printf '#!/bin/sh\n[ -e "$S/squid-up" ]\n' > "$SCRATCH/bin/socat"
-chmod +x "$SCRATCH/bin/dnsmasq" "$SCRATCH/bin/nslookup" "$SCRATCH/bin/socat"
+chmod +x "$SCRATCH/bin/dnsmasq"
 export S="$SCRATCH"
 
 start() {
@@ -107,6 +93,7 @@ assert_has "squid's: on the pod's loopback only" --interface=lo "$resolver"
 assert_has "...every other name passed on upstream" "--server=9.9.9.9
 --server=149.112.112.112" "$resolver"
 assert_has "...no IPv6 answers (a relayed name's address outside would bypass its relay)" --filter-AAAA "$resolver"
+assert_has "...and the healthcheck's name answered by itself (it tests this resolver, not upstream)" --host-record=aidc-health,127.0.0.1 "$resolver"
 assert_has "...the same names" "address=/sites.example.org/10.45.1.2" "$resolver"
 assert_has "...and the same folder" "--hostsdir=$SCRATCH/names" "$resolver"
 printf '10.45.1.3 other.example.org\n' > "$SCRATCH/names/relay/domains"
@@ -115,34 +102,6 @@ assert_has "a changed domain list: both are started again with it" "address=/oth
     "$(run_with --except-interface=lo)"
 assert_has "..." "address=/other.example.org/10.45.1.3" "$(run_with --listen-address=127.0.0.1)"
 assert_not_has "...without the old one" "sites" "$(run_with --listen-address=127.0.0.1)"
-stop
-
-echo "=== on Docker: squid's resolver only, a relay's address asked of Docker's DNS ==="
-rm -f "$SCRATCH/names/hosts" "$SCRATCH/names/relay/domains"
-printf '*.sites.example.org aidc-demo-egressx--sites-example-org\ndb.example aidc-demo-egress-db-example\ngone.example aidc-demo-egressx-gone-example\n' \
-    > "$SCRATCH/names/relay/targets"
-start AIDC_RESOLVER_UPSTREAM="127.0.0.11"
-runs_wait 1
-sleep 1
-assert_eq "one dnsmasq: no dev-pod nameserver on Docker" 1 "$(ls "$SCRATCH/runs" | grep -cv tmp)"
-resolver=$(run_with --listen-address=127.0.0.1)
-assert_has "a domain relay's names go to its relay container" "address=/sites.example.org/172.30.0.9" "$resolver"
-assert_has "a host relay's name too, that name only" "host-record=db.example,172.30.0.8" "$resolver"
-assert_has "a relay Docker's DNS does not know gets no answer, never its address outside (passed upstream)" "$(printf '%s\n' "$resolver" | grep -x 'address=/gone.example/')" "$resolver"
-assert_has "other names go to Docker's DNS (the session's own resolvers behind it)" "--server=127.0.0.11" "$resolver"
-stop
-
-
-echo "=== on Docker: it follows squid's network namespace ==="
-rm -f "$SCRATCH/names/relay/targets" "$SCRATCH/squid-up"
-start AIDC_RESOLVER_UPSTREAM="127.0.0.11" AIDC_NAMES_FOLLOW=127.0.0.1:3128
-sleep 7
-assert_eq "squid not yet up: it waits, it does not exit" yes "$(kill -0 "$RUNNER" 2>/dev/null && echo yes || echo no)"
-touch "$SCRATCH/squid-up"; sleep 3; rm -f "$SCRATCH/squid-up"
-i=0; while kill -0 "$RUNNER" 2>/dev/null && [ $i -lt 60 ]; do sleep 0.25; i=$((i + 1)); done
-wait "$RUNNER" 2>/dev/null; rc=$?
-assert_eq "squid seen, then gone three checks in a row: it exits, to be started again in squid's new namespace" 1 "$rc"
-RUNNER=""
 stop
 
 echo

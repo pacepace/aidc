@@ -61,10 +61,16 @@ services:
       AIDC_DNS_SERVERS: "${DNS_SERVERS}"
       # aidc-mcp's addr:port, denied to the dev container (MCP-12).
       AIDC_MCP_DENY: "${MCP_DENY}"
-      # squid's resolver: the names service below, in squid's own network namespace. It
-      # answers each relayed name (aidc egress) with its relay and passes every other name on,
+      # squid's resolver, run in this container (proxy/squid/aidc-squid-resolver.pl): it answers
+      # each relayed name (aidc egress) with its relay and passes every other name on to
+      # AIDC_RESOLVER_UPSTREAM (Quad9, or Docker's DNS, which holds the session's dns: servers),
       # so a relayed host is reached through squid too (owner ruling 2026-12-04).
       AIDC_SQUID_RESOLVER: "127.0.0.1"
+      AIDC_SQUID_SELF_RESOLVER: "1"
+      AIDC_RESOLVER_UPSTREAM: "${RESOLVER_UPSTREAM}"
+    # The resolver listens on port 53 as squid's own user.
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
     dns:
 ${DNS_BLOCK}
     networks:
@@ -75,34 +81,13 @@ ${DNS_BLOCK}
     volumes:
       - blocklist:/etc/squid:rw    # blocklist.txt + state-actor-tlds.txt live here
       - squid-log:/var/log/squid
+      - names:/var/aidc/names      # the relays aidc writes (scripts/lib/egress.sh, aidc_egress_names_sync)
     healthcheck:
       test: ["CMD", "/usr/local/bin/healthcheck.sh"]
       interval: 5s
       timeout: 3s
       retries: 5
       start_period: 10s
-    restart: unless-stopped
-
-  # squid's resolver (aidc-names, proxy/forwarder/aidc-names.sh): on 127.0.0.1 in squid's network
-  # namespace, so only squid reaches it. A relayed name is answered with its relay container's
-  # address (the relays aidc writes into its folder, scripts/lib/egress.sh,
-  # aidc_egress_names_sync); every other name goes to RESOLVER_UPSTREAM (Quad9, or Docker's DNS,
-  # which holds the session's own dns: servers).
-  names:
-    image: aidc/forwarder:${AIDC_VERSION_TAG}
-    container_name: aidc-${SESSION}-names
-    network_mode: "service:squid"
-    entrypoint: ["/usr/local/bin/aidc-names"]
-    environment:
-      AIDC_RESOLVER_UPSTREAM: "${RESOLVER_UPSTREAM}"
-      # It lives in squid's network namespace: when squid is restarted on its own, it exits, and
-      # its restart policy starts it again in squid's new one (aidc-names.sh says how).
-      AIDC_NAMES_FOLLOW: "127.0.0.1:3128"
-    volumes:
-      - names:/var/aidc/names
-    depends_on:
-      squid:
-        condition: service_started
     restart: unless-stopped
 
   refresher:

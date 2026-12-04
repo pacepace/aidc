@@ -313,17 +313,18 @@ $(aidc_egress_relays "$1")
 EOF_REL
 }
 
-# aidc_egress_names_sync <session>: tell squid's resolver (the session's names container, which
-# runs aidc-names) the session's relays, "<name> <relay container>" a line ("*.<domain>" for a
+# aidc_egress_names_sync <session>: tell squid's resolver (aidc-squid-resolver, in the session's
+# squid container) the session's relays, "<name> <relay container>" a line ("*.<domain>" for a
 # domain relay), so a relayed name reaches its relay through squid too (owner ruling 2026-12-04).
-# Written aside, then renamed into place; the resolver follows it within seconds. Returns 1,
-# saying why on stderr, when it could not (a session made before the names container: aidc
-# upgrade gives it one).
+# Written aside, then renamed into place, on the squid container's names volume (it keeps them
+# across a restart); the resolver follows the file within a lookup. Returns 1, saying why on
+# stderr, when it could not (a squid from before its resolver: aidc upgrade gives it one).
 aidc_egress_names_sync() {
     local s="$1" ct lines c kind host rest
-    ct="aidc-${s}-names"
-    if ! docker inspect "$ct" >/dev/null 2>&1; then
-        printf "%s has no names container, so its proxy cannot reach its relays (it was made before aidc 2.0.0-beta.13): aidc upgrade %s gives it one\n" "$s" "$s" >&2
+    ct="aidc-${s}-squid"
+    if ! docker inspect "$ct" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null \
+            | grep -qx 'AIDC_SQUID_SELF_RESOLVER=1'; then
+        printf "%s's proxy has no resolver of its own, so it cannot reach its relays (it was made before aidc 2.0.0-beta.13): aidc upgrade %s gives it one\n" "$s" "$s" >&2
         return 1
     fi
     lines=$(aidc_egress_relays "$s" | while IFS='|' read -r c kind host rest; do
@@ -331,9 +332,14 @@ aidc_egress_names_sync() {
         : "$kind" "$rest"
         printf '%s %s\n' "$(aidc_egress_reach_as "$s" "$host")" "$c"
     done)
-    printf '%s\n' "$lines" | awk 'NF' | docker exec -i "$ct" sh -c \
-        'umask 022; mkdir -p /var/aidc/names/relay && cat > /var/aidc/names/relay/.targets.new && mv /var/aidc/names/relay/.targets.new /var/aidc/names/relay/targets' \
-        || { printf "could not write %s's relays into its names container\n" "$s" >&2; return 1; }
+    # As root: the names volume is root's; the file is world-readable for squid's own user.
+    printf '%s\n' "$lines" | awk 'NF' | docker exec -i -u 0 "$ct" perl -e '
+        my $d = "/var/aidc/names/relay"; my $f = "$d/targets";
+        -d $d or mkdir $d, 0755 or die "mkdir $d: $!\n";
+        local $/; my $t = <STDIN>;
+        open my $o, ">", "$f.new" or die "$f.new: $!\n"; print $o $t; close $o or die "$f.new: $!\n";
+        chmod 0644, "$f.new"; rename "$f.new", $f or die "$f: $!\n";' \
+        || { printf "could not write %s's relays into its proxy\n" "$s" >&2; return 1; }
 }
 
 # aidc_egress_adhoc_name <session> <host>

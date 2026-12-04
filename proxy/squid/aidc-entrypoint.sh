@@ -230,6 +230,21 @@ http_access deny aidc_not_public"
     echo "[aidc-squid] public addresses only: private, loopback, link-local and shared destinations are refused" >&2
 fi
 
+# The resolver in this container (AIDC_SQUID_SELF_RESOLVER=1, Docker): aidc-squid-resolver on
+# 127.0.0.1:53, started before squid and started again whenever it exits, so it lives and dies
+# with squid (on Kubernetes the names container of the same pod serves instead). It needs the
+# resolver above (AIDC_SQUID_RESOLVER) to be 127.0.0.1.
+if [ "${AIDC_SQUID_SELF_RESOLVER:-}" = 1 ]; then
+    if [ "${AIDC_SQUID_RESOLVER:-}" != 127.0.0.1 ]; then
+        echo "[aidc-squid] FATAL: AIDC_SQUID_SELF_RESOLVER needs AIDC_SQUID_RESOLVER=127.0.0.1, got '${AIDC_SQUID_RESOLVER:-}'" >&2
+        exit 1
+    fi
+    RESOLVER_BIN="${AIDC_SQUID_RESOLVER_BIN:-/usr/local/bin/aidc-squid-resolver}"
+    # (perl for the pause: the image has no sleep)
+    ( while :; do perl "$RESOLVER_BIN"; echo "[aidc-squid] the resolver exited; starting it again" >&2; perl -e "sleep 1"; done ) &
+    echo "[aidc-squid] resolving through this container's resolver (${RESOLVER_BIN})" >&2
+fi
+
 # Chain to the base image's entrypoint, passing the effective config path.
 #
 # NB: the 7.x Rock's own ENTRYPOINT is `pebble enter`, which we deliberately

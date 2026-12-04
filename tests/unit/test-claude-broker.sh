@@ -519,6 +519,38 @@ assert_eq "an account that has no login is refused" "1" "$rc"
 broker forget s1 2>/dev/null
 assert_eq "a session forgotten (aidc kill) loses its own account" '{}' "$(broker list --json | jq -c .own)"
 
+echo "== a session's own account: its notices, and when it is forgotten"
+fresh 42 '{"accounts":[{"name":"a"},{"name":"b"}]}'
+broker login a >/dev/null 2>&1; broker login b >/dev/null 2>&1
+broker session s1 2>/dev/null; broker session s2 2>/dev/null
+broker use b s1 2>/dev/null
+jq '.accounts.b.renew_error = "invalid_grant" | .waiting = "b"' "$BROKER_HOME/state.json" > "$W/s" && mv "$W/s" "$BROKER_HOME/state.json"
+broker session s1 2>/dev/null
+assert_eq "its own account's renewal failing: its notice says so (not the shared account's waiting switch)" \
+    "b: renewal failing, see aidc claude account list" "$(cat "$BROKER_ACCESS/s1/.aidc-notice" 2>/dev/null)"
+now=$(date +%s)
+jq --argjson t "$now" 'del(.accounts.b.renew_error, .waiting)
+    | .accounts.a += {usage: 100, usage_at_s: $t, usage_source: "limit", limit_kind: "weekly", limited_until_s: ($t + 3600)}
+    | .accounts.b += {usage: 100, usage_at_s: $t, usage_source: "limit", limit_kind: "weekly", limited_until_s: ($t + 3600)}' \
+    "$BROKER_HOME/state.json" > "$W/s" && mv "$W/s" "$BROKER_HOME/state.json"
+broker session s1 2>/dev/null
+assert_eq "its own account at its limit with no other usable: it stays, and its notice says so and how to move it" \
+    "b is at its limit and no other account can be used: aidc claude account use <name> s1" "$(cat "$BROKER_ACCESS/s1/.aidc-notice" 2>/dev/null)"
+jq 'del(.accounts.a.usage, .accounts.a.limited_until_s, .accounts.b.usage, .accounts.b.limited_until_s)' \
+    "$BROKER_HOME/state.json" > "$W/s" && mv "$W/s" "$BROKER_HOME/state.json"
+broker remove b >/dev/null 2>&1
+assert_eq "its own account removed: it goes back to the active account" "a" "$(cat "$BROKER_ACCESS/s1/.aidc-account")"
+assert_eq "...and has no own account" '{}' "$(broker list --json | jq -c .own)"
+broker login b >/dev/null 2>&1
+broker use b s2 2>/dev/null
+rm -rf -- "${BROKER_ACCESS:?}/s2"
+broker pass 2>/dev/null
+assert_eq "a session whose folder is gone loses its own account" '{}' "$(broker list --json | jq -c .own)"
+chmod 0555 "$BROKER_ACCESS"
+broker forget s1 >/dev/null 2>&1; rc=$?
+chmod 0755 "$BROKER_ACCESS"
+assert_eq "forget says so when the folder cannot be removed (aidc kill then removes it as root)" "1" "$rc"
+
 echo "== a usage reading with no reset time does not count for ever"
 fresh 41 '{"accounts":[{"name":"a","switch_at":90},{"name":"b","switch_at":90}]}'
 broker login a >/dev/null 2>&1; broker login b >/dev/null 2>&1

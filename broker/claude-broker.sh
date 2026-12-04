@@ -437,7 +437,7 @@ decide_own() {
         next=$(next_account_under "$acct" 100)
         [ -n "$next" ] || continue
         state_update '.own[$s] = $n' --arg s "$s" --arg n "$next"
-        log "session ${s} moved from ${acct} ($(reason_text "$acct" "$(spent_reason "$acct" 100)")) to ${next}"
+        log "session ${s} moved from ${acct} (at its limit) to ${next}"
     done <<<"$list"
 }
 
@@ -571,10 +571,16 @@ write_session() {
         logins_ended) notice="every Claude account's login has ended: aidc claude account add <name> again for each (aidc claude account list)" ;;
         limits) notice="every Claude account is at a limit: staying on ${active} (aidc claude account list)" ;;
     esac
-    if [ -n "$notice" ]; then
-        :
-    elif [ -n "$own" ]; then
-        # A waiting switch is the shared account's, not this session's.
+    if [ -n "$own" ]; then
+        # Its notice is its own account's: the shared account's state (a waiting switch, every
+        # account at a limit) is not this session's.
+        notice=""
+        if [ -n "$(state_json | jq -r --arg a "$own" '.accounts[$a].renew_error // ""')" ]; then
+            notice="${own}: renewal failing, see aidc claude account list"
+        elif at_limit "$own"; then
+            notice="${own} is at its limit and no other account can be used: aidc claude account use <name> ${name}"
+        fi
+    elif [ -n "$notice" ]; then
         :
     elif [ -n "$waiting" ]; then
         notice="${active} at its threshold: aidc claude account use ${waiting}"
@@ -682,7 +688,7 @@ do_use() {
     valid_name "$name" && [ -s "$(account_creds "$name")" ] || { say "no such account: ${name:-}"; return 1; }
     if [ -n "$session" ]; then
         valid_name "$session" && [ -d "${BROKER_ACCESS}/${session}" ] \
-            || { say "no session ${session} uses the broker (aidc claude account list shows those that do)"; return 1; }
+            || { say "no session ${session} uses the broker (a session uses it when it was made while the broker ran)"; return 1; }
         state_update '.own[$s] = $n' --arg s "$session" --arg n "$name" \
             || { say "could not record ${name} for ${session}"; return 1; }
         say "${session} is on ${name}, until you switch it again (aidc claude account use <name> ${session}, or every session with aidc claude account use <name>)"
@@ -705,8 +711,11 @@ do_session() {
 do_forget() {
     local name="${1:-}"
     valid_name "$name" || { say "not a session name: ${name}"; return 2; }
-    rm -rf -- "${BROKER_ACCESS:?}/${name}"
+    local rc=0
+    rm -rf -- "${BROKER_ACCESS:?}/${name}" || rc=$?
     state_update 'del(.own[$s])' --arg s "$name"
+    # rm's answer is the one that counts: aidc kill falls back to a root removal when it failed.
+    return "$rc"
 }
 
 # do_list [--json]: one row per account in the cycle's order.

@@ -129,17 +129,16 @@ aidc_local_ipv4s() {
 # this machine's own outbound address, since from the relay loopback is the relay itself. Sets
 # AIDC_DOCKER_SIDE_IP, and AIDC_DOCKER_SIDE=moved when it moved it ("" otherwise). Never in $( ):
 # the results are variables.
+# shellcheck disable=SC2034  # AIDC_DOCKER_SIDE and _IP are results, read by the caller
 aidc_docker_side_ip() {
     local src
-    # shellcheck disable=SC2034  # results, read by the caller (cmd-egress.sh, cmd-create.sh)
     AIDC_DOCKER_SIDE="" AIDC_DOCKER_SIDE_IP="$1"
     case "$1" in
         127.*)
             src=$(aidc_route_src 9.9.9.9)
             case "$src" in
                 ''|127.*) ;;
-                # shellcheck disable=SC2034  # as above
-                *) AIDC_DOCKER_SIDE=moved AIDC_DOCKER_SIDE_IP="$src" ;;
+                *) AIDC_DOCKER_SIDE=moved; AIDC_DOCKER_SIDE_IP="$src" ;;
             esac ;;
     esac
     return 0

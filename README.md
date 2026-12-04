@@ -467,6 +467,7 @@ aidc claude account add work       # starts the broker (first time), then Claude
 aidc claude account add personal   # more accounts are used in turn
 aidc claude account list           # order, threshold, usage (with its source and age), expiry
 aidc claude account use personal   # switch every broker session now
+aidc claude account use work api   # switch one session (api) alone; it keeps work while the others move
 aidc claude broker start|stop|status|logs
 ```
 
@@ -973,7 +974,10 @@ why. On a cluster:
   Claude Code there when it nears expiry, and writes the active account's credentials, without
   the refresh token, into every session's Claude config dir; a new session starts logged in,
   with no `/login`. `aidc claude account list` shows each account's state (a failing renewal
-  included), `account use <name>` switches every session at once, `account remove <name>`
+  included), `account use <name>` switches every session at once, `account use <name> <session>`
+  one session alone (it keeps that account while the others move, until you switch it again, by
+  name or with every session; at that account's limit, 100%, it moves to the next in the order),
+  `account remove <name>`
   logs one out. Add more accounts and they are used in turn as each one's weekly usage reaches
   its threshold (`claude_accounts` and `claude_account_switch`, under Config); a session keeps
   its conversation across a switch. Each session's Claude config dir is its own folder of your

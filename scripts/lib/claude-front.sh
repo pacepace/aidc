@@ -39,7 +39,12 @@ Accounts:
   account remove <name>  Log it out and forget it
   account list [--json]  Order, threshold, usage seen (with its source and age), expiry, last
                          renewal; * is the active account, > the one a waiting switch goes to
-  account use <name>     Make it the active account now, in every session
+  account use <name> [<session>]
+                         Make it the active account now, in every session. With a session:
+                         that session alone, which keeps it while the others move, until you
+                         switch it again (by name, or with every session); at its account's
+                         limit (100%) it moves to the next account in the order
+  (account list shows the sessions on an account of their own)
 
 The broker:
   broker start           Start it, or apply changed settings (claude_accounts and
@@ -90,10 +95,15 @@ claude_front_account() {
                 cf_start || exit 1
             fi
             cf_exec_tty login "$1" ;;
-        remove|use)
-            [ -n "${1:-}" ] || die "usage: aidc claude account ${verb} <name>"
+        remove)
+            [ -n "${1:-}" ] || die "usage: aidc claude account remove <name>"
             claude_front_require_running
-            cf_exec "$verb" "$1" ;;
+            cf_exec remove "$1" ;;
+        use)
+            [ -n "${1:-}" ] || die "usage: aidc claude account use <name> [<session>]"
+            [ $# -le 2 ] || die "usage: aidc claude account use <name> [<session>]"
+            claude_front_require_running
+            if [ -n "${2:-}" ]; then cf_exec use "$1" "$2"; else cf_exec use "$1"; fi ;;
         list)
             state=$(cf_state) || rc=$?
             [ "$rc" = 0 ] || die "cannot tell whether your Claude account broker runs: ${state}"

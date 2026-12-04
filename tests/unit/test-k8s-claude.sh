@@ -170,6 +170,9 @@ assert_has "account list asks the broker" "* work  switch at 90%" "$out"
 out=$(K_RUNNING=1 run account use personal)
 assert_has "account use goes to the broker, with no terminal" \
     "exec deployment/claude-broker -c broker -- claude-broker use personal" "$(cat "$K_LOG")"
+out=$(K_RUNNING=1 run account use personal demo)
+assert_has "account use <name> <session>: that session alone, on to the broker" \
+    "exec deployment/claude-broker -c broker -- claude-broker use personal demo" "$(cat "$K_LOG")"
 out=$(K_RUNNING=1 run account remove work)
 assert_has "account remove too" "claude-broker remove work" "$(cat "$K_LOG")"
 out=$(K_RUNNING=1 run broker status)

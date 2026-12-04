@@ -194,7 +194,9 @@ echo "=== aidc upgrade (Docker) carries it into the session ==="
 # The session is already on the current images (nothing to swap): the testament step still runs,
 # through docker cp and docker exec as the session user. docker is a stub that logs.
 printf 'testament:\n  repo: git@example.invalid:team/testament.git\n' > "$CFG"
-mkdir -p "$HOME/.local/state/aidc/sessions"; printf 'services: {}\n' > "$HOME/.local/state/aidc/sessions/demo.yaml"
+# (with squid's resolver, as a session made from 2.0.0-beta.13 on has it, so nothing is added)
+mkdir -p "$HOME/.local/state/aidc/sessions"
+printf 'services:\n  names:\n    container_name: aidc-demo-names\n' > "$HOME/.local/state/aidc/sessions/demo.yaml"
 cat > "$S/bin/docker" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$*" >> "$D_LOG"

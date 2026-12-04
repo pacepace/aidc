@@ -4,12 +4,14 @@
 # "The user's MCP server", says what runs; cmd-mcp.sh sends `aidc mcp` here when the backend
 # is kubernetes (--backend, or the config's `backend:`).
 #
-# One token for both servers: ~/.config/aidc/mcp-token (0600), which an orchestrator's config
-# reads and the Docker server checks every request against, is its source. The cluster's
-# server reads it from a Secret in the user's namespace (MCP-05), which start sets from the file
-# (and restarts a running server when the Secret held another token); start never writes the
-# file over. With no file, start writes it (from the Secret when there is one, else a new
-# token), and a Docker server started later uses it. `token rotate` makes a new one in both.
+# Its own token, not the Docker server's (MCP-05, amended 2026-12-04: an orchestrator tells the
+# servers' callbacks apart by their tokens): ~/.config/aidc/mcp-token-kubernetes (0600), which
+# an orchestrator's config reads, is its source. The server reads it from a Secret in the
+# user's namespace (MCP-05), which start sets from the file (and restarts a running server when
+# the Secret held another token); start never writes the file over. With no file, start writes
+# it from the Secret when there is one (so a machine set up before the file was this server's
+# own keeps the running server's token), else a new token. `token rotate` makes a new one in
+# both.
 # It is never on a command line and never printed, except by `token rotate` (as on Docker) and
 # `token show`.
 
@@ -30,7 +32,8 @@ set -euo pipefail
 # shellcheck source=../lib/mcp-token.sh
 . "$AIDC_SCRIPTS/lib/mcp-token.sh"
 
-# Made, read and rotated by lib/mcp-token.sh, as on Docker.
+# Made, read and rotated by lib/mcp-token.sh, as on Docker; this server's own file.
+_AIDC_MCP_TOKEN_BACKEND=kubernetes
 TOKEN_FILE=$(aidc_mcp_token_file)
 
 usage() {
@@ -49,9 +52,11 @@ Verbs:
                      one is refused on its next message; prints the new token
   token show         Print the current token
 
-The token is ~/.config/aidc/mcp-token (mode 0600), where an orchestrator's config reads it,
-and the same one the Docker server takes: start puts it in a Secret in your namespace (and
-restarts the server when the Secret held another), and makes the file when there is none.
+The token is ~/.config/aidc/mcp-token-kubernetes (mode 0600), where an orchestrator's config
+reads it; the Docker server has its own (~/.config/aidc/mcp-token), so an orchestrator can
+tell their replies apart. Start puts it in a Secret in your namespace (and restarts the server
+when the Secret held another), and makes the file, from that Secret when there is one, when
+there is none.
 
 It is reached in the cluster at http://aidc-mcp.<your namespace>.svc:7878/mcp, and on your
 network at https://mcp-<user>.<your pages' domain>/mcp when mcp.kubernetes.expose is ingress;
@@ -470,7 +475,7 @@ mcp_start() {
     # shellcheck disable=SC2034  # K8S_MCP_IMAGE_DIGEST is read by k8s_render_mcp (manifests.sh)
     local image digest running_digest="" K8S_MCP_IMAGE_DIGEST="" local_tok secret_tok tok_set=""
     # A token first: the pod mounts it, and a cluster that does not say whether there is one
-    # must not get a second. The file is the source (the Docker server checks against it).
+    # must not get a second. The file is the source (every machine's start puts it in the Secret).
     local_tok=$(aidc_mcp_token_file_read) || exit 1
     secret_tok=$(mcp_token_read) || rc=$?
     [ "$rc" = 0 ] || die "cannot read your MCP token in ${ns}: the cluster did not answer"
@@ -578,8 +583,9 @@ mcp_start() {
         info "made a new MCP bearer token"
     fi
     if [ -z "$local_tok" ]; then
-        # No file: this start makes it, and a Docker server started later uses it. One that
-        # appeared meanwhile (a Docker start) is not written over: its token wins (below).
+        # No file: this start makes it, from the Secret's token when there is one (a running
+        # server, and the orchestrator's entry for it, keep theirs). One that appeared meanwhile
+        # (another start here) is not written over: its token wins (below).
         aidc_mcp_token_file_create "$tok" || exit 1
         local_tok=$(aidc_mcp_token_file_read) || exit 1
         [ -n "$local_tok" ] || die "could not write ${TOKEN_FILE}"
@@ -592,7 +598,7 @@ mcp_start() {
         info "your MCP token is in Secret ${K8S_MCP_TOKEN_SECRET} in ${ns} (from ${TOKEN_FILE})"
     elif [ "$secret_tok" != "$tok" ]; then
         # The Secret held another token (another machine's start, or one from before the file
-        # was the source): the file's replaces it, so both servers take the same one.
+        # was the source): the file's replaces it.
         k8s_kubectl -n "$ns" delete secret "$K8S_MCP_TOKEN_SECRET" --ignore-not-found >/dev/null \
             || die "cannot replace your MCP token in ${ns}: the cluster did not answer (nothing changed)"
         k8s_render_mcp_token "$tok" | k8s_kubectl create -f - >/dev/null \
@@ -600,6 +606,7 @@ mcp_start() {
         info "Secret ${K8S_MCP_TOKEN_SECRET} in ${ns} held another token: it now holds ${TOKEN_FILE}'s"
         [ "$state" = "NOT RUNNING" ] || tok_set=1
     fi
+    aidc_mcp_token_shared_note
     sel=$(k8s_node_selector) || exit 1
     k8s_ensure_transcripts "$ns" || exit 1
     k8s_ensure_claim "$ns" "$K8S_MCP_STATE_CLAIM" "MCP server's state" k8s_render_mcp_state || exit 1
@@ -792,6 +799,7 @@ mcp_status() {
     printf 'aidc-mcp (kubernetes, %s): %s\n' "$ns" "$state"
     [ "$rc" = 0 ] || return 0
     printf '  token file:  %s (start sets Secret %s from it)\n' "$TOKEN_FILE" "$K8S_MCP_TOKEN_SECRET"
+    aidc_mcp_token_shared_note
     printf '  state:       claim %s\n' "$K8S_MCP_STATE_CLAIM"
     [ "$state" = "NOT RUNNING" ] && return 0
     printf '  in cluster:  http://%s.%s.svc:%s/mcp (from any namespace but %s)\n' \
@@ -857,7 +865,7 @@ mcp_token() {
             ;;
         show)
             # The token file is the source (a cluster start puts it into the Secret), so it is
-            # what callers use; the Secret can lag it until the next start (a Docker rotate).
+            # what callers use; the Secret can lag it until the next start (a file copied in).
             tok=$(aidc_mcp_token_file_read) || exit 1
             if [ -n "$tok" ]; then printf '%s\n' "$tok"; return 0; fi
             tok=$(mcp_token_read) || rc=$?

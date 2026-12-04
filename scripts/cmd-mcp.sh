@@ -44,9 +44,8 @@ CONFIG_DIR="${HOME}/.config/aidc"
 
 # ---- helpers ----------------------------------------------------------------
 
-# The file is the one token of both servers: the cluster's start puts it in its Secret and never
-# writes over it (scripts/k8s/mcp.sh), so it is made here only when there is none yet, and one
-# another start wrote meanwhile is kept (lib/mcp-token.sh).
+# This server's own token file (the cluster's server has another, lib/mcp-token.sh): made here
+# only when there is none yet, and one another start wrote meanwhile is kept.
 mcp_ensure_token() {
     local tok mine
     tok=$(aidc_mcp_token_file_read) || exit 1
@@ -91,6 +90,7 @@ mcp_start() {
     mcp_state_l3_check || die "cannot keep the state on Postgres: mcp.state_l3_url_file (see above)"
     mcp_faces_check || die "cannot serve mcp.faces: ${AIDC_MCP_FACES} (see above)"
     mcp_ensure_token
+    aidc_mcp_token_shared_note
     mcp_validate_bind_address "$AIDC_MCP_BIND_ADDRESS" || die "bad bind_address"
     # session_create runs the CLI inside this container, and every path it hands docker
     # is a HOST path. It needs the audit dir mounted to write a session's snapshot and
@@ -164,6 +164,7 @@ mcp_stop() {
 mcp_status() {
     mcp_load_settings
     local running last_access
+    aidc_mcp_token_shared_note
     running=$(docker ps --filter "name=${CONTAINER}$" --format '{{.Names}} {{.Status}}' || true)
     if [ -z "$running" ]; then
         printf 'aidc-mcp: NOT RUNNING\n'
@@ -217,8 +218,7 @@ mcp_token() {
                 info "restarting $CONTAINER to pick up the new token"
                 docker restart "$CONTAINER" >/dev/null
             fi
-            # One token for both servers: the cluster's takes the file's on its next start.
-            info "a server in the cluster takes it on its next 'aidc mcp start --backend kubernetes'"
+            info "put it in the orchestrator's entry for this server (the cluster's server keeps its own)"
             printf '%s\n' "$tok"
             ;;
         show)

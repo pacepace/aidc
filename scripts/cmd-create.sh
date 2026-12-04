@@ -995,7 +995,12 @@ EOFDNS
     info "dns: ${DNS_SERVERS} (overriding Quad9 default for this session)"
 fi
 unset _dns_list _ip
-export DNS_SERVERS DNS_BLOCK
+# squid's resolver (the names service) passes the names it does not answer itself on to Quad9, or,
+# with the session's own servers, to Docker's DNS, which forwards to them with the failover squid's
+# own resolver lacks (proxy/squid/aidc-entrypoint.sh says why).
+RESOLVER_UPSTREAM="9.9.9.9 149.112.112.112"
+[ -z "$DNS_SERVERS" ] || RESOLVER_UPSTREAM="127.0.0.11"
+export DNS_SERVERS DNS_BLOCK RESOLVER_UPSTREAM
 
 # ---- keep the dev container away from aidc-mcp (MCP-12) ---------------------
 #
@@ -1222,6 +1227,9 @@ while [ $i -lt 60 ]; do
     sleep 1
 done
 [ "$HEALTHY" -eq 1 ] || die "squid did not become healthy within 60s"
+# Its relays, told to squid's resolver, so a relayed name reaches its relay through squid too.
+[ -z "${EGRESS_RELAY_SERVICES:-}" ] || aidc_egress_names_sync "$NAME" \
+    || info "WARNING: ${NAME}'s relays are reached directly, but not through its proxy yet (above)"
 
 # ---- wait for dev container's entrypoint to finish setup --------------------
 #

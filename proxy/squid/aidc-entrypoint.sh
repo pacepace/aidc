@@ -128,6 +128,61 @@ http_access deny aidc_mcp_dst aidc_mcp_port" ;;
     echo "[aidc-squid] denying aidc-mcp at ${AIDC_MCP_DENY} to this session (MCP-12)" >&2
 fi
 
+# The session's own resolver (AIDC_SQUID_RESOLVER=<ipv4>): a resolver beside squid that answers
+# the session's relayed names with their relays' addresses and passes every other name on to the
+# resolvers squid would otherwise use (Quad9, or the ones the session was given). squid asks it
+# alone, so a relayed name reaches its relay, never the address the name has outside.
+if [ -n "${AIDC_SQUID_RESOLVER:-}" ]; then
+    case "$AIDC_SQUID_RESOLVER" in
+        *[!0-9.]*|'') echo "[aidc-squid] FATAL: bad AIDC_SQUID_RESOLVER '${AIDC_SQUID_RESOLVER}' (an IPv4 address)" >&2; exit 1 ;;
+    esac
+    derive_from_conf
+    perl -i -ne 'print unless /^dns_nameservers /' "$DERIVED" || {
+        echo "[aidc-squid] FATAL: could not set the resolver in ${DERIVED}" >&2
+        exit 1
+    }
+    AIDC_RESOLVER_LINE="dns_nameservers ${AIDC_SQUID_RESOLVER}" perl -i -pe 'if (/^# ACL definitions/ && !$done) { print "$ENV{AIDC_RESOLVER_LINE}\n\n"; $done = 1 }' "$DERIVED" || {
+        echo "[aidc-squid] FATAL: could not set the resolver in ${DERIVED}" >&2
+        exit 1
+    }
+    if [ "$(grep -c '^dns_nameservers ' "$DERIVED")" != 1 ] || ! grep -qx "dns_nameservers ${AIDC_SQUID_RESOLVER}" "$DERIVED"; then
+        echo "[aidc-squid] FATAL: the resolver line is not the one dns_nameservers in ${DERIVED}" >&2
+        exit 1
+    fi
+    echo "[aidc-squid] resolving through the session's resolver at ${AIDC_SQUID_RESOLVER}" >&2
+fi
+
+# The session's relays (AIDC_SQUID_RELAYS=<file>, NET-15): a name the session relays with
+# `aidc egress add` is let through, ahead of the public-only rule below, which would refuse its
+# private address. It reaches the relay (the resolver above answers it so), which goes only to
+# the one address and port it was made for. The list is read by a helper that follows the file
+# as it changes, so a relay added or removed is live; answers are cached for 5 seconds.
+if [ -n "${AIDC_SQUID_RELAYS:-}" ]; then
+    if [ -z "${AIDC_SQUID_RESOLVER:-}" ]; then
+        echo "[aidc-squid] FATAL: AIDC_SQUID_RELAYS needs AIDC_SQUID_RESOLVER: without it a relayed name would resolve to its address outside, not its relay" >&2
+        exit 1
+    fi
+    case "$AIDC_SQUID_RELAYS" in
+        /*) : ;;
+        *) echo "[aidc-squid] FATAL: AIDC_SQUID_RELAYS must be an absolute path, got '${AIDC_SQUID_RELAYS}'" >&2; exit 1 ;;
+    esac
+    derive_from_conf
+    rules="external_acl_type aidc_relays ttl=5 negative_ttl=5 children-max=1 children-startup=1 concurrency=100 %DST /usr/local/bin/aidc-relay-helper ${AIDC_SQUID_RELAYS}
+acl aidc_relayed external aidc_relays
+http_access allow aidc_relayed"
+    AIDC_RELAY_RULES="$rules" perl -i -pe 'if (/^http_access allow localnet/ && !$done) { print "$ENV{AIDC_RELAY_RULES}\n"; $done = 1 }' "$DERIVED" || {
+        echo "[aidc-squid] FATAL: could not add the relay rule to ${DERIVED}" >&2
+        exit 1
+    }
+    relay_line=$(awk '/^http_access allow aidc_relayed/ { print NR; exit }' "$DERIVED")
+    allow_line=$(awk '/^http_access allow localnet/ { print NR; exit }' "$DERIVED")
+    if [ -z "$relay_line" ] || [ -z "$allow_line" ] || [ "$relay_line" -ge "$allow_line" ]; then
+        echo "[aidc-squid] FATAL: relay rule missing or after 'allow localnet' in ${DERIVED}" >&2
+        exit 1
+    fi
+    echo "[aidc-squid] the session's relayed names go to their relays (${AIDC_SQUID_RELAYS})" >&2
+fi
+
 # Public addresses only (AIDC_PUBLIC_ONLY=1): the git container's proxy (aidc git setup on
 # Docker) and every Kubernetes session's proxy, the same intent as the NetworkPolicy of the git
 # pod and of a session's proxy pod. The git container sits on an internal network with this
@@ -151,7 +206,9 @@ if [ "${AIDC_PUBLIC_ONLY:-}" = 1 ]; then
         exit 1
     fi
     derive_from_conf
-    if [ -z "${AIDC_DNS_SERVERS:-}" ] && ! grep -qx 'dns_nameservers 9\.9\.9\.9 149\.112\.112\.112' "$DERIVED"; then
+    # The session's resolver passes every name it does not answer itself on to Quad9 (or the
+    # user's own), so it stands in for the Quad9 line.
+    if [ -z "${AIDC_DNS_SERVERS:-}" ] && [ -z "${AIDC_SQUID_RESOLVER:-}" ] && ! grep -qx 'dns_nameservers 9\.9\.9\.9 149\.112\.112\.112' "$DERIVED"; then
         echo "[aidc-squid] FATAL: the public-only proxy needs 'dns_nameservers 9.9.9.9 149.112.112.112' in ${CONF}" >&2
         exit 1
     fi

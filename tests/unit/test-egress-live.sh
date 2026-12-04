@@ -71,8 +71,10 @@ case "$1" in
     run) printf 'newid\n' ;;
     rm) exit 0 ;;
     network)
+        [ "${FAKE_JOIN_OK:-}" = 1 ] && exit 0
         printf 'Error response from daemon: fake join failure\n' >&2
         exit 1 ;;
+    exec) [ "$2" = -i ] && cat > "$FAKE_TARGETS"; exit 0 ;;
     *) exit 0 ;;
 esac
 FAKE
@@ -86,6 +88,7 @@ egress() {
     out=$(env -i PATH="$SCRATCH/bin:/usr/bin:/bin" HOME="$SCRATCH/home" \
         AIDC_ROOT="$AIDC_ROOT" AIDC_SCRIPTS="$AIDC_ROOT/scripts" AIDC_VERSION_TAG=v0.0.0 \
         FAKE_LOG="$SCRATCH/log" FAKE_AUDIT="$audit" FAKE_PORTS="${FAKE_PORTS:-5432}" \
+        FAKE_JOIN_OK="${FAKE_JOIN_OK:-}" FAKE_TARGETS="$SCRATCH/targets" \
         bash "$AIDC_ROOT/scripts/cmd-egress.sh" "$@" 2>&1) || rc=$?
     printf '%s|%s' "$rc" "$out"
 }
@@ -109,6 +112,24 @@ eq "the half-made relay is removed after the failed join" "1" \
 got=$(FAKE_PORTS="5432 6379" egress /audit s1 rm 10.1.2.3:5432)
 eq "a failed rm restart fails" "1" "${got%%|*}"
 has "and names only the port meant to stay" "port(s) 6379 are no longer relayed" "$got"
+
+echo "=== aidc egress: a domain relay, and squid's resolver told (owner ruling 2026-12-04) ==="
+# This machine resolves the names (getent is a stub: sites.example.org is 10.9.9.9,
+# db.example.org 10.9.9.10).
+printf '#!/bin/sh\ncase "$2" in sites.example.org) echo "10.9.9.9 STREAM $2" ;; db.example.org) echo "10.9.9.10 STREAM $2" ;; *) exit 2 ;; esac\n' > "$SCRATCH/bin/getent"
+chmod +x "$SCRATCH/bin/getent"
+got=$(FAKE_JOIN_OK=1 egress /audit s1 add '*.sites.example.org:443')
+eq "a domain relay is added" "0" "${got%%|*}"
+log=$(cat "$SCRATCH/log")
+has "...to the address of the domain's own name, on that port" "TCP:10.9.9.9:443" "$log"
+has "...labelled with the domain" "aidc.egress.host=*.sites.example.org" "$log"
+has "...joined to the session's network" "network connect aidc-s1-net aidc-s1-egressx--sites-example-org" "$log"
+hasnt "...with no alias (Docker's DNS has no form for every name under a domain)" "--alias" "$(grep '^network connect' "$SCRATCH/log")"
+has "...and the relays are told to squid's resolver" "exec -i aidc-s1-names sh -c" "$log"
+has "...each by the name the session uses, to its relay container" \
+    "aidc-s1-egress-10-1-2-3 aidc-s1-egressx-10-1-2-3" "$(cat "$SCRATCH/targets")"
+got=$(FAKE_JOIN_OK=1 egress /audit s1 add db.example.org:5432)
+has "a host relay keeps its name on the session's network" "network connect --alias db.example.org aidc-s1-net aidc-s1-egressx-db-example-org" "$(cat "$SCRATCH/log")"
 
 echo
 echo "egress live: ${PASS} passed, ${FAIL} failed"

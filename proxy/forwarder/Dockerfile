@@ -13,6 +13,9 @@ FROM alpine:3.24
 # a specific version of a tool with a stable CLI.
 RUN apk add --no-cache socat dnsmasq
 
+# A session's names and squid's resolver (aidc-names.sh says how).
+COPY --chmod=0755 aidc-names.sh /usr/local/bin/aidc-names
+
 # Default args come from the caller's `docker run ... aidc/forwarder:<ver>
 # TCP-LISTEN:... TCP:...` invocation. No baked-in defaults — every use is
 # explicit.

@@ -989,20 +989,27 @@ Squid denies private destinations itself as well (defence in depth): every sessi
 public-only (`AIDC_PUBLIC_ONLY=1`, the same rule as the git container's proxy on Docker), so a
 request for a private, loopback, link-local or shared address, or for a public name that resolves
 to one, gets squid's 403 before the NetworkPolicy would refuse the connection. An `--egress-tcp`
-relay (NET-15) is reached by the dev pod directly, by its own egress rule, not through squid, so
-public-only refuses nothing a session is meant to reach (checked live 2026-11-24: a relay to a
-LAN address answered while squid stayed public-only).
+relay (NET-15) is reached by the dev pod directly, by its own egress rule, and through squid too:
+squid resolves through the names container's resolver, which answers a relayed name with the
+relay, and lets a relayed name through ahead of the public-only rule (its relays file, read by
+`aidc-relay-helper`, live). Before 2.0.0-beta.13 it was reached directly only, and a client that
+used the proxy settings (an MCP client, curl) got squid's refusal (owner ruling 2026-12-04).
 
 ### Names: the session's own responder
 
 The dev pod still has no cluster DNS. Its one nameserver is the `names` container of its own
-proxy pod (reached through the proxy's Service, port 53): dnsmasq with no upstream
-(`--no-resolv`, no server, not the pod's hosts file), answering only the names aidc writes into
-its hosts folder and refusing every other name, so a lookup still cannot leave around squid (the
-smoke's "a DNS lookup is blocked" holds). The folder is on the session's state claim, so a new
-proxy pod keeps it; dnsmasq watches it (`--hostsdir`, inotify), so a name added or removed is
-served at once and nothing restarts. aidc writes there (`scripts/k8s/net.sh`, from the cluster's
-objects each time): each relay's name and each `--network` namespace's Services. Inner Docker
+proxy pod (reached through the proxy's Service, port 53), which runs `aidc-names`
+(`proxy/forwarder/aidc-names.sh`): dnsmasq with no upstream (`--no-resolv`, no server, not the
+pod's hosts file), answering only the names aidc writes into its names folder and refusing every
+other name, so a lookup still cannot leave around squid (the smoke's "a DNS lookup is blocked"
+holds). A second dnsmasq in the same container, on 127.0.0.1 only, is squid's resolver: the same
+names, every other name passed on to Quad9 or the session's own resolvers, no IPv6 answers. The
+folder is on the session's state claim, so a new proxy pod keeps it; the hosts file is followed by
+inotify (`--hostsdir`), so a name added or removed is served at once and nothing restarts; a
+domain relay (`relay/domains`) is a dnsmasq option, so both are restarted within seconds when
+those change. aidc writes there (`scripts/k8s/net.sh`, from the cluster's objects each time):
+each relay's name, each domain relay, each `--network` namespace's Services, and the relayed
+names squid lets through (`relay/relays`). Inner Docker
 containers resolve through it too (the inner daemon takes the pod's resolver). This is the main
 agent's Q-K9 call (plan-aidc-2.0 §5): `aidc egress add` stays live, which `hostAliases` (part of
 the pod template) could not.
@@ -1014,9 +1021,12 @@ As on Docker, one relay per destination host, resolved on the user's machine whe
 name (an IPv4 destination by `aidc-<session>-egress-<slug>`, as on Docker) so TLS hostname checks
 pass. In the cluster a relay is a Deployment `<session>-egress-<slug>` (the forwarder image: one
 socat per port, every connection logged to `egress-<slug>-<port>.log` on the session's audit
-claim), a ClusterIP Service, and two NetworkPolicies: the dev pod may open the relay on those
-ports; the relay takes connections only from the dev pod and may open only `<ip>/32` on those
-ports. `aidc egress add|rm|clear` changes those objects and the names file; the dev pod keeps
+claim), a ClusterIP Service, and three NetworkPolicies: the dev pod and the session's proxy pod
+may open the relay on those ports; the relay takes connections only from those two and may open
+only `<ip>/32` on those ports. A domain relay (`*.example.org`, owner ruling 2026-12-04) is one
+relay for the domain and every name under it, to the address of the domain's own name; its
+objects are named `<session>-egress--<slug>` (a leading hyphen no host's slug has). `aidc upgrade`
+renders every relay again with this version, so a session made before gets the proxy's policy. `aidc egress add|rm|clear` changes those objects and the names file; the dev pod keeps
 running (a host's other ports drop their open connections when its relay is re-made, as on
 Docker). Unlike Docker, a relay declared at create can be changed live too. Relays are their own
 objects, so restart and upgrade leave them; `aidc kill` removes them with the session's label.
@@ -1565,11 +1575,13 @@ namespace (TRS-23, MCP-02/03 as amended):
   only `DAC_OVERRIDE`, a read-only root filesystem and no privilege escalation.
 - **Token:** a Secret, `aidc-mcp-token` (MCP-05), projected with the config into
   `/aidc-config`, where the server reads the token on every request and the CLI its config.
-  The token file `~/.config/aidc/mcp-token` (0600) on the user's machine is the source, shared
-  with the Docker server: `start` puts the file's token into the Secret (replacing one that
-  differs and restarting a running server), writes the file only when there is none, and never
-  copies the Secret over it (amended 2026-12-01: copying the Secret over the file, the design
-  until beta 2, locked callers out of the Docker server, which kept the old token); `token rotate` replaces it (delete, then create from stdin, never on a command
+  The token file `~/.config/aidc/mcp-token-kubernetes` (0600) on the user's machine is the
+  source, the cluster server's own (amended 2026-12-04: shared with the Docker server's
+  `~/.config/aidc/mcp-token` until beta 13, an orchestrator with both servers could not tell
+  their callbacks apart and refused them): `start` puts the file's token into the Secret
+  (replacing one that differs and restarting a running server), writes the file only when there
+  is none (from the Secret when it has one), and never copies the Secret over it (amended
+  2026-12-01: copying the Secret over the file locked callers out); `token rotate` replaces it (delete, then create from stdin, never on a command
   line) and restarts the server, so an MCP session opened with the old token is refused on its
   next message (TRS-08). The user's Role may read that one Secret by name, no other.
 - **Config:** a ConfigMap of the user's config for the cluster: `backend: kubernetes`,

@@ -11,10 +11,13 @@
 # Writing the file never restarts the dev pod: `aidc egress add` and `aidc network add` are live.
 #
 # A relay is one Deployment per destination host (socat from the forwarder image, one listener
-# per port, every connection logged to the session's audit claim), a ClusterIP Service, and two
-# NetworkPolicies: the dev pod may open those ports on the relay, and the relay takes
-# connections only from the dev pod and may open only <ip>/32 on those ports. The dev pod
-# reaches it directly, not through squid (squid is public-only).
+# per port, every connection logged to the session's audit claim), a ClusterIP Service, and three
+# NetworkPolicies: the dev pod and the session's proxy pod may open those ports on the relay, and
+# the relay takes connections only from those two and may open only <ip>/32 on those ports. The
+# dev pod reaches it directly, and through squid too: squid's resolver answers a relayed name
+# with the relay, and squid lets a relayed name through its public-only rule (owner ruling
+# 2026-12-04: an HTTP client that uses the proxy settings got squid's refusal). A domain relay
+# (*.example.org) does this for the domain and every name under it.
 #
 # Sourced after lib.sh and manifests.sh; uses lib/egress.sh's pure helpers.
 
@@ -22,6 +25,8 @@
 # (tests/unit/test-lib-self-contained.sh).
 # shellcheck source=lib.sh
 declare -F k8s_load_settings >/dev/null || . "${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}/k8s/lib.sh"
+# shellcheck source=manifests.sh
+declare -F k8s_node_selector >/dev/null || . "$AIDC_SCRIPTS/k8s/manifests.sh"
 # shellcheck source=../lib/egress.sh
 . "$AIDC_SCRIPTS/lib/egress.sh"
 
@@ -83,12 +88,22 @@ spec:
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
+metadata: {name: ${name}-proxy, namespace: ${ns}, labels: {${labels}, app: egress}}
+spec:
+  podSelector: {matchLabels: {aidc/session: ${session}, app: proxy}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{podSelector: {matchLabels: {aidc/relay: ${name}}}}]
+      ports: ${pol_ports}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
 metadata: {name: ${name}, namespace: ${ns}, labels: {${labels}, app: egress}}
 spec:
   podSelector: {matchLabels: {aidc/relay: ${name}}}
   policyTypes: [Ingress, Egress]
   ingress:
-    - from: [{podSelector: {matchLabels: {aidc/session: ${session}, app: dev}}}]
+    - from: [{podSelector: {matchLabels: {aidc/session: ${session}, app: dev}}}, {podSelector: {matchLabels: {aidc/session: ${session}, app: proxy}}}]
       ports: ${pol_ports}
   egress:
     - to: [{ipBlock: {cidr: ${ip}/32}}]
@@ -171,6 +186,31 @@ ${rows}
 EOF_REL
 }
 
+# k8s_relays_refresh <namespace> <session>: every relay of the session rendered again by this
+# version (its forwarder image, its policies), to the address and ports it was made for, then the
+# session's names written again (aidc upgrade: the proxy pod it serves is this version's). Returns
+# 1, saying why on stderr, when it could not.
+k8s_relays_refresh() {
+    local ns="$1" s="$2" rows audit sel name kind host ip ports reach ready
+    rows=$(k8s_relays "$ns" "$s") || { printf 'cannot read the relays of %s: %s\n' "$s" "$rows" >&2; return 1; }
+    if [ -n "$rows" ]; then
+        audit=$(k8s_get "$ns" statefulset "${s}-dev" -o jsonpath='{.metadata.annotations.aidc/audit}') \
+            || { printf 'cannot read %s: the cluster did not answer (%s)\n' "$s" "$audit" >&2; return 1; }
+        [ -n "$audit" ] || { printf 'cannot find the audit claim of %s\n' "$s" >&2; return 1; }
+        sel=$(k8s_node_selector) || return 1
+        while IFS='|' read -r name kind host ip ports reach ready; do
+            [ -n "$name" ] || continue
+            : "$reach" "$ready"
+            # shellcheck disable=SC2086  # one port per word
+            k8s_render_relay "$s" "$host" "$ip" "$kind" "$audit" "$sel" $ports | k8s_kubectl apply -f - >/dev/null \
+                || { printf 'the cluster did not take the relay for %s\n' "$host" >&2; return 1; }
+        done <<EOF_REFRESH
+${rows}
+EOF_REFRESH
+    fi
+    k8s_names_sync "$ns" "$s"
+}
+
 # ---- networks: another namespace's services (NET-13's cluster form) ---------------------
 
 # k8s_network_refusal <namespace>: why <namespace> may not be given to a session (printed, and
@@ -236,10 +276,12 @@ k8s_networks() {
 
 # ---- names ------------------------------------------------------------------------------
 
-# k8s_names_hosts <namespace> <session>: the hosts file the session's names responder serves:
-# each relay's name, and each given namespace's Services as <svc>.<ns>, <svc>.<ns>.svc and
-# <svc>.<ns>.svc.cluster.local. Returns 2, saying why on stderr, when a read failed: a partial
-# file would drop names the session uses.
+# k8s_names_hosts <namespace> <session>: the names the session's names responder serves, "<ip>
+# <name>" a line: each relay's name ("*.<domain>" for a domain relay) with a third field,
+# "relay", and each given namespace's Services as <svc>.<ns>, <svc>.<ns>.svc and
+# <svc>.<ns>.svc.cluster.local. k8s_names_sync splits them into the files the responder reads.
+# Returns 2, saying why on stderr, when a read failed: a partial file would drop names the
+# session uses.
 k8s_names_hosts() {
     local ns="$1" s="$2" out target
     out=$(k8s_get "$ns" service -l "aidc/session=${s},app=egress" -o json) \
@@ -254,7 +296,7 @@ k8s_names_hosts() {
             ($dep.items | map({key: .metadata.name, value: (.metadata.annotations["aidc/egress-reach-as"] // "")}) | from_entries) as $reach
             | $svc.items[] | select(.spec.clusterIP != null and .spec.clusterIP != "None")
             | select(($reach[.metadata.name] // "") != "")
-            | "\(.spec.clusterIP) \($reach[.metadata.name])"'
+            | "\(.spec.clusterIP) \($reach[.metadata.name]) relay"'
     fi
     local nets
     nets=$(k8s_networks "$ns" "$s") || { printf 'cannot read the networks: %s\n' "$nets" >&2; return 2; }
@@ -268,17 +310,29 @@ k8s_names_hosts() {
     done
 }
 
-# k8s_names_sync <namespace> <session>: write the hosts file into the session's names responder,
-# which reads it again as soon as it changes (written aside, then renamed into place). Returns 1, saying why on stderr, when it could not.
+# k8s_names_sync <namespace> <session>: write the session's names into its names responder
+# (aidc-names in the forwarder image, proxy/forwarder/aidc-names.sh), which reads them again as soon as they change: the hosts
+# file (every name but a domain relay's), relay/domains ("<ip> <domain>" for each domain relay)
+# and relay/relays (each relayed name, "*.<domain>" for a domain relay, for squid). Each is
+# written aside, then renamed into place. Returns 1, saying why on stderr, when it could not.
 k8s_names_sync() {
-    local ns="$1" s="$2" hosts proxy
-    hosts=$(k8s_names_hosts "$ns" "$s") || return 1
+    local ns="$1" s="$2" all hosts domains relays proxy
+    all=$(k8s_names_hosts "$ns" "$s") || return 1
+    hosts=$(printf '%s\n' "$all" | awk 'NF >= 2 && $2 !~ /^\*\./ { if ($3 == "relay") print $1, $2; else print }')
+    domains=$(printf '%s\n' "$all" | awk 'NF >= 2 && $2 ~ /^\*\./ { print $1, substr($2, 3) }')
+    relays=$(printf '%s\n' "$all" | awk '$3 == "relay" { print $2 }')
     proxy=$(k8s_get "$ns" pod -l "aidc/session=${s},app=proxy" --field-selector=status.phase=Running -o name) \
         || { printf 'cannot find the proxy pod of %s: the cluster did not answer (%s)\n' "$s" "$proxy" >&2; return 1; }
     proxy=$(printf '%s\n' "$proxy" | head -n1)
     [ -n "$proxy" ] || { printf 'the proxy pod of %s is not running\n' "$s" >&2; return 1; }
-    printf '%s\n' "$hosts" | awk 'NF' | k8s_kubectl -n "$ns" exec -i "$proxy" -c names -- \
-        sh -c 'umask 022; cat > /var/aidc/names/.hosts.new && mv /var/aidc/names/.hosts.new /var/aidc/names/hosts' >&2 \
+    # One stream, three files: a line "== <file>" starts each.
+    { printf '== hosts\n%s\n== domains\n%s\n== relays\n%s\n' "$hosts" "$domains" "$relays"; } \
+        | k8s_kubectl -n "$ns" exec -i "$proxy" -c names -- sh -c '
+            umask 022; d=/var/aidc/names; mkdir -p "$d/relay" || exit 1
+            awk -v d="$d" '"'"'/^== / { f = $2; o = (f == "hosts") ? d "/.hosts.new" : d "/relay/." f ".new"; printf "" > o; next }
+                 NF { print > o }'"'"' || exit 1
+            mv "$d/relay/.domains.new" "$d/relay/domains" && mv "$d/relay/.relays.new" "$d/relay/relays" \
+                && mv "$d/.hosts.new" "$d/hosts"' >&2 \
         || { printf 'could not write the names of %s into its proxy pod\n' "$s" >&2; return 1; }
 }
 

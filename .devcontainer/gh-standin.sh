@@ -663,7 +663,10 @@ case "${1:-} ${2:-}" in
     "api "*) words=1 ;;
     *) words=0 ;;
 esac
-if [ "$words" -gt 0 ] && [ $# -gt "$words" ] && [ "${@:$((words + 1)):1}" = -C ]; then
+# The word after the command's own words (one argument, so $* is that argument alone).
+after=""
+[ $# -gt "$words" ] && after="${*:$((words + 1)):1}"
+if [ "$words" -gt 0 ] && [ "$after" = -C ]; then
     sub=("${@:1:$words}"); shift "$words"
     while [ "${1:-}" = -C ]; do
         [ $# -ge 2 ] || die "-C needs a folder"

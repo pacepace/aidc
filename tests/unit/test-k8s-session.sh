@@ -956,6 +956,16 @@ assert_eq "the proxy moves too: every container on one of aidc's proxy images, t
     "$(printf '%s' "$ppatch" | jq -r '[.spec.template.spec.containers[], .spec.template.spec.initContainers[]] | map(.name + "=" + .image) | join(" ")')"
 assert_eq "...and nothing on an image that is not aidc's" "" \
     "$(printf '%s' "$ppatch" | jq -r '.spec.template.spec.containers[] | select(.name == "other") | .name')"
+assert_eq "...the names container runs this version's aidc-names, serving the dev pod and squid (owner ruling 2026-12-04)" \
+    '{"command":["/usr/local/bin/aidc-names"],"env":[{"name":"AIDC_NAMES_SESSION","value":"1"},{"name":"AIDC_RESOLVER_UPSTREAM","value":"9.9.9.9 149.112.112.112"}]}' \
+    "$(printf '%s' "$ppatch" | jq -c '.spec.template.spec.containers[] | select(.name == "names") | {command, env}')"
+assert_eq "...squid resolves through it and lets relayed names through, from the names folder" \
+    '{"env":[{"name":"AIDC_SQUID_RESOLVER","value":"127.0.0.1"},{"name":"AIDC_SQUID_RELAYS","value":"/var/aidc/names/relay/relays"}],"volumeMounts":[{"name":"state","mountPath":"/var/aidc/names","subPath":"names","readOnly":true}]}' \
+    "$(printf '%s' "$ppatch" | jq -c '.spec.template.spec.containers[] | select(.name == "squid") | {env, volumeMounts}')"
+assert_eq "...as the render has them" \
+    "$(printf '%s' "$ppatch" | jq -c '[.spec.template.spec.containers[] | select(.name == "squid") | .env[], .volumeMounts[]]')" \
+    "$(. "$AIDC_ROOT/scripts/k8s/manifests.sh" 2>/dev/null; printf '[%s, %s]' "$K8S_SQUID_RELAY_ENV" "$K8S_SQUID_NAMES_MOUNT" | jq -c .)"
+assert_has "its relays and names are brought along after the proxy" "exec -i" "$(grep -A0 'c names' "$K_LOG")"
 assert_eq "...with a restartedAt stamp" yes \
     "$(printf '%s' "$ppatch" | jq -r '.spec.template.metadata.annotations["kubectl.kubernetes.io/restartedAt"] | test("^20[0-9-]+T") | if . then "yes" else "no" end')"
 assert_eq "the proxy is rolled and waited for before the dev pod is touched" \

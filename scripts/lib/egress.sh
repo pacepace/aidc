@@ -76,6 +76,27 @@ aidc_egress_valid_host() {
     return 0
 }
 
+# aidc_egress_is_wild <host>: a domain relay, "*.<domain>": the domain and every name under it
+# go to one address (a reverse proxy serving many names, say). Its apex is the domain.
+aidc_egress_is_wild() { case "$1" in '*.'*) return 0 ;; esac; return 1; }
+
+# aidc_egress_apex <host>: the name a host is resolved by: a domain relay's domain, else the host.
+aidc_egress_apex() {
+    if aidc_egress_is_wild "$1"; then printf '%s' "${1#\*.}"; else printf '%s' "$1"; fi
+}
+
+# aidc_egress_covers <relay-host> <name>: whether <name> goes to that relay: the same name, or for
+# a domain relay its domain or any name under it.
+aidc_egress_covers() {
+    local d
+    if aidc_egress_is_wild "$1"; then
+        d=$(aidc_egress_apex "$1")
+        case "$2" in "$d"|*".$d") return 0 ;; esac
+        return 1
+    fi
+    [ "$1" = "$2" ]
+}
+
 # aidc_egress_valid_port <s>: 1-65535, no leading zero.
 aidc_egress_valid_port() {
     case "$1" in
@@ -94,7 +115,14 @@ aidc_egress_parse() {
         *) printf 'expected host:port, got %s (the port is required)\n' "'$spec'" >&2; return 1 ;;
     esac
     host=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
-    if ! aidc_egress_valid_host "$host"; then
+    if aidc_egress_is_wild "$host"; then
+        # A domain: a name with at least two labels, never an address (an address has no names
+        # under it) and never a top-level domain alone.
+        local apex="${host#\*.}"
+        if aidc_egress_is_ipv4 "$apex" || ! aidc_egress_valid_host "$apex" || [ "${apex#*.}" = "$apex" ]; then
+            printf 'not a domain to relay with its subdomains (*.example.org): %s\n' "'$host'" >&2; return 1
+        fi
+    elif ! aidc_egress_valid_host "$host"; then
         printf 'not a host name or IPv4 address: %s\n' "'$host'" >&2; return 1
     fi
     # The relay answers to the host's name on the session network, so a name the
@@ -120,7 +148,14 @@ aidc_egress_parse() {
 # a.b-example (a-b--example) cannot collide. No label starts or ends with a hyphen, so
 # a dot never meets one and the mapping cannot be read two ways. Two hosts sharing a
 # slug would share a container name, and replacing one relay would remove the other.
+# A domain relay's slug starts with a hyphen, which no host's can (no label starts with one), so
+# *.example.org (-example-org) and example.org (example-org) are two relays.
 aidc_egress_slug() {
+    if aidc_egress_is_wild "$1"; then
+        printf -- '-'
+        printf '%s' "${1#\*.}" | sed -e 's/-/--/g' -e 's/\./-/g'
+        return 0
+    fi
     printf '%s' "$1" | sed -e 's/-/--/g' -e 's/\./-/g'
 }
 
@@ -189,7 +224,10 @@ aidc_egress_render_service() {
     printf '      aidc.egress.ip: "%s"\n' "$ip"
     printf '      aidc.egress.ports: "%s"\n' "$*"
     printf '    networks:\n'
-    if aidc_egress_is_ipv4 "$host"; then
+    # An address has no name to carry, and a domain relay's names are answered by squid's
+    # resolver (aidc_egress_names_sync), not Docker's DNS, which has no form for "every name
+    # under a domain".
+    if aidc_egress_is_ipv4 "$host" || aidc_egress_is_wild "$host"; then
         printf '      default: {}\n'
     else
         printf '      default:\n'
@@ -227,7 +265,9 @@ aidc_egress_reach_as() {
 # container, whose resolver is the host's upstream DNS, not any per-link resolver the
 # host has (systemd-resolved routing a ZeroTier domain, say).
 aidc_egress_resolve() {
-    local host="$1" ip="" tried=0
+    local host ip="" tried=0
+    # A domain relay goes where its domain's own name does.
+    host=$(aidc_egress_apex "$1")
     if aidc_egress_is_ipv4 "$host"; then
         printf '%s' "$host"; return 0
     fi
@@ -253,7 +293,7 @@ aidc_egress_resolve_explained() {
     case "$rc" in
         0) printf '%s' "$ip" ;;
         2) printf 'cannot resolve %s: no resolver tool here (needs getent or python3)\n' "$1" >&2; return 1 ;;
-        *) printf 'cannot resolve %s from this machine (no IPv4 address)\n' "$1" >&2; return 1 ;;
+        *) printf 'cannot resolve %s from this machine (no IPv4 address)\n' "$(aidc_egress_apex "$1")" >&2; return 1 ;;
     esac
 }
 
@@ -285,6 +325,29 @@ $(aidc_egress_relays "$1")
 EOF_REL
 }
 
+# aidc_egress_names_sync <session>: tell squid's resolver (the session's names container, which
+# runs aidc-names) the session's relays, "<name> <relay container>" a line ("*.<domain>" for a
+# domain relay), so a relayed name reaches its relay through squid too (owner ruling 2026-12-04).
+# Written aside, then renamed into place; the resolver follows it within seconds. Returns 1,
+# saying why on stderr, when it could not (a session made before the names container: aidc
+# upgrade gives it one).
+aidc_egress_names_sync() {
+    local s="$1" ct lines c kind host rest
+    ct="aidc-${s}-names"
+    if ! docker inspect "$ct" >/dev/null 2>&1; then
+        printf "%s has no names container, so its proxy cannot reach its relays (it was made before aidc 2.0.0-beta.13): aidc upgrade %s gives it one\n" "$s" "$s" >&2
+        return 1
+    fi
+    lines=$(aidc_egress_relays "$s" | while IFS='|' read -r c kind host rest; do
+        [ -n "$c" ] || continue
+        : "$kind" "$rest"
+        printf '%s %s\n' "$(aidc_egress_reach_as "$s" "$host")" "$c"
+    done)
+    printf '%s\n' "$lines" | awk 'NF' | docker exec -i "$ct" sh -c \
+        'umask 022; mkdir -p /var/aidc/names/relay && cat > /var/aidc/names/relay/.targets.new && mv /var/aidc/names/relay/.targets.new /var/aidc/names/relay/targets' \
+        || { printf "could not write %s's relays into its names container\n" "$s" >&2; return 1; }
+}
+
 # aidc_egress_adhoc_name <session> <host>
 aidc_egress_adhoc_name() {
     printf 'aidc-%s-egressx-%s' "$1" "$(aidc_egress_slug "$2")"
@@ -306,11 +369,13 @@ aidc_egress_start_adhoc() {
         -v "${audit_dir}:/var/aidc/audit:rw" \
         --entrypoint /bin/sh "$image" -c "$(aidc_egress_script "$host" "$ip" "$@")" \
         >/dev/null || return 1
-    local out
+    local out alias=()
     # Reached by the same name as a declared relay would be: the host's own name, or
     # for an IPv4 destination the declared relay's container name (one relay per host,
-    # so the two can never both exist).
-    if ! out=$(docker network connect --alias "$(aidc_egress_reach_as "$session" "$host")" \
+    # so the two can never both exist). A domain relay carries no alias: Docker's DNS has
+    # no form for "every name under a domain"; squid's resolver answers them.
+    aidc_egress_is_wild "$host" || alias=(--alias "$(aidc_egress_reach_as "$session" "$host")")
+    if ! out=$(docker network connect "${alias[@]}" \
             "aidc-${session}-net" "$ct" 2>&1); then
         printf 'could not join %s to aidc-%s-net: %s\n' "$ct" "$session" "$out" >&2
         docker rm -f "$ct" >/dev/null 2>&1 || true

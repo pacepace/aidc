@@ -25,6 +25,8 @@ volumes:
     name: aidc-${SESSION}-state
   squid-log:
     name: aidc-${SESSION}-squid-log
+  names:
+    name: aidc-${SESSION}-names
   aidc-log:
     name: aidc-${SESSION}-aidc-log
   dev-home:
@@ -59,6 +61,10 @@ services:
       AIDC_DNS_SERVERS: "${DNS_SERVERS}"
       # aidc-mcp's addr:port, denied to the dev container (MCP-12).
       AIDC_MCP_DENY: "${MCP_DENY}"
+      # squid's resolver: the names service below, in squid's own network namespace. It
+      # answers each relayed name (aidc egress) with its relay and passes every other name on,
+      # so a relayed host is reached through squid too (owner ruling 2026-12-04).
+      AIDC_SQUID_RESOLVER: "127.0.0.1"
     dns:
 ${DNS_BLOCK}
     networks:
@@ -75,6 +81,25 @@ ${DNS_BLOCK}
       timeout: 3s
       retries: 5
       start_period: 10s
+    restart: unless-stopped
+
+  # squid's resolver (aidc-names, proxy/forwarder/aidc-names.sh): on 127.0.0.1 in squid's network
+  # namespace, so only squid reaches it. A relayed name is answered with its relay container's
+  # address (the relays aidc writes into its folder, scripts/lib/egress.sh,
+  # aidc_egress_names_sync); every other name goes to RESOLVER_UPSTREAM (Quad9, or Docker's DNS,
+  # which holds the session's own dns: servers).
+  names:
+    image: aidc/forwarder:${AIDC_VERSION_TAG}
+    container_name: aidc-${SESSION}-names
+    network_mode: "service:squid"
+    entrypoint: ["/usr/local/bin/aidc-names"]
+    environment:
+      AIDC_RESOLVER_UPSTREAM: "${RESOLVER_UPSTREAM}"
+    volumes:
+      - names:/var/aidc/names
+    depends_on:
+      squid:
+        condition: service_started
     restart: unless-stopped
 
   refresher:

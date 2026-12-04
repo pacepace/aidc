@@ -1,16 +1,32 @@
 # shellcheck shell=bash
-# The MCP bearer token file, ~/.config/aidc/mcp-token: one token for both servers. The Docker
-# server checks every request against it (scripts/cmd-mcp.sh mounts the folder), the cluster's
-# start puts it in the server's Secret (scripts/k8s/mcp.sh), and an orchestrator's config reads
-# it. Both backends make, read and rotate it here, so both write the same form and both
-# `aidc mcp token show`s print the same bytes.
+# The MCP bearer token files: each backend's server has its own (MCP-05, amended 2026-12-04),
+# because an orchestrator tells which server a callback came from by its token, and one that
+# has both a machine's Docker server and its cluster server refused every reply as matching
+# two. The Docker server's is ~/.config/aidc/mcp-token: it checks every request against it
+# (scripts/cmd-mcp.sh mounts the folder). The cluster server's is
+# ~/.config/aidc/mcp-token-kubernetes: its start puts it in the server's Secret
+# (scripts/k8s/mcp.sh). An orchestrator's config reads the one for the server it calls. Both
+# backends make, read and rotate theirs here, in the same form.
+#
+# The file is the one of the backend named by _AIDC_MCP_TOKEN_BACKEND, docker unless the caller
+# sets it to kubernetes after sourcing this (an inherited value is never used: it is set here).
 #
 # Self-contained: defines no die/err, and reports its own failures on stderr with a non-zero
 # return (.claude/rules/learnings/shell-libraries.md). Only printf, dd, base64, tr, mktemp, ln,
 # mv, chmod and mkdir.
 
-# aidc_mcp_token_file: the token file's path.
-aidc_mcp_token_file() { printf '%s' "${HOME}/.config/aidc/mcp-token"; }
+_AIDC_MCP_TOKEN_BACKEND=docker
+
+# aidc_mcp_token_file_of <docker|kubernetes>: that backend's token file's path.
+aidc_mcp_token_file_of() {
+    case "$1" in
+        kubernetes) printf '%s' "${HOME}/.config/aidc/mcp-token-kubernetes" ;;
+        *) printf '%s' "${HOME}/.config/aidc/mcp-token" ;;
+    esac
+}
+
+# aidc_mcp_token_file: this backend's token file's path.
+aidc_mcp_token_file() { aidc_mcp_token_file_of "$_AIDC_MCP_TOKEN_BACKEND"; }
 
 # aidc_mcp_token_new: a new token on stdout: 32 random bytes, base64url without padding. Returns
 # 1, saying so, when it could not make one of that length (43 characters).
@@ -24,13 +40,14 @@ aidc_mcp_token_new() {
     printf '%s' "$tok"
 }
 
-# aidc_mcp_token_file_read: the token in the file on stdout, without the white space around it
-# (as the server reads it); "" when there is no file, or an empty one. Returns 1, saying why,
-# when the file cannot be read or holds what cannot be a token: it goes into the cluster
-# Secret's manifest, so only base64url and base64 characters are taken.
+# aidc_mcp_token_file_read [file]: the token in this backend's file (or [file]) on stdout,
+# without the white space around it (as the server reads it); "" when there is no file, or an
+# empty one. Returns 1, saying why, when the file cannot be read or holds what cannot be a
+# token: it goes into the cluster Secret's manifest, so only base64url and base64 characters
+# are taken.
 aidc_mcp_token_file_read() {
     local f tok
-    f=$(aidc_mcp_token_file)
+    f="${1:-$(aidc_mcp_token_file)}"
     [ -s "$f" ] || return 0
     tok=$(cat "$f") || { printf '[aidc] error: cannot read %s\n' "$f" >&2; return 1; }
     tok="${tok#"${tok%%[![:space:]]*}"}"
@@ -51,7 +68,7 @@ _aidc_mcp_token_tmp() {
     f=$(aidc_mcp_token_file)
     dir=$(dirname "$f")
     mkdir -p "$dir" || return 1
-    tmp=$(umask 077 && mktemp "${dir}/.mcp-token.XXXXXX") || return 1
+    tmp=$(umask 077 && mktemp "${dir}/.${f##*/}.XXXXXX") || return 1
     if printf '%s\n' "$1" > "$tmp" && chmod 0600 "$tmp"; then
         printf '%s' "$tmp"
         return 0
@@ -95,4 +112,17 @@ aidc_mcp_token_file_write() {
     fi
     printf '[aidc] error: could not write %s\n' "$f" >&2
     return 1
+}
+
+# aidc_mcp_token_shared_note: says so on stderr, with what to do, when the Docker server's file
+# and the cluster server's hold one token (a machine set up before each had its own, or a file
+# copied): an orchestrator with both servers cannot tell their callbacks apart. Silent
+# otherwise, and when a file cannot be read (its own read says why where it is used).
+aidc_mcp_token_shared_note() {
+    local d k
+    d=$(aidc_mcp_token_file_read "$(aidc_mcp_token_file_of docker)" 2>/dev/null) || return 0
+    k=$(aidc_mcp_token_file_read "$(aidc_mcp_token_file_of kubernetes)" 2>/dev/null) || return 0
+    [ -n "$d" ] && [ "$d" = "$k" ] || return 0
+    printf '[aidc] your Docker and cluster MCP servers have one token (%s and %s hold the same): an orchestrator with both cannot tell their replies apart; aidc mcp token rotate --backend docker gives the Docker server its own (then put it in the orchestrator'"'"'s entry for that server)\n' \
+        "$(aidc_mcp_token_file_of docker)" "$(aidc_mcp_token_file_of kubernetes)" >&2
 }

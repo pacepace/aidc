@@ -31,12 +31,16 @@ aidc egress <session> <subcommand> [args]
 
 Let the session reach one TCP destination the host can reach -- a database over
 ZeroTier, a VPN or the LAN -- without giving it a route out. The session connects to
-the same host:port it would outside; a relay forwards to that one address and port,
-and every connection is logged to the session's audit dir (egress-*.log).
+the same host:port it would outside, directly or through its proxy (HTTPS_PROXY); a
+relay forwards to that one address and port, and every connection is logged to the
+session's audit dir (egress-*.log).
 
 Subcommands:
   add   <host:port>   relay a destination. The name is resolved on this machine now;
                       if its address changes, rm and add it again.
+                      '*.<domain>:<port>' relays the domain and every name under it
+                      to its own name's address (reached through the proxy only:
+                      Docker's DNS has no wildcard).
   rm    <host:port>   stop relaying it
   ls                  list the session's relays, declared (--egress-tcp / egress_tcp:)
                       and live (added here)
@@ -47,6 +51,7 @@ make one permanent, add it to egress_tcp: in ~/.config/aidc/config.yaml.
 
 Examples:
   aidc egress api add db.internal.example:5432
+  aidc egress api add '*.internal.example:443'
   aidc egress api ls
   aidc egress api rm db.internal.example:5432
 EOF
@@ -69,6 +74,12 @@ session_exists "$NAME" || die "no such session: $NAME (try: aidc list)"
 # The relay of the session for $1, as "container|kind|host|ip|ports|state", or nothing.
 relay_for_host() {
     aidc_egress_relays "$NAME" | awk -F'|' -v h="$1" '$3 == h { print; exit }'
+}
+
+# The relays, told to squid's resolver (lib/egress.sh): a relay works directly whether or not this
+# does, so a failure is said, not fatal.
+names_now() {
+    aidc_egress_names_sync "$NAME" || info "WARNING: the relay works directly, but not through ${NAME}'s proxy yet (above)"
 }
 
 # The session's audit dir on the host, where relays log.
@@ -133,6 +144,7 @@ do_add() {
     fi
     # shellcheck disable=SC2086  # ports is a space-separated list, one arg each
     restart_adhoc "$host" "$ip" $ports "$want"
+    names_now
     info "egress: $(aidc_egress_reach_as "$NAME" "$host"):${want} -> ${ip}:${want}"
     info "  every connection is logged to $(session_audit_dir)/egress-$(aidc_egress_slug "$host")-${want}.log"
 }
@@ -163,6 +175,7 @@ do_rm() {
     [ -n "$left" ] && info "keeping ${host} port(s) ${left}: the relay restarts and its open connections will drop"
     # shellcheck disable=SC2086  # left is a space-separated list, one arg each
     restart_adhoc "$host" "$ip" $left
+    names_now
     info "removed relay for ${host}:${want}"
 }
 
@@ -185,6 +198,7 @@ do_clear() {
         return 0
     fi
     aidc_egress_remove_adhoc "$NAME"
+    names_now
     info "removed ${n} live relay(s) for session ${NAME}"
 }
 

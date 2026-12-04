@@ -13,6 +13,28 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.13] - 2026-12-04
+
+The thirteenth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
+`aidc update`.
+
+### Fixed
+- **A host relayed with `aidc egress add` is reached through the session's proxy too.** Tools
+  that send their traffic through the proxy settings (`HTTPS_PROXY`: curl, Node, Python, an MCP
+  client) got the proxy's refusal for a relayed host and needed a `NO_PROXY` entry. The proxy now
+  resolves a relayed name to its relay and lets it through, on both backends. `aidc upgrade`
+  brings a running session's proxy and relays along.
+- **Your Docker and cluster MCP servers each have their own token.** An orchestrator with both
+  registered refused every reply ("ambiguous token") while they shared one. The cluster server's
+  token is now `~/.config/aidc/mcp-token-kubernetes`, filled from the running server's on first
+  use, so its orchestrator entry keeps working; `aidc mcp start` and `status` say when the two
+  still match, and `aidc mcp token rotate --backend docker` gives the Docker server its own.
+
+### Added
+- **Domain relays:** `aidc egress <session> add '*.example.org:443'` relays the domain and every
+  name under it to one address (a reverse proxy serving many sites). On Docker those names are
+  reached through the proxy only.
+
 ## [2.0.0-beta.12] - 2026-12-03
 
 The twelfth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,

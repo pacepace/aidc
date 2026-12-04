@@ -1234,7 +1234,15 @@ pass, a fresh report (half an hour) counts for the account the broker gave that 
 active account is spent when its usage is at its threshold and its week has not reset, or a
 session hit its rate limit in the last hour. Then the next account of the cycle that is not
 spent becomes active, at once (auto) or waiting for `aidc claude account use <next>` (wait;
-the list shows `> waiting`, the status line the command). An account whose access token
+the list shows `> waiting`, the status line the command). One session can be put on an account
+of its own, `aidc claude account use <name> <session>` (owner ruling 2026-12-04; state.json
+`own`): the broker writes that account's credentials to that session alone, and it keeps it
+while the active account moves, until it is switched again by name or every session is switched
+(`account use <name>`, which clears every session's own account). When its own account is at
+its limit (a weekly or rate limit hit, or weekly usage 100%; not its threshold, which governs
+the shared order) it moves on to the next account of the cycle that is not. A usage reading with
+no reset time counts for an hour, as a limit with none does (a 100% from a limit days old held an
+account spent after its week reset, 2026-12-04). An account whose access token
 expired while its renewal keeps failing is spent too (its login ended), and the switch from it
 never waits (main, 2026-11-26). With every account spent it stays, and every session's status
 line says so: that every account's login ended (`aidc claude account add <name>` again for

@@ -13,6 +13,24 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.14] - 2026-12-04
+
+The fourteenth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
+`aidc update`.
+
+### Added
+- **Switch one session's Claude account:** `aidc claude account use <name> <session>` puts that
+  session alone on the account. It keeps it while the others move (automatically, or with
+  `aidc claude account use <name>`, which still switches every session, that one included),
+  until you switch it again; at that account's limit (100%) it moves to the next account in
+  your order. `aidc claude account list` shows which sessions have their own account.
+
+### Fixed
+- **A usage reading with no reset time no longer holds an account spent for ever.** An account
+  that hit its weekly limit, where Claude gave no reset time, stayed "at its threshold" after its
+  week reset, and the broker kept switching away from it. Such a reading now counts for an hour,
+  as a limit with no reset time does.
+
 ## [2.0.0-beta.13] - 2026-12-04
 
 The thirteenth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,

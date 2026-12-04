@@ -31,12 +31,22 @@
 #   login <account>       Claude's own login, for a new account or to log one in again
 #   remove <account>      Claude's logout for it, and its folder removed
 #   list [--json]         the accounts: order, threshold, state, usage seen, expiry, last renewal
-#   use <account>         make it the active account now (and clear a waiting switch)
+#   use <account> [<session>]
+#                         make it the active account now, in every session (and clear a waiting
+#                         switch, and every session's own account); with a session, that session
+#                         alone (its own account, below)
 #   session <name>        ready a session's folder and write its credentials now
 #   forget <name>         remove a session's Claude config dir (aidc kill)
 #
+# A session's own account (owner ruling 2026-12-04): `use <account> <session>` puts one session on
+# an account of its own (state.json .own[<session>]), which it keeps while the others move, until
+# it is switched again: by name, or with every session by `use <account>`. When its account
+# reaches its limit (a session hit the weekly limit, or its weekly usage is 100%; not its switch_at,
+# which governs the shared order), it moves on to the next account in the order that is not.
+#
 # Files are written by temp then rename in the same folder; state.json is the broker's own
-# record (active, waiting switch, per account: renewal, usage seen, rate limit).
+# record (active, waiting switch, sessions' own accounts, per account: renewal, usage seen, rate
+# limit).
 set -uo pipefail
 
 BROKER_HOME="${BROKER_HOME:-/var/lib/claude-broker}"
@@ -375,29 +385,61 @@ record_usage() {
     state_update '.limits_read_s = $n' --argjson n "$(now_s)"
 }
 
-# spent_reason <account>: why the account cannot be used now, as far as the broker knows:
-# login_ended (its access token expired and renewing it fails), weekly_limit (a session hit its
-# weekly limit, and its week has not reset), rate_limited (a session hit its rate limit within
-# the hour), threshold (its weekly usage is at its switch_at and its week has
-# not reset); "" when it can be used (or nothing is known).
+# spent_reason <account> [<percent>]: why the account cannot be used now, as far as the broker
+# knows: login_ended (its access token expired and renewing it fails), weekly_limit (a session hit
+# its weekly limit, and its week has not reset), rate_limited (a session hit its rate limit within
+# the hour), threshold (its weekly usage is at its switch_at, or <percent> when given, and its week
+# has not reset); "" when it can be used (or nothing is known). A usage reading with no reset time
+# counts as long as a limit with none does (BROKER_LIMIT_S): weeks later it says nothing (found
+# 2026-12-04: a 100% from a limit four days old, after the week had reset, held an account spent
+# with no end).
 spent_reason() {
     local name="$1" at now
-    at=$(switch_at "$name") now=$(now_s)
+    at="${2:-$(switch_at "$name")}" now=$(now_s)
     if [ "$(expires_s "$name")" -le "$now" ] \
         && [ -n "$(state_json | jq -r --arg n "$name" '.accounts[$n].renew_error // ""')" ]; then
         printf 'login_ended'
         return 0
     fi
-    state_json | jq -r --arg n "$name" --argjson at "$at" --argjson now "$now" "${JQ_EPOCH}"'
+    state_json | jq -r --arg n "$name" --argjson at "$at" --argjson now "$now" --argjson d "$BROKER_LIMIT_S" "${JQ_EPOCH}"'
         (.accounts[$n] // {}) as $a
         | ($a.resets_at | epoch) as $reset
         | if ($a.limited_until_s // 0) > $now then (if $a.limit_kind == "weekly" then "weekly_limit" else "rate_limited" end)
-          elif ($a.usage // -1) >= $at and ($reset == null or $reset > $now) then "threshold"
+          elif ($a.usage // -1) >= $at
+               and (if $reset == null then (($a.usage_at_s // 0) + $d) > $now else $reset > $now end) then "threshold"
           else "" end' 2>/dev/null
 }
 
 # spent <account>: 0 when it cannot be used now (spent_reason), 1 when it can.
 spent() { [ -n "$(spent_reason "$1")" ]; }
+
+# at_limit <account>: 0 when a session on its own account must move on from it: its login ended,
+# or it is at its limit (weekly or rate limit hit, or weekly usage 100%); not at its switch_at.
+at_limit() { [ -n "$(spent_reason "$1" 100)" ]; }
+
+# own_account <session>: the session's own account (use <account> <session>), or "".
+own_account() { state_json | jq -r --arg s "$1" '(.own // {})[$s] // ""'; }
+
+# decide_own: each session on an account of its own that is at its limit moves on to the next in
+# the order that is not; one with none stays (its Claude says so when it is refused). An own
+# account whose login was removed, or a session that is gone, is forgotten.
+decide_own() {
+    local s acct next list
+    list=$(state_json | jq -r '(.own // {}) | to_entries[] | "\(.key) \(.value)"')
+    while read -r s acct; do
+        [ -n "$s" ] || continue
+        if [ ! -d "${BROKER_ACCESS}/${s}" ] || [ ! -s "$(account_creds "$acct")" ]; then
+            state_update 'del(.own[$s])' --arg s "$s"
+            log "session ${s} back on the active account (${acct} $( [ -d "${BROKER_ACCESS}/${s}" ] && echo "has no login" || echo "session gone"))"
+            continue
+        fi
+        at_limit "$acct" || continue
+        next=$(next_account_under "$acct" 100)
+        [ -n "$next" ] || continue
+        state_update '.own[$s] = $n' --arg s "$s" --arg n "$next"
+        log "session ${s} moved from ${acct} ($(reason_text "$acct" "$(spent_reason "$acct" 100)")) to ${next}"
+    done <<<"$list"
+}
 
 # reason_text <account> <reason>: the reason in words, for the list, the log and the notices.
 reason_text() {
@@ -425,8 +467,12 @@ log_states() {
 
 # next_account <after>: the first account after <after> in the cycle that is not spent; "" when
 # every other one is.
-next_account() {
-    local after="$1" list n i count start
+next_account() { next_account_under "$1" ""; }
+
+# next_account_under <after> [<percent>]: next_account, judging each by <percent> instead of its
+# switch_at when given (a session's own account moves on at its limit).
+next_account_under() {
+    local after="$1" pct="${2:-}" list n i count start
     mapfile -t list < <(cycle)
     count=${#list[@]}
     [ "$count" -gt 0 ] || return 0
@@ -435,7 +481,7 @@ next_account() {
     for ((i = 0; i < count; i++)); do
         n=${list[$(((start + i) % count))]}
         [ "$n" = "$after" ] && continue
-        spent "$n" || { printf '%s' "$n"; return 0; }
+        [ -n "$(spent_reason "$n" "$pct")" ] || { printf '%s' "$n"; return 0; }
     done
 }
 
@@ -504,6 +550,10 @@ write_session() {
     mode=0600
     [ "$name" = "$BROKER_GIT_SESSION" ] && mode=0640
     active=$(state_json | jq -r '.active // ""')
+    # Its own account, when it has one (use <account> <session>).
+    local own
+    own=$(own_account "$name")
+    [ -z "$own" ] || active="$own"
     if [ -z "$active" ]; then
         # Credentials the broker wrote go with its accounts; a session's own login stays.
         if [ -f "${dir}/.aidc-account" ]; then rm -f -- "${dir}/.credentials.json" "${dir}/.aidc-account"; fi
@@ -522,6 +572,9 @@ write_session() {
         limits) notice="every Claude account is at a limit: staying on ${active} (aidc claude account list)" ;;
     esac
     if [ -n "$notice" ]; then
+        :
+    elif [ -n "$own" ]; then
+        # A waiting switch is the shared account's, not this session's.
         :
     elif [ -n "$waiting" ]; then
         notice="${active} at its threshold: aidc claude account use ${waiting}"
@@ -575,6 +628,7 @@ do_pass() {
     record_usage
     log_states
     decide || bad=1
+    decide_own
     while IFS= read -r n; do
         [ -n "$n" ] || continue
         write_session "$n" || { log "could not write ${n}'s credentials"; bad=1; }
@@ -624,11 +678,20 @@ do_remove() {
 }
 
 do_use() {
-    local name="${1:-}"
+    local name="${1:-}" session="${2:-}" n
     valid_name "$name" && [ -s "$(account_creds "$name")" ] || { say "no such account: ${name:-}"; return 1; }
-    state_update '.active = $n | .switched_at = $at | del(.waiting)' --arg n "$name" \
+    if [ -n "$session" ]; then
+        valid_name "$session" && [ -d "${BROKER_ACCESS}/${session}" ] \
+            || { say "no session ${session} uses the broker (aidc claude account list shows those that do)"; return 1; }
+        state_update '.own[$s] = $n' --arg s "$session" --arg n "$name" \
+            || { say "could not record ${name} for ${session}"; return 1; }
+        say "${session} is on ${name}, until you switch it again (aidc claude account use <name> ${session}, or every session with aidc claude account use <name>)"
+        write_session "$session"
+        return 0
+    fi
+    state_update '.active = $n | .switched_at = $at | del(.waiting, .own)' --arg n "$name" \
         --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" || { say "could not record ${name} as the active account"; return 1; }
-    say "active account: ${name}"
+    say "active account: ${name}, in every session"
     while IFS= read -r n; do [ -n "$n" ] && write_session "$n"; done < <(sessions)
 }
 
@@ -643,6 +706,7 @@ do_forget() {
     local name="${1:-}"
     valid_name "$name" || { say "not a session name: ${name}"; return 2; }
     rm -rf -- "${BROKER_ACCESS:?}/${name}"
+    state_update 'del(.own[$s])' --arg s "$name"
 }
 
 # do_list [--json]: one row per account in the cycle's order.
@@ -671,7 +735,8 @@ do_list() {
 "
     done < <(cycle)
     json=$(printf '%s' "$rows" | jq -s -c --arg mode "$(switch_mode)" --arg none "$(printf '%s' "$st" | jq -r '.none_usable // ""')" \
-        '{switch: $mode, none_usable: (if $none == "" then null else $none end), accounts: .}')
+        --argjson own "$(printf '%s' "$st" | jq -c '.own // {}')" \
+        '{switch: $mode, none_usable: (if $none == "" then null else $none end), accounts: ., own: $own}')
     if [ "${1:-}" = --json ]; then
         printf '%s\n' "$json"
         return 0
@@ -683,7 +748,8 @@ do_list() {
          end),
         (if .none_usable == "logins_ended" then "NO ACCOUNT CAN BE USED: every login ended; aidc claude account add <name> again for each"
          elif .none_usable == "limits" then "no account is under its limit: staying on the active one" else empty end),
-        (if any(.accounts[]; .next) then "> waiting: aidc claude account use \([.accounts[] | select(.next) | .name][0])" else empty end)'
+        (if any(.accounts[]; .next) then "> waiting: aidc claude account use \([.accounts[] | select(.next) | .name][0])" else empty end),
+        (.own | to_entries[] | "session \(.key) is on its own account: \(.value) (aidc claude account use <name> \(.key) moves it; aidc claude account use <name> moves every session)")'
 }
 
 main() {
@@ -698,7 +764,7 @@ main() {
         use) locked do_use "$@" ;;
         session) locked do_session "$@" ;;
         forget) locked do_forget "$@" ;;
-        *) say "usage: claude-broker serve|pass|login <account>|remove <account>|list [--json]|use <account>|session <name>|forget <name>"; return 2 ;;
+        *) say "usage: claude-broker serve|pass|login <account>|remove <account>|list [--json]|use <account> [<session>]|session <name>|forget <name>"; return 2 ;;
     esac
 }
 

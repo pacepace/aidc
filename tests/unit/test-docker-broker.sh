@@ -177,6 +177,10 @@ assert_has "then Claude's own login runs in it, on this terminal" "exec -it -e T
 echo "=== with the broker running ==="
 out=$(D_BROKER=running run account use work)
 assert_has "account use reaches the broker" "exec aidc-claude-broker claude-broker use work" "$(calls)"
+out=$(D_BROKER=running run account use work s1)
+assert_has "account use <name> <session>: that session alone, on to the broker" "exec aidc-claude-broker claude-broker use work s1" "$(calls)"
+out=$(D_BROKER=running run account use work s1 extra)
+assert_has "...one session at a time" "usage: aidc claude account use <name> [<session>]" "$out"
 out=$(D_BROKER=running run account remove work)
 assert_has "account remove too" "exec aidc-claude-broker claude-broker remove work" "$(calls)"
 out=$(D_BROKER=running run account list --json)

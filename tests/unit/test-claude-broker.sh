@@ -480,6 +480,59 @@ assert_has "Claude's logout ran for it" "${first}|auth logout" "$(cat "$C_LOG")"
 assert_eq "its folder is gone" "no" "$([ -e "$BROKER_HOME/accounts/$first" ] && echo yes || echo no)"
 assert_eq "the session is on the other account" "1" "$(cat "$BROKER_ACCESS/s1/.aidc-account" | grep -cvx "$first")"
 
+
+echo "== one session on an account of its own (owner ruling 2026-12-04)"
+fresh 40 '{"accounts":[{"name":"a","switch_at":90},{"name":"b","switch_at":90},{"name":"c","switch_at":90}]}'
+broker login a >/dev/null 2>&1; broker login b >/dev/null 2>&1; broker login c >/dev/null 2>&1
+broker session s1 2>/dev/null; broker session s2 2>/dev/null
+out=$(broker use b s1 2>&1)
+assert_has "use <account> <session> says it, and how it ends" "s1 is on b, until you switch it again" "$out"
+assert_eq "that session is on it" "b" "$(cat "$BROKER_ACCESS/s1/.aidc-account")"
+assert_eq "...with its credentials" "at-b-1" "$(jq -r .claudeAiOauth.accessToken "$BROKER_ACCESS/s1/.credentials.json")"
+assert_eq "the others stay on the active account" "a" "$(cat "$BROKER_ACCESS/s2/.aidc-account")"
+assert_has "list names it" "session s1 is on its own account: b" "$(broker list 2>/dev/null)"
+assert_eq "...in --json too" '{"s1":"b"}' "$(broker list --json | jq -c .own)"
+usage s2 a 95 $(( $(date +%s) + 86400 ))
+broker pass 2>/dev/null
+assert_eq "the active account at its switch_at: the others move on" "b" "$(cat "$BROKER_ACCESS/s2/.aidc-account")"
+broker use c 2>/dev/null
+assert_eq "...and a switch of every session moves them" "c" "$(cat "$BROKER_ACCESS/s2/.aidc-account")"
+assert_eq "...that session too: its own account is over" "c" "$(cat "$BROKER_ACCESS/s1/.aidc-account")"
+assert_eq "...and forgotten" '{}' "$(broker list --json | jq -c .own)"
+broker use a s1 2>/dev/null
+broker use b 2>/dev/null
+broker use a s1 2>/dev/null
+usage s1 a 95 $(( $(date +%s) + 86400 ))
+broker pass 2>/dev/null
+assert_eq "its own account past its switch_at, under its limit: it stays" "a" "$(cat "$BROKER_ACCESS/s1/.aidc-account")"
+sleep 1
+usage s1 a 100 $(( $(date +%s) + 86400 ))
+broker pass 2>"$W/own.log"
+assert_eq "at its limit (100%): it moves on to the next account in the order that is not" "b" "$(cat "$BROKER_ACCESS/s1/.aidc-account")"
+assert_eq "...still its own (the others' switch does not move it back)" '{"s1":"b"}' "$(broker list --json | jq -c .own)"
+assert_has "...and the broker says so" "session s1 moved from a" "$(cat "$W/own.log")"
+out=$(broker use b nosuch 2>&1); rc=$?
+assert_eq "a session that does not use the broker is refused" "1" "$rc"
+assert_has "...saying so" "no session nosuch uses the broker" "$out"
+out=$(broker use nosuch s1 2>&1); rc=$?
+assert_eq "an account that has no login is refused" "1" "$rc"
+broker forget s1 2>/dev/null
+assert_eq "a session forgotten (aidc kill) loses its own account" '{}' "$(broker list --json | jq -c .own)"
+
+echo "== a usage reading with no reset time does not count for ever"
+fresh 41 '{"accounts":[{"name":"a","switch_at":90},{"name":"b","switch_at":90}]}'
+broker login a >/dev/null 2>&1; broker login b >/dev/null 2>&1
+broker session s1 2>/dev/null
+now=$(date +%s)
+jq --argjson t $((now - 345600)) '.accounts.a = ((.accounts.a // {}) + {usage: 100, usage_at_s: $t, usage_source: "limit", limit_kind: "weekly", limited_until_s: ($t + 3600)})' \
+    "$BROKER_HOME/state.json" > "$W/s" && mv "$W/s" "$BROKER_HOME/state.json"
+broker pass 2>/dev/null
+assert_eq "100% four days ago with no reset time: the account is usable (its week has surely moved)" "a" "$(cat "$BROKER_ACCESS/s1/.aidc-account")"
+assert_eq "...and list does not call it spent" "false" "$(broker list --json | jq -r '.accounts[] | select(.name == "a") | .spent')"
+jq --argjson t $((now - 600)) '.accounts.a.usage_at_s = $t' "$BROKER_HOME/state.json" > "$W/s" && mv "$W/s" "$BROKER_HOME/state.json"
+broker pass 2>/dev/null
+assert_eq "100% ten minutes ago with no reset time: still counted (as a limit with none is, an hour)" "b" "$(cat "$BROKER_ACCESS/s1/.aidc-account")"
+
 echo
 echo "claude-broker: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -49,6 +49,7 @@ case "$a" in
     "inspect aidc-"*"-dev"|"network inspect "*) exit 1 ;;
     "image inspect "*|"volume inspect "*) exit 0 ;;
     "inspect --format {{.State.Health.Status}} "*) echo healthy; exit 0 ;;
+    "inspect aidc-demo-squid --format {{range .Config.Env}}{{println .}}{{end}}") echo AIDC_SQUID_SELF_RESOLVER=1; exit 0 ;;
     "logs "*) echo '[aidc-user-main] ready (tmux running, sleeping forever)'; exit 0 ;;
     "compose version"*) echo "Docker Compose version v2.40.0"; exit 0 ;;
     compose*" up "*|compose*" up")
@@ -160,6 +161,24 @@ assert_has "...and one followed by another flag" "--memory needs a value" "$out"
 out=$(cd "$HOME/code/proj" && "$AIDC_ROOT/scripts/aidc" create --help --backend docker 2>&1)
 assert_has "the help names the flags" "[--cpu N] [--memory Q] [--cpu-limit N] [--memory-limit Q] [--gpu]" "$out"
 assert_has "...and says what a GPU needs on the host" "NVIDIA Container Toolkit" "$out"
+
+
+echo "=== a declared relay to this machine, and squid's resolver ==="
+# self.example.org is this machine (127.0.1.1 in /etc/hosts), which sends from 10.0.23.7 (getent and
+# ip stubs, ahead of the rest of PATH for this run only).
+mkdir -p "$SCRATCH/lo-bin"
+printf '#!/bin/sh\n[ "$2" = self.example.org ] && echo "127.0.1.1 STREAM self.example.org"\n' > "$SCRATCH/lo-bin/getent"
+printf '#!/bin/sh\ncase "$*" in "-4 route get "*) echo "$4 via 10.0.23.1 dev eth0 src 10.0.23.7 uid 1000" ;; esac\n' > "$SCRATCH/lo-bin/ip"
+chmod +x "$SCRATCH/lo-bin/getent" "$SCRATCH/lo-bin/ip"
+out=$(PATH="$SCRATCH/lo-bin:$PATH" run --egress-tcp self.example.org:443)
+assert_has "a declared relay to a name for this machine (loopback in /etc/hosts): made, not refused" "exit=0" "$out"
+assert_has "...to this machine's own address" "TCP:10.0.23.7:443" "$(yq -r '.services["egress-self-example-org"].command[0]' "$D_COMPOSE")"
+assert_eq "squid runs its own resolver and resolves through it" "127.0.0.1|1|9.9.9.9 149.112.112.112|0|names:/var/aidc/names" \
+    "$(yq -r '.services.squid | [.environment.AIDC_SQUID_RESOLVER, .environment.AIDC_SQUID_SELF_RESOLVER, .environment.AIDC_RESOLVER_UPSTREAM, .sysctls["net.ipv4.ip_unprivileged_port_start"], (.volumes[] | select(test("^names:")))] | join("|")' "$D_COMPOSE")"
+assert_has "the session's relays are told to it once squid is up" "exec -i -u 0 aidc-demo-squid perl -e" "$(cat "$D_LOG")"
+out=$(run --dns 10.0.0.53)
+assert_eq "with the session's own DNS servers, the resolver passes other names to Docker's DNS (which holds them)" "127.0.0.11" \
+    "$(yq -r '.services.squid.environment.AIDC_RESOLVER_UPSTREAM' "$D_COMPOSE")"
 
 echo
 echo "docker create size: ${PASS} passed, ${FAIL} failed"

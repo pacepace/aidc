@@ -120,9 +120,19 @@ hole than an attached network, and its size is exact:
 - **One address, the named ports.** The relay forwards to the address the name
   resolved to on the host when the relay was made, on the ports listed. Nothing else on
   that host or network is reachable through it.
-- **Not proxied, not taint-checked** — the same as an attached network. What is recorded
-  is each connection's source, destination and time, in a file in the audit dir named after
-  the host and port (e.g. `egress-db-internal-example-5432.log`), not its content.
+- **Reached directly or through squid, never around the relay** (owner ruling 2026-12-04). A
+  client that uses the proxy settings reaches a relayed name through squid, which resolves it
+  to the relay (the session's own resolver, aidc-names) and lets it through its public-only
+  rule; squid lets through only the names the session relays. Either way the connection goes
+  to the relay, so it reaches only that address and those ports. A direct connection is not
+  taint-checked, the same as an attached network; a proxied one is checked like any other
+  request. What is recorded is each connection's source, destination and time, in a file in the
+  audit dir named after the host and port (e.g. `egress-db-internal-example-5432.log`), not its
+  content, and a proxied one is in squid's log too.
+- **A domain relay (`*.example.org`) opens every name under the domain**, and the domain
+  itself, to the one address its own name resolves to on the host. Name a domain only when
+  everything under it is served from that address (a reverse proxy) and the session may reach
+  all of it.
 - **Whatever that service will serve the credentials the session holds is in reach.**
 - **Not bidirectional.** The relay publishes nothing; the destination cannot connect in.
 

@@ -124,6 +124,26 @@ aidc_local_ipv4s() {
     return 0
 }
 
+# aidc_docker_side_ip <ipv4>: where a Docker session's relay reaches <ipv4>: itself, or for a
+# loopback address (a name for this machine in /etc/hosts, as 127.0.1.1 is on Debian and Ubuntu)
+# this machine's own outbound address, since from the relay loopback is the relay itself. Sets
+# AIDC_DOCKER_SIDE_IP, and AIDC_DOCKER_SIDE=moved when it moved it ("" otherwise). Never in $( ):
+# the results are variables.
+# shellcheck disable=SC2034  # AIDC_DOCKER_SIDE and _IP are results, read by the caller
+aidc_docker_side_ip() {
+    local src
+    AIDC_DOCKER_SIDE="" AIDC_DOCKER_SIDE_IP="$1"
+    case "$1" in
+        127.*)
+            src=$(aidc_route_src 9.9.9.9)
+            case "$src" in
+                ''|127.*) ;;
+                *) AIDC_DOCKER_SIDE=moved; AIDC_DOCKER_SIDE_IP="$src" ;;
+            esac ;;
+    esac
+    return 0
+}
+
 # aidc_route_src <ipv4>: the address this machine sends from to reach <ipv4> ("" when it cannot
 # tell), the one the other end sees and can answer. Chosen as aidc_local_ipv4s chooses.
 aidc_route_src() {
@@ -533,6 +553,51 @@ aidc_set_compose_dev_image() {
 # The proxy sidecars of a Docker session, by compose service and image role: the one list
 # (aidc upgrade moves them; aidc_set_compose_proxy_images pins them).
 AIDC_PROXY_ROLES="squid refresher policy audit"
+
+# aidc_names_upstream <docker|kubernetes> [the session's own DNS servers, space-separated]: where
+# squid's resolver (aidc-names) passes on the names it does not answer itself, the one rule for a
+# new session and an upgraded one on both backends: Quad9, as squid's own config has it, unless the
+# session has servers of its own. Then on Docker its DNS (127.0.0.11), which forwards to them
+# with the failover squid's own resolver lacks (proxy/squid/aidc-entrypoint.sh); on Kubernetes
+# the servers themselves (the proxy pod has no cluster DNS).
+aidc_names_upstream() {
+    if [ -z "${2:-}" ]; then printf '9.9.9.9 149.112.112.112'
+    elif [ "$1" = docker ]; then printf '127.0.0.11'
+    else printf '%s' "$2"; fi
+}
+
+# aidc_compose_add_resolver <file>: a session's compose file made before squid had its own
+# resolver (aidc 2.0.0-beta.13) given it, as proxy/compose.yaml.template has it: squid told to run
+# aidc-squid-resolver and resolve through it (its environment), allowed to listen on port 53 as
+# its own user (sysctls), and the names volume it keeps the relays on (owner ruling 2026-12-04: a
+# relayed host is reached through squid too). The resolver passes other names on as squid did
+# (aidc_names_upstream). Text edits inside the squid service (yq is optional on Docker), in place,
+# 0600. Returns 1 when the file is not one aidc renders; 0 at once when it has it already.
+aidc_compose_add_resolver() {
+    local file="$1" tmp up
+    grep -q '^      AIDC_SQUID_SELF_RESOLVER: "1"$' "$file" && return 0
+    up=$(aidc_names_upstream docker "$(sed -n 's/^      AIDC_DNS_SERVERS: "\(.*\)"$/\1/p' "$file" | head -n1)")
+    tmp=$(umask 0077; mktemp "${file}.XXXXXX") || return 1
+    # Within the squid service only (from "  squid:" to the next service): its environment after
+    # AIDC_MCP_DENY, sysctls before its healthcheck, the volume after its log volume.
+    if ! UP="$up" awk '
+            /^volumes:$/ && !v { print; print "  names:"; print "    name: " NAMESVOL; v = 1; next }
+            /^  [a-z][a-z0-9_-]*:$/ { sq = ($0 == "  squid:") }
+            sq && /^      AIDC_MCP_DENY:/ && !e {
+                print
+                print "      AIDC_SQUID_RESOLVER: \"127.0.0.1\""
+                print "      AIDC_SQUID_SELF_RESOLVER: \"1\""
+                print "      AIDC_RESOLVER_UPSTREAM: \"" ENVIRON["UP"] "\""
+                e = 1; next }
+            sq && /^    healthcheck:$/ && !c { print "    sysctls:"; print "      net.ipv4.ip_unprivileged_port_start: \"0\""; c = 1 }
+            sq && /^      - squid-log:\/var\/log\/squid$/ && !m { print; print "      - names:/var/aidc/names"; m = 1; next }
+            { print }
+            END { if (!(v && e && c && m)) exit 1 }' NAMESVOL="$(sed -n 's/^name: \(aidc-.*\)$/\1-names/p' "$file" | head -n1)" "$file" > "$tmp" \
+        || ! grep -q '^    name: aidc-.*-names$' "$tmp"; then
+        rm -f "$tmp"; return 1
+    fi
+    mv -f "$tmp" "$file"
+}
 
 # aidc_set_compose_proxy_images <file> <version-tag>: the proxy sidecars' image lines
 # (AIDC_PROXY_ROLES) of a session's compose file pinned at <version-tag>, in place and 0600 as

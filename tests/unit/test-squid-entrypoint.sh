@@ -166,6 +166,59 @@ env AIDC_SQUID_CONF="$SCRATCH/noallow/squid.conf" AIDC_SQUID_DERIVED="$SCRATCH/n
     AIDC_PUBLIC_ONLY=1 PATH="$IMAGE_BIN" "$IMAGE_BIN/sh" "$ENTRY" >/dev/null 2>&1
 assert "a config with no 'allow localnet' cannot skip the public-only rule" "[ ! -e '$SCRATCH/noallow/used' ]"
 
+
+echo "=== the session's resolver and relays (owner ruling 2026-12-04) ==="
+run_entry resolver AIDC_SQUID_RESOLVER=127.0.0.1
+D="$SCRATCH/resolver/derived.conf"
+assert "the resolver: squid asks it alone" "[ \"\$(grep -c '^dns_nameservers ' '$D')\" = 1 ] && grep -qx 'dns_nameservers 127.0.0.1' '$D'"
+assert "...squid started from the derived config" "[ '$CONF_USED' = '$D' ]"
+assert "...a failed lookup remembered 5 s, not a minute (the resolver restarts when a domain relay changes)" "grep -qx 'negative_dns_ttl 5 seconds' '$D'"
+run_entry resolver-dns AIDC_SQUID_RESOLVER=127.0.0.1 AIDC_DNS_SERVERS="10.0.0.1"
+assert "with the session's own resolvers too: still the resolver alone (it passes names on to them)" \
+    "[ \"\$(grep -c '^dns_nameservers ' '$SCRATCH/resolver-dns/derived.conf')\" = 1 ] && grep -qx 'dns_nameservers 127.0.0.1' '$SCRATCH/resolver-dns/derived.conf'"
+run_entry resolver-bad "AIDC_SQUID_RESOLVER=127.0.0.1;x"
+assert "a resolver that is not an address is refused" "[ '$RC' != 0 ] && [ -z '$CONF_USED' ]"
+run_entry relays-public AIDC_PUBLIC_ONLY=1 AIDC_SQUID_RESOLVER=127.0.0.1 AIDC_SQUID_RELAYS=/var/aidc/names/relay/relays
+D="$SCRATCH/relays-public/derived.conf"
+assert "public-only with the resolver: it starts (the resolver stands in for the Quad9 line)" "[ '$CONF_USED' = '$D' ]"
+assert "relayed names are looked up by the relay helper, from the relays file" \
+    "grep -q '^external_acl_type aidc_relays .*%DST /usr/local/bin/aidc-relay-helper /var/aidc/names/relay/relays\$' '$D'"
+assert "...and allowed before the public-only refusal" \
+    "[ \$(line_of '$D' '^http_access allow aidc_relayed') -lt \$(line_of '$D' '^http_access deny aidc_not_public') ]"
+assert "...after the malware and TLD refusals" \
+    "[ \$(line_of '$D' '^http_access deny malware_domains') -lt \$(line_of '$D' '^http_access allow aidc_relayed') ] && [ \$(line_of '$D' '^http_access deny bad_tld') -lt \$(line_of '$D' '^http_access allow aidc_relayed') ]"
+assert "...and after the port refusals (CONNECT to 443 only)" \
+    "[ \$(line_of '$D' '^http_access deny CONNECT !SSL_ports') -lt \$(line_of '$D' '^http_access allow aidc_relayed') ]"
+run_entry relays-mcp AIDC_MCP_DENY=10.0.0.16:7878 AIDC_SQUID_RESOLVER=127.0.0.1 AIDC_SQUID_RELAYS=/var/aidc/names/relay/relays
+assert "aidc-mcp stays refused ahead of a relayed name" \
+    "[ \$(line_of '$SCRATCH/relays-mcp/derived.conf' '^http_access deny aidc_mcp') -lt \$(line_of '$SCRATCH/relays-mcp/derived.conf' '^http_access allow aidc_relayed') ]"
+run_entry relays-noresolver AIDC_SQUID_RELAYS=/var/aidc/names/relay/relays
+assert "relays without the resolver are refused (a relayed name would resolve outside its relay)" "[ '$RC' != 0 ] && [ -z '$CONF_USED' ]"
+run_entry relays-relative AIDC_SQUID_RESOLVER=127.0.0.1 AIDC_SQUID_RELAYS=relays
+assert "a relays file that is not an absolute path is refused" "[ '$RC' != 0 ] && [ -z '$CONF_USED' ]"
+
+echo "=== the resolver in squid's container (Docker) ==="
+printf 'print STDERR "stub resolver\\n"; open my $f, ">>", $ENV{RES_MARK} or die; print $f "started\\n"; close $f; sleep 30;\n' > "$SCRATCH/res-stub.pl"
+run_entry self AIDC_SQUID_RESOLVER=127.0.0.1 AIDC_SQUID_SELF_RESOLVER=1 AIDC_SQUID_RESOLVER_BIN="$SCRATCH/res-stub.pl" RES_MARK="$SCRATCH/self/mark"
+sleep 1
+assert "it starts the resolver before squid" "grep -qx started '$SCRATCH/self/mark'"
+assert "...and squid from the derived config, through it" "[ '$CONF_USED' = '$SCRATCH/self/derived.conf' ] && grep -qx 'dns_nameservers 127.0.0.1' '$SCRATCH/self/derived.conf'"
+run_entry self-bad AIDC_SQUID_RESOLVER=10.0.0.1 AIDC_SQUID_SELF_RESOLVER=1 AIDC_SQUID_RESOLVER_BIN="$SCRATCH/res-stub.pl" RES_MARK="$SCRATCH/self-bad/mark"
+assert "its own resolver while squid is told another address: refused" "[ '$RC' != 0 ] && [ -z '$CONF_USED' ] && [ ! -e '$SCRATCH/self-bad/mark' ]"
+
+echo "=== the relay helper ==="
+mkdir -p "$SCRATCH/helper"
+printf 'db.example\n*.sites.example.org\n' > "$SCRATCH/helper/relays"
+out=$(printf '1 db.example -\n2 x.db.example -\n3 sites.example.org -\n4 dash.sites.example.org -\n5 evilsites.example.org -\n6 DASH.Sites.example.org. -\n7 github.com -\n' \
+    | perl "$AIDC_ROOT/proxy/squid/aidc-relay-helper.pl" "$SCRATCH/helper/relays" | paste -sd' ' -)
+assert "a host is that name only; a domain is the domain and every name under it, in any case" \
+    "[ '$out' = '1 OK 2 ERR 3 OK 4 OK 5 ERR 6 OK 7 ERR' ]"
+out=$(printf '1 db.example -\n' | perl "$AIDC_ROOT/proxy/squid/aidc-relay-helper.pl" "$SCRATCH/helper/none")
+assert "no relays file: no relays" "[ '$out' = '1 ERR' ]"
+out=$( { printf '1 db.example -\n'; sleep 1.1; printf 'other.example\n' > "$SCRATCH/helper/relays"; sleep 0.2; printf '2 db.example -\n3 other.example -\n'; } \
+    | perl "$AIDC_ROOT/proxy/squid/aidc-relay-helper.pl" "$SCRATCH/helper/relays" | paste -sd' ' -)
+assert "a changed file is read again (a relay added or removed is live)" "[ '$out' = '1 OK 2 ERR 3 OK' ]"
+
 echo
 echo "squid entrypoint: ${PASS} passed, ${FAIL} failed"
 [ "$FAIL" -eq 0 ]

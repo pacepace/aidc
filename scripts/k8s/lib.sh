@@ -405,7 +405,9 @@ k8s_kubeconfig_api_ip() {
 k8s_cluster_side_ip() {
     local ip="$1" api_ip src=""
     K8S_CLUSTER_SIDE="" K8S_CLUSTER_SIDE_IP="$1"
-    if aidc_local_ipv4s | grep -qxF "$ip"; then
+    # This machine: one of its addresses, or loopback (a name in /etc/hosts for this machine, as
+    # 127.0.1.1 is on Debian and Ubuntu, found live 2026-12-04).
+    if case "$ip" in 127.*) true ;; *) false ;; esac || aidc_local_ipv4s | grep -qxF "$ip"; then
         api_ip=$(k8s_kubeconfig_api_ip)
         [ -z "$api_ip" ] || src=$(aidc_route_src "$api_ip")
         if [ -z "$src" ]; then

@@ -24,11 +24,14 @@ aidc egress <session> <subcommand> [args]     (kubernetes backend)
 
 Let the session reach one TCP destination this machine can reach -- a database on
 the LAN or a VPN -- without giving it a route out. The session connects to the same
-host:port it would outside; a relay in the cluster forwards to that one address and
-port, and every connection is logged to the session's audit trail.
+host:port it would outside, directly or through its proxy (HTTPS_PROXY); a relay in the
+cluster forwards to that one address and port, and every connection is logged to the
+session's audit trail.
 
 Subcommands:
-  add   <host:port>   relay a destination (resolved on this machine now)
+  add   <host:port>   relay a destination (resolved on this machine now);
+                      '*.<domain>:<port>' relays the domain and every name under it
+                      to its own name's address
   rm    <host:port>   stop relaying it
   ls                  list the session's relays
   clear               remove every relay of the session
@@ -62,6 +65,17 @@ names_now() {
         || die "the relay is in place, but its name could not be written into ${NAME}'s names responder; run the command again"
 }
 
+# proxy_relays: whether the session's squid takes its relays (a proxy made from 2.0.0-beta.13 on,
+# or brought along by aidc upgrade). An older one serves relayed names to direct clients only, and
+# no domain relay at all. Unknown (the cluster did not answer) counts as yes: nothing to advise.
+proxy_relays() {
+    local v
+    v=$(k8s_get "$ns" deployment "${NAME}-proxy" \
+        -o 'jsonpath={.spec.template.spec.containers[?(@.name=="squid")].env[?(@.name=="AIDC_SQUID_RELAYS")].value}' 2>/dev/null) \
+        || return 0
+    [ -n "$v" ]
+}
+
 # apply_relay <host> <ip> <kind> <port>...: make or re-make the relay.
 apply_relay() {
     local host="$1" ip="$2" kind="$3" audit sel
@@ -80,7 +94,7 @@ apply_relay() {
 remove_relay() {
     local n
     n=$(k8s_relay_name "$NAME" "$1")
-    k8s_kubectl -n "$ns" delete "deployment/${n}" "service/${n}" "networkpolicy/${n}" "networkpolicy/${n}-dev" \
+    k8s_kubectl -n "$ns" delete "deployment/${n}" "service/${n}" "networkpolicy/${n}" "networkpolicy/${n}-dev" "networkpolicy/${n}-proxy" \
         --ignore-not-found >&2 || die "the cluster did not remove the relay for ${1}"
 }
 
@@ -109,8 +123,12 @@ do_add() {
     apply_relay "$host" "$ip" "${kind:-live}" $ports "$want"
     names_now
     info "egress: $(k8s_relay_reach_as "$NAME" "$host"):${want} -> ${ip}:${want} (live; every connection logged to the audit trail)"
-    if ! k8s_names_wait "$ns" "$NAME" "$(k8s_relay_reach_as "$NAME" "$host")" 30; then
-        info "WARNING: $(k8s_relay_reach_as "$NAME" "$host") does not resolve in ${NAME} yet; it should within a minute"
+    if ! proxy_relays; then
+        info "WARNING: ${NAME}'s proxy is from before aidc 2.0.0-beta.13: it is reached directly only (not through the proxy settings)$(aidc_egress_is_wild "$host" && printf ', and a domain relay not at all'); aidc upgrade ${NAME} brings its proxy along"
+        return 0
+    fi
+    if ! k8s_names_wait "$ns" "$NAME" "$(aidc_egress_apex "$(k8s_relay_reach_as "$NAME" "$host")")" 30; then
+        info "WARNING: $(aidc_egress_apex "$(k8s_relay_reach_as "$NAME" "$host")") does not resolve in ${NAME} yet; it should within a minute"
     fi
 }
 

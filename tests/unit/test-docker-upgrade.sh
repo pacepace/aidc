@@ -53,6 +53,10 @@ case "$*" in
         ref="$3"; role="${ref#aidc/}"; role="${role%%:*}"
         [ "$role" = "${D_NO_IMAGE:-}" ] && exit 1
         echo "sha256:new-${role}"; exit 0 ;;
+    # squid's environment: its own resolver once it has been made (again) by this version
+    "inspect aidc-demo-squid --format {{range .Config.Env}}{{println .}}{{end}}")
+        { [ -f "$D_STATE/squid" ] || [ "${D_WITH_RESOLVER:-}" = 1 ]; } && echo AIDC_SQUID_SELF_RESOLVER=1; exit 0 ;;
+    "exec -i -u 0 aidc-demo-squid perl -e "*) cat > "$D_STATE/targets"; exit 0 ;;
     "inspect aidc-demo-"*" --format {{.Image}}")
         ct="$2"; role="${ct#aidc-demo-}"
         [ "$role" = dev ] && role=dev-base
@@ -70,6 +74,8 @@ case "$*" in
     "inspect aidc-demo-squid") exit 0 ;;
     "inspect --format {{.State.Health.Status}} aidc-demo-squid") echo "${D_SQUID_HEALTH:-healthy}"; exit 0 ;;
     "ps "*"fwd"*) exit 0 ;;
+    "ps -a --filter label=aidc.session=demo --filter label=aidc.egress "*)
+        [ -z "${D_RELAY:-}" ] || echo "aidc-demo-egressx-db-example|adhoc|db.example|10.0.0.5|5432|running"; exit 0 ;;
     ps*) echo 0123456789ab; exit 0 ;;
 esac
 exit 1
@@ -86,11 +92,26 @@ stub_tools "$SCRATCH/bin"
     || { echo "FAIL: docker or kubectl is not the stub; refusing to run"; exit 1; }
 
 COMPOSE="$SCRATCH/home/.local/state/aidc/sessions/demo.yaml"
+# A session's compose file as aidc renders it, cut to what upgrade reads: from before squid had
+# its own resolver (aidc 2.0.0-beta.13), or with it (D_WITH_RESOLVER=1).
 write_compose() {
     cat > "$COMPOSE" <<'COMPOSE_DOCKER_UPGRADE_u9'
+name: aidc-demo
+
+volumes:
+  blocklist:
+    name: aidc-demo-blocklist
 services:
   squid:
     image: aidc/squid:v0.0.1
+    environment:
+      AIDC_DNS_SERVERS: ""
+      AIDC_MCP_DENY: "127.0.0.1:7878"
+    volumes:
+      - blocklist:/etc/squid:rw
+      - squid-log:/var/log/squid
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck.sh"]
   refresher:
     image: aidc/refresher:v0.0.1
   policy:
@@ -100,11 +121,16 @@ services:
   dev:
     image: aidc/dev-base:v0.0.1
 COMPOSE_DOCKER_UPGRADE_u9
+    if [ "${D_WITH_RESOLVER:-}" = 1 ]; then
+        bash -c '. "$1/scripts/lib/common.sh"; aidc_compose_add_resolver "$2"' _ "$AIDC_ROOT" "$COMPOSE" \
+            || { echo "FAIL: could not write the fixture with the resolver"; exit 1; }
+    fi
     chmod 600 "$COMPOSE"
 }
 export D_LOG="$SCRATCH/docker.log" D_STATE="$SCRATCH/state"
 run() {
-    : > "$D_LOG"; rm -f "$D_STATE"/*; write_compose
+    : > "$D_LOG"; rm -f "$D_STATE"/*
+    (for a in "$@"; do case "$a" in D_WITH_RESOLVER=1) export D_WITH_RESOLVER=1 ;; esac; done; write_compose)
     env -i PATH="$SCRATCH/bin:/usr/bin:/bin" HOME="$SCRATCH/home" AIDC_HOST_HOME="$SCRATCH/home" \
         AIDC_SCRIPTS="$AIDC_ROOT/scripts" AIDC_ROOT="$AIDC_ROOT" AIDC_VERSION_TAG="$VER" \
         D_LOG="$D_LOG" D_STATE="$D_STATE" "$@" \
@@ -113,7 +139,7 @@ run() {
 }
 
 echo "=== a session on an older version: proxy sidecars first, then the dev container ==="
-out=$(run)
+out=$(run D_WITH_RESOLVER=1)
 assert_has "exit 0" "exit=0" "$out"
 assert_eq "the stale sidecars are recreated in one call, before the dev container" \
     "up -d --force-recreate --no-deps squid refresher policy audit|up -d --force-recreate --no-deps dev" \
@@ -124,10 +150,29 @@ assert_has "...and the dev image" "image: aidc/dev-base:${VER}" "$(cat "$COMPOSE
 assert_has "it says the proxy is on this version" "proxy of demo is on aidc ${VER}" "$out"
 assert_has "it says the sidecars are replaced, and that their state is kept" \
     "the proxy sidecars (squid refresher policy audit) are replaced first" "$out"
+assert_has "its relays are told to squid's resolver (none here)" "exec -i -u 0 aidc-demo-squid perl -e" "$(cat "$D_LOG")"
+
+echo "=== a session made before squid had its own resolver (owner ruling 2026-12-04) ==="
+out=$(run D_PROXY_NEW=1 D_RELAY=1)
+assert_has "exit 0" "exit=0" "$out"
+assert_eq "squid is made again to run its resolver, its image current or not" \
+    "up -d --force-recreate --no-deps squid|up -d --force-recreate --no-deps dev" \
+    "$(grep -oE 'up -d --force-recreate --no-deps .*' "$D_LOG" | paste -sd'|')"
+assert_has "...saying so" "demo's proxy gets its own resolver, so its relays are reached through it too" "$out"
+assert_eq "squid's service gains it as a new session's has it" \
+    '{"env":{"AIDC_SQUID_RESOLVER":"127.0.0.1","AIDC_SQUID_SELF_RESOLVER":"1","AIDC_RESOLVER_UPSTREAM":"9.9.9.9 149.112.112.112"},"sysctls":{"net.ipv4.ip_unprivileged_port_start":"0"},"vol":"names:/var/aidc/names","names":"aidc-demo-names"}' \
+    "$(yq -o=json -I=0 '{"env": (.services.squid.environment | with_entries(select(.key | test("RESOLVER")))), "sysctls": .services.squid.sysctls, "vol": (.services.squid.volumes[] | select(test("^names:"))), "names": .volumes.names.name}' "$COMPOSE")"
+tmpl=$(awk '/^  squid:$/ { s = 1; next } s && /^  [a-z]/ { exit } s' "$AIDC_ROOT/proxy/compose.yaml.template")
+assert_eq "...the same lines the template gives squid" "" \
+    "$(for l in 'AIDC_SQUID_RESOLVER: "127.0.0.1"' 'AIDC_SQUID_SELF_RESOLVER: "1"' 'net.ipv4.ip_unprivileged_port_start: "0"' '- names:/var/aidc/names'; do printf '%s\n' "$tmpl" | grep -qF -- "$l" || echo "template lacks: $l"; grep -qF -- "$l" "$COMPOSE" || echo "upgrade lacks: $l"; done)"
+assert_eq "...still 0600" 600 "$(stat -c %a "$COMPOSE" 2>/dev/null || stat -f %Lp "$COMPOSE")"
+assert_eq "the session's relays are told to the resolver" "db.example aidc-demo-egressx-db-example" "$(cat "$D_STATE/targets")"
+out=$(run D_PROXY_NEW=1 D_WITH_RESOLVER=1)
+assert_eq "a second upgrade adds nothing more" 1 "$(grep -c 'AIDC_SQUID_SELF_RESOLVER' "$COMPOSE")"
 assert_has "...and the dev container is swapped" "upgraded aidc-demo-dev to aidc/dev-base:${VER}" "$out"
 
 echo "=== the proxy already current: only the dev container moves ==="
-out=$(run D_PROXY_NEW=1)
+out=$(run D_PROXY_NEW=1 D_WITH_RESOLVER=1)
 assert_eq "only the dev container is recreated" "up -d --force-recreate --no-deps dev" \
     "$(grep -oE 'up -d --force-recreate --no-deps .*' "$D_LOG" | paste -sd'|')"
 assert_not_has "...nothing said of the proxy" "proxy sidecars" "$out"
@@ -135,7 +180,7 @@ assert_eq "...yet the compose file names the sidecars by this version's tag (the
     "$(grep -cE "image: aidc/(squid|refresher|policy|audit):${VER}\$" "$COMPOSE")"
 
 echo "=== everything already current: nothing to do ==="
-out=$(run D_START=new)
+out=$(run D_START=new D_WITH_RESOLVER=1)
 assert_has "dev current and every sidecar current: nothing to do" "demo is already on this version's images" "$out"
 assert_not_has "...nothing recreated" "force-recreate" "$(cat "$D_LOG")"
 assert_eq "...and the compose file names every image by this version's tag all the same" 5 \

@@ -21,6 +21,8 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/k8s/lib.sh"
 # shellcheck source=manifests.sh
 . "$AIDC_SCRIPTS/k8s/manifests.sh"
+# shellcheck source=net.sh
+. "$AIDC_SCRIPTS/k8s/net.sh"
 # shellcheck source=../lib/testament.sh
 . "$AIDC_SCRIPTS/lib/testament.sh"
 
@@ -81,14 +83,24 @@ patch=$(printf '%s' "$sts" | jq -c --arg img "$img" --arg at "$(date -u +%Y-%m-%
 printf '%s' "$patch" | jq -e '[.spec.template.spec.containers[].name] | index("dev")' >/dev/null 2>&1 \
     || die "session '${NAME}' has no dev container on aidc's dev-base image: create it again (aidc kill ${NAME}; aidc create ${NAME})"
 # The proxy Deployment the same way: every container and init container on one of aidc's proxy
-# images moves to this version's tag in its own registry path, with a restartedAt stamp.
+# images moves to this version's tag in its own registry path, with a restartedAt stamp. A proxy
+# made before a relayed name went through squid (owner ruling 2026-12-04) gets what that needs
+# too, as manifests.sh renders it: the names container's two resolvers, and squid's resolver,
+# relays file and the names folder. These are how this version works, not settings the session
+# was made with: the resolvers' upstream is the one squid already had (AIDC_DNS_SERVERS, else
+# Quad9).
 proxy=$(k8s_get "$ns" deployment "${NAME}-proxy" -o json) \
     || die "cannot read ${NAME}'s proxy: the cluster did not answer (${proxy}); nothing changed"
 [ -n "$proxy" ] || die "session '${NAME}' has no proxy in ${ns}: create it again (aidc kill ${NAME}; aidc create ${NAME})"
 proxy_cur=$(printf '%s' "$proxy" | jq -r '[.spec.template.spec.containers[]? | select((.image // "") | test("/aidc/squid:")) | .image][0] // ""' 2>/dev/null || true)
-proxy_patch=$(printf '%s' "$proxy" | jq -c --arg tag "$AIDC_VERSION_TAG" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
+proxy_dns=$(printf '%s' "$proxy" | jq -r '[.spec.template.spec.containers[]? | select(.name == "squid") | .env[]? | select(.name == "AIDC_DNS_SERVERS") | .value][0] // ""' 2>/dev/null || true)
+proxy_patch=$(printf '%s' "$proxy" | jq -c --arg tag "$AIDC_VERSION_TAG" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --argjson ncmd "$(k8s_names_command)" --argjson senv "[${K8S_SQUID_RELAY_ENV}]" --argjson smount "${K8S_SQUID_NAMES_MOUNT}" \
+    --arg up "$(aidc_names_upstream kubernetes "$proxy_dns")" '
     def aidc: [.[]? | select((.image // "") | test("/aidc/(squid|refresher|policy|audit|forwarder):"))
-        | {name: .name, image: (.image | sub(":[^:/]+$"; ":" + $tag))}];
+        | {name: .name, image: (.image | sub(":[^:/]+$"; ":" + $tag))}
+        + (if .name == "names" then {command: $ncmd, env: [{name: "AIDC_NAMES_SESSION", value: "1"}, {name: "AIDC_RESOLVER_UPSTREAM", value: $up}]}
+           elif .name == "squid" then {env: $senv, volumeMounts: [$smount]} else {} end)];
     {spec: {template: {metadata: {annotations: {"kubectl.kubernetes.io/restartedAt": $at}},
         spec: {containers: (.spec.template.spec.containers | aidc),
                initContainers: (.spec.template.spec.initContainers | aidc)}}}}
@@ -128,6 +140,9 @@ k8s_kubectl -n "$ns" patch deployment "${NAME}-proxy" --type=strategic -p "$prox
 k8s_kubectl -n "$ns" rollout status "deployment/${NAME}-proxy" --timeout="${AIDC_K8S_READY_WAIT:-600}s" >/dev/null 2>&1 \
     || die "${NAME}'s proxy did not come back on aidc ${AIDC_VERSION_TAG}; its dev pod is left as it is (see: kubectl -n ${ns} describe pod -l aidc/session=${NAME},app=proxy)"
 info "proxy of ${NAME} is on aidc ${AIDC_VERSION_TAG}"
+# Its relays the same way: on this version's forwarder, with what reaching them through squid
+# needs (net.sh), and their names written as this version's names container reads them.
+k8s_relays_refresh "$ns" "$NAME" || die "${NAME}'s proxy is on aidc ${AIDC_VERSION_TAG}, but its relays could not be brought along (above): run aidc upgrade ${NAME} again"
 k8s_kubectl -n "$ns" patch statefulset "${NAME}-dev" --type=strategic -p "$patch" </dev/null >/dev/null \
     || die "the cluster did not take the new image; the proxy is on aidc ${AIDC_VERSION_TAG}, the dev pod is left as it is: run aidc upgrade ${NAME} again"
 info "rolling ${NAME}'s dev pod onto ${img}"

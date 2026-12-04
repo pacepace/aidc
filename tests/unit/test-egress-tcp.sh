@@ -208,6 +208,23 @@ case "$empty" in
     *) echo "  PASS: no relays when none are declared"; PASS=$((PASS + 1)) ;;
 esac
 
+
+echo "=== a domain relay: *.<domain> (owner ruling 2026-12-04) ==="
+ok "*.example.org:443 parses" aidc_egress_parse '*.Sites.Example.org:443'
+eq "...lower-cased, the star kept" '*.sites.example.org|443' "$(aidc_egress_parse '*.Sites.Example.org:443' && printf '%s|%s' "$AIDC_EGRESS_HOST" "$AIDC_EGRESS_PORT")"
+notok "a top-level domain alone is refused" aidc_egress_parse '*.org:443'
+notok "an address has no names under it" aidc_egress_parse '*.10.0.0.1:443'
+notok "a star anywhere else is refused" aidc_egress_parse 'a.*.example.org:443'
+notok "...and a bare star" aidc_egress_parse '*:443'
+notok "...and a star inside a label" aidc_egress_parse '*x.example.org:443'
+eq "its slug starts with a hyphen, apart from the domain's own name's" "-sites-example-org|sites-example-org" \
+    "$(aidc_egress_slug '*.sites.example.org')|$(aidc_egress_slug sites.example.org)"
+eq "it is resolved by its domain's own name" "sites.example.org" "$(aidc_egress_apex '*.sites.example.org')"
+eq "...a host by itself" "db.example" "$(aidc_egress_apex db.example)"
+eq "it is reached as its names, as given" '*.sites.example.org' "$(aidc_egress_reach_as demo '*.sites.example.org')"
+msg=$(PATH=/nonexistent aidc_egress_resolve_explained '*.sites.example.org' 2>&1 >/dev/null)
+eq "a failed lookup names the domain it asked for" "cannot resolve *.sites.example.org: no resolver tool here (needs getent or python3)" "$msg"
+
 echo
 echo "egress_tcp: ${PASS} passed, ${FAIL} failed"
 [ "$FAIL" -eq 0 ]

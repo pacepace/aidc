@@ -37,6 +37,8 @@ trap '' PIPE
 . "$AIDC_SCRIPTS/lib/config.sh"
 # shellcheck source=lib/testament.sh
 . "$AIDC_SCRIPTS/lib/testament.sh"
+# shellcheck source=lib/egress.sh
+. "$AIDC_SCRIPTS/lib/egress.sh"
 
 # testament's newest release into the session (lib/testament.sh: only when configured; never
 # fails the upgrade), through these two: a file into the dev container, a command as its user.
@@ -115,13 +117,20 @@ fi
 OLD_DIGEST=$(docker inspect "$DEV_CT" --format '{{.Image}}' 2>/dev/null || true)
 # The proxy sidecars the session has, and those on another image than this version's: each one's
 # image must be here before anything changes.
+# A session made before squid had its own resolver (aidc 2.0.0-beta.13) gets it: squid's service
+# in its compose file is given it (aidc_compose_add_resolver, just before the recreate), and squid
+# is recreated to run it, its image current or not.
+ADD_RESOLVER=0
+grep -q '^      AIDC_SQUID_SELF_RESOLVER: "1"$' "$COMPOSE_FILE" || ADD_RESOLVER=1
 PROXY_STALE=""
 for role in $AIDC_PROXY_ROLES; do
     ct="$(container_name "$NAME" "$role")"
     have=$(docker inspect "$ct" --format '{{.Image}}' 2>/dev/null) || continue
     want=$(docker image inspect "aidc/${role}:${AIDC_VERSION_TAG}" --format '{{.Id}}' 2>/dev/null || true)
     [ -n "$want" ] || die "no local image found for aidc/${role}:${AIDC_VERSION_TAG}; run 'aidc rebuild --backend docker' first"
-    [ "$have" = "$want" ] || PROXY_STALE="${PROXY_STALE:+${PROXY_STALE} }${role}"
+    if [ "$have" != "$want" ] || { [ "$ADD_RESOLVER" = 1 ] && [ "$role" = squid ]; }; then
+        PROXY_STALE="${PROXY_STALE:+${PROXY_STALE} }${role}"
+    fi
 done
 # The compose file names every image by this version's tag, whether or not a container moves: a
 # release can leave an image byte-for-byte the same under a new tag (nothing in it changed), and a
@@ -229,6 +238,11 @@ if [ "$LEGACY_AUTH_MOUNTS" -eq 1 ]; then
     fi
 fi
 
+if [ "$ADD_RESOLVER" = 1 ]; then
+    aidc_compose_add_resolver "$COMPOSE_FILE" \
+        || die "could not give ${COMPOSE_FILE} squid's resolver; recreate the session instead (aidc kill ${NAME} && aidc create ${NAME} ...)"
+    info "${NAME}'s proxy gets its own resolver, so its relays are reached through it too"
+fi
 # The create-time compose file pins every image at the tag current back then; left alone,
 # --force-recreate would bring a container back on that OLD tag.
 pin_compose strict
@@ -260,6 +274,9 @@ if [ -n "$PROXY_STALE" ]; then
             || die "${SQUID_CT} is ${status:-not answering} on aidc ${AIDC_VERSION_TAG}, so the session has no network; its dev container is left as it is (docker logs ${SQUID_CT})"
     fi
     info "proxy of ${NAME} is on aidc ${AIDC_VERSION_TAG}"
+    # Its relays, told to the resolver (its names volume keeps them; a squid given its resolver by
+    # this upgrade starts with none).
+    aidc_egress_names_sync "$NAME" || info "WARNING: ${NAME}'s relays are reached directly, but not through its proxy yet (above): aidc egress ${NAME} ls, then rm and add one"
 fi
 
 info "swapping ${DEV_CT} onto ${NEW_TAG}"

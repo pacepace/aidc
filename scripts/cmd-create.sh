@@ -455,6 +455,7 @@ if [ -n "$_etcp_specs" ]; then
         aidc_egress_parse "$_spec" || die "invalid --egress-tcp/egress_tcp entry: ${_spec}"
         _ip=$(aidc_egress_resolve_explained "$AIDC_EGRESS_HOST") || \
             die "egress_tcp: ${AIDC_EGRESS_HOST} has no address to relay to"
+        aidc_docker_side_ip "$_ip"; _ip="$AIDC_DOCKER_SIDE_IP"
         if _why=$(aidc_egress_refusal "$_ip" "$AIDC_EGRESS_PORT" "$_etcp_deny"); then
             die "egress_tcp: refusing ${_spec}: ${_why}"
         fi
@@ -995,7 +996,11 @@ EOFDNS
     info "dns: ${DNS_SERVERS} (overriding Quad9 default for this session)"
 fi
 unset _dns_list _ip
-export DNS_SERVERS DNS_BLOCK
+# squid's resolver (aidc-squid-resolver, in its container) passes the names it does not answer itself on to Quad9, or,
+# with the session's own servers, to Docker's DNS, which forwards to them with the failover squid's
+# own resolver lacks (proxy/squid/aidc-entrypoint.sh says why).
+RESOLVER_UPSTREAM=$(aidc_names_upstream docker "$DNS_SERVERS")
+export DNS_SERVERS DNS_BLOCK RESOLVER_UPSTREAM
 
 # ---- keep the dev container away from aidc-mcp (MCP-12) ---------------------
 #
@@ -1222,6 +1227,9 @@ while [ $i -lt 60 ]; do
     sleep 1
 done
 [ "$HEALTHY" -eq 1 ] || die "squid did not become healthy within 60s"
+# Its relays, told to squid's resolver, so a relayed name reaches its relay through squid too.
+[ -z "${EGRESS_RELAY_SERVICES:-}" ] || aidc_egress_names_sync "$NAME" \
+    || info "WARNING: ${NAME}'s relays are reached directly, but not through its proxy yet (above)"
 
 # ---- wait for dev container's entrypoint to finish setup --------------------
 #

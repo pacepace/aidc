@@ -1141,9 +1141,21 @@ YAML
 #
 # The lockdown is the one measured on the reference cluster (docs/design-12-kubernetes.md,
 # "Egress"): the dev pod may open TCP 3128 to its own session's proxy and nothing else, and has
-# no DNS; the proxy pod takes connections only from its own dev pod and may reach Quad9 for DNS
-# and public addresses only. The rules live in the node's network namespace, which the Sysbox
+# no DNS; the proxy pod takes connections only from its own dev pod and may reach Quad9 for DNS,
+# public addresses, and the session's own relays (each relay's policy, k8s/net.sh). The rules live in the node's network namespace, which the Sysbox
 # dev pod does not share.
+# A session's names: the names container of its proxy pod runs aidc-names (in the forwarder image,
+# proxy/forwarder/aidc-names.sh says how), which serves the names aidc writes into the names
+# folder (k8s/net.sh, k8s_names_sync) to the dev pod, and is squid's resolver.
+# k8s_names_command: the names container's command, as a YAML flow sequence (JSON).
+k8s_names_command() { printf '["/usr/local/bin/aidc-names"]'; }
+
+# squid's side of it: its resolver, and the relays file it lets through (proxy/squid's entrypoint),
+# from the names folder, read-only.
+# JSON, which is YAML too: the render and aidc upgrade (session-upgrade.sh) use the same text.
+K8S_SQUID_RELAY_ENV='{"name": "AIDC_SQUID_RESOLVER", "value": "127.0.0.1"}, {"name": "AIDC_SQUID_RELAYS", "value": "/var/aidc/names/relay/relays"}'
+K8S_SQUID_NAMES_MOUNT='{"name": "state", "mountPath": "/var/aidc/names", "subPath": "names", "readOnly": true}'
+
 k8s_render_session() {
     # aidc's images are pulled every time (imagePullPolicy: Always): `aidc k8s build --force`
     # replaces an image under the same version tag, and a node keeping its cached copy would run
@@ -1313,23 +1325,26 @@ spec:
           # a request for a private address gets squid's 403, never reaching the policy). The
           # dev pod reaches anything else it is allowed (an --egress-tcp relay) directly, not
           # through squid, so this refuses nothing a session is meant to reach.
-          env: [{name: AIDC_DNS_SERVERS, value: "${dns_list}"}, {name: AIDC_DNS_USER_CHOSEN, value: "1"}, {name: AIDC_MCP_DENY, value: ""}, {name: AIDC_PUBLIC_ONLY, value: "1"}]
+          # A relayed name (aidc egress add) is let through to its relay: squid resolves through
+          # the names container's resolver on 127.0.0.1, which answers it with the relay, and
+          # reads the session's relays from the names folder (K8S_SQUID_RELAY_ENV).
+          env: [{name: AIDC_DNS_SERVERS, value: "${dns_list}"}, {name: AIDC_DNS_USER_CHOSEN, value: "1"}, {name: AIDC_MCP_DENY, value: ""}, {name: AIDC_PUBLIC_ONLY, value: "1"}, ${K8S_SQUID_RELAY_ENV}]
           readinessProbe: {exec: {command: [/usr/local/bin/healthcheck.sh]}, periodSeconds: 10}
           # Requests keep the proxy out of the BestEffort class, first in line for eviction.
           resources: {requests: {cpu: 100m, memory: 256Mi}}
           volumeMounts:
             - {name: blocklist, mountPath: /etc/squid}
             - {name: squid-log, mountPath: /var/log/squid}
-        # The dev pod's only nameserver: dnsmasq with no upstream (--no-resolv, no server), so it
-        # answers the names aidc writes into its hosts folder (k8s/net.sh, k8s_names_sync) and
-        # refuses every other name. The folder is on the state claim, so a new proxy pod keeps it,
-        # and dnsmasq watches it (--hostsdir, inotify): a name added or removed is served within a
-        # second, and nothing restarts. --except-interface turns off dnsmasq's default of answering
-        # only its own subnet: queries come from the dev pod, through the proxy's Service.
+            - ${K8S_SQUID_NAMES_MOUNT}
+        # The dev pod's only nameserver, and squid's resolver (aidc-names says how): the
+        # names aidc writes into the names folder (k8s/net.sh, k8s_names_sync), on the state
+        # claim so a new proxy pod keeps them, served within seconds of a change, nothing else
+        # restarted.
         - name: names
           image: ${img}/forwarder:${AIDC_VERSION_TAG}
           imagePullPolicy: Always
-          command: [dnsmasq, -k, --no-resolv, --no-hosts, --no-poll, --hostsdir=/var/aidc/names, --except-interface=lo, --log-facility=-]
+          command: $(k8s_names_command)
+          env: [{name: AIDC_NAMES_SESSION, value: "1"}, {name: AIDC_RESOLVER_UPSTREAM, value: "$(aidc_names_upstream kubernetes "$dns_list")"}]
           resources: {requests: {cpu: 10m, memory: 16Mi}}
           volumeMounts: [{name: state, mountPath: /var/aidc/names, subPath: names}]
         - name: refresher
@@ -1946,7 +1961,7 @@ EOF_C01_IMGCHK_C
 #   amended, owner ruling Q-M1): it is always reachable in the cluster by its Service,
 #   aidc-mcp.<namespace>.svc:7878, from every namespace but the user's own, so no session of the
 #   user reaches it (another user's sessions reach no pod address: their egress is their own
-#   proxy, which goes to public addresses only); on the VPN/LAN through an Ingress at
+#   proxy, which goes to public addresses and their own relays only); on the VPN/LAN through an Ingress at
 #   mcp-<user>.<domain> when mcp.kubernetes.expose is `ingress` (k8s_render_mcp_expose; aidc mcp
 #   start refuses a name that resolves to a public address, which sessions' proxies reach); every
 #   path behind its bearer token. It reaches the API server and the orchestrator's callback

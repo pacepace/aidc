@@ -16,12 +16,31 @@
 # until docker's own timeout kills us with an ambiguous result.
 set -eu
 
+# With the session's resolver (AIDC_SQUID_RESOLVER), it must answer too: a squid that cannot
+# resolve serves nothing. It is asked for "aidc-health", a name it answers itself (both
+# aidc-squid-resolver and aidc-names), so this tests the resolver and not the resolvers upstream.
+# Any answer with the query's id will do. (AIDC_HEALTH_DNS_PORT and AIDC_HEALTH_SQUID_PORT are for
+# tests/unit/test-squid-entrypoint.sh.)
+if [ -n "${AIDC_SQUID_RESOLVER:-}" ]; then
+    AIDC_SQUID_RESOLVER="$AIDC_SQUID_RESOLVER" perl -MIO::Socket::INET -e '
+        $SIG{ALRM} = sub { exit 1 };
+        alarm 3;
+        my $s = IO::Socket::INET->new(PeerAddr => $ENV{AIDC_SQUID_RESOLVER}, PeerPort => ($ENV{AIDC_HEALTH_DNS_PORT} || 53), Proto => "udp") or exit 1;
+        # id 0x6169, recursion desired, one question: "aidc-health" A IN
+        my $q = pack("n6", 0x6169, 0x0100, 1, 0, 0, 0) . chr(11) . "aidc-health" . chr(0) . pack("n2", 1, 1);
+        $s->send($q) or exit 1;
+        my $a;
+        defined $s->recv($a, 512) or exit 1;
+        exit(length($a) >= 12 && unpack("n", $a) == 0x6169 ? 0 : 1);
+    ' || exit 1
+fi
+
 exec perl -MIO::Socket::INET -e '
     $SIG{ALRM} = sub { exit 1 };
     alarm 3;
     my $sock = IO::Socket::INET->new(
         PeerAddr => "127.0.0.1",
-        PeerPort => 3128,
+        PeerPort => ($ENV{AIDC_HEALTH_SQUID_PORT} || 3128),
         Proto    => "tcp",
         Timeout  => 3,
     ) or exit 1;

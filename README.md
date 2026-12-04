@@ -269,14 +269,32 @@ certificate names that host). Every connection is logged to a file named after t
 the session's audit dir. A bare IP works too; the session then reaches it by the relay's
 name, which `aidc egress <s> ls` shows.
 
+A relay is reached through the session's proxy too, so a tool that sends its traffic through
+the proxy settings (`HTTPS_PROXY`: curl, Node, Python, an MCP client) gets there without a
+`NO_PROXY` entry: the proxy resolves a relayed name to its relay, not to the address outside,
+and lets it through.
+
+To reach every name under a domain on one address (a reverse proxy serving many sites, say),
+relay the domain:
+
+```bash
+aidc egress api add '*.internal.example:443'    # internal.example and every name under it
+```
+
+The domain's own name is resolved on the host, and every name under it goes to that one address
+and port. On Kubernetes those names resolve in the session as well. On Docker they are reached
+through the proxy only (Docker's DNS has no wildcard), which is how HTTP clients reach them; a
+client that ignores the proxy settings needs each name relayed on its own.
+
 | | `aidc restart` | `aidc upgrade` | `aidc kill` |
 |---|---|---|---|
 | declared (`--egress-tcp` / `egress_tcp:`) | survives | survives | removed; comes back on `create` |
 | live (`aidc egress … add`) | survives | survives | removed |
 
 What it opens, precisely: that address, those ports, nothing else — much narrower than
-`--network` or `--egress direct`. That traffic doesn't pass through squid, so the blocklist
-and taint detection don't see it; the connection log is the record. The relay refuses
+`--network` or `--egress direct`. A direct connection doesn't pass through squid, so the
+blocklist and taint detection don't see it; the connection log is the record (a proxied one is
+in squid's log too). The relay refuses
 aidc-mcp's own address and port, and loopback.
 
 `egress_tcp` is operator-only: a repo's own `.aidc/config.yaml` can't open it (see
@@ -622,7 +640,7 @@ orchestrator:
 
 **Step 2 — Make sure the orchestrator can reach `aidc mcp`,** and aidc can reach the callback URL. Check `aidc mcp status` for the bind address and port.
 
-**Step 3 — Register aidc as an MCP server in the orchestrator:** URL `http://<your-overlay-ip>:7878/mcp`, bearer from `aidc mcp token show`. aidc reads the same token from `~/.config/aidc/mcp-token` at call time when it POSTs back, so `aidc mcp token rotate` takes effect on the next callback.
+**Step 3 — Register aidc as an MCP server in the orchestrator:** URL `http://<your-overlay-ip>:7878/mcp`, bearer from `aidc mcp token show`. aidc reads the same token from `~/.config/aidc/mcp-token` at call time when it POSTs back, so `aidc mcp token rotate` takes effect on the next callback. Your cluster MCP server has its own token (`~/.config/aidc/mcp-token-kubernetes`, `aidc mcp token show --backend kubernetes`): an orchestrator tells the servers' replies apart by their tokens, so one with both servers registered needs them different.
 
 **Step 4 — Verify.** Ask the orchestrator's agent to call `session_invoke_async` with a short question on a running session. It confirms the launch; when the task finishes the result appears in the conversation without further prompting.
 
@@ -805,7 +823,7 @@ with `aidc git approve|deny`.
 | `aidc attach <name>` | Into the session's tmux as `vscode`: `docker exec` on Docker, `kubectl exec` in a cluster (found where it lives). |
 | `aidc proxy <name> {add\|rm\|ls\|clear}` | Manage adhoc host->container port forwards (not persisted across restart/kill). On Kubernetes: tunnels to this machine, which come back after a restart; `up` starts the declared ones here. |
 | `aidc network <name> {add\|rm\|ls}` | Attach a running session's dev container to another docker bridge so it can reach that stack's services by name. Survives `restart`, not `upgrade`/`kill` — use `create --network` for permanent. Widens the sandbox: see "Reaching another stack's services". |
-| `aidc egress <name> {add\|rm\|ls\|clear}` | Let a running session reach a TCP `host:port` the host can reach (a database over ZeroTier). Survives `restart` and `upgrade`, not `kill`; use `create --egress-tcp` or `egress_tcp:` for permanent. |
+| `aidc egress <name> {add\|rm\|ls\|clear}` | Let a running session reach a TCP `host:port` the host can reach (a database over ZeroTier), directly or through its proxy; `'*.domain:port'` relays a domain and every name under it. Survives `restart` and `upgrade`, not `kill`; use `create --egress-tcp` or `egress_tcp:` for permanent. |
 | `aidc logs <name> [--component dev\|squid\|refresher\|policy\|audit]` | Tail logs. |
 | `aidc refresh <name>` | Force a blocklist refresh. |
 | `aidc restart <name>` | Restart the dev container in place from its existing image (proxy stack stays; adhoc forwards do NOT survive). Does **not** pick up image rebuilds — use `upgrade` for that. |
@@ -1358,12 +1376,15 @@ aidc mcp stop               # tear down
 **On Kubernetes** (`backend: kubernetes` in your config, or `--backend kubernetes`) the same
 verbs run your own server in your namespace, so your sessions keep answering while your
 machines are off. `aidc mcp start` puts its token in a Secret in your namespace: the one in
-`~/.config/aidc/mcp-token` on this machine (mode 0600), the same the Docker server takes, made
-when there is none and never written over by a start (a Secret holding another is replaced,
-and a running server restarted). So both servers, and every caller, share one token. Starting
-your cluster server from more than one machine needs the same token file on each (copy it): a
-start from a machine with another token replaces the Secret, and callers using the first are
-refused. `aidc mcp token show` prints the file's token. It makes its state claim (`aidc-mcp-state`, on
+`~/.config/aidc/mcp-token-kubernetes` on this machine (mode 0600), its own and not the Docker
+server's (`~/.config/aidc/mcp-token`): an orchestrator tells the two servers' replies apart by
+their tokens, and refused every reply while they shared one. A start makes the file when there is
+none, from the Secret when the server has one already (so its token, and the orchestrator entry
+using it, are kept), and never writes over it (a Secret holding another is replaced, and a
+running server restarted). Starting your cluster server from more than one machine needs the
+same file on each (a start fills it from the Secret on a machine that has none). `aidc mcp start`
+and `status` say so when the two files hold one token; `aidc mcp token rotate --backend docker`
+gives the Docker server its own. `aidc mcp token show` prints the file's token. It makes its state claim (`aidc-mcp-state`, on
 your disk's class; `kubernetes.mcp_state_size`, default 5Gi) and its config (yours, for the
 cluster), then the server: one replica of the `aidc/mcp` image from the cluster's registry
 (`aidc k8s build`), under the `aidc-mcp` ServiceAccount `aidc user add` made. It reads every
@@ -1402,7 +1423,7 @@ callback, mesh face or Postgres state store is refused, naming what to set.
 
 **Logs and telemetry:** the server logs through 3tears-observe to `aidc mcp logs`, each tool call's lines carrying one correlation id (`cid`); the access log (`access.log`) stays the record of every request. Nothing is exported unless asked: `AIDC_MCP_OTEL_ENDPOINT` (an OTLP/HTTP collector's base URL) exports one span per tool call, and `AIDC_MCP_METRICS=true` serves per-tool call counts and durations at `/metrics` behind the bearer; they need the server's `otel` and `prometheus` extras, which the default image leaves out.
 
-**Auth:** single bearer token at `~/.config/aidc/mcp-token`. Whoever has it can do anything. Dev containers cannot reach the MCP server — it's deliberately one-way.
+**Auth:** a single bearer token at `~/.config/aidc/mcp-token` (the cluster server's own at `~/.config/aidc/mcp-token-kubernetes`). Whoever has it can do anything. Dev containers cannot reach the MCP server — it's deliberately one-way.
 
 See [`docs/done/design-08-mcp-control.md`](docs/done/design-08-mcp-control.md) for the full design.
 

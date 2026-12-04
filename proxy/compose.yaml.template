@@ -25,6 +25,8 @@ volumes:
     name: aidc-${SESSION}-state
   squid-log:
     name: aidc-${SESSION}-squid-log
+  names:
+    name: aidc-${SESSION}-names
   aidc-log:
     name: aidc-${SESSION}-aidc-log
   dev-home:
@@ -59,6 +61,16 @@ services:
       AIDC_DNS_SERVERS: "${DNS_SERVERS}"
       # aidc-mcp's addr:port, denied to the dev container (MCP-12).
       AIDC_MCP_DENY: "${MCP_DENY}"
+      # squid's resolver, run in this container (proxy/squid/aidc-squid-resolver.pl): it answers
+      # each relayed name (aidc egress) with its relay and passes every other name on to
+      # AIDC_RESOLVER_UPSTREAM (Quad9, or Docker's DNS, which holds the session's dns: servers),
+      # so a relayed host is reached through squid too (owner ruling 2026-12-04).
+      AIDC_SQUID_RESOLVER: "127.0.0.1"
+      AIDC_SQUID_SELF_RESOLVER: "1"
+      AIDC_RESOLVER_UPSTREAM: "${RESOLVER_UPSTREAM}"
+    # The resolver listens on port 53 as squid's own user.
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
     dns:
 ${DNS_BLOCK}
     networks:
@@ -69,6 +81,7 @@ ${DNS_BLOCK}
     volumes:
       - blocklist:/etc/squid:rw    # blocklist.txt + state-actor-tlds.txt live here
       - squid-log:/var/log/squid
+      - names:/var/aidc/names      # the relays aidc writes (scripts/lib/egress.sh, aidc_egress_names_sync)
     healthcheck:
       test: ["CMD", "/usr/local/bin/healthcheck.sh"]
       interval: 5s

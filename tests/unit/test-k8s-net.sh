@@ -116,6 +116,8 @@ case "$*" in
     *"delete secret demo-expose-"*) [ "${K_SECRET_FAIL:-}" = 1 ] && { echo 'Error from server (Forbidden)' >&2; exit 1; } ;;
     *"get ingress demo-expose-"*"loadBalancer"*) printf '%s' "${K_LB:-}" ;;
     *"get deployment,statefulset -l"*) : ;;
+    # Whether the session's squid takes its relays: an older proxy (K_OLD_PROXY=1) does not.
+    *"get deployment demo-proxy -o jsonpath="*"AIDC_SQUID_RELAYS"*) [ "${K_OLD_PROXY:-}" = 1 ] || printf '/var/aidc/names/relay/relays' ;;
     *"get statefulset demo-dev -o jsonpath={.metadata.annotations.aidc/audit}"*) printf 'demo-audit-20261124050000' ;;
     *"get statefulset demo-dev -o jsonpath={.metadata.annotations.aidc/ports}"*) printf '%s' "${K_PORTS:-}" ;;
     *"get deployment -l aidc/session=demo,app=egress -o json"*) cat "$K_STATE/relays.json" 2>/dev/null ;;
@@ -161,7 +163,9 @@ case "$*" in
 esac
 exit 0
 IP_K8S_NET_x7
-chmod +x "$SCRATCH/bin/ip"
+# getent: sites.example.org (a domain relay's own name) is 192.0.2.80; every other name has none.
+printf '#!/bin/sh\n[ "$2" = sites.example.org ] && echo "192.0.2.80 STREAM sites.example.org"\n' > "$SCRATCH/bin/getent"
+chmod +x "$SCRATCH/bin/ip" "$SCRATCH/bin/getent"
 # curl stub: the status the page answers without a login, from $K_STATE/codes (one per call, the
 # last one repeating), logging each URL to $K_STATE/curl.log.
 cat > "$SCRATCH/bin/curl" <<'STUB'
@@ -212,12 +216,15 @@ assert_eq "its Service carries each port" '[5432,6432]' "$(yj 'select(.kind == "
 assert_eq "the relay may open only the destination's /32, on those ports" \
     '[{"to":[{"ipBlock":{"cidr":"192.168.5.20/32"}}],"ports":[{"protocol":"TCP","port":5432},{"protocol":"TCP","port":6432}]}]' \
     "$(yj 'select(.kind == "NetworkPolicy" and .metadata.name == "demo-egress-db-lan-example-org") | .spec.egress' "$r")"
-assert_eq "and takes connections only from the session's dev pod" \
-    '[{"from":[{"podSelector":{"matchLabels":{"aidc/session":"demo","app":"dev"}}}],"ports":[{"protocol":"TCP","port":5432},{"protocol":"TCP","port":6432}]}]' \
+assert_eq "and takes connections only from the session's dev pod and its proxy pod (squid, owner ruling 2026-12-04)" \
+    '[{"from":[{"podSelector":{"matchLabels":{"aidc/session":"demo","app":"dev"}}},{"podSelector":{"matchLabels":{"aidc/session":"demo","app":"proxy"}}}],"ports":[{"protocol":"TCP","port":5432},{"protocol":"TCP","port":6432}]}]' \
     "$(yj 'select(.kind == "NetworkPolicy" and .metadata.name == "demo-egress-db-lan-example-org") | .spec.ingress' "$r")"
 assert_eq "the dev pod may open the relay on those ports, and nothing else by this policy" \
     '[{"to":[{"podSelector":{"matchLabels":{"aidc/relay":"demo-egress-db-lan-example-org"}}}],"ports":[{"protocol":"TCP","port":5432},{"protocol":"TCP","port":6432}]}]' \
     "$(yj 'select(.kind == "NetworkPolicy" and .metadata.name == "demo-egress-db-lan-example-org-dev") | .spec.egress' "$r")"
+assert_eq "the session's proxy pod (squid) may open the relay on those ports, and nothing else by this policy" \
+    '{"podSelector":{"matchLabels":{"aidc/session":"demo","app":"proxy"}},"policyTypes":["Egress"],"egress":[{"to":[{"podSelector":{"matchLabels":{"aidc/relay":"demo-egress-db-lan-example-org"}}}],"ports":[{"protocol":"TCP","port":5432},{"protocol":"TCP","port":6432}]}]}' \
+    "$(yj 'select(.kind == "NetworkPolicy" and .metadata.name == "demo-egress-db-lan-example-org-proxy") | .spec' "$r")"
 cmd=$(yj 'select(.kind == "Deployment") | .spec.template.spec.containers[0].command[2]' "$r")
 assert_has "socat forwards to the address, not the name" "TCP:192.168.5.20:5432" "$cmd"
 assert_has "and logs every connection to the session's audit trail" "/var/aidc/audit/egress-db-lan-example-org-6432.log" "$cmd"
@@ -241,10 +248,13 @@ assert_eq "  and a stable one" "$n" "$(k8s_relay_name demo "$long")"
 echo "=== the session: names responder, DNS, GPU, ports ==="
 s=$(AIDC_K8S_PORTS="18080:8080" k8s_render_session demo /home/alice/code/p multi "$SEL" demo-audit-1 10.45.9.9)
 names=$(yj 'select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.name == "names")' "$s")
-assert_has "the proxy pod runs the names responder" '"command":["dnsmasq"' "$names"
-assert_has "  with no upstream: it forwards nothing" '"--no-resolv"' "$names"
-assert_not_has "  and names no server to forward to" '--server' "$names"
-assert_has "  and not the pod's own hosts file" '"--no-hosts"' "$names"
+assert_has "the proxy pod runs the names responder (aidc-names: tests/unit/test-aidc-names.sh)" '"command":["/usr/local/bin/aidc-names"]' "$names"
+assert_has "  serving the dev pod as well as squid" '{"name":"AIDC_NAMES_SESSION","value":"1"}' "$names"
+assert_has "  squid's side passing other names on to Quad9" '{"name":"AIDC_RESOLVER_UPSTREAM","value":"9.9.9.9 149.112.112.112"}' "$names"
+squid=$(yj 'select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.name == "squid")' "$s")
+assert_has "squid resolves through it, on the pod's loopback" '{"name":"AIDC_SQUID_RESOLVER","value":"127.0.0.1"}' "$squid"
+assert_has "  and lets the session's relayed names through, from its relays file" '{"name":"AIDC_SQUID_RELAYS","value":"/var/aidc/names/relay/relays"}' "$squid"
+assert_has "  which it reads from the names folder, read-only" '{"name":"state","mountPath":"/var/aidc/names","subPath":"names","readOnly":true}' "$squid"
 assert_has "  serving the folder aidc writes, on the session's state claim" \
     '{"name":"state","mountPath":"/var/aidc/names","subPath":"names"}' "$names"
 assert_eq "the dev pod's only nameserver is that responder, through its proxy's address" '["10.45.9.9"]' \
@@ -300,8 +310,35 @@ assert_has "a --network namespace's Services, by <svc>.<ns> and the cluster form
 assert_not_has "a headless Service has no address to give" "headless" "$hosts"
 : > "$K_LOG"
 k8s_names_sync aidc-u-alice demo 2>/dev/null
-assert_eq "sync writes exactly that into the responder" "$hosts" "$(cat "$K_STATE/names")"
+assert_eq "sync writes that into the responder: the hosts file, no domains, and the relayed name for squid" "== hosts
+10.45.7.7 db.lan.example.org
+10.45.8.8 db.shop db.shop.svc db.shop.svc.cluster.local
+== domains
+
+== relays
+db.lan.example.org" "$(cat "$K_STATE/names")"
 assert_has "  through the proxy pod's names container" "exec -i pod/demo-proxy-abc -c names" "$(cat "$K_LOG")"
+
+echo "=== a domain relay: the domain and every name under it (owner ruling 2026-12-04) ==="
+r=$(k8s_render_relay demo '*.sites.example.org' 192.0.2.80 live demo-audit-1 "$SEL" 443)
+assert_eq "its objects are named for the domain, apart from a relay of the domain's own name" \
+    "demo-egress--sites-example-org" "$(yj 'select(.kind == "Deployment") | .metadata.name' "$r" | tr -d '"')"
+assert_eq "...which is another relay" "demo-egress-sites-example-org" "$(k8s_relay_name demo sites.example.org)"
+assert_eq "it forwards to the one address and port" '[{"to":[{"ipBlock":{"cidr":"192.0.2.80/32"}}],"ports":[{"protocol":"TCP","port":443}]}]' \
+    "$(yj 'select(.kind == "NetworkPolicy" and .metadata.name == "demo-egress--sites-example-org") | .spec.egress' "$r")"
+assert_eq "the session reaches it as the domain's names" '"*.sites.example.org"' \
+    "$(yj 'select(.kind == "Deployment") | .metadata.annotations["aidc/egress-reach-as"]' "$r")"
+{ k8s_render_relay demo db.lan.example.org 192.168.5.20 declared a "$SEL" 5432; printf '%s\n' "$r"; } \
+    | yq -N ea 'select(.kind == "Deployment")' -o=json - | jq -s '{items: .}' > "$K_STATE/relays.json"
+rm -f "$K_STATE/nets.json"
+k8s_names_sync aidc-u-alice demo 2>/dev/null
+assert_eq "sync: a host relay in the hosts file, the domain in domains, both relayed names for squid" "== hosts
+10.45.7.7 db.lan.example.org
+== domains
+10.45.7.7 sites.example.org
+== relays
+db.lan.example.org
+*.sites.example.org" "$(cat "$K_STATE/names")"
 
 echo "=== LAN pages (K8S-15) ==="
 assert_eq "the first page is <session>-<user>.<domain>" "demo-alice.pages.example.org" "$(k8s_expose_host demo 8080 1)"
@@ -502,6 +539,28 @@ assert_has "  its Deployment, Service and policies" "kind: Deployment" "$(cat "$
 assert_has "  writes its name into the responder" "exec -i pod/demo-proxy-abc -c names" "$(cat "$K_LOG")"
 assert_not_has "  and never touches the dev pod" "demo-dev-0 --" "$(grep -E 'delete|patch|rollout restart' "$K_LOG")"
 assert_not_has "  (no StatefulSet change)" "statefulset" "$(grep -E 'apply|patch' "$K_LOG")"
+assert_not_has "  a proxy that takes its relays: nothing to advise" "from before aidc 2.0.0-beta.13" "$out"
+rm -f "$K_STATE/relays.json"
+out=$(K_EXISTS=1 K_OLD_PROXY=1 run egress demo add '*.sites.example.org:443' 2>&1)
+assert_has "a proxy from before: the relay is made, and it says it is reached directly only, a domain relay not at all, and what to run" \
+    "proxy is from before aidc 2.0.0-beta.13: it is reached directly only (not through the proxy settings), and a domain relay not at all; aidc upgrade demo brings its proxy along" "$out"
+rm -f "$K_STATE/relays.json"
+
+echo "=== aidc upgrade's relay refresh ==="
+: > "$K_APPLIED"; : > "$K_LOG"; rm -f "$K_STATE/names"
+k8s_render_relay demo db.lan.example.org 192.168.5.20 declared demo-audit-1 "$SEL" 5432 6432 \
+    | yq -N ea 'select(.kind == "Deployment")' -o=json - | jq -s '{items: .}' > "$K_STATE/relays.json"
+k8s_relays_refresh aidc-u-alice demo 2>/dev/null; rc=$?
+assert_eq "it succeeds" 0 "$rc"
+assert_eq "each relay is rendered again by this version, to its address and ports, with the proxy's policy" \
+    "demo-egress-db-lan-example-org-proxy" \
+    "$(yq -N ea 'select(.kind == "NetworkPolicy" and .metadata.name == "demo-egress-db-lan-example-org-proxy") | .metadata.name' "$K_APPLIED")"
+assert_eq "...on its audit claim, read from the session" '"demo-audit-20261124050000"' \
+    "$(yq -N ea 'select(.kind == "Deployment") | .spec.template.spec.volumes[0].persistentVolumeClaim.claimName' -o=json "$K_APPLIED")"
+assert_has "...to the same address and ports" "TCP:192.168.5.20:6432" "$(cat "$K_APPLIED")"
+assert_has "then the names are written as this version's names container reads them" "== relays
+db.lan.example.org" "$(cat "$K_STATE/names" 2>/dev/null)"
+rm -f "$K_STATE/relays.json"
 rm -f "$K_STATE/relays.json"
 out=$(K_EXISTS=1 K_LOCAL_ADDRS=192.168.5.21 K_ROUTE_SRC=10.0.23.7 run egress demo add 192.168.5.21:443)
 assert_has "a destination that is this machine: relayed to the address the cluster reaches it at" \
@@ -511,8 +570,12 @@ assert_has "...the route asked is to the API server's address" "ip route get" "$
 out=$(K_EXISTS=1 K_LOCAL_ADDRS=192.168.5.21 run egress demo add 192.168.5.21:444)
 assert_has "this machine's, but the route unread: kept, said so" "which of its addresses the cluster reaches could not be read here: 192.168.5.21 is used" "$out"
 rm -f "$K_STATE/relays.json"
+out=$(K_EXISTS=1 K_ROUTE_SRC=10.0.23.7 run egress demo add 127.0.1.1:443)
+assert_has "a loopback address is this machine (a name for it in /etc/hosts): relayed to where the cluster reaches it" \
+    "-> 10.0.23.7:443 (live" "$out"
+rm -f "$K_STATE/relays.json"
 out=$(K_EXISTS=1 run egress demo add 127.0.0.1:5432)
-assert_has "a loopback destination is refused" "is loopback" "$out"
+assert_has "a loopback destination whose route cannot be read is refused" "is loopback" "$out"
 assert_eq "  and nothing is made" "" "$(cat "$K_APPLIED")"
 k8s_render_relay demo 192.168.5.21 192.168.5.21 live a "$SEL" 22 \
     | yq -N ea 'select(.kind == "Deployment")' -o=json - | jq -s '{items: [.[] | .status = {readyReplicas: 1}]}' > "$K_STATE/relays.json"

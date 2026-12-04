@@ -112,6 +112,11 @@ case "$*" in
         { [ "${K_EXISTS:-}" = 1 ] && echo "proxy deployment.apps/demo-proxy"
           [ "${K_RELAY_LEFT:-}" = 1 ] && echo "egress deployment.apps/demo-egress-db-lan-example-org"; } | pick ;;
     *"get deployment -l app=git,aidc/session=git"*) [ "${K_GIT:-}" = 1 ] && printf '1\t2026-11-24T03:00:00Z\n' ;;
+    # The API server this kubeconfig names (K_API_SERVER, for the create that maps this machine).
+    *"config view --minify -o jsonpath={.clusters[0].cluster.server}"*) printf '%s' "${K_API_SERVER:-}" ;;
+    # The session's relays (aidc upgrade brings them along): none; K_RELAYS_FAIL=1: no answer.
+    *"get deployment -l aidc/session=demo,app=egress -o json"*)
+        [ "${K_RELAYS_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }; echo '{"items":[]}' ;;
     *"get pod -l app=git"*) echo '{"items":[{"metadata":{"name":"git-7d9f-abc"}}]}' ;;
     # What the git container finds at a path (lib.sh, k8s_repo_state): $K_REPO_STATE.
     *"exec git-7d9f-abc -c git -- sh -c"*) echo "state=${K_REPO_STATE:-empty}" ;;
@@ -650,6 +655,16 @@ assert_not_has "...not as something to come" "yet" "$out"
 assert_eq "...applying nothing" "" "$(cat "$K_APPLIED")"
 out=$(run create demo --backend kubernetes --egress-tcp db.example:5432)
 assert_not_has "--egress-tcp is not taken for --egress" "--egress is Docker's" "$out"
+# For one create: self.example.org is this machine (127.0.1.1 in /etc/hosts), and this machine
+# sends from 10.0.23.7 (getent and ip stubs, ahead of the rest of PATH for that run only).
+mkdir -p "$SCRATCH/lo-bin"
+printf '#!/bin/sh\n[ "$2" = self.example.org ] && { echo "127.0.1.1 STREAM self.example.org"; exit 0; }\nPATH=$(printf "%%s" "$PATH" | sed "s|[^:]*lo-bin:||"); exec getent "$@"\n' > "$SCRATCH/lo-bin/getent"
+printf '#!/bin/sh\ncase "$*" in "-4 route get "*) echo "$4 via 10.0.23.1 dev eth0 src 10.0.23.7 uid 1000" ;; "-4 -o addr show") echo "2: eth0    inet 10.0.23.7/24 brd 10.0.23.255 scope global eth0" ;; esac\n' > "$SCRATCH/lo-bin/ip"
+chmod +x "$SCRATCH/lo-bin/getent" "$SCRATCH/lo-bin/ip"
+out=$(PATH="$SCRATCH/lo-bin:$PATH" K_API_SERVER=https://192.0.2.20:6443 run create demo --backend kubernetes --egress-tcp self.example.org:443)
+assert_has "a declared relay to a name for this machine (loopback in /etc/hosts): made, not refused" "session demo is ready" "$out"
+assert_has "...to the address the cluster reaches this machine at" "TCP:10.0.23.7:443" "$(cat "$K_APPLIED")"
+assert_not_has "...never loopback" "TCP:127.0.1.1" "$(cat "$K_APPLIED")"
 
 echo "=== create at parity with Docker: repo config trust, resume ==="
 REPO_CFG="$HOME/code/proj/.aidc/config.yaml"
@@ -996,6 +1011,10 @@ out=$(K_EXISTS=1 K_PROXY_PATCH_FAIL=1 run upgrade demo --yes)
 assert_has "the proxy patch refused: nothing changed" "the cluster did not take the proxy's new images; nothing changed" "$out"
 assert_not_has "...no dev patch" "patch statefulset demo-dev" "$(cat "$K_LOG")"
 rm -f "$K_UID_FILE"
+out=$(K_EXISTS=1 K_RELAYS_FAIL=1 run upgrade demo --yes)
+assert_has "relays that cannot be read after the proxy moved: it stops, saying the proxy is current and what to run" \
+    "demo's proxy is on aidc ${ver}, but its relays could not be brought along (above): run aidc upgrade demo again" "$out"
+assert_not_has "...before the dev pod is touched" "patch statefulset demo-dev" "$(cat "$K_LOG")"
 out=$(K_EXISTS=1 K_DEV_PATCH_FAIL=1 run upgrade demo --yes)
 assert_has "the dev patch refused after the proxy moved: says the proxy moved and what finishes it" \
     "the proxy is on aidc ${ver}, the dev pod is left as it is: run aidc upgrade demo again" "$out"

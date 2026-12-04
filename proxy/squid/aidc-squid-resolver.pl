@@ -139,7 +139,8 @@ sub skip_name {
     return $o;
 }
 
-# Forwarded queries waiting for an upstream answer: our id -> [client, their id, query, deadline, next upstream].
+# Forwarded queries waiting for an upstream answer: our id -> [client, their id, query, deadline,
+# next upstream, the upstream's address]. An answer is taken only from the upstream it was asked of.
 my %pending;
 my $next_id = int rand 65536;
 sub forward {
@@ -152,9 +153,9 @@ sub forward {
         return;
     }
     my $id = $key // (($next_id = ($next_id + 1) & 0xffff));
-    $pending{$id} = [$client, unpack('n', $q), $q, time + $timeout, $i + 1];
     my ($uh, $up_port) = split /:/, $up[$i];
     my $addr = sockaddr_in($up_port || 53, inet_aton($uh));
+    $pending{$id} = [$client, unpack('n', $q), $q, time + $timeout, $i + 1, $addr];
     $fwd->send(pack('n', $id) . substr($q, 2), 0, $addr);
 }
 
@@ -165,7 +166,9 @@ while (1) {
         next unless defined $from && length $pkt >= 12;
         if ($s == $fwd) {
             my $id = unpack 'n', $pkt;
-            my $p = delete $pending{$id} or next;
+            my $p = $pending{$id} or next;
+            next unless $from eq $p->[5];
+            delete $pending{$id};
             $srv->send(pack('n', $p->[1]) . substr($pkt, 2), 0, $p->[0]);
             next;
         }

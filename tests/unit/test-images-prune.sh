@@ -152,6 +152,8 @@ make_registry() {
     blob "$N1" '{}' 
     blob "$I1" "{\"manifests\":[{\"digest\":\"sha256:${C1}\"},{\"digest\":\"sha256:${C2}\"}]}"
     blob "$U1" "{\"manifests\":[{\"digest\":\"sha256:${UC}\"}]}"
+    # The platform manifests the kept indexes list: stored, with nothing more of their own.
+    blob "$C1" '{"layers":[]}'; blob "$C2" '{"layers":[]}'; blob "$UC" '{"layers":[]}'
     tag aidc/squid "$V" "$S1"; rev aidc/squid "$S1"; blob "$S1" '{}'
     gone aidc/squid "$(h 9)"
 }
@@ -196,6 +198,23 @@ check "...and still collects" has gc "$(cat "$K_LOG")"
 check "...and restarts the registry (a re-run finishes a failed prune)" has "rollout restart deployment registry" "$(cat "$K_LOG")"
 check "...exit 0" has "exit=0" "$out"
 check "...leaving the record alone" has "https://lab:6443 aidc/mcp:${V} sha256:b" "$(cat "$REC")"
+
+# A kept image missing a part afterwards (found 2026-12-04: a platform manifest of beta.14's squid
+# and broker gone after a prune, the cluster unable to pull them): said, with the build that
+# mends it, and the prune fails.
+make_registry; write_record
+B="$K_REG/docker/registry/v2/blobs/sha256"
+rm -rf -- "${B:?}/${C2:0:2}/${C2}"
+out=$(run images prune --backend kubernetes)
+check "a kept image missing a part afterwards: it says which, and that the cluster cannot pull it" \
+    has "after the prune, these kept images are missing parts in the registry: mcp; the cluster cannot pull them" "$out"
+check "...with the build that mends it" has "mend: aidc k8s build --force --only mcp" "$out"
+check "...and fails" has "exit=1" "$out"
+make_registry; write_record
+rm -f -- "$K_REG/docker/registry/v2/repositories/aidc/mcp/_manifests/revisions/sha256/${C1}/link"
+out=$(run images prune --backend kubernetes)
+check "a part whose link in the repository is gone counts as missing too (the registry will not serve it)" \
+    has "missing parts in the registry: mcp" "$out"
 
 make_registry; write_record
 out=$(K_GC_FAIL=1 run images prune --backend kubernetes)

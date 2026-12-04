@@ -141,6 +141,44 @@ pod=$(k8s_kubectl -n "$ns" get pods -l app=registry -o jsonpath='{.items[0].meta
 after=""
 [ -z "$pod" ] || after=$(rexec du -sh "$ROOT" 2>/dev/null | cut -f1 || true)
 
+# Every kept image whole: each kept tag's manifest, and everything it lists, still stored (its
+# revision link and its data). Found 2026-12-04: after a prune, beta.14's squid and broker
+# indexes each listed a platform manifest the registry no longer had, and the cluster could not
+# pull them; the cause is not known yet. A broken kept image is said here, with the build that
+# mends it, not left for a session's pull to find.
+broken=""
+if [ -n "$pod" ]; then
+    for k in $keep; do
+        repo="${k%@*}" h="${k##*@sha256:}"
+        # shellcheck disable=SC2016  # the pod's shell
+        # A kept tag names an index (platform manifests and attestations, each a manifest of the
+        # repository) or an image manifest (config and layers, blobs). Each manifest's own file
+        # and link, and each blob's file, must be there; only manifests are read, never a layer.
+        missing=$(rexec sh -c '
+            b="$1/docker/registry/v2/blobs/sha256" rev="$1/docker/registry/v2/repositories/$2/_manifests/revisions/sha256"
+            blob() { echo "$b/$(echo "$1" | cut -c1-2)/$1/data"; }
+            # manifest <hex>: its file and link, then what it lists: manifests the same way, blobs by file
+            manifest() {
+                f=$(blob "$1")
+                [ -f "$f" ] && [ -f "$rev/$1/link" ] || { echo "sha256:$1"; return; }
+                if grep -q "\"manifests\"" "$f"; then
+                    for d in $(grep -o "sha256:[0-9a-f]\{64\}" "$f"); do manifest "${d#sha256:}"; done
+                else
+                    for d in $(grep -o "sha256:[0-9a-f]\{64\}" "$f"); do [ -f "$(blob "${d#sha256:}")" ] || echo "$d"; done
+                fi
+            }
+            manifest "$3"
+            exit 0' sh "$ROOT" "$repo" "$h" 2>/dev/null) || missing="unreadable"
+        [ -z "$missing" ] || broken="${broken} ${repo}"
+    done
+fi
+if [ -n "$broken" ]; then
+    roles=$(printf '%s\n' $broken | sed 's|^aidc/||' | sort -u | paste -sd' ' -)
+    err "after the prune, these kept images are missing parts in the registry: ${roles}; the cluster cannot pull them"
+    for r in $roles; do err "  mend: aidc k8s build --force --only ${r}"; done
+    exit 1
+fi
+
 # This machine's record of the digests it pushed to this cluster keeps only the images the
 # registry still holds under a kept version (other clusters' lines are left alone).
 rec=$(k8s_images_record_file)

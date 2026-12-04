@@ -18,6 +18,9 @@
 # nothing left to remove, so running it again finishes one that failed after removing links.
 # Refused while a build runs (`aidc k8s build`'s builder pod), which could push a layer the
 # collection then deletes, and when it cannot tell whether one does.
+# Last, every kept image is checked whole in the registry (each manifest by its file and link, each
+# layer by its file): one missing a part, or one that could not be checked, fails the prune, after
+# it has done and said everything else.
 
 set -euo pipefail
 
@@ -141,44 +144,6 @@ pod=$(k8s_kubectl -n "$ns" get pods -l app=registry -o jsonpath='{.items[0].meta
 after=""
 [ -z "$pod" ] || after=$(rexec du -sh "$ROOT" 2>/dev/null | cut -f1 || true)
 
-# Every kept image whole: each kept tag's manifest, and everything it lists, still stored (its
-# revision link and its data). Found 2026-12-04: after a prune, beta.14's squid and broker
-# indexes each listed a platform manifest the registry no longer had, and the cluster could not
-# pull them; the cause is not known yet. A broken kept image is said here, with the build that
-# mends it, not left for a session's pull to find.
-broken=""
-if [ -n "$pod" ]; then
-    for k in $keep; do
-        repo="${k%@*}" h="${k##*@sha256:}"
-        # shellcheck disable=SC2016  # the pod's shell
-        # A kept tag names an index (platform manifests and attestations, each a manifest of the
-        # repository) or an image manifest (config and layers, blobs). Each manifest's own file
-        # and link, and each blob's file, must be there; only manifests are read, never a layer.
-        missing=$(rexec sh -c '
-            b="$1/docker/registry/v2/blobs/sha256" rev="$1/docker/registry/v2/repositories/$2/_manifests/revisions/sha256"
-            blob() { echo "$b/$(echo "$1" | cut -c1-2)/$1/data"; }
-            # manifest <hex>: its file and link, then what it lists: manifests the same way, blobs by file
-            manifest() {
-                f=$(blob "$1")
-                [ -f "$f" ] && [ -f "$rev/$1/link" ] || { echo "sha256:$1"; return; }
-                if grep -q "\"manifests\"" "$f"; then
-                    for d in $(grep -o "sha256:[0-9a-f]\{64\}" "$f"); do manifest "${d#sha256:}"; done
-                else
-                    for d in $(grep -o "sha256:[0-9a-f]\{64\}" "$f"); do [ -f "$(blob "${d#sha256:}")" ] || echo "$d"; done
-                fi
-            }
-            manifest "$3"
-            exit 0' sh "$ROOT" "$repo" "$h" 2>/dev/null) || missing="unreadable"
-        [ -z "$missing" ] || broken="${broken} ${repo}"
-    done
-fi
-if [ -n "$broken" ]; then
-    roles=$(printf '%s\n' $broken | sed 's|^aidc/||' | sort -u | paste -sd' ' -)
-    err "after the prune, these kept images are missing parts in the registry: ${roles}; the cluster cannot pull them"
-    for r in $roles; do err "  mend: aidc k8s build --force --only ${r}"; done
-    exit 1
-fi
-
 # This machine's record of the digests it pushed to this cluster keeps only the images the
 # registry still holds under a kept version (other clusters' lines are left alone).
 rec=$(k8s_images_record_file)
@@ -206,3 +171,55 @@ else
     printf 'removed %d tag(s) and %d untagged build(s) from the registry in %s; it holds %s now (was %s) and was restarted\n' \
         "$n_tags" "$n_builds" "$ns" "${after:-?}" "${before:-?}"
 fi
+
+# Last, every kept image whole: each kept tag's manifest, and everything it lists, still stored.
+# Found 2026-12-04: after a prune, beta.14's squid and broker indexes each listed a platform
+# manifest the registry no longer had, and the cluster could not pull them; the cause is not
+# known yet. A kept image missing a part is said here, with what is missing and the build that
+# mends it, not left for a session's pull to find; one that could not be checked is said too,
+# never taken for whole or for broken. After the record and the summary, so a failure here
+# leaves nothing of this run undone.
+broken="" unchecked=""
+for k in $keep; do
+    repo="${k%@*}" h="${k##*@sha256:}"
+    if [ -z "$pod" ]; then unchecked="${unchecked} ${repo#aidc/}"; continue; fi
+    # A kept tag names an index (platform manifests and attestations, each a manifest of the
+    # repository) or an image manifest (config and layers, blobs). Each manifest's own file and
+    # link, and each blob's file, must be there; only manifests are read, never a layer. The pod
+    # prints "checked" last, so an exec that failed is told from an image with nothing missing.
+    # shellcheck disable=SC2016  # the pod's shell
+    if ! out=$(rexec sh -c '
+            b="$1/docker/registry/v2/blobs/sha256" rev="$1/docker/registry/v2/repositories/$2/_manifests/revisions/sha256"
+            blob() { echo "$b/$(echo "$1" | cut -c1-2)/$1/data"; }
+            # manifest <hex>: its file and link, then what it lists: manifests the same way, blobs by file
+            manifest() {
+                f=$(blob "$1")
+                [ -f "$f" ] && [ -f "$rev/$1/link" ] || { echo "missing sha256:$1"; return; }
+                if grep -q "\"manifests\"" "$f"; then
+                    for d in $(grep -o "sha256:[0-9a-f]\{64\}" "$f"); do manifest "${d#sha256:}"; done
+                else
+                    for d in $(grep -o "sha256:[0-9a-f]\{64\}" "$f"); do [ -f "$(blob "${d#sha256:}")" ] || echo "missing $d"; done
+                fi
+            }
+            manifest "$3"
+            echo checked' sh "$ROOT" "$repo" "$h" 2>/dev/null) || ! printf '%s\n' "$out" | grep -qx checked; then
+        unchecked="${unchecked} ${repo#aidc/}"
+        continue
+    fi
+    if printf '%s\n' "$out" | grep -q '^missing '; then
+        broken="${broken} ${repo#aidc/}"
+        err "${repo} at ${k##*@}: missing in the registry: $(printf '%s\n' "$out" | sed -n 's/^missing sha256:\(.\{12\}\).*/\1/p' | paste -sd' ' -)"
+    fi
+done
+fail=0
+if [ -n "$broken" ]; then
+    roles=$(printf '%s\n' $broken | sort -u | paste -sd' ' -)
+    err "after the prune, these kept images are missing parts in the registry: ${roles}; the cluster cannot pull them"
+    for r in $roles; do err "  mend: aidc k8s build --force --only ${r}"; done
+    fail=1
+fi
+if [ -n "$unchecked" ]; then
+    err "could not check that these kept images are whole: $(printf '%s\n' $unchecked | sort -u | paste -sd' ' -) (the registry pod in ${ns} did not answer: aidc k8s check, then run the prune again)"
+    fail=1
+fi
+exit "$fail"

@@ -61,6 +61,7 @@ case "$*" in
         # names runs aidc/forwarder; a session made before it has no names container
         [ "$role" = names ] && { [ -f "$D_STATE/names" ] || [ "${D_WITH_NAMES:-}" = 1 ] || exit 1; role=forwarder; }
         if [ -f "$D_STATE/$role" ]; then cat "$D_STATE/$role"
+        elif [ "$role" = squid ] && [ "${D_SQUID_OLD:-}" = 1 ]; then echo "sha256:old-squid"
         elif [ "$role" != dev-base ] && [ "${D_PROXY_NEW:-}" = 1 ]; then echo "sha256:new-${role}"
         else echo "sha256:${D_START:-old}-${role}"; fi; exit 0 ;;
     "compose "*" up -d --force-recreate --no-deps "*)
@@ -175,6 +176,12 @@ assert_eq "only the dev container is recreated" "up -d --force-recreate --no-dep
 assert_not_has "...nothing said of the proxy" "proxy sidecars" "$out"
 assert_eq "...yet the compose file names the sidecars by this version's tag (the same image under a new tag; a later recreate must not need the old tag)" 5 \
     "$(grep -cE "image: aidc/(squid|refresher|policy|audit|forwarder):${VER}\$" "$COMPOSE")"
+
+echo "=== squid made again: names with it (it lives in squid's network namespace) ==="
+out=$(run D_PROXY_NEW=1 D_WITH_NAMES=1 D_SQUID_OLD=1)
+assert_eq "squid on an old image: squid and names are made again, nothing else" \
+    "up -d --force-recreate --no-deps squid names|up -d --force-recreate --no-deps dev" \
+    "$(grep -oE 'up -d --force-recreate --no-deps .*' "$D_LOG" | paste -sd'|')"
 
 echo "=== everything already current: nothing to do ==="
 out=$(run D_START=new D_WITH_NAMES=1)

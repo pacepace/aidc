@@ -172,6 +172,7 @@ run_entry resolver AIDC_SQUID_RESOLVER=127.0.0.1
 D="$SCRATCH/resolver/derived.conf"
 assert "the resolver: squid asks it alone" "[ \"\$(grep -c '^dns_nameservers ' '$D')\" = 1 ] && grep -qx 'dns_nameservers 127.0.0.1' '$D'"
 assert "...squid started from the derived config" "[ '$CONF_USED' = '$D' ]"
+assert "...a failed lookup remembered 5 s, not a minute (the resolver restarts when a domain relay changes)" "grep -qx 'negative_dns_ttl 5 seconds' '$D'"
 run_entry resolver-dns AIDC_SQUID_RESOLVER=127.0.0.1 AIDC_DNS_SERVERS="10.0.0.1"
 assert "with the session's own resolvers too: still the resolver alone (it passes names on to them)" \
     "[ \"\$(grep -c '^dns_nameservers ' '$SCRATCH/resolver-dns/derived.conf')\" = 1 ] && grep -qx 'dns_nameservers 127.0.0.1' '$SCRATCH/resolver-dns/derived.conf'"

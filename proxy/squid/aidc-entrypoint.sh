@@ -141,7 +141,10 @@ if [ -n "${AIDC_SQUID_RESOLVER:-}" ]; then
         echo "[aidc-squid] FATAL: could not set the resolver in ${DERIVED}" >&2
         exit 1
     }
-    AIDC_RESOLVER_LINE="dns_nameservers ${AIDC_SQUID_RESOLVER}" perl -i -pe 'if (/^# ACL definitions/ && !$done) { print "$ENV{AIDC_RESOLVER_LINE}\n\n"; $done = 1 }' "$DERIVED" || {
+    # A failed lookup is remembered 5 s, not squid's minute: the resolver restarts within a
+    # second when a domain relay changes, and a lookup that met that second must not fail on.
+    AIDC_RESOLVER_LINE="dns_nameservers ${AIDC_SQUID_RESOLVER}
+negative_dns_ttl 5 seconds" perl -i -pe 'if (/^# ACL definitions/ && !$done) { print "$ENV{AIDC_RESOLVER_LINE}\n\n"; $done = 1 }' "$DERIVED" || {
         echo "[aidc-squid] FATAL: could not set the resolver in ${DERIVED}" >&2
         exit 1
     }

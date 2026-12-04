@@ -139,6 +139,11 @@ for role in $AIDC_PROXY_ROLES; do
         PROXY_STALE="${PROXY_STALE:+${PROXY_STALE} }${role}"
     fi
 done
+# names lives in squid's network namespace (network_mode: service:squid): a squid made again takes
+# a new one, so names is made again with it, or squid would be left with no resolver.
+case " ${PROXY_STALE} " in
+    *" squid "*) case " ${PROXY_STALE} " in *" names "*) ;; *) PROXY_STALE="${PROXY_STALE} names" ;; esac ;;
+esac
 # The compose file names every image by this version's tag, whether or not a container moves: a
 # release can leave an image byte-for-byte the same under a new tag (nothing in it changed), and a
 # file still naming the old tag would fail a later recreate once that tag is pruned.

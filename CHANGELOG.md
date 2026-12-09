@@ -13,6 +13,16 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.16] - 2026-12-09
+The sixteenth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
+`aidc update`, then `aidc k8s build` and `aidc upgrade <session>` for each cluster session.
+### Fixed
+- **A cluster session's proxy comes back after its node restarts.** A node reboot restarts a
+  session's proxy pod in place, and its first step (copying squid's files into the folder the
+  pod keeps) failed on the blocklist the refresher had since replaced, so the proxy never
+  started and the session could reach nothing. The step now keeps what the folder already
+  holds. Sessions get it at their next `aidc upgrade`.
+
 ## [2.0.0-beta.15] - 2026-12-04
 
 The fifteenth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,

@@ -1316,9 +1316,10 @@ spec:
           image: ${img}/squid:${AIDC_VERSION_TAG}
           imagePullPolicy: Always
           # The folder lives as long as the pod, so this runs again over it when the pod restarts
-          # in place (a node reboot). What is there is kept: the same image seeded it, and the
-          # refresher has since replaced the blocklist with a file this step may not overwrite.
-          command: [perl, -MFile::Copy, -e, '-e "/seed/\$_" or copy("/etc/squid/\$_", "/seed/\$_") or die "\$_: \$!" for qw(squid.conf blocklist.txt state-actor-tlds.txt); -d "/seed/conf.d" or mkdir "/seed/conf.d" or die "conf.d: \$!"']
+          # in place (a node reboot). squid.conf and the TLD list are the image's, so they are
+          # copied again; the blocklist is kept when there, as the refresher has replaced it with
+          # a fresher file this step may not overwrite.
+          command: [perl, -MFile::Copy, -e, 'copy("/etc/squid/\$_", "/seed/\$_") or die "\$_: \$!" for qw(squid.conf state-actor-tlds.txt); -e "/seed/blocklist.txt" or copy("/etc/squid/blocklist.txt", "/seed/blocklist.txt") or die "blocklist.txt: \$!"; -d "/seed/conf.d" or mkdir "/seed/conf.d" or die "conf.d: \$!"']
           volumeMounts: [{name: blocklist, mountPath: /seed}]
       containers:
         - name: squid

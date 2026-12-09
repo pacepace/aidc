@@ -430,9 +430,10 @@ perl -MFile::Copy -e "$seed_prog"; rc=$?
 assert_eq "the seed fills an empty folder: squid's three files and conf.d" "0 image blocklist.txt d" \
     "$rc $(cat "$SCRATCH/squid-seed/blocklist.txt") $([ -d "$SCRATCH/squid-seed/conf.d" ] && echo d)"
 echo "refreshed" > "$SCRATCH/squid-seed/blocklist.txt"; chmod 0444 "$SCRATCH/squid-seed/blocklist.txt"
+echo "rebuilt squid.conf" > "$SCRATCH/squid-etc/squid.conf"
 perl -MFile::Copy -e "$seed_prog" 2>&1; rc=$?
-assert_eq "run again after a restart, it keeps what is there (the refresher's blocklist, which it may not overwrite)" \
-    "0 refreshed" "$rc $(cat "$SCRATCH/squid-seed/blocklist.txt")"
+assert_eq "run again after a restart, it keeps the refresher's blocklist (which it may not overwrite) and copies the image's squid.conf again" \
+    "0 refreshed rebuilt squid.conf" "$rc $(cat "$SCRATCH/squid-seed/blocklist.txt") $(cat "$SCRATCH/squid-seed/squid.conf")"
 assert_has "images come from the cluster's registry at this version" "localhost:5000/aidc/dev-base:" \
     "$(dev '.spec.template.spec.containers[0].image')"
 

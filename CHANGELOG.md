@@ -20,8 +20,8 @@ The sixteenth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). F
 - **A cluster session's proxy comes back after its node restarts.** A node reboot restarts a
   session's proxy pod in place, and its first step (copying squid's files into the folder the
   pod keeps) failed on the blocklist the refresher had since replaced, so the proxy never
-  started and the session could reach nothing. The step now keeps what the folder already
-  holds. Sessions get it at their next `aidc upgrade`.
+  started and the session could reach nothing. The step now keeps the refresher's blocklist
+  and copies squid's own files again. Sessions get it at their next `aidc upgrade`.
 
 ## [2.0.0-beta.15] - 2026-12-04
 

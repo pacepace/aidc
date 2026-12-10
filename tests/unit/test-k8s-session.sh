@@ -420,6 +420,20 @@ assert_eq "the proxy pod resolves through Quad9, the only DNS its policy allows 
 assert_eq "the audit volume is on the user's (retained) storage class" '"shared-disk"' "$(pvc "$audit_claim")"
 assert_has "the proxy pod seeds squid's folder before squid starts" "seed-squid-etc" \
     "$(q 'select(.kind == "Deployment") | .spec.template.spec.initContainers[].name' | tail -1)"
+# The seed runs again over the same folder when the pod restarts in place (a node reboot);
+# run the rendered command for real, its two folders moved under the scratch directory.
+seed_prog=$(q 'select(.kind == "Deployment") | .spec.template.spec.initContainers[] | select(.name == "seed-squid-etc") | .command[3]' \
+    | tail -1 | jq -r . | sed -e "s#/etc/squid/#$SCRATCH/squid-etc/#g" -e "s#/seed/#$SCRATCH/squid-seed/#g")
+mkdir -p "$SCRATCH/squid-etc" "$SCRATCH/squid-seed"
+for f in squid.conf blocklist.txt state-actor-tlds.txt; do echo "image $f" > "$SCRATCH/squid-etc/$f"; done
+perl -MFile::Copy -e "$seed_prog"; rc=$?
+assert_eq "the seed fills an empty folder: squid's three files and conf.d" "0 image blocklist.txt d" \
+    "$rc $(cat "$SCRATCH/squid-seed/blocklist.txt") $([ -d "$SCRATCH/squid-seed/conf.d" ] && echo d)"
+echo "refreshed" > "$SCRATCH/squid-seed/blocklist.txt"; chmod 0444 "$SCRATCH/squid-seed/blocklist.txt"
+echo "rebuilt squid.conf" > "$SCRATCH/squid-etc/squid.conf"
+perl -MFile::Copy -e "$seed_prog" 2>&1; rc=$?
+assert_eq "run again after a restart, it keeps the refresher's blocklist (which it may not overwrite) and copies the image's squid.conf again" \
+    "0 refreshed rebuilt squid.conf" "$rc $(cat "$SCRATCH/squid-seed/blocklist.txt") $(cat "$SCRATCH/squid-seed/squid.conf")"
 assert_has "images come from the cluster's registry at this version" "localhost:5000/aidc/dev-base:" \
     "$(dev '.spec.template.spec.containers[0].image')"
 

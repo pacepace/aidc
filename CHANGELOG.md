@@ -20,8 +20,8 @@ The seventeenth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10).
 - **`aidc upgrade` brings beta.16's proxy fix to a session made before it.** beta.16 changed the
   step a session's proxy runs first, but `aidc upgrade` moved only that step's image, not what
   it runs, so a session made before beta.16 kept the step that fails after a node reboot
-  (beta.16's notes said the upgrade brought it; it did not). The upgrade now sets the step to
-  the one a new session gets.
+  (beta.16's notes said the upgrade brought it; it did not). The upgrade now gives every step
+  of a session's proxy the command a new session's gets.
 
 ## [2.0.0-beta.16] - 2026-12-09
 The sixteenth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,

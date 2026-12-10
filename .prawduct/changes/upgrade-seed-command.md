@@ -19,5 +19,14 @@ gets the same command from the upgrade (shown failing with the upgrade's command
 the stub proxy carries all four init steps with old commands; the patch is read from the log
 after `--type=strategic -p`, as a command can now hold `mkdir -p`.
 
+Run for real on 2026-12-10 against the reference cluster, before merging: this branch's
+`aidc k8s build`, then its `aidc upgrade` of a session made before beta.16 (proxy on beta.16,
+seed command the old one). Read back, the proxy Deployment's four init steps carried the
+k8s_proxy_commands commands. Then the reboot case itself: the refresher had replaced
+blocklist.txt with a root-owned 0644 file (the seed step runs as squid's uid, which cannot
+overwrite it, as on 2026-12-09), and `crictl stopp` on the node restarted the pod's sandbox in
+place; the same pod came back 5/5 Running, every init step exit 0, the blocklist kept, and the
+session reached its relayed host (401) and GitHub (200).
+
 ## Consumer note
 After updating, run `aidc k8s build`, then `aidc upgrade <session>` for each cluster session.

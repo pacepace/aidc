@@ -133,7 +133,7 @@ case "$*" in
         [ "${K_EXISTS:-}" = 1 ] || exit 0
         [ "${K_NO_PROXY:-}" = 1 ] && exit 0
         [ "${K_PROXY_FOREIGN:-}" = 1 ] && { echo '{"spec":{"template":{"spec":{"containers":[{"name":"squid","image":"docker.io/ubuntu/squid:6"}]}}}}'; exit 0; }
-        echo '{"spec":{"template":{"spec":{"initContainers":[{"name":"seed","image":"localhost:5000/aidc/squid:v0.0.1"}],"containers":[{"name":"squid","image":"localhost:5000/aidc/squid:v0.0.1"},{"name":"names","image":"localhost:5000/aidc/forwarder:v0.0.1"},{"name":"refresher","image":"localhost:5000/aidc/refresher:v0.0.1"},{"name":"policy","image":"localhost:5000/aidc/policy:v0.0.1"},{"name":"audit","image":"localhost:5000/aidc/audit:v0.0.1"},{"name":"other","image":"docker.io/library/busybox:1.36"}]}}}}' ;;
+        echo '{"spec":{"template":{"spec":{"initContainers":[{"name":"seed-squid-etc","image":"localhost:5000/aidc/squid:v0.0.1","command":["perl","-e","old"]}],"containers":[{"name":"squid","image":"localhost:5000/aidc/squid:v0.0.1"},{"name":"names","image":"localhost:5000/aidc/forwarder:v0.0.1"},{"name":"refresher","image":"localhost:5000/aidc/refresher:v0.0.1"},{"name":"policy","image":"localhost:5000/aidc/policy:v0.0.1"},{"name":"audit","image":"localhost:5000/aidc/audit:v0.0.1"},{"name":"other","image":"docker.io/library/busybox:1.36"}]}}}}' ;;
     *"patch deployment demo-proxy"*) [ "${K_PROXY_PATCH_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; } ;;
     *"patch statefulset demo-dev"*) [ "${K_DEV_PATCH_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
         [ "${K_NEVER_BACK:-}" = 1 ] || printf 'new' > "$K_UID_FILE" ;;
@@ -981,7 +981,7 @@ assert_has "testament: not configured is one line, and the upgrade goes on" "tes
 assert_has "exit 0" "exit=0" "$out"
 ppatch=$(grep "patch deployment demo-proxy --type=strategic -p " "$K_LOG" | sed "s/^.* -p //")
 assert_eq "the proxy moves too: every container on one of aidc's proxy images, to this version" \
-    "squid=localhost:5000/aidc/squid:${ver} names=localhost:5000/aidc/forwarder:${ver} refresher=localhost:5000/aidc/refresher:${ver} policy=localhost:5000/aidc/policy:${ver} audit=localhost:5000/aidc/audit:${ver} seed=localhost:5000/aidc/squid:${ver}" \
+    "squid=localhost:5000/aidc/squid:${ver} names=localhost:5000/aidc/forwarder:${ver} refresher=localhost:5000/aidc/refresher:${ver} policy=localhost:5000/aidc/policy:${ver} audit=localhost:5000/aidc/audit:${ver} seed-squid-etc=localhost:5000/aidc/squid:${ver}" \
     "$(printf '%s' "$ppatch" | jq -r '[.spec.template.spec.containers[], .spec.template.spec.initContainers[]] | map(.name + "=" + .image) | join(" ")')"
 assert_eq "...and nothing on an image that is not aidc's" "" \
     "$(printf '%s' "$ppatch" | jq -r '.spec.template.spec.containers[] | select(.name == "other") | .name')"
@@ -994,6 +994,9 @@ assert_eq "...squid resolves through it and lets relayed names through, from the
 assert_eq "...as the render has them" \
     "$(printf '%s' "$ppatch" | jq -c '[.spec.template.spec.containers[] | select(.name == "squid") | .env[], .volumeMounts[]]')" \
     "$(. "$AIDC_ROOT/scripts/k8s/manifests.sh" 2>/dev/null; printf '[%s, %s]' "$K8S_SQUID_RELAY_ENV" "$K8S_SQUID_NAMES_MOUNT" | jq -c .)"
+assert_eq "...its squid seed gets the render's command, which keeps the refresher's blocklist across an in-place restart" \
+    "$(. "$AIDC_ROOT/scripts/k8s/manifests.sh" 2>/dev/null; k8s_squid_seed_command)" \
+    "$(printf '%s' "$ppatch" | jq -c '.spec.template.spec.initContainers[] | select(.name == "seed-squid-etc") | .command')"
 assert_has "its relays and names are brought along after the proxy" "exec -i" "$(grep -A0 'c names' "$K_LOG")"
 assert_eq "...with a restartedAt stamp" yes \
     "$(printf '%s' "$ppatch" | jq -r '.spec.template.metadata.annotations["kubectl.kubernetes.io/restartedAt"] | test("^20[0-9-]+T") | if . then "yes" else "no" end')"

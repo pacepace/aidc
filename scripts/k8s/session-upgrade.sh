@@ -94,12 +94,15 @@ proxy=$(k8s_get "$ns" deployment "${NAME}-proxy" -o json) \
 [ -n "$proxy" ] || die "session '${NAME}' has no proxy in ${ns}: create it again (aidc kill ${NAME}; aidc create ${NAME})"
 proxy_cur=$(printf '%s' "$proxy" | jq -r '[.spec.template.spec.containers[]? | select((.image // "") | test("/aidc/squid:")) | .image][0] // ""' 2>/dev/null || true)
 proxy_dns=$(printf '%s' "$proxy" | jq -r '[.spec.template.spec.containers[]? | select(.name == "squid") | .env[]? | select(.name == "AIDC_DNS_SERVERS") | .value][0] // ""' 2>/dev/null || true)
+proxy_cmds=$(k8s_proxy_commands "$NAME") && [ -n "$proxy_cmds" ] \
+    || die "cannot work out the commands of ${NAME}'s proxy (jq failed); nothing changed"
 proxy_patch=$(printf '%s' "$proxy" | jq -c --arg tag "$AIDC_VERSION_TAG" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    --argjson ncmd "$(k8s_names_command)" --argjson senv "[${K8S_SQUID_RELAY_ENV}]" --argjson smount "${K8S_SQUID_NAMES_MOUNT}" \
+    --argjson cmds "$proxy_cmds" --argjson senv "[${K8S_SQUID_RELAY_ENV}]" --argjson smount "${K8S_SQUID_NAMES_MOUNT}" \
     --arg up "$(aidc_names_upstream kubernetes "$proxy_dns")" '
     def aidc: [.[]? | select((.image // "") | test("/aidc/(squid|refresher|policy|audit|forwarder):"))
         | {name: .name, image: (.image | sub(":[^:/]+$"; ":" + $tag))}
-        + (if .name == "names" then {command: $ncmd, env: [{name: "AIDC_NAMES_SESSION", value: "1"}, {name: "AIDC_RESOLVER_UPSTREAM", value: $up}]}
+        + (if $cmds[.name] then {command: $cmds[.name]} else {} end)
+        + (if .name == "names" then {env: [{name: "AIDC_NAMES_SESSION", value: "1"}, {name: "AIDC_RESOLVER_UPSTREAM", value: $up}]}
            elif .name == "squid" then {env: $senv, volumeMounts: [$smount]} else {} end)];
     {spec: {template: {metadata: {annotations: {"kubectl.kubernetes.io/restartedAt": $at}},
         spec: {containers: (.spec.template.spec.containers | aidc),

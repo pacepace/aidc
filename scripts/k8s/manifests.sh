@@ -1150,6 +1150,32 @@ YAML
 # k8s_names_command: the names container's command, as a YAML flow sequence (JSON).
 k8s_names_command() { printf '["/usr/local/bin/aidc-names"]'; }
 
+# k8s_squid_seed_command: the proxy pod's seed-squid-etc command, as a YAML flow sequence (JSON);
+# the render and aidc upgrade (session-upgrade.sh) use the same text, so an upgraded session
+# gets the current one. Its folder lives as long as the pod, so the step runs again over it when
+# the pod restarts in place (a node reboot): squid.conf and the TLD list are the image's, so they
+# are copied again; the blocklist is kept when there, as the refresher has replaced it with a
+# fresher file this step may not overwrite.
+k8s_squid_seed_command() {
+    jq -cn --arg prog 'copy("/etc/squid/$_", "/seed/$_") or die "$_: $!" for qw(squid.conf state-actor-tlds.txt); -e "/seed/blocklist.txt" or copy("/etc/squid/blocklist.txt", "/seed/blocklist.txt") or die "blocklist.txt: $!"; -d "/seed/conf.d" or mkdir "/seed/conf.d" or die "conf.d: $!"' \
+        '["perl", "-MFile::Copy", "-e", $prog]'
+}
+
+# k8s_proxy_commands <session>: the command of each proxy pod container that has one, as a JSON
+# object by container name. The render and aidc upgrade (session-upgrade.sh) take them from here,
+# so an upgraded session runs what a new one does (beta.16's seed fix reached only new sessions
+# while the upgrade carried commands for the containers it named by hand).
+k8s_proxy_commands() {
+    jq -cn --arg cd "$(_k8s_claude_dir_cmd "$1" 1000 1000 0700)" \
+        --arg cp "umask 002 && mkdir -p \"/disk/${K8S_DISK_PROJECTS}\" \"/disk/${K8S_DISK_SHARED}\"" \
+        --arg sa "for f in ${K8S_AUDIT_SEED_FILES}; do [ -e \"/var/aidc/audit/\$f\" ] || cp \"/seed/\$f\" \"/var/aidc/audit/\$f\"; done" \
+        --argjson seed "$(k8s_squid_seed_command)" --argjson names "$(k8s_names_command)" \
+        '{"claude-dirs": ["sh", "-c", $cd], "claude-projects": ["sh", "-c", $cp], "seed-audit": ["sh", "-c", $sa],
+          "seed-squid-etc": $seed, "names": $names}'
+}
+# k8s_proxy_command <session> <container>: one of them, for the render.
+k8s_proxy_command() { k8s_proxy_commands "$1" | jq -c --arg n "$2" '.[$n]'; }
+
 # squid's side of it: its resolver, and the relays file it lets through (proxy/squid's entrypoint),
 # from the names folder, read-only.
 # JSON, which is YAML too: the render and aidc upgrade (session-upgrade.sh) use the same text.
@@ -1291,12 +1317,12 @@ spec:
         - name: claude-dirs
           image: ${img}/audit:${AIDC_VERSION_TAG}
           imagePullPolicy: Always
-          command: [sh, -c, '$(_k8s_claude_dir_cmd "$session" 1000 1000 0700)']
+          command: $(k8s_proxy_command "$session" claude-dirs)
           volumeMounts: [{name: claude-config, mountPath: /claude-config}]
         - name: claude-projects
           image: ${img}/audit:${AIDC_VERSION_TAG}
           imagePullPolicy: Always
-          command: [sh, -c, 'umask 002 && mkdir -p "/disk/${K8S_DISK_PROJECTS}" "/disk/${K8S_DISK_SHARED}"']
+          command: $(k8s_proxy_command "$session" claude-projects)
           securityContext: {runAsUser: 1000, runAsGroup: 1000}
           volumeMounts: [{name: disk, mountPath: /disk}]
         # The audit record's first files, as aidc create writes them on Docker: meta.json (the
@@ -1307,7 +1333,7 @@ spec:
         - name: seed-audit
           image: ${img}/audit:${AIDC_VERSION_TAG}
           imagePullPolicy: Always
-          command: [sh, -c, 'for f in ${K8S_AUDIT_SEED_FILES}; do [ -e "/var/aidc/audit/\$f" ] || cp "/seed/\$f" "/var/aidc/audit/\$f"; done']
+          command: $(k8s_proxy_command "$session" seed-audit)
           volumeMounts:
             - {name: audit, mountPath: /var/aidc/audit}
             - {name: audit-seed, mountPath: /seed}
@@ -1315,11 +1341,7 @@ spec:
         - name: seed-squid-etc
           image: ${img}/squid:${AIDC_VERSION_TAG}
           imagePullPolicy: Always
-          # The folder lives as long as the pod, so this runs again over it when the pod restarts
-          # in place (a node reboot). squid.conf and the TLD list are the image's, so they are
-          # copied again; the blocklist is kept when there, as the refresher has replaced it with
-          # a fresher file this step may not overwrite.
-          command: [perl, -MFile::Copy, -e, 'copy("/etc/squid/\$_", "/seed/\$_") or die "\$_: \$!" for qw(squid.conf state-actor-tlds.txt); -e "/seed/blocklist.txt" or copy("/etc/squid/blocklist.txt", "/seed/blocklist.txt") or die "blocklist.txt: \$!"; -d "/seed/conf.d" or mkdir "/seed/conf.d" or die "conf.d: \$!"']
+          command: $(k8s_proxy_command "$session" seed-squid-etc)
           volumeMounts: [{name: blocklist, mountPath: /seed}]
       containers:
         - name: squid
@@ -1347,7 +1369,7 @@ spec:
         - name: names
           image: ${img}/forwarder:${AIDC_VERSION_TAG}
           imagePullPolicy: Always
-          command: $(k8s_names_command)
+          command: $(k8s_proxy_command "$session" names)
           env: [{name: AIDC_NAMES_SESSION, value: "1"}, {name: AIDC_RESOLVER_UPSTREAM, value: "$(aidc_names_upstream kubernetes "$dns_list")"}]
           resources: {requests: {cpu: 10m, memory: 16Mi}}
           volumeMounts: [{name: state, mountPath: /var/aidc/names, subPath: names}]

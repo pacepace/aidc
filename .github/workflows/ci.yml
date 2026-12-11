@@ -17,27 +17,36 @@ name: ci
 on:
   push:
     branches: [develop, main]
-    # A change to these alone runs nothing: no test, lint or build reads them. CLAUDE.md is not
-    # here (tests/unit/test-gitctl-rules.sh reads it), nor gitctl/CLAUDE.md (built into an image).
-    paths-ignore:
-      - 'docs/**'
-      - '**/README.md'
-      - 'CONTRIBUTING.md'
-      - 'CHANGELOG.md'
-      - 'SECURITY.md'
-      - '.prawduct/**'
-      - '.claude/rules/**'
+    # A change to the docs excluded here alone runs nothing. Order matters: '**' takes every file,
+    # each '!' drops one, and a later plain line takes one back. CLAUDE.md stays in
+    # (tests/unit/test-gitctl-rules.sh reads it), as does gitctl/CLAUDE.md (built into an image).
+    # tests/unit/test-ci-paths.sh fails when a file this leaves out is named by a test, lint,
+    # release script or image build: add it back here as a plain line.
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!**/README.md'
+      - '!CONTRIBUTING.md'
+      - '!CHANGELOG.md'
+      - '!SECURITY.md'
+      - '!.prawduct/**'
+      - '!.claude/rules/**'
+      # read by mcp/tests/test_tools.py (the D6 error-code table)
+      - 'docs/design-10-turn-state-and-sending.md'
   pull_request:
     branches: [develop, main]
-    # (the same list as push's)
-    paths-ignore:
-      - 'docs/**'
-      - '**/README.md'
-      - 'CONTRIBUTING.md'
-      - 'CHANGELOG.md'
-      - 'SECURITY.md'
-      - '.prawduct/**'
-      - '.claude/rules/**'
+    # (the same list as push's; test-ci-paths.sh holds them equal)
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!**/README.md'
+      - '!CONTRIBUTING.md'
+      - '!CHANGELOG.md'
+      - '!SECURITY.md'
+      - '!.prawduct/**'
+      - '!.claude/rules/**'
+      # read by mcp/tests/test_tools.py (the D6 error-code table)
+      - 'docs/design-10-turn-state-and-sending.md'
 
 permissions: {}
 

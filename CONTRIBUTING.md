@@ -103,7 +103,8 @@ runner disk limits rather than on real defects. The same run takes a couple of m
 developer machine where the image is already cached, so it belongs there. `.github/workflows/
 smoke.yml` is retained for `workflow_call` only, in case a self-hosted runner is ever added.
 
-CI still gates every push and PR on the cheap checks: shellcheck, the Homebrew formula-template
+CI still gates every push and PR that changes more than docs (the `paths:` filter in
+`.github/workflows/ci.yml`; `tests/unit/test-ci-paths.sh` keeps it off any file a test reads) on the cheap checks: shellcheck, the Homebrew formula-template
 lint, the shell unit tests, and the MCP suite (pytest + ruff + mypy on Python 3.14, the version the server ships on).
 
 ## Governance

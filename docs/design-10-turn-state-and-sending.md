@@ -1177,3 +1177,4 @@ pass it only when the aidc it talks to declares it.
   `.devcontainer/Dockerfile` (`aidc-claude`).
 - Transcript mirror: `.devcontainer/transcript-mirror.sh`. tmux session: `.devcontainer/tmux-start.sh`.
 - The orchestrator callback contract: `api/src/api/v1/internal/callback.py` in the orchestrator repo.
+

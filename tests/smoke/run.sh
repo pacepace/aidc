@@ -297,6 +297,10 @@ done
 OLD_NET_ID=$(docker network inspect -f '{{.Id}}' "aidc-${SESSION}-net" 2>/dev/null || true)
 assert "the session brought up with no ipam is off the pool (a session made before fixed ranges)" \
     "[ -n \"$OLD_NET_ID\" ] && ! net_in_pool aidc-${SESSION}-net"
+# A live relay (aidc egress add) is a container outside compose on both networks: the move must
+# join it to the new ones (NET-15). TEST-NET-1: nothing answers there; only the joins are checked.
+"$AIDC" egress "$SESSION" add 192.0.2.10:5433 >/dev/null 2>&1 || true
+MOVE_RELAY=$(docker ps -a --filter "label=aidc.session=${SESSION}" --filter label=aidc.egress=adhoc --format '{{.Names}}' | head -n1)
 UPGRADE_OUT="$SCRATCH/upgrade-move.out"
 "$AIDC" upgrade "$SESSION" --yes > "$UPGRADE_OUT" 2>&1 || true
 assert "aidc upgrade moves its networks" "grep -q \"${SESSION}'s networks are on \" \"$UPGRADE_OUT\""
@@ -305,6 +309,11 @@ assert "...both onto docker_network_pool" \
 assert "...the session network keeping the identity aidc-mcp knows it by" \
     "[ \"\$(docker network inspect -f '{{index .Labels \"aidc.instance\"}}' aidc-${SESSION}-net)\" = \"$OLD_NET_ID\" ]"
 assert "...and the session comes back (its dev container ready)" "grep -q 'upgraded aidc-${SESSION}-dev' \"$UPGRADE_OUT\""
+assert "...its live relay joined to both new networks (${MOVE_RELAY:-none was made})" \
+    "[ -n \"$MOVE_RELAY\" ] && [ \"\$(docker inspect -f '{{range \$k, \$v := .NetworkSettings.Networks}}{{\$k}} {{end}}' \"$MOVE_RELAY\" | tr ' ' '\\n' | grep -c '^aidc-${SESSION}-\\(net\\|egress\\)\$')\" = 2 ]"
+assert "...and aidc-mcp no longer told it is moving" \
+    "[ ! -e \"${XDG_STATE_HOME:-$HOME/.local/state}/aidc-mcp/moving/${SESSION}\" ]"
+"$AIDC" egress "$SESSION" rm 192.0.2.10:5433 >/dev/null 2>&1 || true
 assert "aidc upgrade then has nothing to do" \
     "\"$AIDC\" upgrade \"$SESSION\" --yes > \"$SCRATCH/upgrade-again.out\" 2>&1; grep -q 'nothing to do' \"$SCRATCH/upgrade-again.out\""
 echo

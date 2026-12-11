@@ -111,6 +111,9 @@ eq "and names it" "[aidc] error: could not remove network(s) of session 'killme'
 
 # 4. `aidc kill` removes forwarders before `compose down`, and leaves no network.
 reset_state
+# a mark a failed network move left behind (aidc upgrade): kill clears it, so aidc-mcp takes the
+# session as gone at once instead of holding its queue until the mark lapses
+mkdir -p "$SCRATCH/home/.local/state/aidc-mcp/moving" && : > "$SCRATCH/home/.local/state/aidc-mcp/moving/killme"
 printf 'aidc-killme-fwd-8002\n' > "$SCRATCH/state/net-aidc-killme-net"
 : > "$SCRATCH/state/net-aidc-killme-egress"
 env PATH="$SCRATCH/bin:/usr/bin:/bin" STUB_STATE="$SCRATCH/state" HOME="$SCRATCH/home" \
@@ -123,6 +126,8 @@ eq "forwarders go before compose down" "yes" \
     "$([ -n "$fwd_line" ] && [ -n "$down_line" ] && [ "$fwd_line" -lt "$down_line" ] && echo yes || echo no)"
 eq "kill leaves no session network" "no" \
     "$(ls "$SCRATCH"/state/net-* >/dev/null 2>&1 && echo yes || echo no)"
+eq "kill clears a move mark a failed move left" "no" \
+    "$([ -e "$SCRATCH/home/.local/state/aidc-mcp/moving/killme" ] && echo yes || echo no)"
 
 # 5. A network that survives makes kill fail loudly instead of reporting success.
 reset_state

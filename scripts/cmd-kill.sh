@@ -134,6 +134,9 @@ dk_claude_session_forget "$NAME"
 # network alive past the down; detach it and remove the network, or say so loudly.
 remove_session_networks "$NAME" || \
     die "session '${NAME}' is down but its network remains, so aidc-mcp still treats it as a live session. Remove it by hand: docker network rm aidc-${NAME}-net aidc-${NAME}-egress"
+# A mark a failed network move left (aidc_mcp_moving_mark) would have aidc-mcp hold this session's
+# queue until it lapsed: the session is gone now, said at once.
+aidc_mcp_moving_clear "$NAME"
 
 if [ -n "$AUDIT_HOST" ]; then
     printf "Session '%s' killed. Audit preserved at %s\n" "$NAME" "$AUDIT_HOST"

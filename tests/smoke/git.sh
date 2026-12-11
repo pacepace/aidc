@@ -91,7 +91,9 @@ sg_part_gitwc() {
     else
         assert "the sudo rule lets the agent run gitctl as gitwc, which takes a working-copy verb" \
             "sg_git sudo -n -u gitwc '$ctl' unpushed '${SG_WC}'"
-        out=$(sg_git sudo -n -u gitwc "$ctl" push "$SG_WC" main 2>&1 || true)
+        # A verb that changes nothing on GitHub: a write (push) is refused before this, by the rule
+        # that writes run only for the request holder.
+        out=$(sg_git sudo -n -u gitwc "$ctl" storage 2>&1 || true)
         assert "and refuses any other verb as gitwc (${out:0:80})" \
             "printf '%s' \"\$out\" | grep -q 'does not run as gitwc'"
         assert "the agent's own gitctl unpushed switches to gitwc and works" "sg_git gitctl unpushed '${SG_WC}'"

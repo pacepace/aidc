@@ -39,6 +39,8 @@ trap '' PIPE
 . "$AIDC_SCRIPTS/lib/testament.sh"
 # shellcheck source=lib/egress.sh
 . "$AIDC_SCRIPTS/lib/egress.sh"
+# shellcheck source=docker/subnets.sh
+. "$AIDC_SCRIPTS/docker/subnets.sh"
 
 # testament's newest release into the session (lib/testament.sh: only when configured; never
 # fails the upgrade), through these two: a file into the dev container, a command as its user.
@@ -132,6 +134,24 @@ for role in $AIDC_PROXY_ROLES; do
         PROXY_STALE="${PROXY_STALE:+${PROXY_STALE} }${role}"
     fi
 done
+# A session made before its networks had fixed ranges (aidc 2.0.0-beta.18) has them on ranges
+# Docker picked, which can cover the machine's LAN: they move to /24s of docker_network_pool
+# (owner ruling 2026-12-11). A network cannot be moved under a running container, and compose
+# cannot move one by recreating some of the session's containers (it fails on the others' still
+# being on it), so the whole session is taken down and brought up again. A network that is not
+# there now is made by compose from the file, which then has its range already.
+NETS_MOVE=0
+POOL=$(dk_network_pool) || die "docker_network_pool is not usable (above); nothing changed"
+for _net in "aidc-${NAME}-net" "aidc-${NAME}-egress"; do
+    _have=$(dk_network_subnets "$_net") || continue
+    # Only on a range seen outside the pool: taking a session down needs that much evidence (a
+    # network that shows no range at all is left as it is).
+    for _s in $_have; do
+        dk_subnet_within "$_s" "$POOL" || NETS_MOVE=1
+    done
+done
+unset _net _have _s
+
 # The compose file names every image by this version's tag, whether or not a container moves: a
 # release can leave an image byte-for-byte the same under a new tag (nothing in it changed), and a
 # file still naming the old tag would fail a later recreate once that tag is pruned.
@@ -147,7 +167,7 @@ pin_compose() {
             || die "could not point ${COMPOSE_FILE}'s proxy at ${AIDC_VERSION_TAG}; recreate the session instead (aidc kill ${NAME} && aidc create ${NAME} ...)"
     fi
 }
-if [ -n "$OLD_DIGEST" ] && [ "$OLD_DIGEST" = "$NEW_DIGEST" ] && [ -z "$PROXY_STALE" ]; then
+if [ -n "$OLD_DIGEST" ] && [ "$OLD_DIGEST" = "$NEW_DIGEST" ] && [ -z "$PROXY_STALE" ] && [ "$NETS_MOVE" = 0 ]; then
     pin_compose
     info "${NAME} is already on this version's images (dev-base ${NEW_DIGEST}); nothing to do"
     info "(use 'aidc restart ${NAME}' for an in-place restart)"
@@ -179,6 +199,11 @@ printf '  - declared networks (--network at create time) survive\n' >&2
 if [ -n "$PROXY_STALE" ]; then
     printf '  - the proxy sidecars (%s) are replaced first: the session has no network for the\n' "$PROXY_STALE" >&2
     printf '    seconds it takes; their state (taint flag) and settings are kept\n' >&2
+fi
+if [ "$NETS_MOVE" = 1 ]; then
+    printf '  - its networks move off the ranges Docker picked (which can cover your LAN) onto\n' >&2
+    printf '    docker_network_pool, so the whole session (proxy and dev) is taken down and brought\n' >&2
+    printf '    up again; anything else attached to its networks is detached\n' >&2
 fi
 printf '  - dev-home volume, repo mount, memory, and audit dir all survive\n' >&2
 # NET-14: upgrade re-uses the compose file rendered at create time, so a session
@@ -243,10 +268,56 @@ if [ "$ADD_RESOLVER" = 1 ]; then
         || die "could not give ${COMPOSE_FILE} squid's resolver; recreate the session instead (aidc kill ${NAME} && aidc create ${NAME} ...)"
     info "${NAME}'s proxy gets its own resolver, so its relays are reached through it too"
 fi
+# wait_squid <what-is-left>: until the session's squid reports healthy; dies saying what is left
+# as it is otherwise.
+wait_squid() {
+    local sq i=0 status=""
+    sq="$(container_name "$NAME" squid)"
+    docker inspect "$sq" >/dev/null 2>&1 || return 0
+    info "waiting for ${sq} to report healthy..."
+    while [ "$i" -lt "${AIDC_SQUID_WAIT_SECONDS:-60}" ]; do
+        status=$(docker inspect --format '{{.State.Health.Status}}' "$sq" 2>/dev/null || printf 'none')
+        case "$status" in healthy|unhealthy) break ;; esac
+        i=$((i + 1)); sleep 1
+    done
+    [ "$status" = healthy ] \
+        || die "${sq} is ${status:-not answering} on aidc ${AIDC_VERSION_TAG}, so the session has no network; ${1} (docker logs ${sq})"
+}
+
 # The create-time compose file pins every image at the tag current back then; left alone,
 # --force-recreate would bring a container back on that OLD tag.
 pin_compose strict
-if [ -n "$PROXY_STALE" ]; then
+if [ "$NETS_MOVE" = 1 ]; then
+    # The session network's identity is how aidc's MCP server knows the session (its queued
+    # prompts, its webhooks): the network made again carries it (aidc.instance), so the session
+    # stays the same session there.
+    INSTANCE=$(dk_network_identity "aidc-${NAME}-net") \
+        || die "could not read ${NAME}'s network (aidc-${NAME}-net); nothing changed"
+    SUBNETS=$(dk_pick_subnets 2 "aidc/squid:${AIDC_VERSION_TAG}" "aidc-${NAME}-net" "aidc-${NAME}-egress") \
+        || die "no address range for ${NAME}'s networks (above); nothing changed"
+    NET_SUBNET=$(printf '%s\n' "$SUBNETS" | sed -n 1p)
+    EGRESS_SUBNET=$(printf '%s\n' "$SUBNETS" | sed -n 2p)
+    aidc_compose_set_subnets "$COMPOSE_FILE" "$NAME" "$NET_SUBNET" "$EGRESS_SUBNET" "$INSTANCE" \
+        || die "could not give ${COMPOSE_FILE} its networks' ranges; recreate the session instead (aidc kill ${NAME} && aidc create ${NAME} ...)"
+    info "moving ${NAME}'s networks to ${NET_SUBNET} and ${EGRESS_SUBNET}: the session goes down and comes back"
+    if ! out=$(docker compose -p "$PROJECT" -f "$COMPOSE_FILE" down 2>&1); then
+        die "docker compose could not take ${NAME} down ($(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -n1)); bring it back with: docker compose -p ${PROJECT} -f ${COMPOSE_FILE} up -d"
+    fi
+    remove_session_networks "$NAME" \
+        || die "${NAME}'s old networks could not be removed (above); remove them, then: docker compose -p ${PROJECT} -f ${COMPOSE_FILE} up -d"
+    if ! out=$(docker compose -p "$PROJECT" -f "$COMPOSE_FILE" up -d 2>&1); then
+        die "docker compose could not bring ${NAME} up on its new ranges ($(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -n1)); once fixed: docker compose -p ${PROJECT} -f ${COMPOSE_FILE} up -d"
+    fi
+    for _net in "aidc-${NAME}-net:${NET_SUBNET}" "aidc-${NAME}-egress:${EGRESS_SUBNET}"; do
+        [ "$(dk_network_subnets "${_net%%:*}" || true)" = "${_net#*:}" ] \
+            || die "${_net%%:*} came back on $(dk_network_subnets "${_net%%:*}" || echo nothing), not ${_net#*:}; check ${COMPOSE_FILE}"
+    done
+    [ "$(dk_network_identity "aidc-${NAME}-net" || true)" = "$INSTANCE" ] \
+        || die "aidc-${NAME}-net came back without its identity (${INSTANCE}); aidc's MCP server will take ${NAME} for a new session"
+    wait_squid "check its proxy"
+    aidc_egress_names_sync "$NAME" || info "WARNING: ${NAME}'s relays are reached directly, but not through its proxy yet (above): aidc egress ${NAME} ls, then rm and add one"
+    info "${NAME}'s networks are on ${NET_SUBNET} and ${EGRESS_SUBNET}"
+elif [ -n "$PROXY_STALE" ]; then
     info "replacing ${NAME}'s proxy sidecars (${PROXY_STALE}) on aidc ${AIDC_VERSION_TAG}"
     # shellcheck disable=SC2086  # one service per word
     if ! out=$(docker compose -p "$PROJECT" -f "$COMPOSE_FILE" up -d --force-recreate --no-deps $PROXY_STALE 2>&1); then
@@ -261,32 +332,23 @@ if [ -n "$PROXY_STALE" ]; then
     done
     # The dev container goes only once squid serves (as create waits): an unhealthy squid would
     # leave the session with no network and nothing saying so.
-    SQUID_CT="$(container_name "$NAME" squid)"
-    if docker inspect "$SQUID_CT" >/dev/null 2>&1; then
-        info "waiting for ${SQUID_CT} to report healthy..."
-        i=0 status=""
-        while [ "$i" -lt "${AIDC_SQUID_WAIT_SECONDS:-60}" ]; do
-            status=$(docker inspect --format '{{.State.Health.Status}}' "$SQUID_CT" 2>/dev/null || printf 'none')
-            case "$status" in healthy|unhealthy) break ;; esac
-            i=$((i + 1)); sleep 1
-        done
-        [ "$status" = healthy ] \
-            || die "${SQUID_CT} is ${status:-not answering} on aidc ${AIDC_VERSION_TAG}, so the session has no network; its dev container is left as it is (docker logs ${SQUID_CT})"
-    fi
+    wait_squid "its dev container is left as it is"
     info "proxy of ${NAME} is on aidc ${AIDC_VERSION_TAG}"
     # Its relays, told to the resolver (its names volume keeps them; a squid given its resolver by
     # this upgrade starts with none).
     aidc_egress_names_sync "$NAME" || info "WARNING: ${NAME}'s relays are reached directly, but not through its proxy yet (above): aidc egress ${NAME} ls, then rm and add one"
 fi
 
-info "swapping ${DEV_CT} onto ${NEW_TAG}"
-# `up -d --force-recreate --no-deps dev` is the atomic swap primitive:
-#   --force-recreate    rebuild the dev container even if config looks fine
-#   --no-deps           do NOT also recreate squid/refresher/etc. here: they
-#                       were moved above, each checked on this version's image,
-#                       and recreating them again would cut the network twice.
-if ! docker compose -p "$PROJECT" -f "$COMPOSE_FILE" up -d --force-recreate --no-deps dev >/dev/null 2>&1; then
-    die "docker compose up --force-recreate dev failed${PROXY_STALE:+ (the proxy is already on aidc ${AIDC_VERSION_TAG}; aidc upgrade ${NAME} again finishes)}; check 'docker logs ${DEV_CT}'"
+if [ "$NETS_MOVE" = 0 ]; then
+    info "swapping ${DEV_CT} onto ${NEW_TAG}"
+    # `up -d --force-recreate --no-deps dev` is the atomic swap primitive:
+    #   --force-recreate    rebuild the dev container even if config looks fine
+    #   --no-deps           do NOT also recreate squid/refresher/etc. here: they
+    #                       were moved above, each checked on this version's image,
+    #                       and recreating them again would cut the network twice.
+    if ! docker compose -p "$PROJECT" -f "$COMPOSE_FILE" up -d --force-recreate --no-deps dev >/dev/null 2>&1; then
+        die "docker compose up --force-recreate dev failed${PROXY_STALE:+ (the proxy is already on aidc ${AIDC_VERSION_TAG}; aidc upgrade ${NAME} again finishes)}; check 'docker logs ${DEV_CT}'"
+    fi
 fi
 
 # Wait for the new dev container's user-main ready marker.

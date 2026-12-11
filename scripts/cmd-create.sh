@@ -524,6 +524,22 @@ if [ "${#PORT_FLAGS[@]}" -gt 0 ] 2>/dev/null || [ -n "${AIDC_PORTS:-}" ] || [ -n
     ensure_image forwarder
 fi
 
+# ---- the session's network ranges ---------------------------------------------
+#
+# Its two networks each get a /24 of docker_network_pool, free of Docker's networks and of the
+# routes of the machine Docker runs on (owner ruling 2026-12-11): a range Docker picks can cover
+# that machine's LAN. Networks an earlier session of this name left are removed below, so their
+# ranges do not count. Read with the squid image, which is here now.
+_subnets=$(dk_pick_subnets 2 "aidc/squid:${AIDC_VERSION_TAG}" "aidc-${NAME}-net" "aidc-${NAME}-egress") \
+    || die "no address range for ${NAME}'s networks (above)"
+NET_SUBNET=$(printf '%s\n' "$_subnets" | sed -n 1p)
+EGRESS_SUBNET=$(printf '%s\n' "$_subnets" | sed -n 2p)
+NET_IPAM_BLOCK=$(aidc_compose_ipam_block "$NET_SUBNET")
+EGRESS_IPAM_BLOCK=$(aidc_compose_ipam_block "$EGRESS_SUBNET")
+export NET_IPAM_BLOCK EGRESS_IPAM_BLOCK
+info "networks: aidc-${NAME}-net on ${NET_SUBNET}, aidc-${NAME}-egress on ${EGRESS_SUBNET}"
+unset _subnets
+
 # ---- Claude Code memory bridge -----------------------------------------------
 #
 # Claude Code stores per-project memory at:

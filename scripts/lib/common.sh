@@ -599,6 +599,43 @@ aidc_compose_add_resolver() {
     mv -f "$tmp" "$file"
 }
 
+# aidc_compose_ipam_block <subnet> [<instance>]: a session network's `ipam:` block (and, with
+# <instance>, its aidc.instance label: the identity a moved network keeps), indented for a network
+# under the compose file's `networks:`, as proxy/compose.yaml.template places it. The one form
+# aidc create renders and aidc upgrade writes.
+aidc_compose_ipam_block() {
+    printf '    ipam:\n      config:\n        - subnet: %s' "$1"
+    [ -z "${2:-}" ] || printf '\n    labels:\n      aidc.instance: "%s"' "$2"
+}
+
+# aidc_compose_set_subnets <file> <session> <net-subnet> <egress-subnet> <instance>: the session's
+# two networks in its compose file given their ranges (aidc_compose_ipam_block), the session
+# network also the identity it had (<instance>), in place and 0600; an `ipam:` or `labels:` block
+# either had is replaced. For aidc upgrade, moving a session made before its networks had fixed
+# ranges. Returns 1 when the file does not declare both networks as aidc renders them.
+aidc_compose_set_subnets() {
+    local file="$1" tmp
+    tmp=$(umask 0077; mktemp "${file}.XXXXXX") || return 1
+    if ! NETB="$(aidc_compose_ipam_block "$3" "$5")" EGB="$(aidc_compose_ipam_block "$4")" \
+            NETN="aidc-${2}-net" EGN="aidc-${2}-egress" awk '
+            # Inside a network of the top-level networks: block, its own keys are at 4 spaces.
+            /^[^[:space:]#]/ { top = ($0 == "networks:"); cur = "" }
+            top && /^  [^[:space:]#][^:]*:[[:space:]]*$/ { cur = ""; skip = 0 }
+            top && $0 == "    name: " ENVIRON["NETN"] { cur = "net" }
+            top && $0 == "    name: " ENVIRON["EGN"] { cur = "eg" }
+            # Drop an ipam or labels block the network had: the key and its deeper lines.
+            cur != "" && /^    (ipam|labels):/ { skip = 1; next }
+            skip && /^      / { next }
+            skip { skip = 0 }
+            { print }
+            top && $0 == "    name: " ENVIRON["NETN"] { print ENVIRON["NETB"]; n = 1 }
+            top && $0 == "    name: " ENVIRON["EGN"] { print ENVIRON["EGB"]; e = 1 }
+            END { if (!(n && e)) exit 1 }' "$file" > "$tmp"; then
+        rm -f "$tmp"; return 1
+    fi
+    mv -f "$tmp" "$file"
+}
+
 # aidc_set_compose_proxy_images <file> <version-tag>: the proxy sidecars' image lines
 # (AIDC_PROXY_ROLES) of a session's compose file pinned at <version-tag>, in place and 0600 as
 # aidc_set_compose_dev_image does, so `aidc upgrade` recreates them on this version (owner

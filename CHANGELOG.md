@@ -15,16 +15,23 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [2.0.0-beta.18] - 2026-12-11
 The eighteenth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
-`aidc update`, then `aidc claude broker start` on each Docker machine whose broker runs.
+`aidc update` and `aidc rebuild`, then `aidc mcp stop` and `aidc mcp start`, then on each Docker
+machine `aidc upgrade <session>` for each session, `aidc git setup` if you use the git container,
+and `aidc claude broker start` if the broker runs. Upgrade the MCP server first: an older one
+takes a session whose networks moved for a new session.
 ### Fixed
-- **The Docker account broker's network can no longer land on your LAN.** aidc made
-  `aidc-claude-broker-net` on whatever range Docker picked, and Docker can pick a
-  `192.168.x.0/20` that covers a home or office network; the machine then sent that network's
-  traffic into the broker's bridge and lost its own devices. The network is now always made on a
-  fixed subnet, `172.29.254.0/24`, or the one `claude_broker_subnet` in your config names.
-  `aidc claude broker start` moves a network on any other range (sessions keep their last
-  credentials for the moment it takes), and refuses a subnet another Docker network holds,
-  naming it, instead of falling back on Docker's ranges.
+- **No network aidc makes on Docker can land on your LAN any more.** aidc left each network's
+  range to Docker, and Docker can pick a `192.168.x.0/20` that covers a home or office network;
+  the machine then sent that network's traffic into the bridge and lost its own devices. Every
+  network aidc makes on Docker now has a fixed range: each session's two and the git container's
+  two take a free `/24` of `docker_network_pool` (default `172.29.0.0/16`), and the account
+  broker's is `claude_broker_subnet` (default `172.29.254.0/24`). A range is free when no Docker
+  network and no route of the machine Docker runs on (a LAN, a VPN) overlaps it; one that does is
+  refused, naming it, instead of falling back on Docker's ranges.
+- **Networks an older aidc made are moved.** `aidc upgrade <session>` moves a session's (the whole
+  session goes down and comes back; the MCP server still knows it as the same session, its queued
+  prompts and replies kept), `aidc git setup` the git container's, `aidc claude broker start` the
+  broker's.
 
 ## [2.0.0-beta.17] - 2026-12-10
 The seventeenth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,

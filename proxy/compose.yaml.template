@@ -8,14 +8,18 @@ networks:
   # Squid is dual-homed onto `egress` below and is the only way out.
   # `--egress direct` renders internal: false, restoring the pre-NET-14 NATed
   # bridge for sessions that need direct reachability (overlay networks, etc).
+  # Each network's range is fixed at create (NET_IPAM_BLOCK, EGRESS_IPAM_BLOCK: a /24 of
+  # docker_network_pool each), never one Docker picks, which can cover the machine's LAN.
   default:
     name: aidc-${SESSION}-net
     driver: bridge
     internal: ${NET_INTERNAL}
+${NET_IPAM_BLOCK}
   # Carries real egress. ONLY squid, refresher and policy join it -- never dev.
   egress:
     name: aidc-${SESSION}-egress
     driver: bridge
+${EGRESS_IPAM_BLOCK}
 ${EXTNET_DECLARATIONS}
 
 volumes:

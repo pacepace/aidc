@@ -1004,7 +1004,10 @@ async def test_session_instance_reads_the_session_network(monkeypatch):
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
     await tn.session_instance("proj")
-    assert calls == [("docker", "inspect", "--type", "network", "--format", "{{.Id}}",
+    # The network's aidc.instance label when set (a network aidc upgrade moved keeps the old
+    # identity there), else its id.
+    assert calls == [("docker", "inspect", "--type", "network", "--format",
+                      '{{with index .Labels "aidc.instance"}}{{.}}{{else}}{{.Id}}{{end}}',
                       "aidc-proj-net")]
 
 

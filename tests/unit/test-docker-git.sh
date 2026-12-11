@@ -35,7 +35,9 @@ assert_not_has() {
 #   D_DOWN=1          every call fails as an unreachable daemon does
 #   D_STATE=running|stopped|absent|unknown   the git container (default running)
 #   D_VOLS="a b"      volumes that exist (default: none, so setup creates them)
-#   D_NET=0           the git networks do not exist yet (default 1: they do)
+#   D_NET=0           the git networks do not exist yet (default 1: they do, on the pool's /24s)
+#   D_GIT_OLD=1       they are on a range Docker picked (192.168.16.0/20)
+#   D_NETRM_RC=1      docker network rm fails
 #   D_INTERNAL=false  aidc-git-net is not internal
 #   D_GH=yes|no|unknown  gitctl status (default no); D_WAITING=n requests waiting (default 0)
 #   D_COPIES/D_BUNDLES  bytes in the private copies / bundles (default 1 MiB / 0)
@@ -61,7 +63,15 @@ case "$a" in
     "volume inspect "*) case " ${D_VOLS:-} " in *" ${a##* } "*) exit 0 ;; esac; echo "Error: no such volume" >&2; exit 1 ;;
     "volume create "*) exit 0 ;;
     "network inspect -f {{.Internal}} aidc-git-net") echo "${D_INTERNAL:-true}"; exit 0 ;;
+    "network inspect -f {{range .IPAM.Config}}{{.Subnet}} {{end}} aidc-git-"*)
+        [ "${D_NET:-1}" = 1 ] || { echo "Error: network not found" >&2; exit 1; }
+        if [ -n "${D_GIT_OLD:-}" ]; then echo "192.168.16.0/20 "
+        elif [ "${a##* }" = aidc-git-net ]; then echo "172.29.7.0/24 "; else echo "172.29.8.0/24 "; fi; exit 0 ;;
+    "network inspect -f {{with index .Labels"*" aidc-git-net") echo "id-git"; exit 0 ;;
+    "network ls "*) [ "${D_NET:-1}" = 1 ] && { echo aidc-git-net; echo aidc-git-egress; }; exit 0 ;;
     "network inspect "*) [ "${D_NET:-1}" = 1 ] && exit 0; echo "Error: network not found" >&2; exit 1 ;;
+    "network rm "*) [ "${D_NETRM_RC:-0}" = 0 ] || echo "Error response from daemon: network has active endpoints" >&2; exit "${D_NETRM_RC:-0}" ;;
+    "run --rm --network host "*" /proc/net/route") printf 'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n'; exit 0 ;;
     "network create "*|"network connect "*|"rm -f "*) exit 0 ;;
     "run --rm "*claude-refresh*) echo "claude-refresh: current"; exit 0 ;;
     "run --rm "*) echo seeded; exit 0 ;;
@@ -179,7 +189,11 @@ assert_has "the login's volume is gitcred's (0711)" "chown 2001:2001 /cred && ch
 assert_has "gitrun's store is its alone (0700)" "chown 2002:2002 /run-store && chmod 0700 /run-store" "$seed"
 assert_has "a home made earlier gets the image's Claude, as the git user with no capabilities" \
     "run --rm --network none --user 2000:2000 --cap-drop ALL --security-opt no-new-privileges -v aidc-git-home:/seed --entrypoint /opt/aidc/lib/gitctl/claude-refresh.sh" "$(calls)"
-assert_has "its network is internal: no route out" "network create --internal --label aidc.session=git aidc-git-net" "$(calls)"
+mk=$(line 'network create --label aidc.session=git --subnet 172.29.')
+assert_has "its network is internal: no route out" "--internal aidc-git-net" "$(grep 'network create' "$D_LOG" | grep 'aidc-git-net$')"
+assert_has "...on a /24 of docker_network_pool, never a range Docker picks" "network create --label aidc.session=git --subnet 172.29." "$mk"
+assert_has "the proxy's way out too" "--subnet 172.29." "$(grep 'network create' "$D_LOG" | grep 'aidc-git-egress$')"
+assert_eq "...each its own" 2 "$(grep 'network create' "$D_LOG" | grep -o -- '--subnet [^ ]*' | sort -u | grep -c .)"
 proxy=$(line 'run -d --name aidc-git-squid')
 assert_has "its proxy reaches public addresses only" "-e AIDC_PUBLIC_ONLY=1" "$proxy"
 assert_has "from its own egress network" "--network aidc-git-egress" "$proxy"
@@ -225,6 +239,18 @@ out=$(D_VOLS="aidc-git-home aidc-git-cred aidc-git-run aidc-git-requests" run gi
 assert_not_has "run again, the volumes (the login, the private copies) are kept" "volume create" "$(calls)"
 assert_not_has "and the networks" "network create" "$(calls)"
 assert_has "the container is recreated on the current image" "rm -f aidc-git-dev" "$(calls)"
+out=$(D_GIT_OLD=1 D_VOLS="aidc-git-home aidc-git-cred aidc-git-run aidc-git-requests" run git setup)
+assert_has "networks on a range Docker picked (an older aidc made them) are moved, saying so" \
+    "the git container's networks (aidc-git-net aidc-git-egress) are on ranges Docker picked; moving them to docker_network_pool" "$out"
+assert_eq "...the containers removed, then the networks, then made again on the pool" \
+    "rm -f aidc-git-dev aidc-git-squid|network rm aidc-git-net|network rm aidc-git-egress|network create|network create" \
+    "$(grep -E '^(rm -f aidc-git-dev aidc-git-squid|network rm |network create )' "$D_LOG" | sed -E 's/^(network create).*/\1/' | paste -sd'|' -)"
+assert_has "...the internal one keeping the identity aidc's MCP server knows the git agent by" \
+    "--internal --label aidc.instance=id-git aidc-git-net" "$(grep 'network create' "$D_LOG" | grep 'aidc-git-net$')"
+assert_not_has "...the egress one has none" "aidc.instance" "$(grep 'network create' "$D_LOG" | grep 'aidc-git-egress$')"
+out=$(D_GIT_OLD=1 D_NETRM_RC=1 D_VOLS="aidc-git-home aidc-git-cred aidc-git-run aidc-git-requests" run git setup)
+assert_has "a network that cannot be removed stops setup, saying so" "could not remove the network aidc-git-net to move it" "$out"
+assert_not_has "...making no network" "network create" "$(calls)"
 printf 'git:\n  mode: rules\n' > "$HOME/.config/aidc/config.yaml"
 run git setup >/dev/null
 assert_eq "git.mode reaches the request holder's settings" "mode=rules" "$(grep '^mode=' "$HOMEP/.config/aidc/git-settings/settings")"

@@ -37,6 +37,13 @@ FAIL=0
 START_TS=$(date +%s)
 
 mkdir -p "$TMP_REPO" "$AUDIT_DIR_OVERRIDE" "$TMP_REPO/.aidc"
+# This is the Docker smoke: every aidc it runs is on Docker, whatever backend this machine's config
+# names (`backend: kubernetes` would send create to the cluster). --backend is read anywhere on
+# aidc's line, so a wrapper that adds it covers every call, those in assert strings included.
+mkdir -p "$SCRATCH/bin"
+printf '#!/usr/bin/env bash\nexec "%s" "$@" --backend docker\n' "$AIDC_ROOT/scripts/aidc" > "$SCRATCH/bin/aidc"
+chmod +x "$SCRATCH/bin/aidc"
+AIDC="$SCRATCH/bin/aidc"
 # Tell aidc create where to put audit data -- overrides the global config's
 # audit_dir. The smoke writes a per-project config so the override is picked
 # up via normal config merge (per-project beats global beats defaults). A repo
@@ -119,6 +126,8 @@ SG_WS="$SCRATCH/git"
 SG_WC="$SG_WS/wc"
 SG_GH_WC_PATH="$SG_WS/gh"
 GIT_OWNED=""      # 1 when this machine had no git container: the smoke removes what it made
+GIT_CT_OWNED=""   # 1 when no git container ran here, though its volumes (a login) were kept: the
+                  # smoke removes the container, proxy and networks it made, never the volumes
 GIT_REPOS_NEW=""  # 1 when ~/.config/aidc/git-repos did not exist before the run
 GIT_ADDED_NEW=""  # 1 when ~/.config/aidc/git-added (the list of added repos) did not either
 SG_SESSION_MADE=""
@@ -153,6 +162,12 @@ git_cleanup() {
             "$AIDC" repo remove "$wc" --backend docker </dev/null >/dev/null 2>&1 || true
         fi
     done
+    if [ "$GIT_CT_OWNED" = 1 ] && [ "$GIT_OWNED" != 1 ]; then
+        echo "[cleanup] removing the git container this run started (its volumes, from before, are kept)"
+        docker rm -f aidc-git-dev aidc-git-squid >/dev/null 2>&1 || true
+        docker network rm aidc-git-net aidc-git-egress >/dev/null 2>&1 || true
+        GIT_CT_OWNED=""
+    fi
     if [ "$GIT_OWNED" = 1 ]; then
         echo "[cleanup] removing the git container this run made"
         docker rm -f aidc-git-dev aidc-git-squid >/dev/null 2>&1 || true
@@ -254,10 +269,44 @@ assert "no compose file in /tmp (a stale one is cleared)" \
     "test ! -e /tmp/aidc-${SESSION}.yaml"
 # upgrade reads the file back before anything else; on a fresh session it then finds
 # nothing to do. Before, a cleared /tmp made it refuse here.
+# (Read back from a file: grep -q quits at the match, and under pipefail the lines upgrade prints
+# after it, a testament step's, made the pipe fail.)
 assert "aidc upgrade finds the compose file" \
-    "\"$AIDC\" upgrade \"$SESSION\" --yes 2>&1 | grep -q 'nothing to do'"
+    "\"$AIDC\" upgrade \"$SESSION\" --yes > \"$SCRATCH/upgrade-fresh.out\" 2>&1; grep -q 'nothing to do' \"$SCRATCH/upgrade-fresh.out\""
 assert "create names the state path" \
     "grep -qE \"compose:[[:space:]]+${COMPOSE_STATE}\\\$\" \"$CREATE_OUT\""
+# NET-17: the session's networks are on /24s of docker_network_pool, never a range Docker picks.
+# net_in_pool <network>: its one subnet lies in the pool (aidc's own reading of both).
+net_in_pool() {
+    AIDC_SCRIPTS="$AIDC_ROOT/scripts" bash -c '. "$AIDC_SCRIPTS/docker/subnets.sh"
+        s=$(dk_network_subnets "$1") && [ -n "$s" ] && dk_subnet_within "$s" "$(dk_network_pool)"' _ "$1"
+}
+assert "create puts both networks on docker_network_pool" \
+    "net_in_pool aidc-${SESSION}-net && net_in_pool aidc-${SESSION}-egress"
+# A session made before fixed ranges: the same session brought up again with no ipam, so Docker
+# picks its networks' ranges. aidc upgrade moves them, the whole session down and up, and the
+# session network keeps the identity aidc-mcp knows the session by (its old id, as a label).
+docker compose -p "aidc-${SESSION}" -f "$COMPOSE_STATE" down >/dev/null 2>&1 || true
+awk '/^    ipam:/ { skip = 1; next } skip && /^      / { next } { skip = 0; print }' "$COMPOSE_STATE" > "$SCRATCH/compose-noipam.yaml"
+cat "$SCRATCH/compose-noipam.yaml" > "$COMPOSE_STATE"
+docker compose -p "aidc-${SESSION}" -f "$COMPOSE_STATE" up -d >/dev/null 2>&1 || true
+for _ in $(seq 60); do
+    [ "$(docker inspect -f '{{.State.Health.Status}}' "aidc-${SESSION}-squid" 2>/dev/null)" = healthy ] && break
+    sleep 1
+done
+OLD_NET_ID=$(docker network inspect -f '{{.Id}}' "aidc-${SESSION}-net" 2>/dev/null || true)
+assert "the session brought up with no ipam is off the pool (a session made before fixed ranges)" \
+    "[ -n \"$OLD_NET_ID\" ] && ! net_in_pool aidc-${SESSION}-net"
+UPGRADE_OUT="$SCRATCH/upgrade-move.out"
+"$AIDC" upgrade "$SESSION" --yes > "$UPGRADE_OUT" 2>&1 || true
+assert "aidc upgrade moves its networks" "grep -q \"${SESSION}'s networks are on \" \"$UPGRADE_OUT\""
+assert "...both onto docker_network_pool" \
+    "net_in_pool aidc-${SESSION}-net && net_in_pool aidc-${SESSION}-egress"
+assert "...the session network keeping the identity aidc-mcp knows it by" \
+    "[ \"\$(docker network inspect -f '{{index .Labels \"aidc.instance\"}}' aidc-${SESSION}-net)\" = \"$OLD_NET_ID\" ]"
+assert "...and the session comes back (its dev container ready)" "grep -q 'upgraded aidc-${SESSION}-dev' \"$UPGRADE_OUT\""
+assert "aidc upgrade then has nothing to do" \
+    "\"$AIDC\" upgrade \"$SESSION\" --yes > \"$SCRATCH/upgrade-again.out\" 2>&1; grep -q 'nothing to do' \"$SCRATCH/upgrade-again.out\""
 echo
 
 # --- step 2: isolation ----------------------------------------------------
@@ -304,8 +353,14 @@ if [ -f "$HOME/.claude.json" ]; then
     HOST_ONBOARDED=$(jq -r '.hasCompletedOnboarding // false' "$HOME/.claude.json" 2>/dev/null || echo false)
     assert "seeded ~/.claude.json carries the host's onboarding state (${HOST_ONBOARDED})" \
         "dev_exec 'jq -e \".hasCompletedOnboarding // false | . == ${HOST_ONBOARDED}\" /home/vscode/.claude/.claude.json'"
-    assert "seeded ~/.claude.json carries no account, key, token or MCP definition" \
-        "dev_exec 'jq -e \"[keys[] | test(\\\"apikey|token|secret|credential|password|oauth|mcp\\\"; \\\"i\\\")] | any | not\" /home/vscode/.claude/.claude.json'"
+    # A session the account broker manages has its Claude config dir in the broker's folder, where
+    # Claude's own login wrote oauthAccount (the account's identity; its credentials are the
+    # broker's .credentials.json, without the refresh token). Only that key is allowed there.
+    # (Escaped: it lands inside jq's double-quoted program, inside dev_exec's single quotes.)
+    SMOKE_ALLOWED_KEY='\"\"'
+    grep -q "your account broker's active account" "$CREATE_OUT" && SMOKE_ALLOWED_KEY='\"oauthAccount\"'
+    assert "seeded ~/.claude.json carries no account, key, token or MCP definition (broker session: but its oauthAccount)" \
+        "dev_exec 'jq -e \"[keys[] | select(. != ${SMOKE_ALLOWED_KEY}) | test(\\\"apikey|token|secret|credential|password|oauth|mcp\\\"; \\\"i\\\")] | any | not\" /home/vscode/.claude/.claude.json'"
 fi
 echo
 
@@ -513,8 +568,11 @@ else
         "refused_with 'declared at create time' egress ${SESSION} rm ${EGRESS_HOST_IP}:${EGRESS_PORT}"
     assert "a name that does not resolve is refused" \
         "refused_with 'no address to relay to' egress ${SESSION} add no-such-host.invalid:5432"
-    assert "loopback is refused" \
-        "refused_with 'loopback' egress ${SESSION} add 127.0.0.1:5432"
+    # Loopback is this machine (2.0.0-beta.13): relayed to the machine's own address, as a name
+    # /etc/hosts maps to loopback is.
+    assert "loopback is relayed to this machine's own address" \
+        "\"$AIDC\" egress ${SESSION} add 127.0.0.1:5432 > \"$SCRATCH/egress-lo.out\" 2>&1; grep -q 'is this machine (127.0.0.1): relayed to' \"$SCRATCH/egress-lo.out\""
+    "$AIDC" egress "$SESSION" rm 127.0.0.1:5432 >/dev/null 2>&1 || true
     assert "a session service name is refused" \
         "refused_with 'already uses' egress ${SESSION} add squid:3128"
     # aidc-mcp bound to one address: that address and port. Bound to every interface:
@@ -955,8 +1013,8 @@ echo "[9b/11] the git container"
 if [ "${AIDC_SMOKE_GIT:-1}" != 1 ]; then
     echo "  SKIP: AIDC_SMOKE_GIT=${AIDC_SMOKE_GIT}"
 else
-    if ! docker inspect aidc-git-dev >/dev/null 2>&1 && ! docker volume inspect aidc-git-home >/dev/null 2>&1; then
-        GIT_OWNED=1
+    if ! docker inspect aidc-git-dev >/dev/null 2>&1; then
+        if docker volume inspect aidc-git-home >/dev/null 2>&1; then GIT_CT_OWNED=1; else GIT_OWNED=1; fi
     fi
     [ -e "$HOME/.config/aidc/git-repos" ] || GIT_REPOS_NEW=1
     [ -e "$HOME/.config/aidc/git-added" ] || GIT_ADDED_NEW=1

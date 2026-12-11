@@ -366,18 +366,27 @@ def _instance_claim(session: str) -> str:
     return "git-home" if is_git_session(session) else f"{session}-state"
 
 
+# A Docker session network's identity: its aidc.instance label when set (a network aidc moved
+# carries the identity of the one it replaced), else its id. The same template as
+# dk_network_identity in scripts/docker/subnets.sh.
+DOCKER_INSTANCE_FORMAT = '{{with index .Labels "aidc.instance"}}{{.}}{{else}}{{.Id}}{{end}}'
+
+
 def instance_argv(session: str) -> list[str]:
     """The command that prints the session's instance id.
 
     On Docker a session is identified by its network, aidc-<name>-net: `aidc create` makes
     it, `aidc kill` removes it, and `aidc upgrade` / `aidc restart` keep it while they
-    replace or restart the dev container. On Kubernetes, by its state claim's uid, which
-    has the same lifetime (_instance_claim). So the id tells a session killed and created
-    again under the same name from the same session upgraded."""
+    replace or restart the dev container. Its id, or its aidc.instance label when it has
+    one: `aidc upgrade` moving the network to a fixed range (2.0.0-beta.18) makes it again,
+    with a new id, and labels it with the identity the old one had
+    (scripts/docker/subnets.sh, DOCKER_INSTANCE_FORMAT). On Kubernetes, by its state
+    claim's uid, which has the same lifetime (_instance_claim). So the id tells a session
+    killed and created again under the same name from the same session upgraded."""
     if _k8s():
         return [program(), "-n", namespace(), "get", "pvc", _instance_claim(session),
                 "-o", "jsonpath={.metadata.uid}", _K8S_READ_WAIT]
-    return [program(), "inspect", "--type", "network", "--format", "{{.Id}}",
+    return [program(), "inspect", "--type", "network", "--format", DOCKER_INSTANCE_FORMAT,
             f"aidc-{session}-net"]
 
 

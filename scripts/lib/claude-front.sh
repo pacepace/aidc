@@ -59,6 +59,8 @@ Settings (~/.config/aidc/config.yaml):
     - {name: work, switch_at: 90}       # weekly usage (%) at which aidc moves away from it
     - {name: personal, switch_at: 70}
   claude_account_switch: auto   # or wait: the switch waits for `aidc claude account use`
+  claude_broker_subnet: 172.29.254.0/24   # Docker: the broker network's range (never one
+                                          #   Docker picks); broker start moves it there
 
 Sessions made while no broker runs keep their own way: a /login inside the session (aidc
 attach <name>), or the long-lived token (aidc claude-token setup). Sessions made while it runs

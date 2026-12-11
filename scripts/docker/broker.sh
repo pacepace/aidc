@@ -30,6 +30,8 @@
 . "${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}/lib/common.sh"
 # shellcheck source=../lib/config.sh
 . "$AIDC_SCRIPTS/lib/config.sh"
+# shellcheck source=subnets.sh
+. "$AIDC_SCRIPTS/docker/subnets.sh"
 
 # shellcheck disable=SC2034  # read by the scripts that source this
 DK_BROKER_CT=aidc-claude-broker
@@ -58,66 +60,33 @@ dk_broker_image() { printf 'aidc/broker:%s' "${AIDC_VERSION_TAG:?AIDC_VERSION_TA
 DK_BROKER_SUBNET_DEFAULT=172.29.254.0/24
 
 # dk_broker_subnet: the broker network's subnet, claude_broker_subnet from the user's own config
-# (never a repo's: it is this machine's network) or the default. Returns 1, saying why, when the
-# setting is not an IPv4 network in CIDR form.
-dk_broker_subnet() {
-    local v
-    v=$(_aidc_yaml_scalar "$(_aidc_global_config_file)" claude_broker_subnet)
-    [ -n "$v" ] || v=$DK_BROKER_SUBNET_DEFAULT
-    if ! _dk_cidr_int "$v" >/dev/null; then
-        err "claude_broker_subnet: ${v} is not an IPv4 network in CIDR form (e.g. ${DK_BROKER_SUBNET_DEFAULT})"
-        return 1
-    fi
-    printf '%s' "$v"
-}
-
-# _dk_cidr_int <a.b.c.d/n>: "<first> <last>" as integers, the range the network covers; returns 1
-# for anything else (an IPv6 network included).
-_dk_cidr_int() {
-    local ip=${1%/*} n=${1##*/} a b c d o
-    case "$1" in */*) ;; *) return 1 ;; esac
-    case "$n" in ''|*[!0-9]*) return 1 ;; esac
-    [ "$n" -ge 8 ] && [ "$n" -le 30 ] || return 1
-    IFS=. read -r a b c d <<<"$ip"
-    for o in "$a" "$b" "$c" "$d"; do
-        case "$o" in ''|*[!0-9]*) return 1 ;; esac
-        [ "$o" -le 255 ] || return 1
-    done
-    [ "$ip" = "$a.$b.$c.$d" ] || return 1
-    local base=$(( (a << 24) | (b << 16) | (c << 8) | d )) size=$(( 1 << (32 - n) ))
-    base=$(( base & ~(size - 1) & 0xFFFFFFFF ))
-    printf '%s %s' "$base" "$(( base + size - 1 ))"
-}
-
-# _dk_networks_on <cidr>: the Docker networks, other than the broker's, whose IPv4 subnets overlap
-# <cidr>, as "name (subnet)" one per line; nothing when none does or docker did not answer.
-_dk_networks_on() {
-    local want lo hi name subnets s r slo shi
-    want=$(_dk_cidr_int "$1") || return 0
-    lo=${want% *} hi=${want#* }
-    docker network ls --format '{{.Name}}' 2>/dev/null | while IFS= read -r name; do
-        if [ -z "$name" ] || [ "$name" = "$DK_BROKER_NET" ]; then continue; fi
-        subnets=$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' "$name" 2>/dev/null) || continue
-        for s in $subnets; do
-            r=$(_dk_cidr_int "$s") || continue
-            slo=${r% *} shi=${r#* }
-            [ "$slo" -le "$hi" ] && [ "$shi" -ge "$lo" ] && printf '%s (%s)\n' "$name" "$s"
-        done
-    done
-}
+# or the default (a /8 to a /30). Returns 1, saying why, when the setting is not one.
+dk_broker_subnet() { dk_cidr_setting claude_broker_subnet "$DK_BROKER_SUBNET_DEFAULT" 8 30; }
 
 # dk_broker_network: the broker's network on the subnet dk_broker_subnet gives, made when missing;
 # one on any other range (made by an older aidc on a pool Docker picked, or before the setting
-# changed) is removed and made again. The broker's container is removed first: dk_broker_start
-# makes it again anyway, and a network with a container on it cannot be removed. The label is
-# kept. A subnet another Docker network holds is refused, naming the setting and that network;
-# Docker's own pools are never fallen back on. Returns 1, saying why.
+# changed) is removed and made again, label kept. Before anything is removed or made, the subnet
+# is checked against Docker's other networks and the routes of the machine Docker runs on (its
+# LANs, VPNs): one that overlaps is refused, naming the setting and what holds it, and Docker's
+# pools are never fallen back on. Routes that could not be read are said, and the check goes on
+# with Docker's networks alone. The broker's container is removed before its network: a network
+# with a container on it cannot be removed, and dk_broker_start makes the container again anyway.
+# Returns 1, saying why.
 dk_broker_network() {
     local want have out taken
     want=$(dk_broker_subnet) || return 1
-    if have=$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' "$DK_BROKER_NET" 2>/dev/null); then
+    if have=$(dk_network_subnets "$DK_BROKER_NET"); then
         case " $have " in *" ${want} "*) return 0 ;; esac
-        info "Claude: the broker's network ${DK_BROKER_NET} is on ${have% }, not ${want} (claude_broker_subnet); making it again"
+    else
+        have=absent
+    fi
+    taken=$(dk_taken_ranges "$(dk_broker_image)" "$DK_BROKER_NET" | dk_overlaps "$want" | paste -sd';' - | sed 's/;/; /g')
+    if [ -n "$taken" ]; then
+        err "the broker's subnet ${want} (claude_broker_subnet in your aidc config) overlaps ${taken}; set claude_broker_subnet to a free range, e.g. in 172.16.0.0/12"
+        return 1
+    fi
+    if [ "$have" != absent ]; then
+        info "Claude: the broker's network ${DK_BROKER_NET} is on ${have:-no IPv4 subnet}, not ${want} (claude_broker_subnet); making it again"
         docker rm -f "$DK_BROKER_CT" >/dev/null 2>&1 || true
         if ! out=$(docker network rm "$DK_BROKER_NET" 2>&1 >/dev/null); then
             err "could not remove the network ${DK_BROKER_NET} to put it on ${want}: ${out} (what is on it: docker network inspect ${DK_BROKER_NET})"
@@ -125,12 +94,7 @@ dk_broker_network() {
         fi
     fi
     if ! out=$(docker network create --label aidc.claude=network --subnet "$want" "$DK_BROKER_NET" 2>&1 >/dev/null); then
-        taken=$(_dk_networks_on "$want" | paste -sd, - | sed 's/,/, /g')
-        if [ -n "$taken" ]; then
-            err "the broker's subnet ${want} (claude_broker_subnet in your aidc config) overlaps the Docker network ${taken}; set claude_broker_subnet to a free range in 172.16.0.0/12"
-        else
-            err "could not create the network ${DK_BROKER_NET} on ${want} (claude_broker_subnet in your aidc config): ${out}"
-        fi
+        err "could not create the network ${DK_BROKER_NET} on ${want} (claude_broker_subnet in your aidc config): ${out}"
         return 1
     fi
 }

@@ -13,6 +13,19 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.18] - 2026-12-11
+The eighteenth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
+`aidc update`, then `aidc claude broker start` on each Docker machine whose broker runs.
+### Fixed
+- **The Docker account broker's network can no longer land on your LAN.** aidc made
+  `aidc-claude-broker-net` on whatever range Docker picked, and Docker can pick a
+  `192.168.x.0/20` that covers a home or office network; the machine then sent that network's
+  traffic into the broker's bridge and lost its own devices. The network is now always made on a
+  fixed subnet, `172.29.254.0/24`, or the one `claude_broker_subnet` in your config names.
+  `aidc claude broker start` moves a network on any other range (sessions keep their last
+  credentials for the moment it takes), and refuses a subnet another Docker network holds,
+  naming it, instead of falling back on Docker's ranges.
+
 ## [2.0.0-beta.17] - 2026-12-10
 The seventeenth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
 `aidc update`, then `aidc k8s build` and `aidc upgrade <session>` for each cluster session.
@@ -2292,7 +2305,13 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.12...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.18...HEAD
+[2.0.0-beta.18]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.17...v2.0.0-beta.18
+[2.0.0-beta.17]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.16...v2.0.0-beta.17
+[2.0.0-beta.16]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.15...v2.0.0-beta.16
+[2.0.0-beta.15]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.14...v2.0.0-beta.15
+[2.0.0-beta.14]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.13...v2.0.0-beta.14
+[2.0.0-beta.13]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.12...v2.0.0-beta.13
 [2.0.0-beta.12]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.11...v2.0.0-beta.12
 [2.0.0-beta.11]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.10...v2.0.0-beta.11
 [2.0.0-beta.10]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.9...v2.0.0-beta.10

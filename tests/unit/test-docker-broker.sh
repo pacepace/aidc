@@ -45,6 +45,10 @@ assert_not_has() {
 #   D_EXEC_RC=1        claude-broker in the container fails
 #   D_GITMOUNT=1       the git container running now has its folder of aidc-claude-config
 #   D_ENGINE=25.0.3    the Docker Engine's version (default 29.8.0)
+#   D_NET_SUBNET=x/n   the broker's network exists, on that subnet (default: it does not exist)
+#   D_OTHER_NETS="name=x/n ..."   other Docker networks and their subnets
+#   D_NETRM_RC=1       docker network rm fails (a container still on it)
+#   D_NET_CREATE_ERR=msg   docker network create fails with that message
 # `cp <dir> <ct>:<dest>` keeps the copied folder's config.json at $D_CFG.
 cat > "$SCRATCH/bin/docker" <<'STUB_DOCKER_BROKER_q8'
 #!/usr/bin/env bash
@@ -56,10 +60,22 @@ case "$a" in
     "image inspect "*) exit 0 ;;
     "volume inspect "*) case " ${D_VOLS:-} " in *" ${a##* } "*) exit 0 ;; esac; echo "Error: no such volume" >&2; exit 1 ;;
     "volume create "*) exit 0 ;;
-    "network inspect "*) echo "Error: network not found" >&2; exit 1 ;;
+    "network inspect "*" aidc-claude-broker-net")
+        [ -n "${D_NET_SUBNET:-}" ] && { echo "$D_NET_SUBNET "; exit 0; }
+        echo "Error: network aidc-claude-broker-net not found" >&2; exit 1 ;;
+    "network inspect "*)
+        for n in ${D_OTHER_NETS:-}; do [ "${n%%=*}" = "${a##* }" ] && { echo "${n#*=} "; exit 0; }; done
+        echo "Error: network not found" >&2; exit 1 ;;
+    "network ls "*)
+        [ -n "${D_NET_SUBNET:-}" ] && echo aidc-claude-broker-net
+        for n in ${D_OTHER_NETS:-}; do echo "${n%%=*}"; done; exit 0 ;;
+    "network rm "*) [ "${D_NETRM_RC:-0}" = 0 ] || echo "Error response from daemon: network has active endpoints" >&2; exit "${D_NETRM_RC:-0}" ;;
+    "network create "*)
+        [ -n "${D_NET_CREATE_ERR:-}" ] && { echo "$D_NET_CREATE_ERR" >&2; exit 1; }
+        exit 0 ;;
     "start aidc-claude-broker") : > "$D_LOG.started"; exit 0 ;;
     "stop "*) [ "${D_STOP_RC:-0}" = 0 ] || echo "Error response from daemon: cannot stop container" >&2; exit "${D_STOP_RC:-0}" ;;
-    "network create "*|"rm -f "*|"create "*) exit 0 ;;
+    "rm -f "*|"create "*) exit 0 ;;
     "cp "*) set -- $a; cp "$2/config.json" "$D_CFG"; exit 0 ;;
     "inspect -f {{.State.Running}} aidc-claude-broker")
         [ "${D_INSPECT_DOWN:-}" = 1 ] && { echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock" >&2; exit 1; }
@@ -172,6 +188,47 @@ else
     echo "  SKIP: yq not installed (settings)"
 fi
 assert_has "then Claude's own login runs in it, on this terminal" "exec -it -e TERM=" "$(line 'claude-broker login work')"
+: > "$CFG"
+
+echo "=== the broker's network: a fixed subnet, never one of Docker's pools ==="
+out=$(run broker start)
+assert_has "broker start succeeds" "exit=0" "$out"
+assert_has "the network is made on the default subnet, inside 172.16.0.0/12, labelled" \
+    "network create --label aidc.claude=network --subnet 172.29.254.0/24 aidc-claude-broker-net" "$(calls)"
+out=$(D_NET_SUBNET=172.29.254.0/24 run broker start)
+assert_not_has "a network already on that subnet is kept" "network rm" "$(calls)"
+assert_not_has "...and not made again" "network create" "$(calls)"
+out=$(D_NET_SUBNET=192.168.16.0/20 run broker start)
+assert_has "a network on a pool Docker picked is made again" "exit=0" "$out"
+assert_has "...saying so" "is on 192.168.16.0/20, not 172.29.254.0/24 (claude_broker_subnet); making it again" "$out"
+order=$(grep -E '^(rm -f aidc-claude-broker|network rm aidc-claude-broker-net|network create |create --name aidc-claude-broker)' "$D_LOG" | cut -d' ' -f1-3 | paste -sd'|' -)
+assert_eq "...the container removed, the network removed, made on the subnet, then the container made" \
+    "rm -f aidc-claude-broker|network rm aidc-claude-broker-net|network create --label|rm -f aidc-claude-broker|create --name aidc-claude-broker" "$order"
+out=$(D_NET_SUBNET=192.168.16.0/20 D_NETRM_RC=1 run broker start)
+assert_has "a network that cannot be removed stops the start" "could not remove the network aidc-claude-broker-net to put it on 172.29.254.0/24" "$out"
+assert_has "...exit 1" "exit=1" "$out"
+assert_not_has "...making nothing" "create --name" "$(calls)"
+out=$(D_OTHER_NETS="aidc-s1_net=172.29.0.0/16 other=172.20.0.0/16" \
+    D_NET_CREATE_ERR="Error response from daemon: Pool overlaps with other one on this address space" run broker start)
+assert_has "a subnet another network holds is refused, naming the setting and that network" \
+    "the broker's subnet 172.29.254.0/24 (claude_broker_subnet in your aidc config) overlaps the Docker network aidc-s1_net (172.29.0.0/16)" "$out"
+assert_not_has "...and only that one" "other (" "$out"
+assert_has "...exit 1" "exit=1" "$out"
+assert_eq "...never falling back on Docker's pools (one create, with the subnet)" "1" "$(grep -c '^network create' "$D_LOG")"
+assert_not_has "...nor making the broker" "create --name" "$(calls)"
+out=$(D_NET_CREATE_ERR="Error response from daemon: something else" run broker start)
+assert_has "any other create failure is said with docker's words and the setting" \
+    "could not create the network aidc-claude-broker-net on 172.29.254.0/24 (claude_broker_subnet in your aidc config): Error response from daemon: something else" "$out"
+printf 'claude_broker_subnet: 172.30.7.0/24\n' > "$CFG"
+out=$(D_NET_SUBNET=172.29.254.0/24 run broker start)
+assert_has "claude_broker_subnet chooses the subnet; a network on the old one is made again" \
+    "network create --label aidc.claude=network --subnet 172.30.7.0/24 aidc-claude-broker-net" "$(calls)"
+for bad in 172.30.7.0 172.30.7.0/33 172.30.300.0/24 fd00::/64 "172.30.7.0/24x"; do
+    printf 'claude_broker_subnet: "%s"\n' "$bad" > "$CFG"
+    out=$(run broker start)
+    assert_has "claude_broker_subnet ${bad} is refused, saying so" "claude_broker_subnet: ${bad} is not an IPv4 network in CIDR form" "$out"
+    assert_eq "...before anything is made (docker is only asked whether it answers)" "info" "$(calls)"
+done
 : > "$CFG"
 
 echo "=== with the broker running ==="

@@ -21,6 +21,9 @@ SCRATCH="$AIDC_ROOT/tests/scratch/session-networks-$$"
 PASS=0
 FAIL=0
 trap 'rm -rf "$SCRATCH"' EXIT INT TERM
+# The state folders aidc reads are this test's HOME's alone: a runner's own settings would send
+# `aidc kill` to clear a move mark outside the scratch folder.
+unset XDG_STATE_HOME AIDC_MCP_STATE_HOST AIDC_HOST_HOME AIDC_MCP_MOUNTS
 mkdir -p "$SCRATCH/bin" "$SCRATCH/state" "$SCRATCH/home"
 
 eq() {

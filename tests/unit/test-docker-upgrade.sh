@@ -78,7 +78,8 @@ case "$*" in
     # whole `compose up -d`, carrying its aidc.instance label (dropped for D_DROP_LABEL=1).
     "network inspect -f {{range .IPAM.Config}}{{.Subnet}} {{end}} aidc-demo-"*)
         for net; do :; done
-        [ -n "${D_NETS_NEW:-}" ] && { echo "172.29.5.0/24 "; exit 0; }
+        # (D_V6=1: dual-stack, an IPv6 subnet beside the IPv4 one, which is not aidc's to place)
+        [ -n "${D_NETS_NEW:-}" ] && { echo "172.29.5.0/24 ${D_V6:+fd00:1::/64 }"; exit 0; }
         [ -n "${D_NETS_OLD:-}" ] || exit 1
         [ -f "$D_STATE/down" ] && { echo "Error: network ${net} not found" >&2; exit 1; }
         if [ -f "$D_STATE/moved" ]; then
@@ -96,8 +97,13 @@ case "$*" in
     "network inspect aidc-demo-"*" --format "*) exit 0 ;;
     "network inspect aidc-demo-"*) [ -f "$D_STATE/down" ] && exit 1; exit 0 ;;
     "network disconnect "*|"network rm "*) exit 0 ;;
+    # a live relay joined to a network (D_CONNECT_FAIL=1: refused)
+    "network connect "*) [ "${D_CONNECT_FAIL:-}" = 1 ] && { echo "Error: endpoint refused" >&2; exit 1; }; exit 0 ;;
     "run --rm --network host "*) printf 'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n'; exit 0 ;;
-    "compose "*" down") [ "${D_DOWN_FAIL:-}" = 1 ] && { echo "Error: cannot stop" >&2; exit 1; }; : > "$D_STATE/down"; exit 0 ;;
+    "compose "*" down") [ "${D_DOWN_FAIL:-}" = 1 ] && { echo "Error: cannot stop" >&2; exit 1; }
+        # whether aidc-mcp had been told the network is moving when it went
+        [ -f "$HOME/.local/state/aidc-mcp/moving/demo" ] && : > "$D_STATE/marked-at-down"
+        : > "$D_STATE/down"; exit 0 ;;
     "compose "*" up -d")
         [ "${D_UP_FAIL:-}" = 1 ] && { echo "Error: pool overlaps" >&2; exit 1; }
         rm -f "$D_STATE/down"; : > "$D_STATE/moved"
@@ -168,7 +174,7 @@ export D_LOG="$SCRATCH/docker.log" D_STATE="$SCRATCH/state"
 run() {
     : > "$D_LOG"; rm -f "$D_STATE"/*
     (for a in "$@"; do case "$a" in D_WITH_RESOLVER=1) export D_WITH_RESOLVER=1 ;; esac; done; write_compose)
-    env -i PATH="$SCRATCH/bin:/usr/bin:/bin" HOME="$SCRATCH/home" AIDC_HOST_HOME="$SCRATCH/home" \
+    env -i PATH="$SCRATCH/bin:/usr/bin:/bin" HOME="$SCRATCH/home" \
         AIDC_SCRIPTS="$AIDC_ROOT/scripts" AIDC_ROOT="$AIDC_ROOT" AIDC_VERSION_TAG="$VER" \
         D_LOG="$D_LOG" D_STATE="$D_STATE" D_COMPOSE="$COMPOSE" "$@" \
         bash "$AIDC_ROOT/scripts/cmd-upgrade.sh" demo --yes 2>&1 </dev/null
@@ -280,6 +286,28 @@ assert_eq "...the compose file still 0600" 600 "$(stat -c %a "$COMPOSE" 2>/dev/n
 out=$(run D_NETS_OLD=1 D_START=new D_WITH_RESOLVER=1)
 assert_has "images already current: the networks still move" "demo's networks are on " "$out"
 assert_not_has "...not 'nothing to do'" "already on this version's images" "$out"
+assert_eq "aidc-mcp was told the network is moving before it went (not taken for a kill)" yes \
+    "$([ -f "$D_STATE/marked-at-down" ] && echo yes || echo no)"
+assert_eq "...and told it is over once it is back" no \
+    "$([ -e "$SCRATCH/home/.local/state/aidc-mcp/moving/demo" ] && echo yes || echo no)"
+out=$(run D_NETS_OLD=1 D_RELAY=1 D_WITH_RESOLVER=1)
+assert_has "a live relay is joined to the new egress network (NET-15: it survives the upgrade)" \
+    "network connect aidc-demo-egress aidc-demo-egressx-db-example" "$(cat "$D_LOG")"
+assert_has "...and to the session network under the name it is reached by" \
+    "network connect --alias db.example aidc-demo-net aidc-demo-egressx-db-example" "$(cat "$D_LOG")"
+assert_has "...after the session is back" "exit=0" "$out"
+assert_eq "...in that order: up, then the joins" "compose up -d|network connect|network connect" \
+    "$(grep -E ' up -d$|^network connect ' "$D_LOG" | sed -E 's/^compose .* up -d$/compose up -d/; s/^(network connect).*/\1/' | paste -sd'|')"
+assert_has "...it says so" "demo's live relays are on its new networks" "$out"
+assert_has "the confirmation says the live relays come along" "its live TCP relays (aidc egress) are joined to the new networks" "$out"
+out=$(run D_NETS_OLD=1 D_RELAY=1 D_CONNECT_FAIL=1 D_WITH_RESOLVER=1)
+assert_has "a relay that cannot join is said, naming it and the way back" \
+    "its live relays to db.example could not join them (above): aidc egress demo rm, then add each again" "$out"
+assert_has "...exit 1" "exit=1" "$out"
+out=$(run D_NETS_NEW=1 D_V6=1 D_START=new D_WITH_RESOLVER=1)
+assert_has "a dual-stack network in the pool is not moved (its IPv6 range is not aidc's to place)" \
+    "demo is already on this version's images" "$out"
+assert_not_has "...nothing taken down" " down" "$(cat "$D_LOG")"
 out=$(run D_NETS_NEW=1 D_START=new D_WITH_RESOLVER=1)
 assert_has "networks already on the pool and images current: nothing to do" "demo is already on this version's images" "$out"
 assert_not_has "...nothing taken down" " down" "$(cat "$D_LOG")"

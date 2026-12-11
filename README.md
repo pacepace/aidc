@@ -370,8 +370,10 @@ your own `~/.config/aidc/config.yaml`; a repo's config cannot set them).
 
 Networks made by an older aidc are moved: a session's by `aidc upgrade <name>` (the whole
 session goes down and comes back, as its networks cannot move under it; aidc's MCP server
-still knows it as the same session), the git container's by `aidc git setup`, the broker's by
-`aidc claude broker start`.
+still knows it as the same session and drops nothing queued for it, and its live relays from
+`aidc egress add` are joined to the new networks), the git container's by `aidc git setup`, the
+broker's by `aidc claude broker start`. Only IPv4 ranges are placed: an IPv6 range a dual-stack
+daemon adds does not make a network count as off the pool.
 
 ### Per-session DNS (overlay networks like ZeroTier / Tailscale)
 

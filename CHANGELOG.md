@@ -30,8 +30,10 @@ takes a session whose networks moved for a new session.
   refused, naming it, instead of falling back on Docker's ranges.
 - **Networks an older aidc made are moved.** `aidc upgrade <session>` moves a session's (the whole
   session goes down and comes back; the MCP server still knows it as the same session, its queued
-  prompts and replies kept), `aidc git setup` the git container's, `aidc claude broker start` the
-  broker's.
+  prompts and replies kept, including while its network is briefly missing; its live TCP relays,
+  `aidc egress add`, are joined to the new networks), `aidc git setup` the git container's,
+  `aidc claude broker start` the broker's. A network is placed by its IPv4 range: an IPv6 one a
+  dual-stack daemon adds beside it does not count as off the pool.
 
 ## [2.0.0-beta.17] - 2026-12-10
 The seventeenth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,

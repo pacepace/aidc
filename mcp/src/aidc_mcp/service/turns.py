@@ -609,6 +609,21 @@ SESSION_GONE = "gone"
 SESSION_UNKNOWN = "unknown"
 
 
+# How long a move mark (state.MOVING_DIR) stands for a session whose network is missing: the
+# move takes the session down and up (a minute or so); a mark that a failed move left lapses
+# after this, and the missing network then means what it always does.
+MOVING_FRESH_S = 600
+
+
+def _moving(name: str) -> bool:
+    """Whether aidc is making session `name`'s network again right now (a fresh mark)."""
+    try:
+        age = time.time() - (ss.MOVING_DIR / name).stat().st_mtime
+    except OSError:
+        return False
+    return age < MOVING_FRESH_S
+
+
 async def session_instance(name: str) -> tuple[str, str]:
     """Whether session `name` exists (SESSION_EXISTS, SESSION_GONE or SESSION_UNKNOWN),
     and its instance id ("" unless it exists).
@@ -619,7 +634,8 @@ async def session_instance(name: str) -> tuple[str, str]:
     again under the same name from the same session upgraded, and a dev container
     briefly missing in the middle of an upgrade is not a gone session. `aidc kill`
     makes sure the network is removed even when something outside the session is
-    attached to it. Only docker saying that network does not exist is gone; any other
+    attached to it. Only docker saying that network does not exist is gone (unless aidc
+    marked it as being moved to a new range, state.MOVING_DIR); any other
     failure (a daemon restart, a socket error, a missing docker context) is unknown,
     and queues keep holding.
     """
@@ -635,6 +651,9 @@ async def session_instance(name: str) -> tuple[str, str]:
     if proc.returncode == 0:
         return SESSION_EXISTS, stdout.decode("utf-8", errors="replace").strip()
     if backend.instance_gone(name, stderr.decode("utf-8", errors="replace")):
+        # Missing while aidc moves it to a new range is not killed: nothing is dropped.
+        if _moving(name):
+            return SESSION_UNKNOWN, ""
         return SESSION_GONE, ""
     return SESSION_UNKNOWN, ""
 

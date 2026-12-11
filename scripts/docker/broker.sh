@@ -50,18 +50,13 @@ DK_AUDIT_CLAUDE_CONFIG=/var/aidc/claude-config
 
 dk_broker_image() { printf 'aidc/broker:%s' "${AIDC_VERSION_TAG:?AIDC_VERSION_TAG not set}"; }
 
-# The broker network's subnet when claude_broker_subnet does not say: a fixed range, never one of
-# Docker's address pools picked at create. A pool Docker picks can be a 192.168.x.0/20 that covers
-# the machine's own LAN, and the host then routes that LAN into the bridge (seen 2026-12-11: a
-# 192.168.16.0/20 broker network cut a host off from its 192.168.23.0/24 network). The default is
-# inside 172.16.0.0/12, never 192.168.0.0/16 or 10.0.0.0/8, and high in it: a stock daemon hands
-# out 172.17, 172.18, ... upward, so a network made before the broker's is unlikely to hold 172.29,
-# and 172.31 is left alone (a cloud provider's default private range).
-DK_BROKER_SUBNET_DEFAULT=172.29.254.0/24
-
-# dk_broker_subnet: the broker network's subnet, claude_broker_subnet from the user's own config
-# or the default (a /8 to a /30). Returns 1, saying why, when the setting is not one.
-dk_broker_subnet() { dk_cidr_setting claude_broker_subnet "$DK_BROKER_SUBNET_DEFAULT" 8 30; }
+# The broker network's subnet: claude_broker_subnet, default DK_BROKER_SUBNET_DEFAULT
+# (172.29.254.0/24), both read by dk_broker_subnet in subnets.sh, which keeps every other network
+# aidc makes off it. A fixed range, never one of Docker's address pools picked at create: one can
+# be a 192.168.x.0/20 that covers the machine's own LAN, and the host then routes that LAN into
+# the bridge (seen 2026-12-11: a 192.168.16.0/20 broker network cut a host off from its
+# 192.168.23.0/24 network). Inside 172.16.0.0/12 and high in it: a stock daemon hands out 172.17,
+# 172.18, ... upward, and 172.31 is left alone (a cloud provider's default private range).
 
 # dk_broker_network: the broker's network on the subnet dk_broker_subnet gives, made when missing;
 # one on any other range (made by an older aidc on a pool Docker picked, or before the setting

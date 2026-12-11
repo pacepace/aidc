@@ -28,6 +28,9 @@
 # out 172.17, 172.18, ... upward, so a network made before aidc's is unlikely to hold 172.29, and
 # 172.31 is left alone (a cloud provider's default private range).
 DK_NETWORK_POOL_DEFAULT=172.29.0.0/16
+# The broker network's subnet when claude_broker_subnet does not say (scripts/docker/broker.sh makes
+# that network; dk_pick_subnets keeps every other network off it, made or not, so both read it here).
+DK_BROKER_SUBNET_DEFAULT=172.29.254.0/24
 # The label a network moved by aidc carries: the identity the network it replaced had (its id, or
 # that one's own label). aidc's MCP server knows a session by it (mcp backend.instance_argv), so
 # a session whose network moved is still the same session there.
@@ -76,6 +79,10 @@ dk_cidr_setting() {
 # dk_network_pool: docker_network_pool, the range aidc's session and git networks take /24s from.
 dk_network_pool() { dk_cidr_setting docker_network_pool "$DK_NETWORK_POOL_DEFAULT" 8 24; }
 
+# dk_broker_subnet: the broker network's subnet, claude_broker_subnet from the user's own config
+# or the default (a /8 to a /30). Returns 1, saying why, when the setting is not one.
+dk_broker_subnet() { dk_cidr_setting claude_broker_subnet "$DK_BROKER_SUBNET_DEFAULT" 8 30; }
+
 # dk_subnet_within <cidr> <pool>: 0 when the network <cidr> lies inside <pool>.
 dk_subnet_within() {
     local a b
@@ -91,6 +98,26 @@ dk_network_subnets() {
     # shellcheck disable=SC2086  # the subnets as words, blanks dropped
     out=$(printf '%s ' $out)
     printf '%s' "${out% }"
+}
+
+# dk_network_ipv4 <network>: its IPv4 subnets only, space-separated (an IPv6 one, which a dual-stack
+# daemon adds, is not aidc's to place); returns 1 when there is no such network.
+dk_network_ipv4() {
+    local all s out=""
+    all=$(dk_network_subnets "$1") || return 1
+    for s in $all; do _dk_cidr_int "$s" >/dev/null && out="${out:+${out} }${s}"; done
+    printf '%s' "$out"
+}
+
+# dk_network_off_pool <network> <pool>: 0 when the network is there and an IPv4 subnet of it lies
+# outside <pool> (made on a range Docker picked): the one rule for moving a session's or the git
+# container's network. 1 otherwise: in the pool, not there, or showing no IPv4 range (nothing to
+# go on, and a move takes the session down).
+dk_network_off_pool() {
+    local have s
+    have=$(dk_network_ipv4 "$1") || return 1
+    for s in $have; do dk_subnet_within "$s" "$2" || return 0; done
+    return 1
 }
 
 # dk_network_identity <network>: what aidc's MCP server knows the session by: the network's
@@ -178,7 +205,7 @@ dk_pick_subnets() {
     shift 2
     pool=$(dk_network_pool) || return 1
     taken=$(dk_taken_ranges "$image" "$@")
-    if broker=$(dk_cidr_setting claude_broker_subnet "${DK_BROKER_SUBNET_DEFAULT:-172.29.254.0/24}" 8 30 2>/dev/null) \
+    if broker=$(dk_broker_subnet 2>/dev/null) \
             && r=$(_dk_cidr_int "$broker"); then
         taken=$(printf '%s\n%s claude_broker_subnet (%s)\n' "$taken" "$r" "$broker")
     fi

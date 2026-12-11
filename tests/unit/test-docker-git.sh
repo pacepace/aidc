@@ -66,11 +66,14 @@ case "$a" in
     "network inspect -f {{range .IPAM.Config}}{{.Subnet}} {{end}} aidc-git-"*)
         [ "${D_NET:-1}" = 1 ] || { echo "Error: network not found" >&2; exit 1; }
         if [ -n "${D_GIT_OLD:-}" ]; then echo "192.168.16.0/20 "
-        elif [ "${a##* }" = aidc-git-net ]; then echo "172.29.7.0/24 "; else echo "172.29.8.0/24 "; fi; exit 0 ;;
+        elif [ "${a##* }" = aidc-git-net ]; then echo "172.29.7.0/24 ${D_V6:+fd00:7::/64 }"; else echo "172.29.8.0/24 ${D_V6:+fd00:8::/64 }"; fi; exit 0 ;;
     "network inspect -f {{with index .Labels"*" aidc-git-net") echo "id-git"; exit 0 ;;
     "network ls "*) [ "${D_NET:-1}" = 1 ] && { echo aidc-git-net; echo aidc-git-egress; }; exit 0 ;;
     "network inspect "*) [ "${D_NET:-1}" = 1 ] && exit 0; echo "Error: network not found" >&2; exit 1 ;;
-    "network rm "*) [ "${D_NETRM_RC:-0}" = 0 ] || echo "Error response from daemon: network has active endpoints" >&2; exit "${D_NETRM_RC:-0}" ;;
+    "network rm "*)
+        # whether aidc-mcp had been told the git agent's network is moving when it went
+        [ -f "$HOME/.local/state/aidc-mcp/moving/git" ] && echo "marked: $a" >> "$D_LOG"
+        [ "${D_NETRM_RC:-0}" = 0 ] || echo "Error response from daemon: network has active endpoints" >&2; exit "${D_NETRM_RC:-0}" ;;
     "run --rm --network host "*" /proc/net/route") printf 'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n'; exit 0 ;;
     "network create "*|"network connect "*|"rm -f "*) exit 0 ;;
     "run --rm "*claude-refresh*) echo "claude-refresh: current"; exit 0 ;;
@@ -238,6 +241,8 @@ assert_has "GitHub did not confirm the login: said as not known" "Whether GitHub
 out=$(D_VOLS="aidc-git-home aidc-git-cred aidc-git-run aidc-git-requests" run git setup)
 assert_not_has "run again, the volumes (the login, the private copies) are kept" "volume create" "$(calls)"
 assert_not_has "and the networks" "network create" "$(calls)"
+out=$(D_V6=1 D_VOLS="aidc-git-home aidc-git-cred aidc-git-run aidc-git-requests" run git setup)
+assert_not_has "dual-stack networks in the pool are kept (their IPv6 ranges are not aidc's to place)" "network rm" "$(calls)"
 assert_has "the container is recreated on the current image" "rm -f aidc-git-dev" "$(calls)"
 out=$(D_GIT_OLD=1 D_VOLS="aidc-git-home aidc-git-cred aidc-git-run aidc-git-requests" run git setup)
 assert_has "networks on a range Docker picked (an older aidc made them) are moved, saying so" \
@@ -248,6 +253,10 @@ assert_eq "...the containers removed, then the networks, then made again on the 
 assert_has "...the internal one keeping the identity aidc's MCP server knows the git agent by" \
     "--internal --label aidc.instance=id-git aidc-git-net" "$(grep 'network create' "$D_LOG" | grep 'aidc-git-net$')"
 assert_not_has "...the egress one has none" "aidc.instance" "$(grep 'network create' "$D_LOG" | grep 'aidc-git-egress$')"
+assert_has "...aidc's MCP server told the git agent is moving, not killed, before its network went" \
+    "marked: network rm aidc-git-net" "$(calls)"
+assert_eq "...and told it is over once they are made" no \
+    "$([ -e "$HOME/.local/state/aidc-mcp/moving/git" ] && echo yes || echo no)"
 out=$(D_GIT_OLD=1 D_NETRM_RC=1 D_VOLS="aidc-git-home aidc-git-cred aidc-git-run aidc-git-requests" run git setup)
 assert_has "a network that cannot be removed stops setup, saying so" "could not remove the network aidc-git-net to move it" "$out"
 assert_not_has "...making no network" "network create" "$(calls)"

@@ -377,6 +377,23 @@ aidc_egress_start_adhoc() {
     fi
 }
 
+# aidc_egress_rejoin_adhoc <session> <container> <host>: a live relay joined again to the
+# session's two networks, as aidc_egress_start_adhoc joined it (its alias on the session network,
+# none for a domain relay), after they were made again (aidc upgrade moving them). Returns 1,
+# saying why, when it could not be.
+aidc_egress_rejoin_adhoc() {
+    local session="$1" ct="$2" host="$3" out alias=()
+    if ! out=$(docker network connect "aidc-${session}-egress" "$ct" 2>&1); then
+        printf 'could not join %s to aidc-%s-egress: %s\n' "$ct" "$session" "$out" >&2
+        return 1
+    fi
+    aidc_egress_is_wild "$host" || alias=(--alias "$(aidc_egress_reach_as "$session" "$host")")
+    if ! out=$(docker network connect ${alias[@]+"${alias[@]}"} "aidc-${session}-net" "$ct" 2>&1); then
+        printf 'could not join %s to aidc-%s-net: %s\n' "$ct" "$session" "$out" >&2
+        return 1
+    fi
+}
+
 # aidc_egress_remove_adhoc <session> [note]: remove every live relay of a session.
 # They are attached to the session's networks, so `aidc kill` must remove them
 # before compose can remove those networks. Best-effort; never fails the caller.

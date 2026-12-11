@@ -599,6 +599,36 @@ aidc_compose_add_resolver() {
     mv -f "$tmp" "$file"
 }
 
+# aidc_mcp_state_dir: aidc's MCP server's state folder on this machine (cmd-mcp.sh mounts it at
+# /var/log/aidc-mcp in its container).
+aidc_mcp_state_dir() {
+    printf '%s' "${AIDC_MCP_STATE_HOST:-${XDG_STATE_HOME:-$(aidc_host_home)/.local/state}/aidc-mcp}"
+}
+
+# aidc_mcp_moving_mark <session> / aidc_mcp_moving_clear <session>: tell aidc's MCP server that a
+# Docker session's network (aidc-<session>-net, how it knows the session) is being made again on a
+# new range, so its missing for that moment is not the session killed: the server takes the
+# session as not answering (queued prompts and replies held) while the mark is fresh
+# (turns.session_instance; mcp/src/aidc_mcp/service/turns.py, MOVING_FRESH_S). A move that fails
+# leaves its mark, which then lapses. Mark returns 1 when it could not be written.
+_aidc_mcp_moving_dir() {
+    local d
+    d="$(aidc_mcp_state_dir)/moving"
+    # Inside aidc-mcp that host path is reached through its mount (lib/config.sh).
+    if declare -F aidc_local_path >/dev/null; then d=$(aidc_local_path "$d") || return 1; fi
+    printf '%s' "$d"
+}
+aidc_mcp_moving_mark() {
+    local d
+    d=$(_aidc_mcp_moving_dir) && mkdir -p "$d" 2>/dev/null || return 1
+    date -u +%Y-%m-%dT%H:%M:%SZ > "${d}/$1" 2>/dev/null
+}
+aidc_mcp_moving_clear() {
+    local d
+    d=$(_aidc_mcp_moving_dir) || return 0
+    rm -f "${d}/$1" 2>/dev/null || true
+}
+
 # aidc_compose_ipam_block <subnet> [<instance>]: a session network's `ipam:` block (and, with
 # <instance>, its aidc.instance label: the identity a moved network keeps), indented for a network
 # under the compose file's `networks:`, as proxy/compose.yaml.template places it. The one form

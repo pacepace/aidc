@@ -143,14 +143,9 @@ done
 NETS_MOVE=0
 POOL=$(dk_network_pool) || die "docker_network_pool is not usable (above); nothing changed"
 for _net in "aidc-${NAME}-net" "aidc-${NAME}-egress"; do
-    _have=$(dk_network_subnets "$_net") || continue
-    # Only on a range seen outside the pool: taking a session down needs that much evidence (a
-    # network that shows no range at all is left as it is).
-    for _s in $_have; do
-        dk_subnet_within "$_s" "$POOL" || NETS_MOVE=1
-    done
+    dk_network_off_pool "$_net" "$POOL" && NETS_MOVE=1
 done
-unset _net _have _s
+unset _net
 
 # The compose file names every image by this version's tag, whether or not a container moves: a
 # release can leave an image byte-for-byte the same under a new tag (nothing in it changed), and a
@@ -203,7 +198,8 @@ fi
 if [ "$NETS_MOVE" = 1 ]; then
     printf '  - its networks move off the ranges Docker picked (which can cover your LAN) onto\n' >&2
     printf '    docker_network_pool, so the whole session (proxy and dev) is taken down and brought\n' >&2
-    printf '    up again; anything else attached to its networks is detached\n' >&2
+    printf '    up again; its live TCP relays (aidc egress) are joined to the new networks, anything\n' >&2
+    printf '    else attached to them is detached\n' >&2
 fi
 printf '  - dev-home volume, repo mount, memory, and audit dir all survive\n' >&2
 # NET-14: upgrade re-uses the compose file rendered at create time, so a session
@@ -299,6 +295,13 @@ if [ "$NETS_MOVE" = 1 ]; then
     EGRESS_SUBNET=$(printf '%s\n' "$SUBNETS" | sed -n 2p)
     aidc_compose_set_subnets "$COMPOSE_FILE" "$NAME" "$NET_SUBNET" "$EGRESS_SUBNET" "$INSTANCE" \
         || die "could not give ${COMPOSE_FILE} its networks' ranges; recreate the session instead (aidc kill ${NAME} && aidc create ${NAME} ...)"
+    # Its live relays (aidc egress add) are containers of their own, outside compose: read now,
+    # joined to the new networks once they are there (NET-15: they survive an upgrade).
+    LIVE_RELAYS=$(aidc_egress_relays "$NAME" | awk -F'|' '$2 == "adhoc" { print $1 "|" $3 }')
+    # aidc's MCP server knows the session by aidc-<name>-net: told it is moving, not killed, for the
+    # moment the network is not there.
+    aidc_mcp_moving_mark "$NAME" \
+        || die "could not tell aidc's MCP server that ${NAME}'s network is moving ($(aidc_mcp_state_dir)/moving); nothing changed"
     info "moving ${NAME}'s networks to ${NET_SUBNET} and ${EGRESS_SUBNET}: the session goes down and comes back"
     if ! out=$(docker compose -p "$PROJECT" -f "$COMPOSE_FILE" down 2>&1); then
         die "docker compose could not take ${NAME} down ($(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -n1)); bring it back with: docker compose -p ${PROJECT} -f ${COMPOSE_FILE} up -d"
@@ -309,11 +312,22 @@ if [ "$NETS_MOVE" = 1 ]; then
         die "docker compose could not bring ${NAME} up on its new ranges ($(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -n1)); once fixed: docker compose -p ${PROJECT} -f ${COMPOSE_FILE} up -d"
     fi
     for _net in "aidc-${NAME}-net:${NET_SUBNET}" "aidc-${NAME}-egress:${EGRESS_SUBNET}"; do
-        [ "$(dk_network_subnets "${_net%%:*}" || true)" = "${_net#*:}" ] \
-            || die "${_net%%:*} came back on $(dk_network_subnets "${_net%%:*}" || echo nothing), not ${_net#*:}; check ${COMPOSE_FILE}"
+        [ "$(dk_network_ipv4 "${_net%%:*}" || true)" = "${_net#*:}" ] \
+            || die "${_net%%:*} came back on $(dk_network_ipv4 "${_net%%:*}" || echo nothing), not ${_net#*:}; check ${COMPOSE_FILE}"
     done
     [ "$(dk_network_identity "aidc-${NAME}-net" || true)" = "$INSTANCE" ] \
         || die "aidc-${NAME}-net came back without its identity (${INSTANCE}); aidc's MCP server will take ${NAME} for a new session"
+    aidc_mcp_moving_clear "$NAME"
+    _lost=""
+    while IFS='|' read -r _ct _host; do
+        [ -n "$_ct" ] || continue
+        aidc_egress_rejoin_adhoc "$NAME" "$_ct" "$_host" || _lost="${_lost:+${_lost} }${_host}"
+    done <<EOF_LIVE_RELAYS
+${LIVE_RELAYS}
+EOF_LIVE_RELAYS
+    [ -z "$_lost" ] || die "${NAME} is on its new ranges, but its live relays to ${_lost} could not join them (above): aidc egress ${NAME} rm, then add each again"
+    [ -z "$LIVE_RELAYS" ] || info "${NAME}'s live relays are on its new networks"
+    unset _lost _ct _host
     wait_squid "check its proxy"
     aidc_egress_names_sync "$NAME" || info "WARNING: ${NAME}'s relays are reached directly, but not through its proxy yet (above): aidc egress ${NAME} ls, then rm and add one"
     info "${NAME}'s networks are on ${NET_SUBNET} and ${EGRESS_SUBNET}"

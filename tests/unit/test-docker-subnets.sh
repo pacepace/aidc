@@ -88,6 +88,13 @@ for bad in 172.30.0.0/25 172.30.0.0/7 172.030.0.0/16 fd00::/48 nonsense; do
     assert_has "docker_network_pool ${bad} is refused" "docker_network_pool: ${bad} is not an IPv4 network in CIDR form, a /8 to a /24" "$out"
     assert_has "...exit 1" "exit=1" "$out"
 done
+# The broker's range is read here, not in broker.sh, so aidc upgrade (which loads only this
+# file) keeps sessions off the same range the broker is made on.
+assert_eq "claude_broker_subnet defaults to 172.29.254.0/24, without broker.sh loaded" "172.29.254.0/24" "$(dk_broker_subnet)"
+printf 'claude_broker_subnet: 172.30.9.0/24\n' > "$CFG"
+assert_eq "...or is the user's" "172.30.9.0/24" "$(dk_broker_subnet)"
+assert_eq "...and keeps every other network off it" "172.30.8.0/24" \
+    "$(printf 'claude_broker_subnet: 172.30.9.0/24\ndocker_network_pool: 172.30.8.0/23\n' > "$CFG"; D_NETS="" pick 1 img)"
 printf 'docker_network_pool: 172.30.1.0/16\n' > "$CFG"
 assert_has "a pool given by a host address is refused, naming the network meant" \
     "did you mean 172.30.0.0/16?" "$(call dk_network_pool)"
@@ -142,6 +149,17 @@ assert_has "...a network that is not there" "exit=1" "$out"
 assert_eq "its identity: the id" "id-of-aidc-s-net" "$(D_NETS="aidc-s-net=x" dk_network_identity aidc-s-net)"
 assert_eq "...or the aidc.instance label a moved one carries" "old-id" \
     "$(D_NETS="aidc-s-net=x" D_LABEL_aidc_s_net=old-id dk_network_identity aidc-s-net)"
+assert_eq "its IPv4 subnets only (a dual-stack daemon adds an IPv6 one)" "172.29.4.0/24" \
+    "$(D_NETS="n=172.29.4.0/24,fd00::/64" dk_network_ipv4 n)"
+if D_NETS="n=172.29.4.0/24,fd00::/64" dk_network_off_pool n 172.29.0.0/16; then
+    fail "a dual-stack network in the pool taken as off it (moved on every upgrade)"
+else pass "a dual-stack network in the pool is not off it"; fi
+if D_NETS="n=192.168.16.0/20,fd00::/64" dk_network_off_pool n 172.29.0.0/16; then pass "one on a range Docker picked is"
+else fail "192.168.16.0/20 not taken as off 172.29.0.0/16"; fi
+if D_NETS="n" dk_network_off_pool n 172.29.0.0/16; then fail "a network showing no range taken as off the pool"
+else pass "one showing no range is not (nothing to go on)"; fi
+if D_NETS="" dk_network_off_pool n 172.29.0.0/16; then fail "a missing network taken as off the pool"
+else pass "nor one that is not there"; fi
 if dk_subnet_within 172.29.4.0/24 172.29.0.0/16; then pass "a /24 inside the pool is within it"; else fail "172.29.4.0/24 not within 172.29.0.0/16"; fi
 if dk_subnet_within 192.168.16.0/20 172.29.0.0/16; then fail "192.168.16.0/20 taken as within 172.29.0.0/16"; else pass "a range Docker picked is not"; fi
 if dk_subnet_within 172.29.0.0/15 172.29.0.0/16; then fail "a wider range taken as within"; else pass "nor one wider than the pool"; fi

@@ -54,11 +54,36 @@ a moved network carries the old identity in its `aidc.instance` label, aidc-mcp 
 before the id, and the upgrade checks it came back. The git network is the git agent's identity
 the same way, and its move carries the label too.
 
+Between the down and the up the network does not exist, and aidc-mcp takes "network not found"
+for a kill (queued prompts dropped, webhooks forgotten). The move therefore writes a mark first,
+`<aidc-mcp state>/moving/<session>` (common.sh `aidc_mcp_moving_mark`, through aidc-mcp's mount
+when run inside it), and `turns.session_instance`, the one place every caller decides "gone",
+answers "unknown" (queues held) for a missing network with a fresh mark; the move clears it when
+the network is back with its identity, and a mark a failed move leaves lapses after
+`MOVING_FRESH_S` (600 s). It sits in the one consumer rather than at call sites, so a caller
+added later inherits it. Moving the Docker identity off the network (a state volume, as on
+Kubernetes) was the other way; it changes what every existing session is known by, which is a
+migration of its own, so the mark was chosen. The git container's move marks `git` the same way.
+
+A session's live relays (`aidc egress add`) are containers outside compose, joined to its two
+networks; `compose down` and the network removal detach them. The move reads them first and
+joins each to the new networks after the up, under the alias it had (none for a domain), and
+fails naming them when one cannot join (NET-15: relays survive an upgrade).
+
+Only IPv4 subnets are placed and judged (`dk_network_ipv4`, `dk_network_off_pool`): a dual-stack
+daemon adds an IPv6 subnet that is never inside the IPv4 pool, which would have moved a session on
+every upgrade. The broker's default and reader (`DK_BROKER_SUBNET_DEFAULT`, `dk_broker_subnet`)
+live in subnets.sh, which `aidc upgrade` loads without broker.sh, so the pick keeps sessions off
+the same range the broker is made on.
+
 Tests: `tests/unit/test-docker-subnets.sh` (the pick, settings, identity, the compose edit; the
 route and broker exclusions shown failing when removed), `test-docker-upgrade.sh` (the move:
 down then whole up, ranges in the pool, identity kept, no move when already in the pool, the
 failure paths), `test-docker-git.sh` (made on the pool, moved with identity), mcp
-`test_backend.py` (the identity template). Real Docker: the identity template on 29.8 gives the
+`test_backend.py` (the identity template), `test_tools.py` (missing while marked is not gone; a
+stale mark lapses). The upgrade test also holds the mark present at the down and cleared after,
+the relays joined after the up with their alias, a relay that cannot join failing the upgrade, and
+a dual-stack network in the pool left alone; the git test the mark and the dual-stack case. Real Docker: the identity template on 29.8 gives the
 label when set and the id otherwise.
 
 ## Consumer note

@@ -968,6 +968,27 @@ async def test_session_instance_gone_when_the_network_is_not_found(monkeypatch):
     assert await tn.session_instance("nosuch") == (tn.SESSION_GONE, "")
 
 
+async def test_session_instance_not_gone_while_aidc_moves_its_network(monkeypatch, tmp_path):
+    """aidc upgrade / aidc git setup remake a Docker session's network on a new range and mark
+    it first (scripts/lib/common.sh, aidc_mcp_moving_mark): the moment the network is missing
+    then is not a kill, so nothing queued for the session is dropped. A stale mark (a move that
+    failed) lapses, and missing means gone again."""
+    monkeypatch.setattr(ss, "MOVING_DIR", tmp_path)
+    def not_found():
+        return FakeProc(stderr=b"Error response from daemon: network aidc-proj-net not found\n",
+                        returncode=1)
+    _patch_async_proc(monkeypatch, not_found())
+    (tmp_path / "proj").write_text("2026-12-11T07:00:00Z\n")
+    assert await tn.session_instance("proj") == (tn.SESSION_UNKNOWN, "")
+    _patch_async_proc(monkeypatch, FakeProc(
+        stderr=b"Error response from daemon: network aidc-other-net not found\n", returncode=1))
+    assert await tn.session_instance("other") == (tn.SESSION_GONE, "")
+    _patch_async_proc(monkeypatch, not_found())
+    old = time.time() - tn.MOVING_FRESH_S - 5
+    os.utime(tmp_path / "proj", (old, old))
+    assert await tn.session_instance("proj") == (tn.SESSION_GONE, "")
+
+
 async def test_session_instance_gone_on_other_not_found_wordings(monkeypatch):
     for stderr in (b"Error: No such network: aidc-x-net\n",
                    b"Error: no such object: aidc-x-net\n"):

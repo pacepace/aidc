@@ -53,14 +53,11 @@ DK_GIT_VOLUMES="aidc-git-home aidc-git-cred aidc-git-run ${DK_GIT_REQUESTS_VOLUM
 # the network, made again on its new range. DK_GIT_NET is how aidc's MCP server knows the git
 # agent, so a moved one carries the identity it had (DK_INSTANCE_LABEL). Returns 1, saying why.
 dk_git_networks() {
-    local net have move="" make="" n picks sub id out
+    local net move="" make="" n picks sub id out
     local -a args
     for net in "$DK_GIT_NET" "$DK_GIT_EGRESS"; do
-        if have=$(dk_network_subnets "$net"); then
-            # Moved only on a range seen outside the pool (one showing none is left as it is).
-            local s out_of_pool=0
-            for s in $have; do dk_subnet_within "$s" "$(dk_network_pool 2>/dev/null)" || out_of_pool=1; done
-            [ "$out_of_pool" = 1 ] || continue
+        if dk_network_subnets "$net" >/dev/null; then
+            dk_network_off_pool "$net" "$(dk_network_pool 2>/dev/null)" || continue
             move="${move:+${move} }${net}"
         fi
         make="${make:+${make} }${net}"
@@ -73,6 +70,10 @@ dk_git_networks() {
     if [ -n "$move" ]; then
         case " $move " in *" ${DK_GIT_NET} "*) id=$(dk_network_identity "$DK_GIT_NET") || id="" ;; esac
         info "the git container's networks (${move}) are on ranges Docker picked; moving them to docker_network_pool"
+        # aidc's MCP server knows the git agent by DK_GIT_NET: told it is moving, not killed, for
+        # the moment it is not there (aidc_mcp_moving_mark).
+        aidc_mcp_moving_mark "$DK_GIT_SESSION" \
+            || { err "could not tell aidc's MCP server the git agent's network is moving; nothing changed"; return 1; }
         docker rm -f "$DK_GIT_CT" "$DK_GIT_PROXY" >/dev/null 2>&1 || true
         for net in $move; do
             if ! out=$(docker network rm "$net" 2>&1 >/dev/null); then
@@ -93,6 +94,7 @@ dk_git_networks() {
             return 1
         fi
     done
+    [ -z "$move" ] || aidc_mcp_moving_clear "$DK_GIT_SESSION"
 }
 
 # dk_git_settings: the global config's `git:` block into AIDC_DK_GIT_MODE (git.mode: ask, the

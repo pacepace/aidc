@@ -33,17 +33,11 @@ aidc_mkdir_host "$transcripts" || die "cannot make ${transcripts}"
 dk_git_own_transcripts "$transcripts" || die "could not give ${transcripts} to the git container"
 
 # Its networks: an internal one (no route out) shared with the proxy only, and the proxy's own
-# way out. Made once; kept while the container is recreated.
-if ! docker network inspect "$DK_GIT_NET" >/dev/null 2>&1; then
-    docker network create --internal --label "aidc.session=${DK_GIT_SESSION}" "$DK_GIT_NET" >/dev/null \
-        || die "could not create the network ${DK_GIT_NET}"
-fi
+# way out, each on a /24 of docker_network_pool (dk_git_networks). Made once; kept while the
+# container is recreated.
+dk_git_networks || die "could not make the git container's networks"
 [ "$(docker network inspect -f '{{.Internal}}' "$DK_GIT_NET" 2>/dev/null)" = true ] \
     || die "${DK_GIT_NET} exists and is not internal: remove it (docker network rm ${DK_GIT_NET}) and run aidc git setup again"
-if ! docker network inspect "$DK_GIT_EGRESS" >/dev/null 2>&1; then
-    docker network create --label "aidc.session=${DK_GIT_SESSION}" "$DK_GIT_EGRESS" >/dev/null \
-        || die "could not create the network ${DK_GIT_EGRESS}"
-fi
 
 info "starting the git container's proxy (public addresses only)"
 docker rm -f "$DK_GIT_PROXY" >/dev/null 2>&1 || true

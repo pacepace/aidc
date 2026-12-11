@@ -599,6 +599,73 @@ aidc_compose_add_resolver() {
     mv -f "$tmp" "$file"
 }
 
+# aidc_mcp_state_dir: aidc's MCP server's state folder on this machine (cmd-mcp.sh mounts it at
+# /var/log/aidc-mcp in its container).
+aidc_mcp_state_dir() {
+    printf '%s' "${AIDC_MCP_STATE_HOST:-${XDG_STATE_HOME:-$(aidc_host_home)/.local/state}/aidc-mcp}"
+}
+
+# aidc_mcp_moving_mark <session> / aidc_mcp_moving_clear <session>: tell aidc's MCP server that a
+# Docker session's network (aidc-<session>-net, how it knows the session) is being made again on a
+# new range, so its missing for that moment is not the session killed: the server takes the
+# session as not answering (queued prompts and replies held) while the mark is fresh
+# (turns.session_instance; mcp/src/aidc_mcp/service/turns.py, MOVING_FRESH_S). A move that fails
+# leaves its mark, which then lapses. Mark returns 1 when it could not be written.
+_aidc_mcp_moving_dir() {
+    local d
+    d="$(aidc_mcp_state_dir)/moving"
+    # Inside aidc-mcp that host path is reached through its mount (lib/config.sh).
+    if declare -F aidc_local_path >/dev/null; then d=$(aidc_local_path "$d") || return 1; fi
+    printf '%s' "$d"
+}
+aidc_mcp_moving_mark() {
+    local d
+    d=$(_aidc_mcp_moving_dir) && mkdir -p "$d" 2>/dev/null || return 1
+    date -u +%Y-%m-%dT%H:%M:%SZ > "${d}/$1" 2>/dev/null
+}
+aidc_mcp_moving_clear() {
+    local d
+    d=$(_aidc_mcp_moving_dir) || return 0
+    rm -f "${d}/$1" 2>/dev/null || true
+}
+
+# aidc_compose_ipam_block <subnet> [<instance>]: a session network's `ipam:` block (and, with
+# <instance>, its aidc.instance label: the identity a moved network keeps), indented for a network
+# under the compose file's `networks:`, as proxy/compose.yaml.template places it. The one form
+# aidc create renders and aidc upgrade writes.
+aidc_compose_ipam_block() {
+    printf '    ipam:\n      config:\n        - subnet: %s' "$1"
+    [ -z "${2:-}" ] || printf '\n    labels:\n      aidc.instance: "%s"' "$2"
+}
+
+# aidc_compose_set_subnets <file> <session> <net-subnet> <egress-subnet> <instance>: the session's
+# two networks in its compose file given their ranges (aidc_compose_ipam_block), the session
+# network also the identity it had (<instance>), in place and 0600; an `ipam:` or `labels:` block
+# either had is replaced. For aidc upgrade, moving a session made before its networks had fixed
+# ranges. Returns 1 when the file does not declare both networks as aidc renders them.
+aidc_compose_set_subnets() {
+    local file="$1" tmp
+    tmp=$(umask 0077; mktemp "${file}.XXXXXX") || return 1
+    if ! NETB="$(aidc_compose_ipam_block "$3" "$5")" EGB="$(aidc_compose_ipam_block "$4")" \
+            NETN="aidc-${2}-net" EGN="aidc-${2}-egress" awk '
+            # Inside a network of the top-level networks: block, its own keys are at 4 spaces.
+            /^[^[:space:]#]/ { top = ($0 == "networks:"); cur = "" }
+            top && /^  [^[:space:]#][^:]*:[[:space:]]*$/ { cur = ""; skip = 0 }
+            top && $0 == "    name: " ENVIRON["NETN"] { cur = "net" }
+            top && $0 == "    name: " ENVIRON["EGN"] { cur = "eg" }
+            # Drop an ipam or labels block the network had: the key and its deeper lines.
+            cur != "" && /^    (ipam|labels):/ { skip = 1; next }
+            skip && /^      / { next }
+            skip { skip = 0 }
+            { print }
+            top && $0 == "    name: " ENVIRON["NETN"] { print ENVIRON["NETB"]; n = 1 }
+            top && $0 == "    name: " ENVIRON["EGN"] { print ENVIRON["EGB"]; e = 1 }
+            END { if (!(n && e)) exit 1 }' "$file" > "$tmp"; then
+        rm -f "$tmp"; return 1
+    fi
+    mv -f "$tmp" "$file"
+}
+
 # aidc_set_compose_proxy_images <file> <version-tag>: the proxy sidecars' image lines
 # (AIDC_PROXY_ROLES) of a session's compose file pinned at <version-tag>, in place and 0600 as
 # aidc_set_compose_dev_image does, so `aidc upgrade` recreates them on this version (owner

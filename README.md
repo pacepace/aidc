@@ -355,6 +355,26 @@ Declared `--port` forwards and `aidc proxy` still work: each becomes a small
 dual-homed `aidc/forwarder` sidecar that publishes the host port and reaches dev
 across the internal bridge, since an internal network can't publish ports itself.
 
+### Network address ranges (Docker)
+
+Every network aidc makes on Docker gets a fixed range: each session's two (`aidc-<name>-net`,
+`aidc-<name>-egress`) and the git container's two take a free `/24` of `docker_network_pool`
+(default `172.29.0.0/16`), and the account broker's network is on `claude_broker_subnet`
+(default `172.29.254.0/24`). Docker is never left to pick: its own address pools include
+`192.168.0.0/16`, and a network it puts on a range covering your LAN makes the machine send that
+LAN's traffic into the bridge, cutting it off from its own devices. A range is free when no
+Docker network and no route of the machine Docker runs on (a LAN, a VPN) overlaps it; those
+routes are read on that machine, so this holds when Docker is another machine's or Docker
+Desktop's VM. If your networks use `172.29.x`, set both settings to a range they do not (in
+your own `~/.config/aidc/config.yaml`; a repo's config cannot set them).
+
+Networks made by an older aidc are moved: a session's by `aidc upgrade <name>` (the whole
+session goes down and comes back, as its networks cannot move under it; aidc's MCP server
+still knows it as the same session and drops nothing queued for it, and its live relays from
+`aidc egress add` are joined to the new networks), the git container's by `aidc git setup`, the
+broker's by `aidc claude broker start`. Only IPv4 ranges are placed: an IPv6 range a dual-stack
+daemon adds does not make a network count as off the pool.
+
 ### Per-session DNS (overlay networks like ZeroTier / Tailscale)
 
 By default every session resolves through Quad9 (`9.9.9.9`, `149.112.112.112`) — a threat-intel resolver that blocks known-malware domains at the DNS layer. But sessions that need to reach hosts on an overlay network (ZeroTier-managed DNS names, Tailscale MagicDNS) need that network's resolver instead.
@@ -471,7 +491,7 @@ aidc claude account use work api   # switch one session (api) alone; it keeps wo
 aidc claude broker start|stop|status|logs
 ```
 
-The broker (`aidc-claude-broker`) keeps each account's login, refresh token included, on a volume only it mounts (`aidc-claude-accounts`), renews each access token by running Claude Code itself before it expires, and writes the active account's credentials, **without the refresh token**, into every broker session's Claude config dir. A session made while it runs starts logged in, with no `/login`: its Claude config dir is its own folder of the `aidc-claude-config` volume (mounted at `/home/vscode/.claude` over dev-home's), and it gets no long-lived token (that would override the broker's). Its memory, shared project history and transcript mirror are as for any session, and its audit sidecar reads the same folder, read-only, so its conversations reach the audit trail's `claude-transcript/`. Accounts are switched as each one's weekly usage reaches its threshold (`claude_accounts`, `claude_account_switch`, under Config), or with `account use`; a running session takes the new account on its next message and keeps its conversation. It stays a broker session across `aidc restart` and `aidc upgrade`; `aidc kill` removes its folder. Sessions made before the broker, or while it is stopped, keep way 1 or 2. The git agent moves to the broker at its next `aidc git setup`. The broker's image (`aidc/broker`) is built the first time; `aidc rebuild` rebuilds it from then on. Your own `~/.claude` is never written. Broker sessions need Docker Engine 26 or later (a session's folder is a volume subpath); on an older engine sessions keep way 1 or 2, and `aidc create` says so.
+The broker (`aidc-claude-broker`) keeps each account's login, refresh token included, on a volume only it mounts (`aidc-claude-accounts`), renews each access token by running Claude Code itself before it expires, and writes the active account's credentials, **without the refresh token**, into every broker session's Claude config dir. A session made while it runs starts logged in, with no `/login`: its Claude config dir is its own folder of the `aidc-claude-config` volume (mounted at `/home/vscode/.claude` over dev-home's), and it gets no long-lived token (that would override the broker's). Its memory, shared project history and transcript mirror are as for any session, and its audit sidecar reads the same folder, read-only, so its conversations reach the audit trail's `claude-transcript/`. Accounts are switched as each one's weekly usage reaches its threshold (`claude_accounts`, `claude_account_switch`, under Config), or with `account use`; a running session takes the new account on its next message and keeps its conversation. It stays a broker session across `aidc restart` and `aidc upgrade`; `aidc kill` removes its folder. Sessions made before the broker, or while it is stopped, keep way 1 or 2. The git agent moves to the broker at its next `aidc git setup`. The broker's image (`aidc/broker`) is built the first time; `aidc rebuild` rebuilds it from then on. Your own `~/.claude` is never written. The broker's network is on a fixed subnet, `172.29.254.0/24` unless `claude_broker_subnet` (under Config) says otherwise, never a range Docker picks, which can cover your LAN. Broker sessions need Docker Engine 26 or later (a session's folder is a volume subpath); on an older engine sessions keep way 1 or 2, and `aidc create` says so.
 
 ### New package versions wait 14 days
 
@@ -1270,6 +1290,10 @@ egress_tcp:                           # TCP destinations the session may reach t
                                       # host at create. See "Reaching a database on another network".
   - db.internal.example:5432
 
+docker_network_pool: 172.29.0.0/16    # Docker: each session's two networks and the git container's take
+                                      # a /24 of it, never a range Docker picks (one can cover your LAN).
+                                      # Your own config only. See "Network address ranges".
+
 notify_webhook: ""                    # POSTed to on taint events
 
 # Only relevant if you use the git container (`aidc git setup`), on Docker or in a cluster (where
@@ -1316,6 +1340,10 @@ claude_accounts:                      # the order accounts are used in; after th
   - {name: personal, switch_at: 70}   #   (default 90); accounts not listed come after, by name
 claude_account_switch: auto           # auto: switch at once; wait: the switch waits for
                                       #   `aidc claude account use <name>` (account list and the status line say so)
+claude_broker_subnet: 172.29.254.0/24 # Docker: the broker's network (aidc-claude-broker-net), never a range Docker
+                                      #   picks (one can cover your LAN); a free IPv4 range, e.g. in 172.16.0.0/12.
+                                      #   Its next start moves a network on another range; one another Docker
+                                      #   network or a route of Docker's machine (a LAN, a VPN) overlaps is refused
 
 # Only relevant with aidc sync (one Claude history across the cluster and your machines):
 sync:

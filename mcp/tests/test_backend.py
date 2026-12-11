@@ -128,7 +128,8 @@ def test_the_inspect_and_list_commands_match_what_their_parsers_read():
     assert backend.dev_list_args(by_name=True)[3] == "name=^aidc-.*-dev$"
     assert backend.DEV_LIST_FORMAT.count("\t") == 3
     assert backend.instance_argv("p") == [
-        "docker", "inspect", "--type", "network", "--format", "{{.Id}}", "aidc-p-net"]
+        "docker", "inspect", "--type", "network", "--format",
+        '{{with index .Labels "aidc.instance"}}{{.}}{{else}}{{.Id}}{{end}}', "aidc-p-net"]
 
 
 def test_the_inspect_readers_turn_output_into_facts():

@@ -46,6 +46,57 @@ DK_GIT_REQUESTS=/var/aidc/git-requests
 # shellcheck disable=SC2034  # read by the scripts that source this
 DK_GIT_VOLUMES="aidc-git-home aidc-git-cred aidc-git-run ${DK_GIT_REQUESTS_VOLUME}"
 
+# dk_git_networks: the git container's two networks (DK_GIT_NET internal, DK_GIT_EGRESS the
+# proxy's way out), each on a /24 of docker_network_pool, never a range Docker picks (owner ruling
+# 2026-12-11). Each is made when missing; one on a range outside the pool (made by an older aidc)
+# is moved: the proxy and the container are removed first (setup makes them again next), then
+# the network, made again on its new range. DK_GIT_NET is how aidc's MCP server knows the git
+# agent, so a moved one carries the identity it had (DK_INSTANCE_LABEL). Returns 1, saying why.
+dk_git_networks() {
+    local net move="" make="" n picks sub id out
+    local -a args
+    for net in "$DK_GIT_NET" "$DK_GIT_EGRESS"; do
+        if dk_network_subnets "$net" >/dev/null; then
+            dk_network_off_pool "$net" "$(dk_network_pool 2>/dev/null)" || continue
+            move="${move:+${move} }${net}"
+        fi
+        make="${make:+${make} }${net}"
+    done
+    [ -n "$make" ] || return 0
+    n=$(printf '%s\n' $make | grep -c .)
+    # shellcheck disable=SC2086  # the networks being moved, one per word
+    picks=$(dk_pick_subnets "$n" "aidc/squid:${AIDC_VERSION_TAG:?AIDC_VERSION_TAG not set}" $move) || return 1
+    id=""
+    if [ -n "$move" ]; then
+        case " $move " in *" ${DK_GIT_NET} "*) id=$(dk_network_identity "$DK_GIT_NET") || id="" ;; esac
+        info "the git container's networks (${move}) are on ranges Docker picked; moving them to docker_network_pool"
+        # aidc's MCP server knows the git agent by DK_GIT_NET: told it is moving, not killed, for
+        # the moment it is not there (aidc_mcp_moving_mark).
+        aidc_mcp_moving_mark "$DK_GIT_SESSION" \
+            || { err "could not tell aidc's MCP server the git agent's network is moving; nothing changed"; return 1; }
+        docker rm -f "$DK_GIT_CT" "$DK_GIT_PROXY" >/dev/null 2>&1 || true
+        for net in $move; do
+            if ! out=$(docker network rm "$net" 2>&1 >/dev/null); then
+                err "could not remove the network ${net} to move it: ${out} (what is on it: docker network inspect ${net})"
+                return 1
+            fi
+        done
+    fi
+    for net in $make; do
+        sub=$(printf '%s\n' "$picks" | head -n1); picks=$(printf '%s\n' "$picks" | sed 1d)
+        args=(--label "aidc.session=${DK_GIT_SESSION}" --subnet "$sub")
+        if [ "$net" = "$DK_GIT_NET" ]; then
+            args+=(--internal)
+            [ -z "$id" ] || args+=(--label "${DK_INSTANCE_LABEL}=${id}")
+        fi
+        if ! out=$(docker network create "${args[@]}" "$net" 2>&1 >/dev/null); then
+            err "could not create the network ${net} on ${sub}: ${out}"
+            return 1
+        fi
+    done
+    [ -z "$move" ] || aidc_mcp_moving_clear "$DK_GIT_SESSION"
+}
+
 # dk_git_settings: the global config's `git:` block into AIDC_DK_GIT_MODE (git.mode: ask, the
 # default, or rules) and AIDC_DK_GIT_STORAGE_WARN (git.storage_warn, default 1Gi). Dies on a
 # mode that is neither.

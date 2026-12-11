@@ -1404,8 +1404,25 @@ exec, start, stop and log), so the two cannot drift apart:
 | accounts | claim `claude-accounts`, only the broker mounts it | volume `aidc-claude-accounts`, only the broker mounts it |
 | sessions' Claude config dirs | claim `claude-config`, `subPath: <session>` | volume `aidc-claude-config`, a volume subpath `<session>` at `/home/vscode/.claude` (compose `volume: {subpath: ...}`) |
 | settings | ConfigMap `claude-broker-config` | `config.json` copied into the container when it is made (`aidc claude broker start` makes it again) |
-| network | NetworkPolicy: no way in, out to Quad9 and public 443 | a bridge of its own (`aidc-claude-broker-net`), Quad9 DNS, nothing published, `--cap-drop ALL`, no-new-privileges |
+| network | NetworkPolicy: no way in, out to Quad9 and public 443 | a bridge of its own (`aidc-claude-broker-net`) on a fixed subnet (`claude_broker_subnet`, default `172.29.254.0/24`), Quad9 DNS, nothing published, `--cap-drop ALL`, no-new-privileges |
 | reaching it | `kubectl exec` | `docker exec` |
+
+The Docker network's subnet is fixed, never one of Docker's address pools (NET-17; every other
+network aidc makes on Docker takes a /24 of `docker_network_pool` the same way,
+`scripts/docker/subnets.sh`): a pool Docker picks
+can be a `192.168.x.0/20` that covers the machine's own LAN, and the host then routes that LAN into
+the bridge (seen 2026-12-11: a `192.168.16.0/20` broker network cut a host off from its
+`192.168.23.0/24`). The default, `172.29.254.0/24`, is inside `172.16.0.0/12` and high in it, as a
+stock daemon fills that range from `172.17` upward; `claude_broker_subnet` in the user's own
+config (never a repo's) replaces it. `aidc claude broker start` moves a network found on any other
+range (one an older aidc made, or the setting changed): container removed, network removed and made
+again on the subnet, label kept. Before anything is removed or made, the subnet is checked against
+Docker's other networks and against the routes of the machine the daemon runs on (its LANs and
+VPNs), read there by a one-shot container from the broker image on the host's network, since the
+daemon may be another machine's or Docker Desktop's VM; one that overlaps is refused, naming the
+setting and what holds it, with no fall back on Docker's pools. Routes that cannot be read are said,
+and the check goes on with Docker's networks alone. A cluster has no such step: its
+broker is a pod on the cluster's own network.
 
 The one settings function both backends use is `aidc_claude_broker_config_json`
 (`scripts/lib/config.sh`). The volumes are readied by a one-shot root container from the broker

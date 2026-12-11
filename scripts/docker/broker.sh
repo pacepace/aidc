@@ -15,8 +15,9 @@
 #     a switch reaches running sessions on their next message, conversation kept;
 #   - its settings (claude_accounts, claude_account_switch) are a file copied into the container
 #     when it is made (`aidc claude broker start` makes it again with changed settings);
-#   - its network is a bridge of its own (aidc-claude-broker-net) with Quad9 for names and nothing
-#     published: nothing connects in. It runs Claude Code only for a login and for a fixed
+#   - its network is a bridge of its own (aidc-claude-broker-net) on a fixed subnet
+#     (claude_broker_subnet, default 172.29.254.0/24, never a pool Docker picks) with Quad9 for
+#     names and nothing published: nothing connects in. It runs Claude Code only for a login and for a fixed
 #     one-word prompt with no tools.
 # Sessions made with no broker running keep today's ways (their own /login, or the long-lived
 # token); a session's choice is in its compose file, so restart and upgrade keep it.
@@ -29,6 +30,8 @@
 . "${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}/lib/common.sh"
 # shellcheck source=../lib/config.sh
 . "$AIDC_SCRIPTS/lib/config.sh"
+# shellcheck source=subnets.sh
+. "$AIDC_SCRIPTS/docker/subnets.sh"
 
 # shellcheck disable=SC2034  # read by the scripts that source this
 DK_BROKER_CT=aidc-claude-broker
@@ -46,6 +49,50 @@ DK_BROKER_GIT_FOLDER=git
 DK_AUDIT_CLAUDE_CONFIG=/var/aidc/claude-config
 
 dk_broker_image() { printf 'aidc/broker:%s' "${AIDC_VERSION_TAG:?AIDC_VERSION_TAG not set}"; }
+
+# The broker network's subnet: claude_broker_subnet, default DK_BROKER_SUBNET_DEFAULT
+# (172.29.254.0/24), both read by dk_broker_subnet in subnets.sh, which keeps every other network
+# aidc makes off it. A fixed range, never one of Docker's address pools picked at create: one can
+# be a 192.168.x.0/20 that covers the machine's own LAN, and the host then routes that LAN into
+# the bridge (seen 2026-12-11: a 192.168.16.0/20 broker network cut a host off from its
+# 192.168.23.0/24 network). Inside 172.16.0.0/12 and high in it: a stock daemon hands out 172.17,
+# 172.18, ... upward, and 172.31 is left alone (a cloud provider's default private range).
+
+# dk_broker_network: the broker's network on the subnet dk_broker_subnet gives, made when missing;
+# one on any other range (made by an older aidc on a pool Docker picked, or before the setting
+# changed) is removed and made again, label kept. Before anything is removed or made, the subnet
+# is checked against Docker's other networks and the routes of the machine Docker runs on (its
+# LANs, VPNs): one that overlaps is refused, naming the setting and what holds it, and Docker's
+# pools are never fallen back on. Routes that could not be read are said, and the check goes on
+# with Docker's networks alone. The broker's container is removed before its network: a network
+# with a container on it cannot be removed, and dk_broker_start makes the container again anyway.
+# Returns 1, saying why.
+dk_broker_network() {
+    local want have out taken
+    want=$(dk_broker_subnet) || return 1
+    if have=$(dk_network_subnets "$DK_BROKER_NET"); then
+        case " $have " in *" ${want} "*) return 0 ;; esac
+    else
+        have=absent
+    fi
+    taken=$(dk_taken_ranges "$(dk_broker_image)" "$DK_BROKER_NET" | dk_overlaps "$want" | paste -sd';' - | sed 's/;/; /g')
+    if [ -n "$taken" ]; then
+        err "the broker's subnet ${want} (claude_broker_subnet in your aidc config) overlaps ${taken}; set claude_broker_subnet to a free range, e.g. in 172.16.0.0/12"
+        return 1
+    fi
+    if [ "$have" != absent ]; then
+        info "Claude: the broker's network ${DK_BROKER_NET} is on ${have:-no IPv4 subnet}, not ${want} (claude_broker_subnet); making it again"
+        docker rm -f "$DK_BROKER_CT" >/dev/null 2>&1 || true
+        if ! out=$(docker network rm "$DK_BROKER_NET" 2>&1 >/dev/null); then
+            err "could not remove the network ${DK_BROKER_NET} to put it on ${want}: ${out} (what is on it: docker network inspect ${DK_BROKER_NET})"
+            return 1
+        fi
+    fi
+    if ! out=$(docker network create --label aidc.claude=network --subnet "$want" "$DK_BROKER_NET" 2>&1 >/dev/null); then
+        err "could not create the network ${DK_BROKER_NET} on ${want} (claude_broker_subnet in your aidc config): ${out}"
+        return 1
+    fi
+}
 
 # dk_broker_state: RUNNING or NOT RUNNING (stopped, or never started); returns 2, saying why on
 # stdout, when docker did not answer. Never NOT RUNNING for a daemon that did not answer.
@@ -94,12 +141,10 @@ dk_broker_volumes() {
 # (volumes); sessions keep their last credentials meanwhile. Returns 1, saying why.
 dk_broker_start() {
     local cfg i
+    dk_broker_subnet >/dev/null || return 1
     ensure_image broker || { err "could not build $(dk_broker_image)"; return 1; }
     dk_broker_volumes || return 1
-    if ! docker network inspect "$DK_BROKER_NET" >/dev/null 2>&1; then
-        docker network create --label aidc.claude=network "$DK_BROKER_NET" >/dev/null \
-            || { err "could not create the network ${DK_BROKER_NET}"; return 1; }
-    fi
+    dk_broker_network || return 1
     docker rm -f "$DK_BROKER_CT" >/dev/null 2>&1 || true
     docker create --name "$DK_BROKER_CT" --hostname claude-broker --restart unless-stopped \
         --network "$DK_BROKER_NET" --dns 9.9.9.9 --dns 149.112.112.112 \

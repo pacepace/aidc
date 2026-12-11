@@ -73,6 +73,41 @@ case "$*" in
     "logs aidc-demo-dev") echo '[aidc-user-main] ready'; exit 0 ;;
     "inspect aidc-demo-squid") exit 0 ;;
     "inspect --format {{.State.Health.Status}} aidc-demo-squid") echo "${D_SQUID_HEALTH:-healthy}"; exit 0 ;;
+    # The session's networks (D_NETS_OLD=1: on ranges Docker picked; D_NETS_NEW=1: on the pool's;
+    # else not readable). Taken down by `compose down`, made again from the compose file by a
+    # whole `compose up -d`, carrying its aidc.instance label (dropped for D_DROP_LABEL=1).
+    "network inspect -f {{range .IPAM.Config}}{{.Subnet}} {{end}} aidc-demo-"*)
+        for net; do :; done
+        # (D_V6=1: dual-stack, an IPv6 subnet beside the IPv4 one, which is not aidc's to place)
+        [ -n "${D_NETS_NEW:-}" ] && { echo "172.29.5.0/24 ${D_V6:+fd00:1::/64 }"; exit 0; }
+        [ -n "${D_NETS_OLD:-}" ] || exit 1
+        [ -f "$D_STATE/down" ] && { echo "Error: network ${net} not found" >&2; exit 1; }
+        if [ -f "$D_STATE/moved" ]; then
+            awk -v n="$net" '$0 == "    name: " n { f = 1; next } f && /- subnet:/ { print $3 " "; exit }' "$D_COMPOSE"
+        elif [ "$net" = aidc-demo-net ]; then echo "192.168.16.0/20 "
+        else echo "192.168.32.0/20 "; fi; exit 0 ;;
+    "network inspect -f {{with index .Labels"*" aidc-demo-net")
+        [ -n "${D_NETS_OLD:-}${D_NETS_NEW:-}" ] || exit 1
+        if [ -f "$D_STATE/moved" ]; then
+            l=$(sed -n 's/^      aidc.instance: "\(.*\)"$/\1/p' "$D_COMPOSE")
+            if [ -n "$l" ] && [ -z "${D_DROP_LABEL:-}" ]; then echo "$l"; else echo id-new; fi
+        else echo id-old; fi; exit 0 ;;
+    "network ls "*) [ -f "$D_STATE/down" ] || { echo aidc-demo-net; echo aidc-demo-egress; }; echo other; exit 0 ;;
+    "network inspect -f {{range .IPAM.Config}}{{.Subnet}} {{end}} other") echo "172.29.0.0/22 "; exit 0 ;;
+    "network inspect aidc-demo-"*" --format "*) exit 0 ;;
+    "network inspect aidc-demo-"*) [ -f "$D_STATE/down" ] && exit 1; exit 0 ;;
+    "network disconnect "*|"network rm "*) exit 0 ;;
+    # a live relay joined to a network (D_CONNECT_FAIL=1: refused)
+    "network connect "*) [ "${D_CONNECT_FAIL:-}" = 1 ] && { echo "Error: endpoint refused" >&2; exit 1; }; exit 0 ;;
+    "run --rm --network host "*) printf 'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n'; exit 0 ;;
+    "compose "*" down") [ "${D_DOWN_FAIL:-}" = 1 ] && { echo "Error: cannot stop" >&2; exit 1; }
+        # whether aidc-mcp had been told the network is moving when it went
+        [ -f "$HOME/.local/state/aidc-mcp/moving/demo" ] && : > "$D_STATE/marked-at-down"
+        : > "$D_STATE/down"; exit 0 ;;
+    "compose "*" up -d")
+        [ "${D_UP_FAIL:-}" = 1 ] && { echo "Error: pool overlaps" >&2; exit 1; }
+        rm -f "$D_STATE/down"; : > "$D_STATE/moved"
+        for s in squid refresher policy audit dev-base; do echo "sha256:new-${s}" > "$D_STATE/$s"; done; exit 0 ;;
     "ps "*"fwd"*) exit 0 ;;
     "ps -a --filter label=aidc.session=demo --filter label=aidc.egress "*)
         [ -z "${D_RELAY:-}" ] || echo "aidc-demo-egressx-db-example|adhoc|db.example|10.0.0.5|5432|running"; exit 0 ;;
@@ -97,6 +132,14 @@ COMPOSE="$SCRATCH/home/.local/state/aidc/sessions/demo.yaml"
 write_compose() {
     cat > "$COMPOSE" <<'COMPOSE_DOCKER_UPGRADE_u9'
 name: aidc-demo
+networks:
+  default:
+    name: aidc-demo-net
+    driver: bridge
+    internal: true
+  egress:
+    name: aidc-demo-egress
+    driver: bridge
 
 volumes:
   blocklist:
@@ -131,9 +174,9 @@ export D_LOG="$SCRATCH/docker.log" D_STATE="$SCRATCH/state"
 run() {
     : > "$D_LOG"; rm -f "$D_STATE"/*
     (for a in "$@"; do case "$a" in D_WITH_RESOLVER=1) export D_WITH_RESOLVER=1 ;; esac; done; write_compose)
-    env -i PATH="$SCRATCH/bin:/usr/bin:/bin" HOME="$SCRATCH/home" AIDC_HOST_HOME="$SCRATCH/home" \
+    env -i PATH="$SCRATCH/bin:/usr/bin:/bin" HOME="$SCRATCH/home" \
         AIDC_SCRIPTS="$AIDC_ROOT/scripts" AIDC_ROOT="$AIDC_ROOT" AIDC_VERSION_TAG="$VER" \
-        D_LOG="$D_LOG" D_STATE="$D_STATE" "$@" \
+        D_LOG="$D_LOG" D_STATE="$D_STATE" D_COMPOSE="$COMPOSE" "$@" \
         bash "$AIDC_ROOT/scripts/cmd-upgrade.sh" demo --yes 2>&1 </dev/null
     echo "exit=$?"
 }
@@ -219,6 +262,70 @@ echo "=== the sidecars cannot be recreated: the dev container is left as it is =
 out=$(run D_COMPOSE_FAIL=1)
 assert_has "says so" "docker compose could not recreate demo's proxy sidecars" "$out"
 assert_not_has "...no dev swap" "--no-deps dev" "$(cat "$D_LOG")"
+
+echo "=== networks on ranges Docker picked move to the pool (owner ruling 2026-12-11) ==="
+out=$(run D_NETS_OLD=1 D_WITH_RESOLVER=1)
+assert_has "exit 0" "exit=0" "$out"
+assert_has "it says the whole session goes down and comes back, before asking" \
+    "its networks move off the ranges Docker picked (which can cover your LAN)" "$out"
+assert_eq "down (which takes its networks), then the whole session up: no subset recreate" \
+    "compose down|compose up -d" \
+    "$(grep -E ' down$| up -d$|^network rm |--no-deps' "$D_LOG" | sed -E 's/^compose .* (down|up -d)$/compose \1/' | paste -sd'|')"
+net=$(awk '$0 == "    name: aidc-demo-net" { f = 1; next } f && /- subnet:/ { print $3; exit }' "$COMPOSE")
+eg=$(awk '$0 == "    name: aidc-demo-egress" { f = 1; next } f && /- subnet:/ { print $3; exit }' "$COMPOSE")
+case "$net $eg" in
+    172.29.*/24\ 172.29.*/24) [ "$net" != "$eg" ] && echo "  PASS: both networks get their own /24 of the pool ($net, $eg)" && PASS=$((PASS + 1)) ;;
+    *) echo "  FAIL: the compose file's ranges are '$net' '$eg'"; FAIL=$((FAIL + 1)) ;;
+esac
+case "$net $eg" in *172.29.0.*|*172.29.1.*|*172.29.2.*|*172.29.3.*) echo "  FAIL: a range another network holds was picked ($net $eg)"; FAIL=$((FAIL + 1)) ;; esac
+assert_has "the session network keeps the identity aidc-mcp knows it by" 'aidc.instance: "id-old"' "$(cat "$COMPOSE")"
+assert_has "it says where they are now" "demo's networks are on ${net} and ${eg}" "$out"
+assert_has "...the dev container on this version" "upgraded aidc-demo-dev to aidc/dev-base:${VER}" "$out"
+assert_has "...after squid is healthy" "waiting for aidc-demo-squid to report healthy" "$out"
+assert_eq "...the compose file still 0600" 600 "$(stat -c %a "$COMPOSE" 2>/dev/null || stat -f %Lp "$COMPOSE")"
+out=$(run D_NETS_OLD=1 D_START=new D_WITH_RESOLVER=1)
+assert_has "images already current: the networks still move" "demo's networks are on " "$out"
+assert_not_has "...not 'nothing to do'" "already on this version's images" "$out"
+assert_eq "aidc-mcp was told the network is moving before it went (not taken for a kill)" yes \
+    "$([ -f "$D_STATE/marked-at-down" ] && echo yes || echo no)"
+assert_eq "...and told it is over once it is back" no \
+    "$([ -e "$SCRATCH/home/.local/state/aidc-mcp/moving/demo" ] && echo yes || echo no)"
+out=$(run D_NETS_OLD=1 D_RELAY=1 D_WITH_RESOLVER=1)
+assert_has "a live relay is joined to the new egress network (NET-15: it survives the upgrade)" \
+    "network connect aidc-demo-egress aidc-demo-egressx-db-example" "$(cat "$D_LOG")"
+assert_has "...and to the session network under the name it is reached by" \
+    "network connect --alias db.example aidc-demo-net aidc-demo-egressx-db-example" "$(cat "$D_LOG")"
+assert_has "...after the session is back" "exit=0" "$out"
+assert_eq "...in that order: up, then the joins" "compose up -d|network connect|network connect" \
+    "$(grep -E ' up -d$|^network connect ' "$D_LOG" | sed -E 's/^compose .* up -d$/compose up -d/; s/^(network connect).*/\1/' | paste -sd'|')"
+assert_has "...it says so" "demo's live relays are on its new networks" "$out"
+assert_has "the confirmation says the live relays come along" "its live TCP relays (aidc egress) are joined to the new networks" "$out"
+out=$(run D_NETS_OLD=1 D_RELAY=1 D_CONNECT_FAIL=1 D_WITH_RESOLVER=1)
+assert_has "a relay that cannot join is said, naming it and the way back" \
+    "its live relays to db.example could not join them (above): aidc egress demo rm, then add each again" "$out"
+assert_has "...exit 1" "exit=1" "$out"
+out=$(run D_NETS_NEW=1 D_V6=1 D_START=new D_WITH_RESOLVER=1)
+assert_has "a dual-stack network in the pool is not moved (its IPv6 range is not aidc's to place)" \
+    "demo is already on this version's images" "$out"
+assert_not_has "...nothing taken down" " down" "$(cat "$D_LOG")"
+out=$(run D_NETS_NEW=1 D_START=new D_WITH_RESOLVER=1)
+assert_has "networks already on the pool and images current: nothing to do" "demo is already on this version's images" "$out"
+assert_not_has "...nothing taken down" " down" "$(cat "$D_LOG")"
+out=$(run D_NETS_NEW=1 D_WITH_RESOLVER=1)
+assert_not_has "networks already on the pool: an ordinary upgrade, nothing taken down" " down" "$(cat "$D_LOG")"
+out=$(run D_NETS_OLD=1 D_DROP_LABEL=1 D_WITH_RESOLVER=1)
+assert_has "a network that comes back without its identity is said, naming the consequence" \
+    "aidc-demo-net came back without its identity (id-old); aidc's MCP server will take demo for a new session" "$out"
+assert_has "...exit 1" "exit=1" "$out"
+out=$(run D_NETS_OLD=1 D_UP_FAIL=1 D_WITH_RESOLVER=1)
+assert_has "a session that cannot come back says how to bring it back" \
+    "docker compose could not bring demo up on its new ranges (Error: pool overlaps); once fixed: docker compose -p aidc-demo -f ${COMPOSE} up -d" "$out"
+out=$(run D_NETS_OLD=1 D_DOWN_FAIL=1 D_WITH_RESOLVER=1)
+assert_has "a session that cannot be taken down says so" "docker compose could not take demo down" "$out"
+assert_not_has "...removing no network" "network rm" "$(cat "$D_LOG")"
+out=$(run D_NETS_OLD=1 D_TAINTED=1)
+assert_has "a tainted session is refused before any of it" "demo is tainted: it gets nothing new" "$out"
+assert_not_has "...nothing taken down" " down" "$(cat "$D_LOG")"
 
 echo
 echo "passed: ${PASS}  failed: ${FAIL}"

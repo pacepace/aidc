@@ -13,6 +13,28 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.18] - 2026-12-11
+The eighteenth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
+`aidc update` and `aidc rebuild`, then `aidc mcp stop` and `aidc mcp start`, then on each Docker
+machine `aidc upgrade <session>` for each session, `aidc git setup` if you use the git container,
+and `aidc claude broker start` if the broker runs. Upgrade the MCP server first: an older one
+takes a session whose networks moved for a new session.
+### Fixed
+- **No network aidc makes on Docker can land on your LAN any more.** aidc left each network's
+  range to Docker, and Docker can pick a `192.168.x.0/20` that covers a home or office network;
+  the machine then sent that network's traffic into the bridge and lost its own devices. Every
+  network aidc makes on Docker now has a fixed range: each session's two and the git container's
+  two take a free `/24` of `docker_network_pool` (default `172.29.0.0/16`), and the account
+  broker's is `claude_broker_subnet` (default `172.29.254.0/24`). A range is free when no Docker
+  network and no route of the machine Docker runs on (a LAN, a VPN) overlaps it; one that does is
+  refused, naming it, instead of falling back on Docker's ranges.
+- **Networks an older aidc made are moved.** `aidc upgrade <session>` moves a session's (the whole
+  session goes down and comes back; the MCP server still knows it as the same session, its queued
+  prompts and replies kept, including while its network is briefly missing; its live TCP relays,
+  `aidc egress add`, are joined to the new networks), `aidc git setup` the git container's,
+  `aidc claude broker start` the broker's. A network is placed by its IPv4 range: an IPv6 one a
+  dual-stack daemon adds beside it does not count as off the pool.
+
 ## [2.0.0-beta.17] - 2026-12-10
 The seventeenth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
 `aidc update`, then `aidc k8s build` and `aidc upgrade <session>` for each cluster session.
@@ -2292,7 +2314,13 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.12...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.18...HEAD
+[2.0.0-beta.18]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.17...v2.0.0-beta.18
+[2.0.0-beta.17]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.16...v2.0.0-beta.17
+[2.0.0-beta.16]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.15...v2.0.0-beta.16
+[2.0.0-beta.15]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.14...v2.0.0-beta.15
+[2.0.0-beta.14]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.13...v2.0.0-beta.14
+[2.0.0-beta.13]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.12...v2.0.0-beta.13
 [2.0.0-beta.12]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.11...v2.0.0-beta.12
 [2.0.0-beta.11]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.10...v2.0.0-beta.11
 [2.0.0-beta.10]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.9...v2.0.0-beta.10

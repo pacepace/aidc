@@ -40,14 +40,20 @@ make lint            # shellcheck over scripts/ and proxy/
 cd mcp && uv run pytest      # pytest + pytest-asyncio; add --extra dev if pytest is missing
 
 # End-to-end isolation smoke test (spins a real multi-container session)
-make smoke           # bash tests/smoke/run.sh — 36 assertions, ~1-2 minutes
+make smoke           # bash tests/smoke/run.sh — about 165 assertions, ~5 minutes
 ```
 
 `make smoke` is the primary enforcement harness: it brings up a real session and asserts the
-isolation, git-asymmetry, DinD, proxy allow/deny, taint, and audit guarantees end-to-end. It
-writes only under `tests/scratch/` (gitignored) and tears the session down on every exit path,
-so it never touches your host home. CI does not run it (see *Releases* below), so run it
-locally for any change that touches the CLI, proxy, or container wiring.
+isolation, git-asymmetry, DinD, proxy allow/deny, taint, and audit guarantees end-to-end. It runs
+on the Docker backend whatever your config says, and needs Docker and the internet. Its own files
+go under `tests/scratch/` (gitignored), but like any aidc command it also uses your real aidc
+state: the session's compose file under `~/.local/state/aidc/sessions/`, aidc-mcp's transcripts
+and move marks under `~/.local/state/aidc-mcp/`, and the git container's lists under
+`~/.config/aidc/`. On every exit path it tears the session down and removes what it made, and
+keeps what was there before. One thing it leaves changed: a git container already running is
+made again on this tree's images (its volumes, with the GitHub login, are kept), so run
+`aidc git setup` from your installed aidc afterwards. CI does not run it (see *Releases* below),
+so run it locally for any change that touches the CLI, proxy, or container wiring.
 
 If you change behavior, add or update a test (a shell assertion in `tests/smoke/run.sh` or a
 unit test under `mcp/tests/`) that pins it. Design docs and finished task shards live under

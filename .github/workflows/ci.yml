@@ -1,6 +1,7 @@
 # CI: fast lint + MCP test gate + shell unit tests.
 #
-# Runs on every push and PR to develop/main. This is the cheap, always-on
+# Runs on every push and PR to develop/main, except one that changes only docs
+# (paths-ignore below). This is the cheap, always-on
 # quality gate (shellcheck + Python tests + no-Docker shell unit tests). The
 # heavier Docker smoke lives in smoke.yml and is scoped to main-targeting
 # changes only (see that file).
@@ -16,8 +17,27 @@ name: ci
 on:
   push:
     branches: [develop, main]
+    # A change to these alone runs nothing: no test, lint or build reads them. CLAUDE.md is not
+    # here (tests/unit/test-gitctl-rules.sh reads it), nor gitctl/CLAUDE.md (built into an image).
+    paths-ignore:
+      - 'docs/**'
+      - '**/README.md'
+      - 'CONTRIBUTING.md'
+      - 'CHANGELOG.md'
+      - 'SECURITY.md'
+      - '.prawduct/**'
+      - '.claude/rules/**'
   pull_request:
     branches: [develop, main]
+    # (the same list as push's)
+    paths-ignore:
+      - 'docs/**'
+      - '**/README.md'
+      - 'CONTRIBUTING.md'
+      - 'CHANGELOG.md'
+      - 'SECURITY.md'
+      - '.prawduct/**'
+      - '.claude/rules/**'
 
 permissions: {}
 

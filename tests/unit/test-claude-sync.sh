@@ -165,6 +165,7 @@ printf 'mac wrote\n' > "$US/note.md"; printf 'linux wrote\n' > "$HS/note.md"; pr
 ln -s /etc/hosts "$U/memory/link"
 printf 'mac wrote this\n' > "$U/memory/note.md"; printf 'linux wrote this\n' > "$H/memory/note.md"
 printf 'only there\n' > "$H/there.jsonl"
+printf 'mac\n' > "$U/noext"; printf 'linux\n' > "$H/noext"
 out=$(AIDC_SYNC_MERGE_STAMP=20200101-000000 aidc_sync_reconcile "$PR" /Users/alice /home/alice 2>&1)
 assert_eq "a Linux-named folder gets its /Users alias" "-home-alice-code-proj" "$(readlink "$PR/-Users-alice-code-proj")"
 assert_eq "a folder Claude made here moves to the Linux name (synced)" "yes" "$([ -d "$PR/-home-alice-code-new" ] && [ ! -L "$PR/-home-alice-code-new" ] && echo yes)"
@@ -185,7 +186,9 @@ assert_eq "...a symlink this Mac's folder held is not carried over" "no" "$([ -e
 assert_eq "...a lease both have: the newer one, whichever side wrote it" '{"machine":"mac"} {"machine":"linux"}' "$(cat "$H/s.aidc-lease") $(cat "$H/t.aidc-lease")"
 assert_eq "...a file that differs: the synced one stays" "linux wrote this" "$(cat "$H/memory/note.md")"
 assert_eq "...and this Mac's is kept beside it under Syncthing's conflict name" "mac wrote this" "$(cat "$H/memory/note.sync-conflict-20200101-000000-aidc.md" 2>/dev/null)"
-assert_eq "...no file more than those (an identical one is not kept twice)" "10" "$(find "$H" -type f | wc -l | tr -d ' ')"
+assert_eq "...a differing file with no extension gets the conflict name whole, nothing lost" "linux|mac" \
+    "$(cat "$H/noext")|$(cat "$H/noext.sync-conflict-20200101-000000-aidc" 2>/dev/null)"
+assert_eq "...no file more than those (an identical one is not kept twice)" "12" "$(find "$H" -type f | wc -l | tr -d ' ')"
 # The one path where nothing but the code keeps this Mac's files: a half-merged folder must stay
 # a folder, with what could not be moved still in it, and no alias hiding it.
 assert_eq "a merge that cannot finish: the /Users folder stays a folder, the file that could not move still in it" "mac file" \

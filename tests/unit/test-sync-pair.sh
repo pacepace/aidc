@@ -198,11 +198,15 @@ assert_has "a machine not under sync.peers yet: paired, exit 0" "|0" "$out"
 assert_has "...told it is not listed, with the line to add" "device_id: $ME, address:" "$out"
 assert_eq "...and it listens on Syncthing's usual port" '["tcp://0.0.0.0:22000"]' "$(jq -c .listenAddresses "$SCRATCH/st/options.json")"
 rm -f "$SCRATCH/st"/device.*.json
+: > "$SCRATCH/st.log"
 config "    - {name: linux, device_id: $P1, address: 10.0.0.2}
     - {name: listed-pod, device_id: $POD, address: 10.0.0.7}"
 out=$(pair; echo "|$?")
+assert_eq "the pod listed under sync.peers by mistake is never sent as a machine to dial" "0" \
+    "$(grep -c "^PUT config/devices/$POD .*tcp://" "$SCRATCH/st.log")"
+assert_has "...nor counted as one" "with 1 machine(s) and the cluster" "$out"
 # The pod takes no connections: a machine told to dial it would retry an address forever.
-assert_eq "the pod listed under sync.peers by mistake is still the pod: it dials in, nothing dials it" \
+assert_eq "...and is the pod it always was: it dials in, nothing dials it" \
     '["aidc-cluster",["dynamic"]]' "$(jq -c '[.name, .addresses]' "$SCRATCH/st/device.$POD.json")"
 config "    - {name: far, device_id: $P1, address: 8.8.8.8}"
 out=$(pair; echo "|$?")

@@ -48,10 +48,16 @@ and the shared folder goes both ways between them", "A machine pairs itself"); b
 with no settings.json copies nothing" check ran as a command-not-found and asserted nothing; the
 helper is defined there now and the check passes.
 
+`aidc sync status` (`sync_live`) read only the first line of each answer from the pod's Syncthing,
+which indents its JSON over many lines: against a real pod it printed no peer and no folder state
+(seen 2026-12-13 on a pod that was connected and syncing). Each answer is now made one line first.
+
 ## Consumer note
 On each machine, after updating: `aidc sync setup --hooks`, then `aidc sync pair` (Syncthing
 installed and running). `sync.peers` is now the same list on every machine, each machine's own
-entry included. A machine paired by hand before keeps working; `aidc sync pair` changes its
+entry included. A machine paired by hand before keeps working until `aidc sync pair` is run on it, which should
+be with the cluster answering (run with the cluster down, it drops a pod it did not add itself
+from the folders until the next run); `aidc sync pair` changes its
 shared folder from Send Only to Send & Receive, which is what lets skills, rules, `CLAUDE.md`
 and output styles written on one machine reach the others. Security: a machine's shared folder
 now accepts changes from its devices, so the cluster not sending rests on the pod's Receive Only

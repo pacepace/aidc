@@ -197,6 +197,13 @@ out=$(pair; echo "|$?")
 assert_has "a machine not under sync.peers yet: paired, exit 0" "|0" "$out"
 assert_has "...told it is not listed, with the line to add" "device_id: $ME, address:" "$out"
 assert_eq "...and it listens on Syncthing's usual port" '["tcp://0.0.0.0:22000"]' "$(jq -c .listenAddresses "$SCRATCH/st/options.json")"
+rm -f "$SCRATCH/st"/device.*.json
+config "    - {name: linux, device_id: $P1, address: 10.0.0.2}
+    - {name: listed-pod, device_id: $POD, address: 10.0.0.7}"
+out=$(pair; echo "|$?")
+# The pod takes no connections: a machine told to dial it would retry an address forever.
+assert_eq "the pod listed under sync.peers by mistake is still the pod: it dials in, nothing dials it" \
+    '["aidc-cluster",["dynamic"]]' "$(jq -c '[.name, .addresses]' "$SCRATCH/st/device.$POD.json")"
 config "    - {name: far, device_id: $P1, address: 8.8.8.8}"
 out=$(pair; echo "|$?")
 assert_has "a peer at a public address is refused, as the pod refuses it" "is a public address" "$out"

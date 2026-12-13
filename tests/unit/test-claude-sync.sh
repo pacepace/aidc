@@ -160,9 +160,12 @@ printf '{"machine":"mac"}\n' > "$U/t.aidc-lease"; touch -t 202001010000 "$U/t.ai
 # A merge that cannot finish: the other machine has a folder where this Mac has a file.
 US="$PR/-Users-alice-code-stuck" HS="$PR/-home-alice-code-stuck"
 mkdir -p "$US" "$HS/clash"; printf 'mac file\n' > "$US/clash"; printf 'movable\n' > "$US/ok.jsonl"
+# ...and a conflict name already taken (a merge run twice in one second).
+printf 'mac wrote\n' > "$US/note.md"; printf 'linux wrote\n' > "$HS/note.md"; printf 'an earlier copy\n' > "$HS/note.sync-conflict-20200101-000000-aidc.md"
+ln -s /etc/hosts "$U/memory/link"
 printf 'mac wrote this\n' > "$U/memory/note.md"; printf 'linux wrote this\n' > "$H/memory/note.md"
 printf 'only there\n' > "$H/there.jsonl"
-out=$(aidc_sync_reconcile "$PR" /Users/alice /home/alice 2>&1)
+out=$(AIDC_SYNC_MERGE_STAMP=20200101-000000 aidc_sync_reconcile "$PR" /Users/alice /home/alice 2>&1)
 assert_eq "a Linux-named folder gets its /Users alias" "-home-alice-code-proj" "$(readlink "$PR/-Users-alice-code-proj")"
 assert_eq "a folder Claude made here moves to the Linux name (synced)" "yes" "$([ -d "$PR/-home-alice-code-new" ] && [ ! -L "$PR/-home-alice-code-new" ] && echo yes)"
 assert_eq "...and is aliased" "-home-alice-code-new" "$(readlink "$PR/-Users-alice-code-new")"
@@ -175,11 +178,13 @@ assert_eq "...a file only this Mac had is there, folders and all" "only here" "$
 assert_eq "...a file only the other machine had is untouched" "only there" "$(cat "$H/there.jsonl")"
 assert_eq "...a transcript that grew here: the longer one" "l1 l2 l3" "$(tr '\n' ' ' < "$H/grew-here.jsonl" | sed 's/ $//')"
 assert_eq "...a transcript that grew there: the longer one" "l1 l2" "$(tr '\n' ' ' < "$H/grew-there.jsonl" | sed 's/ $//')"
-assert_eq "...MEMORY.md: the lines of both, each once, the synced one's first, blank lines kept" "- [linux](linux.md)||- [a](a.md)||- [mac](mac.md)|" "$(tr '\n' '|' < "$H/memory/MEMORY.md")"
+assert_eq "...MEMORY.md: the synced one as it was, then this Mac's lines it lacked" "- [linux](linux.md)||- [a](a.md)|- [mac](mac.md)|" "$(tr '\n' '|' < "$H/memory/MEMORY.md")"
+# A synced symlink points at whatever its path is on the machine that receives it.
+assert_eq "...a symlink this Mac's folder held is not carried over" "no" "$([ -e "$H/memory/link" ] || [ -L "$H/memory/link" ] && echo yes || echo no)"
 # The lease says where a conversation is open: the older one would name a machine that let go.
 assert_eq "...a lease both have: the newer one, whichever side wrote it" '{"machine":"mac"} {"machine":"linux"}' "$(cat "$H/s.aidc-lease") $(cat "$H/t.aidc-lease")"
 assert_eq "...a file that differs: the synced one stays" "linux wrote this" "$(cat "$H/memory/note.md")"
-assert_eq "...and this Mac's is kept beside it under Syncthing's conflict name" "mac wrote this" "$(cat "$H"/memory/note.sync-conflict-*-aidc.md 2>/dev/null)"
+assert_eq "...and this Mac's is kept beside it under Syncthing's conflict name" "mac wrote this" "$(cat "$H/memory/note.sync-conflict-20200101-000000-aidc.md" 2>/dev/null)"
 assert_eq "...no file more than those (an identical one is not kept twice)" "10" "$(find "$H" -type f | wc -l | tr -d ' ')"
 # The one path where nothing but the code keeps this Mac's files: a half-merged folder must stay
 # a folder, with what could not be moved still in it, and no alias hiding it.
@@ -187,6 +192,9 @@ assert_eq "a merge that cannot finish: the /Users folder stays a folder, the fil
     "$([ -d "$US" ] && [ ! -L "$US" ] && cat "$US/clash")"
 assert_has "...said, with nothing deleted" "could not finish merging -Users-alice-code-stuck" "$out"
 assert_eq "...what could move did" "movable" "$(cat "$HS/ok.jsonl")"
+# Overwriting the earlier conflict copy would lose a version nobody has looked at yet.
+assert_eq "...a conflict name already taken: the earlier copy is not overwritten, this Mac's file stays where it was" \
+    "an earlier copy|mac wrote" "$(cat "$HS/note.sync-conflict-20200101-000000-aidc.md")|$(cat "$US/note.md")"
 out=$(aidc_sync_reconcile "$PR" /Users/alice /home/alice 2>/dev/null)
 assert_eq "run again, nothing to do" "" "$out"
 out=$(aidc_sync_reconcile "$PR" /home/alice /home/alice)
@@ -236,6 +244,14 @@ out=$(PRUNE_ANSWER=n prune --older-than 30d)
 assert_eq "anything but yes to the question removes nothing" "yes" "$([ -f "$F/$OLD.jsonl" ] && echo yes)"
 out=$(prune --older-than 30d --project other --yes)
 assert_eq "--project keeps to that folder" "no yes" "$([ -e "$G/$ELSE.jsonl" ] && echo yes || echo no) $([ -f "$F/$OLD.jsonl" ] && echo yes)"
+# A history folder kept elsewhere and linked from ~/.claude: find would list nothing through the link.
+mkdir -p "$SCRATCH/prune-link/.claude" && ln -s "$PP" "$SCRATCH/prune-link/.claude/projects"
+out=$(printf '' | HOME="$SCRATCH/prune-link" PATH="$SCRATCH/dbin:$PATH" "$AIDC_ROOT/scripts/aidc" sync prune --older-than 30d --dry-run 2>&1; echo "|$?")
+assert_has "a history folder that is a symlink: its conversations are still found" "$OLD.jsonl" "$out"
+mkdir -p "$SCRATCH/prune-none"
+out=$(printf '' | HOME="$SCRATCH/prune-none" PATH="$SCRATCH/dbin:$PATH" "$AIDC_ROOT/scripts/aidc" sync prune --older-than 30d 2>&1; echo "|$?")
+assert_has "no history folder here: said, not an empty success" "nothing to remove" "$out"
+assert_has "...as an error" "|1" "$out"
 out=$(prune --older-than 30d --yes)
 assert_has "exit 0" "|0" "$out"
 assert_eq "the old conversation is gone, transcript and folder" "no no" "$([ -e "$F/$OLD.jsonl" ] && echo yes || echo no) $([ -e "$F/$OLD" ] && echo yes || echo no)"

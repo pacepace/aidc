@@ -122,6 +122,8 @@ sync_live() {
         get() { wget -q -O- --header "X-API-Key: $k" "http://127.0.0.1:8384/rest/$1" 2>/dev/null || echo null; echo; }
         get system/connections; get "db/status?folder=$1"; get "db/status?folder=$2"' \
         sh "$AIDC_SYNC_PROJECTS_ID" "$AIDC_SYNC_SHARED_ID" </dev/null 2>/dev/null) || out=""
+    # Three JSON values, each on one line whatever Syncthing's own layout (it indents its answers).
+    out=$(printf '%s\n' "$out" | jq -c . 2>/dev/null) || out=""
     conns=$(printf '%s\n' "$out" | sed -n 1p)
     peers=$(_k8s_cfg_json '.sync.peers' '[]')
     for p in $(printf '%s' "$peers" | jq -r 'keys[]'); do

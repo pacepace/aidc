@@ -42,7 +42,8 @@ lost where two machines hold history for the same repo.
 - `aidc sync prune --older-than <age>` removes old conversations with their subagent logs and
   saved tool output (owner ruling 2026-12-13, "aidc removes old conversations on request").
 
-**Decisions (inferred, for the boundary review):**
+**Decisions** (inferred while building; the owner kept the four the first boundary review
+listed, owner-rulings 2026-12-13 "Four choices of the sync-pairing build, kept"):
 - `sync.peers` is one list, the same on every machine and for the pod: a machine skips the entry
   whose device ID is its own. Machines dial each other at the listed address; the pod has no way
   in, so a machine lists it with no address and the pod dials out, as now.

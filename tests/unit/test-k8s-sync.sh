@@ -58,7 +58,8 @@ case "$*" in
     *"device-id"*) echo "ZZZZZZZ-YYYYYYY-XXXXXXX-WWWWWWW-VVVVVVV-UUUUUUU-TTTTTTT-SSSSSSS" ;;
     *"exec deployment/syncthing -c syncthing -- sh -c"*)
         if [ "${K_CONNECTED:-}" = 1 ]; then
-            printf '{"connections":{"%s":{"connected":true}}}\n' "$K_ID"
+            # indented over several lines, as Syncthing itself answers
+            printf '{\n  "connections": {\n    "%s": {\n      "connected": true\n    }\n  }\n}\n' "$K_ID"
         else
             printf '{"connections":{"%s":{"connected":false,"address":""}}}\n' "$K_ID"
         fi

@@ -78,13 +78,14 @@ _aidc_sync_is_prefix() {
 # _aidc_sync_merge_dir <src> <dst>: every file of <src> into <dst>, losing none of either: one
 # <dst> lacks is moved; an identical one dropped; where one is the start of the other (an
 # append-only transcript seen at two times) the longer is kept; MEMORY.md (an index, one entry a
-# line) becomes the lines of both, each once (blank lines as they are), <dst>'s first; a lease keeps the newer; anything
+# line) stays as <dst> has it, with <src>'s lines that <dst> lacks added after; a lease keeps the newer; anything
 # else that differs is kept beside <dst>'s under Syncthing's own conflict name, so one sweep
 # finds both kinds. Symlinks are dropped (aidc_sync_strip_links would remove them next). <src>
-# is removed when it ends up empty. Returns 1 when something of <src> could not be merged.
+# is removed when it ends up empty. Returns 1 when something of <src> could not be merged
+# (it stays in <src>). AIDC_SYNC_MERGE_STAMP, when set, is the conflict name's date and time.
 _aidc_sync_merge_dir() {
     local src="$1" dst="$2" f rel d base stem ext tmp stamp rc=0
-    stamp=$(date +%Y%m%d-%H%M%S)
+    stamp="${AIDC_SYNC_MERGE_STAMP:-$(date +%Y%m%d-%H%M%S)}"
     while IFS= read -r -d '' f; do
         rel="${f#"$src"/}" d="${dst}/${rel}"
         if [ -L "$f" ]; then rm -f -- "$f"; continue; fi
@@ -104,7 +105,7 @@ _aidc_sync_merge_dir() {
             case "$base" in
                 MEMORY.md)
                     tmp=$(mktemp "${d}.XXXXXX") || { rc=1; continue; }
-                    if awk '!NF || !seen[$0]++' "$d" "$f" > "$tmp" && mv -f -- "$tmp" "$d"; then rm -f -- "$f"
+                    if awk 'NR == FNR { seen[$0] = 1; print; next } NF && !seen[$0]++' "$d" "$f" > "$tmp" && mv -f -- "$tmp" "$d"; then rm -f -- "$f"
                     else rm -f -- "$tmp"; rc=1; fi ;;
                 *.aidc-lease)
                     if [ "$f" -nt "$d" ]; then mv -f -- "$f" "$d" || rc=1; else rm -f -- "$f"; fi ;;

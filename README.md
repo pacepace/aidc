@@ -1016,20 +1016,32 @@ why. On a cluster:
   list (`sync.peers`), with no discovery and no relays: `aidc-claude-projects` (every session's
   conversations and memory, your disk's `.claude/projects` and each machine's
   `~/.claude/projects`, both ways) and `aidc-claude-shared` (`CLAUDE.md`, `rules/`, `skills/`,
-  `agents/`, `commands/`, `keybindings.json`: from each machine's `~/.claude`, Send Only, to the
-  cluster only; sessions read them and cannot change them, so nothing a session writes reaches
-  what a Claude on your machine loads). Never synced: credentials, `.claude.json`, live state.
-  On each machine: `aidc sync setup --hooks` writes the two ignore lists and adds aidc's hooks
-  to your `~/.claude/settings.json` (`aidc sync lease-hook`, the conversation lease, so two
-  machines never write one conversation at once; on a Mac `aidc sync reconcile --hook`); then
-  pair it with the pod (`aidc sync status` gives the pod's device ID and says whether each
-  machine is connected), share the two folders, add it under `sync.peers`, and `aidc sync
-  start`. These verbs are the cluster's alone: `--backend docker` is refused, since a Docker
+  `agents/`, `commands/`, `output-styles/`, `keybindings.json`: each machine's `~/.claude`,
+  between your machines both ways, and to the cluster, never from it; sessions read them and
+  cannot change them, so nothing a session writes reaches what a Claude on your machine loads).
+  Never synced: credentials, `.claude.json`, live state.
+  On each machine, with Syncthing installed and running (aidc does not install it):
+  `aidc sync setup --hooks` writes the two ignore lists and adds aidc's hooks to your
+  `~/.claude/settings.json` (`aidc sync lease-hook`, the conversation lease, so two machines
+  never write one conversation at once; on a Mac `aidc sync reconcile --hook`); then
+  `aidc sync pair` configures that machine's Syncthing: the two folders, the pod and your other
+  machines as devices, and LAN/VPN only (one TCP listener; no discovery, relays, NAT traversal,
+  usage or crash reports; `--keep-options` leaves Syncthing's own options alone, for one that
+  serves other folders too). It prints the machine's device ID: add it under `sync.peers`, the
+  same list in each machine's config, then `aidc sync start` (the pod) and `aidc sync pair`
+  again on the others. `aidc sync status` says whether each machine is connected. The machines
+  sync with each other as well as with the pod, so history keeps moving with the cluster down.
+  `aidc sync prune --older-than 30d` removes conversations not written to for that long, with
+  their subagent logs and saved tool output (`--logs-only` keeps the transcripts, `--project
+  <text>` keeps to matching history folders, `--dry-run` only lists); never memory, never a
+  conversation open on some machine; what it removes is removed on every synced machine. These verbs are the cluster's alone: `--backend docker` is refused, since a Docker
   session already uses this machine's own history (`share_memory`). `aidc sync push-settings` copies this machine's `settings.json` (the template new
   cluster sessions start from, aidc's own hooks left out) and its status line script to the
   cluster, one way. History is kept under the Linux name (`-home-<user>-...`); on a Mac each
   such folder gets a `-Users-<name>-...` alias, so Claude there finds the same transcripts and
-  memory. A cluster session resumes only its own conversation, not one another machine holds,
+  memory; a folder the Mac already has under its own name is merged into the Linux-named one
+  (nothing of either is lost: a file that differs is kept beside the other as
+  `<name>.sync-conflict-...-aidc`). A cluster session resumes only its own conversation, not one another machine holds,
   and a prompt to a conversation open elsewhere is refused with where it is open. Symlinks inside
   a synced conversation folder are removed when a session starts there (they would point at
   whatever that path is on the receiving machine).
@@ -1347,7 +1359,8 @@ claude_broker_subnet: 172.29.254.0/24 # Docker: the broker's network (aidc-claud
 
 # Only relevant with aidc sync (one Claude history across the cluster and your machines):
 sync:
-  peers:                              # your machines: the cluster's Syncthing dials each, nothing else
+  peers:                              # your machines, the same list on each: the cluster's Syncthing
+                                      #   dials each, and each machine the others (aidc sync pair)
     - {name: mac, device_id: ABCDEFG-..., address: 192.168.1.20}   # LAN/VPN address (port 22000
                                                                    #   unless `port:`); a name is resolved here
 

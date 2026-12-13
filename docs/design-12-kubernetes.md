@@ -1503,10 +1503,15 @@ layout below the home directory is the same everywhere, so only the home prefix 
 Ruled 2026-11-24: sync history under the Linux name (`-home-<name>-…`). On a Mac, a small reconciler
 creates an alias symlink `-Users-<name>-…` → `-home-<name>-…` inside `~/.claude/projects/`
 (measured: Claude follows a symlink there, appends to the same transcript and finds memory);
-Windows uses junctions. Aliases are excluded from sync.
+Windows uses junctions. Aliases are excluded from sync. A folder Claude made on the Mac under
+the `/Users` name moves to the Linux name; when another machine has already brought that Linux
+name there, the two are merged into it and nothing of either is lost (ruled 2026-12-13): a file
+only one has is kept, a transcript one holds more of is kept at its longer, `MEMORY.md` becomes
+the lines of both, and any other file that differs stays beside the synced one under Syncthing's
+conflict name.
 
 What to sync (ruled 2026-11-24): `projects/` (transcripts, memory), `CLAUDE.md`, `rules/`,
-`skills/`, `agents/`, `commands/`, `keybindings.json`, and the status bar (`statusLine` and its
+`skills/`, `agents/`, `commands/`, `output-styles/` (ruled 2026-12-13), `keybindings.json`, and the status bar (`statusLine` and its
 script, laptop to cluster only; on the cluster aidc wraps it to read usage, and fixes its path). Never: `.credentials.json`, `.claude.json`, and live-process
 state (`sessions/`, `shell-snapshots/`, caches). `settings.json` only as a template, laptop to
 cluster, because it carries hooks that run code on the receiving machine. One machine at a time
@@ -1516,15 +1521,19 @@ As built (chunk 19; Q-K11: the user's own machines only):
 - **Two folders, two directions** (`scripts/lib/claude-sync.sh`). `aidc-claude-projects` is the
   conversations and memory (a machine's `~/.claude/projects`, the cluster disk's
   `.claude/projects`), both ways, under the lease. `aidc-claude-shared` is the Claude files a
-  Claude loads, `CLAUDE.md`, `rules/`, `skills/`, `agents/`, `commands/` and `keybindings.json`
-  (a machine's `~/.claude`, Send Only; the cluster disk's `.claude-shared`, Receive Only): from
-  the user's machines to the cluster only. The 2026-11-24 ruling sent `settings.json` one way
-  because it carries hooks that run code on the machine that receives it; skills, agents (their
-  hooks and scripts), commands, rules and CLAUDE.md are the same kind of thing, so they go the
-  same way: a sandboxed session must never write what an unsandboxed Claude on the user's
-  machine loads. Sessions mount `.claude-shared` read-only over the disk, and a change made to
-  it in the cluster (the git agent, which mounts the disk) is a Receive Only folder's local
-  change, never sent. `settings.json` and the status line go by `aidc sync push-settings`
+  Claude loads, `CLAUDE.md`, `rules/`, `skills/`, `agents/`, `commands/`, `output-styles/` and
+  `keybindings.json` (a machine's `~/.claude`, Send & Receive; the cluster disk's
+  `.claude-shared`, Receive Only): between the user's machines both ways (ruled 2026-12-13, so
+  one machine's skills and output styles reach the others), and to the cluster, never from it.
+  The 2026-11-24 ruling sent `settings.json` one way because it carries hooks that run code on
+  the machine that receives it; skills, agents (their hooks and scripts), commands, rules and
+  CLAUDE.md are the same kind of thing, so they never leave the cluster either: a sandboxed
+  session must never write what an unsandboxed Claude on the user's machine loads. Sessions
+  mount `.claude-shared` read-only over the disk, and a change made to it in the cluster (the
+  git agent, which mounts the disk) is a Receive Only folder's local change, never sent. Since
+  2026-12-13 that rests on the cluster's side alone: a machine's folder accepts changes from its
+  devices, the pod among them, so it is the pod's Receive Only setting, which aidc writes on
+  every start, that keeps the cluster from sending; see docs/security-model.md. `settings.json` and the status line go by `aidc sync push-settings`
   (laptop to cluster, not Syncthing, the machine's own aidc hooks left out): the template becomes
   a new session's `settings.json` once; the status line script stays in `.claude-shared`, where
   `aidc-claude-usage` runs it from (`AIDC_SHARED_CLAUDE`). What still flows from the cluster to
@@ -1543,6 +1552,25 @@ As built (chunk 19; Q-K11: the user's own machines only):
   with `--hooks` aidc's hooks in `~/.claude/settings.json`, as the stable `aidc sync lease-hook`
   and `aidc sync reconcile --hook` (the `aidc` on PATH, never a versioned install path); a re-run
   replaces aidc's own entries, an older install path's included.
+- **A machine's own Syncthing** (`aidc sync pair`, `scripts/lib/syncthing-local.sh`; ruled
+  2026-12-13): aidc configures it over its REST API, on the GUI address and with the API key of
+  Syncthing's own config file, and does not install or start it. It writes the two `.stignore`
+  files first (the shared folder is `~/.claude` itself), then sets the pod's options (one TCP
+  listener; discovery, relays, NAT traversal, usage and crash reports off; `--keep-options`
+  leaves them), adds each other machine under `sync.peers` as a device dialed at its address
+  and the pod as one that dials in, and makes both folders Send & Receive with exactly those
+  devices. `sync.peers` is one list, the same on every machine and for the pod: a machine skips
+  the entry whose device ID is its own. A folder of either id at another path is refused, never
+  repointed. When the cluster cannot be asked for the pod's device ID, the machines are paired
+  and the pod, if the folders already have it, stays.
+- **Old conversations** (`aidc sync prune --older-than <age>`; ruled 2026-12-13): on a machine,
+  each conversation whose transcript has not been written to for that long is removed with its
+  folder of subagent logs and saved tool output and its lease; `--logs-only` keeps the
+  transcript, `--project <text>` keeps to matching history folders. One is left when anything in
+  its folder was written since or a machine holds its lease; `memory/` is never touched. It lists
+  what will go and asks. Syncthing carries the removals to every machine and the cluster, which
+  is why it is an `aidc sync` verb; Claude Code's own `cleanupPeriodDays` does the same by age
+  alone on whichever machine has the shortest setting.
 - **Sessions** link the shared files into their Claude config dir each start (a file of the
   session's own by that name is left as it is).
 - **The lease** (`.devcontainer/claude-lease.sh`): `<project>/<session id>.aidc-lease`

@@ -4,8 +4,9 @@
 # (K8S-18, Q-K11): aidc-claude-projects (the disk's .claude/projects, every session's
 # conversations and memory, both ways) and aidc-claude-shared (the disk's .claude-shared,
 # CLAUDE.md, rules, skills and the like, from the machines only). cmd-sync.sh sends these verbs
-# here and answers `aidc sync help` itself; `aidc sync setup` and `aidc sync reconcile` are the
-# machine's own side.
+# here and answers `aidc sync help` itself; `aidc sync setup`, `aidc sync pair` and `aidc sync
+# reconcile` are the machine's own side. Two more verbs serve `aidc sync pair`: `peers` (the
+# configured peers, checked, with no cluster asked) and `device-id` (the running pod's).
 
 set -euo pipefail
 
@@ -33,8 +34,8 @@ sync_peers() {
         id=$(printf '%s' "$json" | jq -r ".[$i].device_id // \"\"")
         addr=$(printf '%s' "$json" | jq -r ".[$i].address // \"\"")
         port=$(printf '%s' "$json" | jq -r ".[$i].port // ${K8S_SYNC_PORT}")
-        printf '%s' "$name" | grep -Eqx '[A-Za-z0-9._-]{1,63}' || die "sync.peers: the name ${name} is not a plain name"
-        printf '%s' "$id" | grep -Eqx '[A-Z2-7]{7}(-[A-Z2-7]{7}){7}' \
+        grep -Eqx '[A-Za-z0-9._-]{1,63}' <<<"$name" || die "sync.peers: the name ${name} is not a plain name"
+        grep -Eqx '[A-Z2-7]{7}(-[A-Z2-7]{7}){7}' <<<"$id" \
             || die "sync.peers ${name}: device_id is not a Syncthing device ID (its Actions > Show ID)"
         k8s_port_ok "$port" || die "sync.peers ${name}: port ${port} is not a port"
         [ -n "$addr" ] || die "sync.peers ${name}: no address (the machine's LAN or VPN address)"
@@ -96,7 +97,7 @@ sync_status() {
     [ "$rc" = 0 ] && [ "$state" = RUNNING ] || return 0
     id=$(sync_device_id)
     printf '  device ID:  %s\n' "${id:-unknown (aidc sync logs)}"
-    printf '  folders:    %s (your disk'"'"'s .claude/projects, both ways), %s (.claude-shared, from your machines only); LAN/VPN only\n' \
+    printf '  folders:    %s (your disk'"'"'s .claude/projects, both ways), %s (.claude-shared, from your machines only: Receive Only here); LAN/VPN only\n' \
         "$AIDC_SYNC_PROJECTS_ID" "$AIDC_SYNC_SHARED_ID"
     sync_live
 }
@@ -169,7 +170,10 @@ sync_push_settings() {
 
 VERB="${1:-}"
 shift || true
-case "$VERB" in ""|help|-h|--help) exec bash "$AIDC_SCRIPTS/cmd-sync.sh" help ;; esac
+case "$VERB" in
+    ""|help|-h|--help) exec bash "$AIDC_SCRIPTS/cmd-sync.sh" help ;;
+    peers) sync_peers; exit 0 ;;
+esac
 k8s_require || exit 1
 ns=$(k8s_user_ns "$AIDC_K8S_USER")
 case "$VERB" in
@@ -178,6 +182,10 @@ case "$VERB" in
         info "stopping Syncthing in ${ns} (its identity and your history are kept)"
         k8s_deployment_stop "$ns" "$K8S_SYNC_NAME" || die "could not stop Syncthing" ;;
     status) sync_status ;;
+    device-id)
+        [ "$(sync_state 2>/dev/null || true)" = RUNNING ] || exit 1
+        id=$(sync_device_id); [ -n "$id" ] || exit 1
+        printf '%s\n' "$id" ;;
     logs) k8s_deployment_logs "$ns" "$K8S_SYNC_NAME" syncthing "${1:-}" ;;
     push-settings) sync_push_settings ;;
     *) err "unknown 'aidc sync' verb: ${VERB} (try: aidc sync help)"; exit 2 ;;

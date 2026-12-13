@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# desc: One Claude history per repo across the cluster and your machines, with Syncthing (setup, reconcile; start|stop|status|logs|push-settings).
+# desc: One Claude history per repo across the cluster and your machines, with Syncthing (setup, pair, reconcile, prune; start|stop|status|logs|push-settings).
 #
-# This machine's side (setup, reconcile) runs here; the cluster's Syncthing pod is
+# This machine's side (setup, pair, reconcile, prune) runs here; the cluster's Syncthing pod is
 # scripts/k8s/sync.sh. docs/design-12-kubernetes.md, "One history per repo, on every machine".
 
 set -euo pipefail
@@ -14,6 +14,10 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/lib/config.sh"
 # shellcheck source=lib/claude-sync.sh
 . "$AIDC_SCRIPTS/lib/claude-sync.sh"
+# shellcheck source=lib/syncthing-local.sh
+. "$AIDC_SCRIPTS/lib/syncthing-local.sh"
+# shellcheck source=lib/audit.sh
+. "$AIDC_SCRIPTS/lib/audit.sh"
 
 CLAUDE_DIR="${HOME}/.claude"
 
@@ -26,8 +30,8 @@ by Syncthing over your LAN or VPN only, as two folders:
   aidc-claude-projects  ~/.claude/projects: conversations and memory, both ways (the lease
                         keeps two machines from writing one conversation at once)
   aidc-claude-shared    ~/.claude's CLAUDE.md, rules/, skills/, agents/, commands/,
-                        keybindings.json: from your machines to the cluster only (Send Only
-                        here); sessions read them and cannot change them
+                        output-styles/, keybindings.json: between your machines both ways, and
+                        to the cluster, never from it; sessions read them and cannot change them
 Never: credentials, .claude.json, live state. settings.json and the status line: push-settings.
 
 On this machine:
@@ -36,8 +40,26 @@ On this machine:
                      the cluster's history folders (reconcile). With --hooks, also add aidc's
                      hooks to ~/.claude/settings.json: the conversation lease (two machines never
                      write one conversation at once) and, on a Mac, the alias reconciler
+  pair [--keep-options]
+                     Configure this machine's own Syncthing (it must be running): the two
+                     folders, the cluster's pod and every other machine under sync.peers as
+                     devices, and LAN/VPN only (one TCP listener; no discovery, relays, NAT
+                     traversal, usage or crash reports). Run it again after sync.peers changes.
+                     --keep-options leaves Syncthing's own options alone (for one that also
+                     serves other folders through discovery or relays)
   reconcile          On a Mac: each history folder under its Linux name gets a /Users alias, and
-                     one Claude made here under the /Users name moves to the Linux name
+                     one Claude made here under the /Users name moves to the Linux name, merged
+                     into it when both exist (nothing of either is lost)
+
+  prune --older-than <age> [--project <text>] [--logs-only] [--dry-run] [--yes]
+                     Remove conversations not written to for <age> (30d, 12h, 2w): each one's
+                     transcript, its subagent logs and its saved tool output. --project keeps
+                     to the history folders whose name contains <text>; --logs-only removes
+                     the subagent logs and tool output and keeps the transcripts. Never memory,
+                     never a conversation open on some machine. It lists what will go and
+                     asks first. What is removed here is removed on every machine this history
+                     is synced with. (Claude Code removes conversations older than its own
+                     cleanupPeriodDays by itself; this is for sooner, or for one project.)
 
 In the cluster (your Syncthing pod in your namespace; the other end of both folders):
   start              Start it, or apply changed peers (sync.peers in your config)
@@ -53,7 +75,8 @@ In the cluster (your Syncthing pod in your namespace; the other end of both fold
 
 Config:
   sync:
-    peers:                       # your machines; the pod dials each one, nothing else
+    peers:                       # your machines, the same list on each: the pod dials each one,
+                                 #   and each machine the others (pair skips its own entry)
       - {name: mac, device_id: ABCDEFG-..., address: 192.168.1.20}   # port 22000 unless given
 USAGE
 }
@@ -97,14 +120,110 @@ do_setup() {
     fi
     cat >&2 <<NEXT
 [aidc] next, once:
-[aidc]   1. aidc sync status --backend kubernetes   the cluster pod's device ID (aidc sync start first)
-[aidc]   2. in this machine's Syncthing: add that device, and share two folders with it:
-[aidc]      id ${AIDC_SYNC_PROJECTS_ID}, path ${CLAUDE_DIR}/projects, Send & Receive;
-[aidc]      id ${AIDC_SYNC_SHARED_ID}, path ${CLAUDE_DIR}, Send Only
-[aidc]      (turn off global discovery and relays if you can: the pod uses neither)
-[aidc]   3. this machine under sync.peers in your aidc config (its device ID and its LAN/VPN
-[aidc]      address), then aidc sync start
+[aidc]   1. this machine under sync.peers in your aidc config (its Syncthing device ID and its
+[aidc]      LAN/VPN address), in the same list on each of your machines
+[aidc]   2. aidc sync start    the cluster's pod, or its changed peers
+[aidc]   3. aidc sync pair     this machine's Syncthing: the two folders, the pod and your other
+[aidc]      machines (it must be running; aidc does not install it)
+[aidc]   4. aidc sync status   each machine connected or not, each folder's state
 NEXT
+}
+
+# do_pair: this machine's own Syncthing configured for the two folders (lib/syncthing-local.sh).
+# The ignore lists are written first, every time: the shared folder is ~/.claude itself, and
+# without its list Syncthing would offer credentials and live state to every device.
+do_pair() {
+    local keep_options=0 peers me pod keep=0 ids="" name id ip port myport=22000 self=0 n=0
+    case "${1:-}" in --keep-options) keep_options=1 ;; "") ;; *) die "unknown flag: $1 (aidc sync pair [--keep-options])" ;; esac
+    command -v jq >/dev/null 2>&1 || die "jq is needed"
+    command -v curl >/dev/null 2>&1 || die "curl is needed (Syncthing is configured over its REST API)"
+    peers=$(bash "$AIDC_SCRIPTS/k8s/sync.sh" peers) || exit 1
+    aidc_st_open || exit 1
+    me=$(aidc_st_my_id) || me=""
+    [ -n "$me" ] || die "Syncthing at ${AIDC_ST_URL} did not give its device ID"
+    mkdir -p "${CLAUDE_DIR}/projects"
+    aidc_sync_write_ignore "$CLAUDE_DIR" shared || exit 1
+    aidc_sync_write_ignore "${CLAUDE_DIR}/projects" projects || exit 1
+    pod=$(bash "$AIDC_SCRIPTS/k8s/sync.sh" device-id 2>/dev/null) || pod=""
+    while read -r name id ip port; do
+        [ -n "$id" ] || continue
+        if [ "$id" = "$me" ]; then self=1 myport="$port"; continue; fi
+        [ "$id" != "$pod" ] || continue
+        aidc_st_device "$id" "$name" "tcp://${ip}:${port}" || exit 1
+        ids="${ids}${id}"$'\n' n=$((n + 1))
+        info "device: ${name} at ${ip}:${port}"
+    done <<<"$peers"
+    if [ -n "$pod" ]; then
+        aidc_st_device "$pod" "$AIDC_ST_CLUSTER_NAME" dynamic || exit 1
+        ids="${ids}${pod}"$'\n'
+        info "device: the cluster's pod (it dials this machine; nothing here dials it)"
+    else
+        keep=1
+        info "the cluster's pod did not give its device ID (not running, or the cluster did not answer): paired with your machines only; aidc sync start, then aidc sync pair again"
+    fi
+    if [ "$keep_options" = 1 ]; then
+        info "Syncthing's own options left as they are: if discovery or relays are on, these folders' connections may use them"
+    else
+        aidc_st_lan_only "$myport" || exit 1
+        info "LAN/VPN only: listening on tcp ${myport}; discovery, relays, NAT traversal, usage and crash reports off"
+    fi
+    aidc_st_folder "$AIDC_SYNC_SHARED_ID" "Claude files (aidc)" "$CLAUDE_DIR" "$ids" "$keep" || exit 1
+    aidc_st_folder "$AIDC_SYNC_PROJECTS_ID" "Claude conversations (aidc)" "${CLAUDE_DIR}/projects" "$ids" "$keep" || exit 1
+    info "folders: ${AIDC_SYNC_PROJECTS_ID} (${CLAUDE_DIR}/projects) and ${AIDC_SYNC_SHARED_ID} (${CLAUDE_DIR}), Send & Receive, with ${n} machine(s)$([ -n "$pod" ] && printf ' and the cluster')"
+    info "this machine's device ID: ${me}"
+    if [ "$self" = 0 ]; then
+        cat >&2 <<NEXT
+[aidc] this machine is not under sync.peers yet, so nothing dials it. Add, on each machine:
+[aidc]   sync:
+[aidc]     peers:
+[aidc]       - {name: $(hostname -s 2>/dev/null || echo this-machine), device_id: ${me}, address: <this machine's LAN/VPN address>}
+[aidc] then aidc sync start (the cluster) and aidc sync pair on the other machines.
+NEXT
+    fi
+}
+
+# do_prune: old conversations removed from this machine's history (and so, through the two
+# folders, from every machine's): aidc_sync_prune_list says which.
+do_prune() {
+    local older="" text="" logs=0 dry=0 yes=0 age rows n kb answer path projects="${CLAUDE_DIR}/projects"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --older-than) older="${2:-}"; shift 2 || die "--older-than needs an age (30d, 12h, 2w)" ;;
+            --older-than=*) older="${1#--older-than=}"; shift ;;
+            --project) text="${2:-}"; shift 2 || die "--project needs some text of a history folder's name" ;;
+            --project=*) text="${1#--project=}"; shift ;;
+            --logs-only) logs=1; shift ;;
+            --dry-run) dry=1; shift ;;
+            --yes|-y) yes=1; shift ;;
+            *) die "unknown argument: $1 (aidc sync prune --older-than <age> [--project <text>] [--logs-only] [--dry-run] [--yes])" ;;
+        esac
+    done
+    command -v jq >/dev/null 2>&1 || die "jq is needed (a conversation's lease is JSON)"
+    [ -n "$older" ] || die "say how old: --older-than <age> (30d, 12h, 2w); nothing removed"
+    age=$(aidc_audit_parse_age "$older") || die "--older-than ${older}: an age is a number of days (30 or 30d), hours (12h) or weeks (2w)"
+    [ "$age" -ge 3600 ] || die "--older-than ${older}: the least is 1h (a conversation that recent is likely still in use)"
+    rows=$(aidc_sync_prune_list "$projects" "$((age / 60))" "$text" "$logs" "$(date +%s)")
+    if [ -z "$rows" ]; then
+        info "nothing to remove: no conversation$([ -n "$text" ] && printf ' in a folder named *%s*' "$text") has gone ${older} without being written to"
+        return 0
+    fi
+    n=$(printf '%s\n' "$rows" | wc -l | tr -d ' ')
+    kb=$(printf '%s\n' "$rows" | awk -F'\t' '{s += $1} END {print s + 0}')
+    printf '%s\n' "$rows" | while IFS=$'\t' read -r k path; do
+        printf '  %8s  %s\n' "$(aidc_audit_human "$((k * 1024))")" "${path#"$projects"/}"
+    done
+    printf '%s item(s), %s, in %s%s\n' "$n" "$(aidc_audit_human "$((kb * 1024))")" "$projects" \
+        "$([ "$logs" = 1 ] && printf ' (subagent logs and tool output only; transcripts kept)')"
+    [ "$dry" = 0 ] || { info "dry run: nothing removed"; return 0; }
+    if [ "$yes" = 0 ]; then
+        printf 'Remove these here and, through sync, on every machine this history is synced with? [y/N] ' >&2
+        read -r answer || answer=""
+        case "$answer" in y|Y|yes|YES) ;; *) info "nothing removed"; return 0 ;; esac
+    fi
+    printf '%s\n' "$rows" | while IFS=$'\t' read -r _ path; do
+        case "$path" in "$projects"/*/*) rm -rf -- "$path" ;; esac
+    done
+    info "removed ${n} item(s), $(aidc_audit_human "$((kb * 1024))")"
 }
 
 VERB="${1:-}"
@@ -112,6 +231,8 @@ shift || true
 case "$VERB" in
     ""|help|-h|--help) usage ;;
     setup) do_setup "$@" ;;
+    pair) do_pair "$@" ;;
+    prune) do_prune "$@" ;;
     reconcile) do_reconcile "$@" ;;
     # lease-hook and reconcile --hook, the hooks Claude Code runs, never reach here: scripts/aidc
     # sends them to their scripts ahead of its own checks.

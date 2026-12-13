@@ -13,6 +13,46 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.19] - 2026-12-13
+The nineteenth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
+`aidc update`; then on each machine that syncs Claude history, with Syncthing installed and
+running, `aidc sync setup --hooks` and `aidc sync pair`. `sync.peers` is now the same list on
+every machine, each machine's own entry included. To go back, `aidc update --version
+v2.0.0-beta.18`.
+### Added
+- **`aidc sync pair` sets up this machine's own Syncthing.** It configures the running Syncthing
+  over its own API: one TCP listener with discovery, relays, NAT traversal, usage and crash
+  reports off (`--keep-options` leaves them as they are), each other machine under `sync.peers`
+  as a device dialed at its address, the cluster's pod as one that dials in, and both folders
+  shared with exactly those. A folder of either id at another path is refused. With the cluster
+  not answering, the machines are still paired.
+- **Machines share with each other, not only through the cluster.** Each machine's shared folder
+  (`CLAUDE.md`, rules, skills, agents, commands, output styles, keybindings) is now Send &
+  Receive, so what is written on one machine reaches the others; the cluster's side stays
+  Receive Only. A machine paired by hand keeps working until `aidc sync pair` is run on it.
+- **A peer's `cluster_address`.** When the cluster reaches a machine at another address than the
+  other machines do, give both: `address` is what the machines dial, `cluster_address` what the
+  pod dials.
+- **Output styles are synced** (`~/.claude/output-styles`), and linked into cluster sessions.
+- **A Mac that has a history folder under both names merges them.** A folder under this home's
+  name and the Linux name is merged into the Linux-named one: a file only one has is kept, an
+  identical one once, a file that is the start of the other at its longer, `MEMORY.md` as the
+  lines of both, and anything else that differs beside the other as a
+  `.sync-conflict-<date>-<time>-aidc` copy. Nothing is deleted when a merge cannot finish.
+- **`aidc sync prune --older-than <age>`** removes conversations last written longer ago than
+  that, with their subagent logs, saved tool output and lease, after listing them and asking
+  (`--dry-run` lists only, `--yes` does not ask, `--project <text>` narrows it, `--logs-only`
+  keeps the transcripts). A conversation with anything newer in its folder or a held lease is
+  left, and memory always.
+### Changed
+- **A machine's shared folder now accepts changes from its devices.** That the cluster never
+  sends rests on the pod's Receive Only setting rather than on the machine refusing
+  (`docs/security-model.md`).
+### Fixed
+- **`aidc sync status` shows the pod's peers and folder states.** It read only the first line of
+  each answer from the pod's Syncthing, which spreads its answers over many lines, so against a
+  real pod it printed neither.
+
 ## [2.0.0-beta.18] - 2026-12-11
 The eighteenth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
 `aidc update` and `aidc rebuild`, then `aidc mcp stop` and `aidc mcp start`, then on each Docker
@@ -2314,7 +2354,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.18...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.19...HEAD
+[2.0.0-beta.19]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.18...v2.0.0-beta.19
 [2.0.0-beta.18]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.17...v2.0.0-beta.18
 [2.0.0-beta.17]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.16...v2.0.0-beta.17
 [2.0.0-beta.16]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.15...v2.0.0-beta.16

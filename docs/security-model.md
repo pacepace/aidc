@@ -254,16 +254,27 @@ every account's login. That is the same trust a laptop gives the Claude Code it 
 with Syncthing (docs/design-12-kubernetes.md, "One history per repo"). What holds:
 
 - The Claude files a Claude loads and that can run code or steer it, `CLAUDE.md`, `rules/`,
-  `skills/`, `agents/`, `commands/`, `keybindings.json`, `settings.json` and the status line,
-  go from the user's machines to the cluster only: a Send Only folder on the machine, a Receive
-  Only one in the cluster, mounted read-only in sessions; settings by `aidc sync push-settings`.
-  A session, prompt-injected or tainted, cannot write one that reaches a machine.
+  `skills/`, `agents/`, `commands/`, `output-styles/`, `keybindings.json`, `settings.json` and
+  the status line, go to the cluster and never from it: a Receive Only folder in the cluster,
+  mounted read-only in sessions; settings by `aidc sync push-settings`. A session,
+  prompt-injected or tainted, cannot write one that reaches a machine.
+- Between the user's own machines those files (not `settings.json` or the status line) go both
+  ways, so a skill or an output style written on one is on the others. Each machine therefore
+  trusts every other machine in `sync.peers` with what its Claude loads.
+- A machine's Syncthing, as `aidc sync pair` sets it, uses no discovery or relay servers and
+  dials only the addresses in `sync.peers`.
 - The Syncthing pod reaches only the machines in `sync.peers`, at their private addresses, and
   takes no connections; no discovery or relay servers.
 - Symlinks inside a synced conversation folder are removed where a session or the machine's
   hook starts (they would point at whatever that path is on the receiving machine).
 
-What it does not: `projects/` (each repo's transcripts and memory) still flows both ways. A
+What it does not: since the machines share those files both ways, a machine's folder accepts a
+change from any of its devices, and the pod is one of them. What stops the cluster sending is the
+pod's own Receive Only setting (written by aidc on every start) and that no session can write the
+folder or reach the pod; someone who controls the Syncthing pod itself could send a machine a
+skill. Before 2026-12-13 a machine's folder was Send Only and accepted nothing.
+
+`projects/` (each repo's transcripts and memory) still flows both ways. A
 session can write a conversation or a memory file that the user's machine then has, and a Claude
 there that resumes that conversation, or reads that memory, reads what the session wrote. That is
 the history being shared, which is what K8S-18 asks for; treat a cluster conversation's content

@@ -325,7 +325,7 @@ K8S_BROKER_CONFIG=claude-broker-config
 K8S_BROKER_ACCESS=/var/aidc/claude-config
 K8S_BROKER_HOME=/var/lib/claude-broker
 # The user's disk's Claude history folder (relative to the disk), and its shared Claude files
-# (CLAUDE.md, rules/, skills/, agents/, commands/, keybindings.json, the settings template and
+# (CLAUDE.md, rules/, skills/, agents/, commands/, output-styles/, keybindings.json, the settings template and
 # status line), which come from the user's machines only: sessions mount them read-only.
 K8S_DISK_PROJECTS=.claude/projects
 K8S_DISK_SHARED=.claude-shared
@@ -441,11 +441,11 @@ _k8s_claude_seed_cmd() {
 
 # _k8s_claude_shared_cmd: the session user's step that links the user's shared Claude files (on
 # the disk's .claude, which Syncthing keeps in step with the user's machines: CLAUDE.md, rules/,
-# skills/, agents/, commands/, keybindings.json) into the session's Claude config dir, every start;
+# skills/, agents/, commands/, output-styles/, keybindings.json) into the session's Claude config dir, every start;
 # a file of the session's own by that name is left as it is. A new session's settings.json is
 # the template `aidc sync push-settings` left there, when there is one (laptop to cluster only).
 _k8s_claude_shared_cmd() {
-    printf '%s' "d=/claude-config-own; s=/home/${AIDC_K8S_USER}/${K8S_DISK_SHARED}; for n in CLAUDE.md rules skills agents commands keybindings.json; do if [ -L \"\$d/\$n\" ] || [ ! -e \"\$d/\$n\" ]; then ln -sfn \"\$s/\$n\" \"\$d/\$n\"; fi; done; if [ -f /shared-claude/settings.template.json ] && [ ! -e \"\$d/.aidc-settings-from-template\" ]; then cp /shared-claude/settings.template.json \"\$d/settings.json\" && : > \"\$d/.aidc-settings-from-template\"; fi; true"
+    printf '%s' "d=/claude-config-own; s=/home/${AIDC_K8S_USER}/${K8S_DISK_SHARED}; for n in ${AIDC_SYNC_SHARED_NAMES}; do if [ -L \"\$d/\$n\" ] || [ ! -e \"\$d/\$n\" ]; then ln -sfn \"\$s/\$n\" \"\$d/\$n\"; fi; done; if [ -f /shared-claude/settings.template.json ] && [ ! -e \"\$d/.aidc-settings-from-template\" ]; then cp /shared-claude/settings.template.json \"\$d/settings.json\" && : > \"\$d/.aidc-settings-from-template\"; fi; true"
 }
 
 # k8s_render_broker_config: the broker's settings from the user's config (claude_accounts: the
@@ -595,7 +595,7 @@ EOF
 #
 # One pod per user (`aidc sync start`) syncing the user's disk's .claude/projects (every
 # session's conversations and memory, both ways) and .claude-shared (the user's CLAUDE.md, rules,
-# skills, agents, commands and keybindings, from their machines only: Receive Only here, and
+# skills, agents, commands, output styles and keybindings, from their machines only: Receive Only here, and
 # read-only in sessions; lib/claude-sync.sh) with the user's own machines, over the LAN or VPN
 # only (Q-K11):
 # no global discovery, no relays, no local announcements, no NAT traversal; it dials each

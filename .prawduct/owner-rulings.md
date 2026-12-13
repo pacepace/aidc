@@ -579,3 +579,21 @@ Owner: "I need a way to tell aidc to switch to a particular claude account ... a
 
 ## 2026-12-11 Every network aidc makes on Docker gets a fixed range, in this release
 Owner: "fix both in this release, we're not in that much of a rush", answering whether the git agent's two networks and each session's compose networks should get fixed ranges too, alongside the broker's (change record broker-subnet), or wait for the next beta. A network Docker gives a range from its own pools can cover the machine's LAN (seen 2026-12-11: a 192.168.16.0/20 network cut a host off from its 192.168.23.0/24), so no network aidc makes on Docker is left to those pools; v2.0.0-beta.18 carries all of them.
+
+## 2026-12-13 Output styles are synced
+Owner: "add output-sytles", answering whether `output-styles/` should stay on the Mac only or join what aidc sync carries (iCloud had been sharing it between the owner's Macs, and the move to Syncthing would otherwise drop that). So `output-styles/` joins what aidc sync carries alongside `CLAUDE.md`, rules, skills, agents, commands and keybindings. Not yet ruled: whether it also travels between the owner's machines (which iCloud did) or only from each machine to the cluster, as that folder does today. Extends 2026-11-24 "What Syncthing syncs".
+
+## 2026-12-13 The owner's machines sync with each other, and the shared folder goes both ways between them
+Owner: "to each other" (whether his machines pair with one another as well as with the cluster's Syncthing), and "yes two way" (whether `CLAUDE.md`, rules, skills, agents, commands, keybindings and output styles travel between his machines rather than only up to the cluster). So each machine is paired with the cluster and with every other machine listed, history keeps syncing with the cluster down, and the shared folder is two-way among the machines while the cluster only receives it, so nothing a session writes reaches what a Claude on a machine loads. Settles what the 2026-12-13 output-styles entry left open, and amends 2026-11-24 "What Syncthing syncs" (machines to cluster only) for the machine-to-machine direction.
+
+## 2026-12-13 A machine pairs itself
+Owner: "aidc" (whether pairing a machine's Syncthing with the cluster and the other machines is an aidc verb or a script of his own), and of what the script must do: "setup the syncthing, the sync, the home dir symlink and then rename any users- claude files properly and then enable the sync". So aidc configures the machine's own Syncthing (no discovery, no relays, the two folders, the devices) rather than leaving the pairing to be done by hand.
+
+## 2026-12-13 aidc removes old conversations on request
+Owner: "we should also make a cleanup command that deletes conversations/artifacts older than a certain amount of time", then "that clean up can be part of some other command/script if that is appropriate". So `aidc sync prune --older-than <age>` removes a machine's conversations (and the subagent logs and saved tool output kept with them) not written to for that long; it is part of `aidc sync` because what it removes is removed on every machine the history is synced with. It lists what will go and asks first, as `aidc audit trim` does; memory is never removed, nor a conversation open on some machine.
+
+## 2026-12-13 The cluster may reach a machine at a different address than the other machines do
+Owner: "[the cluster] has to use their [other VPN network's] addresses", of machines he had listed by one VPN network's addresses for syncing with each other. So a peer under `sync.peers` may carry a second address, the one the cluster's pod dials, beside the one the other machines dial; with one address given, both use it.
+
+## 2026-12-13 Four choices of the sync-pairing build, kept
+Owner: "keey" (keep), to the four choices the boundary review listed as the builder's own: `aidc sync pair` turns off discovery and relays for the whole Syncthing unless `--keep-options`; a machine removed from `sync.peers` leaves the two folders but stays a known device; `aidc sync prune` refuses an age under one hour and leaves a conversation whose lease is held or whose folder was written to since; and, with the shared folder two-way between machines, the cluster not sending rests on the pod's Receive Only setting alone (docs/security-model.md).

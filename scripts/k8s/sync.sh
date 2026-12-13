@@ -4,8 +4,10 @@
 # (K8S-18, Q-K11): aidc-claude-projects (the disk's .claude/projects, every session's
 # conversations and memory, both ways) and aidc-claude-shared (the disk's .claude-shared,
 # CLAUDE.md, rules, skills and the like, from the machines only). cmd-sync.sh sends these verbs
-# here and answers `aidc sync help` itself; `aidc sync setup` and `aidc sync reconcile` are the
-# machine's own side.
+# here and answers `aidc sync help` itself; `aidc sync setup`, `aidc sync pair` and `aidc sync
+# reconcile` are the machine's own side. Two more verbs serve `aidc sync pair`: `peers` (the
+# configured peers as another machine dials them, checked, with no cluster asked) and
+# `device-id` (the running pod's).
 
 set -euo pipefail
 
@@ -22,22 +24,30 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/lib/claude-sync.sh"
 
 
-# sync_peers: the configured peers, "<name> <device-id> <ipv4> <port>" a line; dies on one that
-# cannot be used, saying why. A name is resolved here, as a relay's is (NET-15).
+# sync_peers [machine]: the configured peers, "<name> <device-id> <ipv4> <port>" a line; dies on
+# one that cannot be used, saying why. A name is resolved here, as a relay's is (NET-15). The
+# address is the one the cluster's pod dials (a peer's cluster_address, for a machine the
+# cluster reaches on another network than the user's other machines do; its address when it has
+# none); with "machine", the one the other machines dial (its address).
 sync_peers() {
-    local json n i name id addr port ip
+    local for_machine="${1:-}" json n i name id addr port ip
     json=$(_k8s_cfg_json '.sync.peers' '[]')
     n=$(printf '%s' "$json" | jq 'length' 2>/dev/null) || die "sync.peers is not a list"
     for ((i = 0; i < n; i++)); do
         name=$(printf '%s' "$json" | jq -r ".[$i].name // \"peer$i\"")
         id=$(printf '%s' "$json" | jq -r ".[$i].device_id // \"\"")
-        addr=$(printf '%s' "$json" | jq -r ".[$i].address // \"\"")
+        if [ "$for_machine" = machine ]; then
+            addr=$(printf '%s' "$json" | jq -r ".[$i].address // \"\"")
+        else
+            addr=$(printf '%s' "$json" | jq -r ".[$i].cluster_address // .[$i].address // \"\"")
+        fi
         port=$(printf '%s' "$json" | jq -r ".[$i].port // ${K8S_SYNC_PORT}")
-        printf '%s' "$name" | grep -Eqx '[A-Za-z0-9._-]{1,63}' || die "sync.peers: the name ${name} is not a plain name"
-        printf '%s' "$id" | grep -Eqx '[A-Z2-7]{7}(-[A-Z2-7]{7}){7}' \
+        grep -Eqx '[A-Za-z0-9._-]{1,63}' <<<"$name" || die "sync.peers: the name ${name} is not a plain name"
+        grep -Eqx '[A-Z2-7]{7}(-[A-Z2-7]{7}){7}' <<<"$id" \
             || die "sync.peers ${name}: device_id is not a Syncthing device ID (its Actions > Show ID)"
         k8s_port_ok "$port" || die "sync.peers ${name}: port ${port} is not a port"
-        [ -n "$addr" ] || die "sync.peers ${name}: no address (the machine's LAN or VPN address)"
+        [ -n "$(printf '%s' "$json" | jq -r ".[$i].address // \"\"")" ] \
+            || die "sync.peers ${name}: no address (the machine's LAN or VPN address)"
         if aidc_egress_is_ipv4 "$addr"; then
             ip="$addr"
         else
@@ -96,7 +106,7 @@ sync_status() {
     [ "$rc" = 0 ] && [ "$state" = RUNNING ] || return 0
     id=$(sync_device_id)
     printf '  device ID:  %s\n' "${id:-unknown (aidc sync logs)}"
-    printf '  folders:    %s (your disk'"'"'s .claude/projects, both ways), %s (.claude-shared, from your machines only); LAN/VPN only\n' \
+    printf '  folders:    %s (your disk'"'"'s .claude/projects, both ways), %s (.claude-shared, from your machines only: Receive Only here); LAN/VPN only\n' \
         "$AIDC_SYNC_PROJECTS_ID" "$AIDC_SYNC_SHARED_ID"
     sync_live
 }
@@ -112,11 +122,13 @@ sync_live() {
         get() { wget -q -O- --header "X-API-Key: $k" "http://127.0.0.1:8384/rest/$1" 2>/dev/null || echo null; echo; }
         get system/connections; get "db/status?folder=$1"; get "db/status?folder=$2"' \
         sh "$AIDC_SYNC_PROJECTS_ID" "$AIDC_SYNC_SHARED_ID" </dev/null 2>/dev/null) || out=""
+    # Three JSON values, each on one line whatever Syncthing's own layout (it indents its answers).
+    out=$(printf '%s\n' "$out" | jq -c . 2>/dev/null) || out=""
     conns=$(printf '%s\n' "$out" | sed -n 1p)
     peers=$(_k8s_cfg_json '.sync.peers' '[]')
     for p in $(printf '%s' "$peers" | jq -r 'keys[]'); do
         name=$(printf '%s' "$peers" | jq -r ".[$p].name // \"?\"")
-        addr=$(printf '%s' "$peers" | jq -r ".[$p].address // \"?\"")
+        addr=$(printf '%s' "$peers" | jq -r ".[$p].cluster_address // .[$p].address // \"?\"")
         id=$(printf '%s' "$peers" | jq -r ".[$p].device_id // \"\"")
         cid=$(printf '%s' "$conns" | jq -r --arg id "$id" '
             if type != "object" then "unknown (Syncthing did not answer)"
@@ -169,7 +181,10 @@ sync_push_settings() {
 
 VERB="${1:-}"
 shift || true
-case "$VERB" in ""|help|-h|--help) exec bash "$AIDC_SCRIPTS/cmd-sync.sh" help ;; esac
+case "$VERB" in
+    ""|help|-h|--help) exec bash "$AIDC_SCRIPTS/cmd-sync.sh" help ;;
+    peers) sync_peers machine; exit 0 ;;
+esac
 k8s_require || exit 1
 ns=$(k8s_user_ns "$AIDC_K8S_USER")
 case "$VERB" in
@@ -178,6 +193,10 @@ case "$VERB" in
         info "stopping Syncthing in ${ns} (its identity and your history are kept)"
         k8s_deployment_stop "$ns" "$K8S_SYNC_NAME" || die "could not stop Syncthing" ;;
     status) sync_status ;;
+    device-id)
+        [ "$(sync_state 2>/dev/null || true)" = RUNNING ] || exit 1
+        id=$(sync_device_id); [ -n "$id" ] || exit 1
+        printf '%s\n' "$id" ;;
     logs) k8s_deployment_logs "$ns" "$K8S_SYNC_NAME" syncthing "${1:-}" ;;
     push-settings) sync_push_settings ;;
     *) err "unknown 'aidc sync' verb: ${VERB} (try: aidc sync help)"; exit 2 ;;

@@ -9,17 +9,23 @@
 # repo"):
 #   aidc-claude-projects  conversations and memory (~/.claude/projects on a machine, the user's
 #                         disk's .claude/projects in the cluster): both ways, under the lease
-#   aidc-claude-shared    CLAUDE.md, rules/, skills/, agents/, commands/, keybindings.json: from
-#                         the user's machines to the cluster only (a machine's folder is ~/.claude,
-#                         Send Only; the cluster's .claude-shared, Receive Only, which sessions
-#                         mount read-only). These files are instructions and code a Claude loads;
-#                         a sandboxed session must never write what an unsandboxed one on a
-#                         machine loads (the 2026-11-24 ruling's reason for settings.json, which
-#                         holds for all of them).
+#   aidc-claude-shared    CLAUDE.md, rules/, skills/, agents/, commands/, output-styles/,
+#                         keybindings.json: between the user's machines both ways (a machine's
+#                         folder is ~/.claude, Send & Receive) and to the cluster, never from it
+#                         (the cluster's .claude-shared, Receive Only, which sessions mount
+#                         read-only). These files are instructions and code a Claude loads; a
+#                         sandboxed session must never write what an unsandboxed one on a machine
+#                         loads (the 2026-11-24 ruling's reason for settings.json, which holds
+#                         for all of them). What keeps that is the cluster's side: a Receive Only
+#                         folder announces no change of its own, and no session can write it.
 # shellcheck disable=SC2034  # read by the scripts that source this
 AIDC_SYNC_PROJECTS_ID="aidc-claude-projects"
 # shellcheck disable=SC2034  # read by the scripts that source this
 AIDC_SYNC_SHARED_ID="aidc-claude-shared"
+# The shared folder's names, one place: its ignore list lets these in, and a cluster session
+# links each from the shared folder into its own Claude config dir.
+# shellcheck disable=SC2034  # read by the scripts that source this
+AIDC_SYNC_SHARED_NAMES="CLAUDE.md rules skills agents commands output-styles keybindings.json"
 
 # aidc_sync_stignore_projects: the projects folder's .stignore: everything but a Mac's alias
 # folders (each machine's own) and Finder litter. The first pattern that matches decides.
@@ -35,17 +41,11 @@ STIGNORE
 # everything else of ~/.claude left out (projects/ is its own folder; never credentials,
 # .claude.json or live state; settings.json and the status line go by aidc sync push-settings).
 aidc_sync_stignore_shared() {
-    cat <<'STIGNORE'
-// aidc (K8S-18): your Claude files, from your machines to the cluster only. Written by aidc.
-(?d).DS_Store
-!/CLAUDE.md
-!/rules
-!/skills
-!/agents
-!/commands
-!/keybindings.json
-*
-STIGNORE
+    local n
+    printf '%s\n' '// aidc (K8S-18): your Claude files, between your machines and to the cluster. Written by aidc.' \
+        '(?d).DS_Store'
+    for n in $AIDC_SYNC_SHARED_NAMES; do printf '!/%s\n' "$n"; done
+    printf '*\n'
 }
 
 # aidc_sync_write_ignore <dir> <projects|shared>: that folder's .stignore into <dir> by temp then
@@ -68,13 +68,69 @@ aidc_claude_encode() {
     printf '%s' "$1" | LC_ALL=C sed 's/[^a-zA-Z0-9]/-/g'
 }
 
+# _aidc_sync_is_prefix <short> <long>: 0 when <long> begins with every byte of <short>.
+_aidc_sync_is_prefix() {
+    local n
+    n=$(wc -c < "$1" | tr -d ' ') || return 1
+    head -c "$n" -- "$2" | cmp -s -- - "$1"
+}
+
+# _aidc_sync_merge_dir <src> <dst>: every file of <src> into <dst>, losing none of either: one
+# <dst> lacks is moved; an identical one dropped; where one is the start of the other (an
+# append-only transcript seen at two times) the longer is kept; MEMORY.md (an index, one entry a
+# line) stays as <dst> has it, with <src>'s lines that <dst> lacks added after; a lease keeps the newer; anything
+# else that differs is kept beside <dst>'s under Syncthing's own conflict name, so one sweep
+# finds both kinds. Symlinks are dropped (aidc_sync_strip_links would remove them next). <src>
+# is removed when it ends up empty. Returns 1 when something of <src> could not be merged
+# (it stays in <src>). AIDC_SYNC_MERGE_STAMP, when set, is the conflict name's date and time.
+_aidc_sync_merge_dir() {
+    local src="$1" dst="$2" f rel d base stem ext tmp stamp rc=0
+    stamp="${AIDC_SYNC_MERGE_STAMP:-$(date +%Y%m%d-%H%M%S)}"
+    while IFS= read -r -d '' f; do
+        rel="${f#"$src"/}" d="${dst}/${rel}"
+        if [ -L "$f" ]; then rm -f -- "$f"; continue; fi
+        mkdir -p -- "$(dirname -- "$d")" || { rc=1; continue; }
+        if [ ! -e "$d" ] && [ ! -L "$d" ]; then
+            mv -- "$f" "$d" || rc=1
+        elif [ ! -f "$d" ] || [ -L "$d" ]; then
+            rc=1
+        elif cmp -s -- "$f" "$d"; then
+            rm -f -- "$f"
+        elif _aidc_sync_is_prefix "$f" "$d"; then
+            rm -f -- "$f"
+        elif _aidc_sync_is_prefix "$d" "$f"; then
+            mv -f -- "$f" "$d" || rc=1
+        else
+            base=$(basename -- "$rel")
+            case "$base" in
+                MEMORY.md)
+                    tmp=$(mktemp "${d}.XXXXXX") || { rc=1; continue; }
+                    if awk 'NR == FNR { seen[$0] = 1; print; next } NF && !seen[$0]++' "$d" "$f" > "$tmp" && mv -f -- "$tmp" "$d"; then rm -f -- "$f"
+                    else rm -f -- "$tmp"; rc=1; fi ;;
+                *.aidc-lease)
+                    if [ "$f" -nt "$d" ]; then mv -f -- "$f" "$d" || rc=1; else rm -f -- "$f"; fi ;;
+                *)
+                    case "$base" in
+                        ?*.*) stem="${base%.*}" ext=".${base##*.}" ;;
+                        *) stem="$base" ext="" ;;
+                    esac
+                    tmp="$(dirname -- "$d")/${stem}.sync-conflict-${stamp}-aidc${ext}"
+                    if [ -e "$tmp" ]; then rc=1; else mv -- "$f" "$tmp" || rc=1; fi ;;
+            esac
+        fi
+    done < <(find "$src" \( -type f -o -type l \) -print0 2>/dev/null)
+    find "$src" -depth -type d -exec rmdir -- {} \; 2>/dev/null
+    [ ! -e "$src" ] || rc=1
+    return "$rc"
+}
+
 # aidc_sync_reconcile <projects-dir> <this-home> <linux-home>: on a machine whose home is not
 # the cluster's (a Mac's /Users/<name>), history is kept under the Linux name, which is what is
 # synced: each <linux-home>-named folder gets an alias, a symlink named for this home, so
 # Claude here appends to the same transcripts and finds the same memory; a folder Claude made
-# here under this home's name with no Linux one yet is moved to the Linux name and aliased.
-# Dangling aliases are removed. Never touches a folder both names have (said, left alone).
-# Prints one line per change.
+# here under this home's name is moved to the Linux name and aliased, or, when another machine
+# already brought that Linux name here, merged into it (_aidc_sync_merge_dir: nothing of either
+# is lost) and aliased. Dangling aliases are removed. Prints one line per change.
 aidc_sync_reconcile() {
     local projects="$1" here linux d name rest target alias
     here=$(aidc_claude_encode "$2") linux=$(aidc_claude_encode "$3")
@@ -88,8 +144,17 @@ aidc_sync_reconcile() {
             [ -e "$d" ] || { rm -f -- "$d" && printf 'removed the alias %s (its folder is gone)\n' "$name"; }
             continue
         fi
-        if [ -e "$target" ]; then
-            printf 'left %s as it is: %s exists too (move what you want to keep into it, then remove %s)\n' "$name" "${linux}${rest}" "$name" >&2
+        [ -d "$d" ] || continue
+        if [ -d "$target" ] && [ ! -L "$target" ]; then
+            if _aidc_sync_merge_dir "$d" "$target" && ln -s -- "${linux}${rest}" "$d"; then
+                printf 'merged %s into %s (synced), with an alias\n' "$name" "${linux}${rest}"
+            else
+                printf 'could not finish merging %s into %s: what is left in %s was not moved (nothing was deleted)\n' "$name" "${linux}${rest}" "$name" >&2
+            fi
+            continue
+        fi
+        if [ -e "$target" ] || [ -L "$target" ]; then
+            printf 'left %s as it is: %s exists and is not a folder\n' "$name" "${linux}${rest}" >&2
             continue
         fi
         mv -- "$d" "$target" && ln -s -- "${linux}${rest}" "$d" \
@@ -110,6 +175,53 @@ aidc_sync_reconcile() {
 aidc_sync_strip_links() {
     [ -d "$1" ] || return 0
     find "$1" -mindepth 2 -type l -print -delete 2>/dev/null | sed 's/^/removed a synced symlink: /'
+}
+
+# _aidc_sync_prune_emit <session-dir-or-file>...: "<KB><TAB><path>" for each that exists.
+_aidc_sync_prune_emit() {
+    local p
+    for p in "$@"; do
+        [ -e "$p" ] || continue
+        printf '%s\t%s\n' "$(du -sk -- "$p" 2>/dev/null | cut -f1)" "$p"
+    done
+}
+
+# aidc_sync_prune_list <projects-dir> <minutes> <project-text> <logs-only 0|1> <now-s>: what
+# `aidc sync prune` would remove, "<KB><TAB><path>" a line: each conversation not written to for
+# <minutes> (its transcript <id>.jsonl, its folder <id>/ of subagent logs and saved tool output,
+# its lease), in the history folders whose name contains <project-text> ("" for all). With
+# <logs-only> 1, only <id>/subagents and <id>/tool-results, the transcript kept. A conversation
+# is left when anything under its folder was written since, or a machine holds its lease (it is
+# open there). A folder <id>/ whose transcript is already gone is treated the same way. Memory
+# (memory/) is never listed, nor anything reached through a Mac's alias (the folder is listed
+# once, under its own name).
+aidc_sync_prune_list() {
+    local projects="$1" mins="$2" text="$3" logs="$4" now="$5" t dir id until
+    [ -d "$projects" ] || return 0
+    while IFS= read -r -d '' t; do
+        dir=$(dirname -- "$t")
+        case "$t" in
+            *.jsonl) id=$(basename -- "$t" .jsonl) ;;
+            *) id=$(basename -- "$t")
+               case "$id" in ????????-????-????-????-????????????) ;; *) continue ;; esac
+               [ ! -e "${dir}/${id}.jsonl" ] || continue ;;
+        esac
+        case "$(basename -- "$dir")" in *"$text"*) ;; *) continue ;; esac
+        if [ -f "${dir}/${id}.aidc-lease" ]; then
+            # A lease that cannot be read is taken as held: leaving a conversation costs disk,
+            # removing one in use costs the conversation, here and on every machine.
+            until=$(jq -r '.until_s // 0 | floor' "${dir}/${id}.aidc-lease" 2>/dev/null) || continue
+            [ "${until:-0}" -le "$now" ] 2>/dev/null || continue
+        fi
+        if [ -d "${dir}/${id}" ] && [ -n "$(find "${dir}/${id}" -type f -mmin "-${mins}" 2>/dev/null | head -n1)" ]; then
+            continue
+        fi
+        if [ "$logs" = 1 ]; then
+            _aidc_sync_prune_emit "${dir}/${id}/subagents" "${dir}/${id}/tool-results"
+        else
+            _aidc_sync_prune_emit "${dir}/${id}.jsonl" "${dir}/${id}" "${dir}/${id}.aidc-lease"
+        fi
+    done < <(find "$projects" -mindepth 2 -maxdepth 2 \( -type f -name '*.jsonl' -mmin "+${mins}" -o -type d \) -print0 2>/dev/null)
 }
 
 # The stable commands aidc's hooks on a machine run: the `aidc` on PATH, never a versioned

@@ -131,7 +131,7 @@ folder() { jq -c "$2" "$SCRATCH/st/folder.$1.json"; }
 
 echo "== a first pair: LAN/VPN only, the pod and the other machines, both folders"
 config "    - {name: mac, device_id: $ME, address: 10.0.0.1, port: 22001}
-    - {name: linux, device_id: $P1, address: 10.0.0.2}
+    - {name: linux, device_id: $P1, address: 10.0.0.2, cluster_address: 10.9.9.2}
     - {name: laptop, device_id: $P2, address: 10.0.0.3}"
 out=$(pair; echo "|$?")
 assert_has "exit 0" "|0" "$out"
@@ -142,7 +142,7 @@ assert_eq "asked on the GUI address of Syncthing's own config, nowhere else" "ht
 assert_eq "no discovery, relays, NAT traversal or reports; one TCP listener on this machine's own port" \
     '{"listenAddresses":["tcp://0.0.0.0:22001"],"globalAnnounceEnabled":false,"localAnnounceEnabled":false,"relaysEnabled":false,"natEnabled":false,"urAccepted":-1,"crashReportingEnabled":false}' \
     "$(jq -c . "$SCRATCH/st/options.json")"
-assert_eq "another machine: dialed at its address, never an introducer, no folders accepted for it" \
+assert_eq "another machine: dialed at its address (not the one the cluster dials), never an introducer, no folders accepted for it" \
     "{\"deviceID\":\"$P1\",\"name\":\"linux\",\"addresses\":[\"tcp://10.0.0.2:22000\"],\"compression\":\"metadata\",\"introducer\":false,\"autoAcceptFolders\":false,\"paused\":false}" \
     "$(jq -c . "$SCRATCH/st/device.$P1.json")"
 assert_eq "the cluster's pod: it dials in, nothing dials it" '["dynamic"]' "$(jq -c .addresses "$SCRATCH/st/device.$POD.json")"
@@ -189,6 +189,14 @@ assert_has "...that says what to start" "start it" "$out"
 assert_eq "...and nothing was sent" "0" "$(grep -c -E '^(PUT|PATCH)' "$SCRATCH/st.log")"
 out=$(HOME="$H" AIDC_SYNCTHING_CONFIG="$SCRATCH/st/none.xml" "$AIDC_ROOT/scripts/aidc" sync pair 2>&1; echo "|$?")
 assert_has "a named config file that is not there: an error, no other place tried" "which is not a file" "$out"
+rm -f "$SCRATCH/st"/folder.*.json "$SCRATCH/st/options.json"
+config "    - {name: linux, device_id: $P1, address: 10.0.0.2}"
+out=$(pair; echo "|$?")
+# A machine nobody lists is dialed by nobody: without the line to add, the pairing looks done
+# and never connects.
+assert_has "a machine not under sync.peers yet: paired, exit 0" "|0" "$out"
+assert_has "...told it is not listed, with the line to add" "device_id: $ME, address:" "$out"
+assert_eq "...and it listens on Syncthing's usual port" '["tcp://0.0.0.0:22000"]' "$(jq -c .listenAddresses "$SCRATCH/st/options.json")"
 config "    - {name: far, device_id: $P1, address: 8.8.8.8}"
 out=$(pair; echo "|$?")
 assert_has "a peer at a public address is refused, as the pod refuses it" "is a public address" "$out"

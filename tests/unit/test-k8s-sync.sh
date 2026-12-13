@@ -37,6 +37,14 @@ assert_has() {
            echo "    )"; FAIL=$((FAIL + 1)) ;;
     esac
 }
+assert_not_has() {
+    local desc="$1" needle="$2" hay="$3"
+    case "$hay" in
+        *"$needle"*) echo "  FAIL: $desc ('$needle' in:"; printf '%s\n' "$hay" | tail -15 | sed 's/^/      /'
+           echo "    )"; FAIL=$((FAIL + 1)) ;;
+        *) echo "  PASS: $desc"; PASS=$((PASS + 1)) ;;
+    esac
+}
 
 ID1=ABCDEFG-HIJKLMN-OPQRSTU-VWXYZ23-4567ABC-DEFGHIJ-KLMNOPQ-RSTUVWX
 cat > "$SCRATCH/bin/kubectl" <<'STUB_K8S_SYNC_t2'
@@ -146,6 +154,20 @@ assert_has "a device ID that is not one" "is not a Syncthing device ID" "$out"
 write_config "    - {name: mac, device_id: ${ID1}}"
 out=$(run start)
 assert_has "a machine with no address" "no address" "$out"
+# A machine the cluster reaches on another network than the user's machines reach each other
+# on: dialing its machine-side address from the pod would never connect.
+write_config "    - {name: mac, device_id: ${ID1}, address: 192.168.1.20, cluster_address: 10.8.0.20}"
+out=$(K_NO_CLAIM=1 run start)
+assert_eq "a peer with a cluster_address: the pod may reach that one, not its machine-side address" \
+    '[["10.8.0.20/32",22000]]' "$(pol '[.spec.egress[] | [.to[0].ipBlock.cidr, .ports[0].port]]')"
+assert_has "...and dials it" "<address>tcp://10.8.0.20:22000</address>" "$(q 'select(.kind == "ConfigMap") | .data."config.xml"' | jq -r .)"
+out=$(K_RUNNING=1 K_ID="$ID1" run status)
+assert_has "...and status names the address the pod dials" "peer:       mac 10.8.0.20 ${ID1}" "$out"
+assert_eq "...while another machine is given the machine-side one (what aidc sync pair dials)" \
+    "mac ${ID1} 192.168.1.20 22000" "$(env HOME="$SCRATCH/home" AIDC_SCRIPTS="$AIDC_ROOT/scripts" AIDC_ROOT="$AIDC_ROOT" bash "$AIDC_ROOT/scripts/k8s/sync.sh" peers 2>&1)"
+write_config "    - {name: mac, device_id: ${ID1}, cluster_address: 10.8.0.20}"
+out=$(run start)
+assert_has "a cluster_address alone is not enough: the other machines need an address" "no address" "$out"
 write_config "    - {name: mac, device_id: ${ID1}, address: 192.168.1.20}"
 
 echo "=== status, stop, push-settings ==="

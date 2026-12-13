@@ -1562,7 +1562,11 @@ As built (chunk 19; Q-K11: the user's own machines only):
   devices. `sync.peers` is one list, the same on every machine and for the pod: a machine skips
   the entry whose device ID is its own. A folder of either id at another path is refused, never
   repointed. When the cluster cannot be asked for the pod's device ID, the machines are paired
-  and the pod, if the folders already have it, stays.
+  and the pod stays in the folders if `aidc sync pair` put it there (it knows the pod by the
+  device name it gave it; a pod paired by hand under another name is dropped until the cluster
+  answers and pair runs again). A peer may give a `cluster_address` beside its `address` (ruled
+  2026-12-13): the pod dials the first, the other machines the second, for a machine the
+  cluster reaches on another network than the user's machines reach each other on.
 - **Old conversations** (`aidc sync prune --older-than <age>`; ruled 2026-12-13): on a machine,
   each conversation whose transcript has not been written to for that long is removed with its
   folder of subagent logs and saved tool output and its lease; `--logs-only` keeps the

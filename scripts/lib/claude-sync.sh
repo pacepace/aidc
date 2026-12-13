@@ -78,7 +78,7 @@ _aidc_sync_is_prefix() {
 # _aidc_sync_merge_dir <src> <dst>: every file of <src> into <dst>, losing none of either: one
 # <dst> lacks is moved; an identical one dropped; where one is the start of the other (an
 # append-only transcript seen at two times) the longer is kept; MEMORY.md (an index, one entry a
-# line) becomes the lines of both, each once, <dst>'s first; a lease keeps the newer; anything
+# line) becomes the lines of both, each once (blank lines as they are), <dst>'s first; a lease keeps the newer; anything
 # else that differs is kept beside <dst>'s under Syncthing's own conflict name, so one sweep
 # finds both kinds. Symlinks are dropped (aidc_sync_strip_links would remove them next). <src>
 # is removed when it ends up empty. Returns 1 when something of <src> could not be merged.
@@ -104,7 +104,7 @@ _aidc_sync_merge_dir() {
             case "$base" in
                 MEMORY.md)
                     tmp=$(mktemp "${d}.XXXXXX") || { rc=1; continue; }
-                    if awk '!seen[$0]++' "$d" "$f" > "$tmp" && mv -f -- "$tmp" "$d"; then rm -f -- "$f"
+                    if awk '!NF || !seen[$0]++' "$d" "$f" > "$tmp" && mv -f -- "$tmp" "$d"; then rm -f -- "$f"
                     else rm -f -- "$tmp"; rc=1; fi ;;
                 *.aidc-lease)
                     if [ "$f" -nt "$d" ]; then mv -f -- "$f" "$d" || rc=1; else rm -f -- "$f"; fi ;;
@@ -207,7 +207,9 @@ aidc_sync_prune_list() {
         esac
         case "$(basename -- "$dir")" in *"$text"*) ;; *) continue ;; esac
         if [ -f "${dir}/${id}.aidc-lease" ]; then
-            until=$(jq -r '.until_s // 0 | floor' "${dir}/${id}.aidc-lease" 2>/dev/null) || until=0
+            # A lease that cannot be read is taken as held: leaving a conversation costs disk,
+            # removing one in use costs the conversation, here and on every machine.
+            until=$(jq -r '.until_s // 0 | floor' "${dir}/${id}.aidc-lease" 2>/dev/null) || continue
             [ "${until:-0}" -le "$now" ] 2>/dev/null || continue
         fi
         if [ -d "${dir}/${id}" ] && [ -n "$(find "${dir}/${id}" -type f -mmin "-${mins}" 2>/dev/null | head -n1)" ]; then

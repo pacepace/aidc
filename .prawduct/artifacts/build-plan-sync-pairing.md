@@ -69,7 +69,8 @@ lost where two machines hold history for the same repo.
   age is one hour. It works on this machine's folder; Syncthing carries the removals, so there
   is no cluster-side verb. Memory is never listed.
 
-**Late requirements:** LR-1 (reconcile merges) and LR-2 (prune), below under `## Late requirements`.
+**Late requirements:** LR-1 (reconcile merges), LR-2 (prune) and LR-3 (a cluster address), below
+under `## Late requirements`.
 
 ## Chunk 01 — pairing, two-way shared folder, output styles, merging reconcile
 
@@ -95,6 +96,20 @@ lost where two machines hold history for the same repo.
   Syncthing on a machine, then `aidc sync status` shows the peer connected.
 **Done when:** unit suites green, shellcheck clean, cumulative Critic with no blocking finding.
 
+## Chunk 02 — a peer's cluster address, and the review's fixes
+
+**Delivers:** LR-3: `sync.peers[].cluster_address`, what the pod dials, beside `address`, what
+the other machines dial. With it ride the fixes to chunk 01's cumulative review: tests for the
+lease kept at its newer, for a merge that cannot finish, and for `pair` on a machine not under
+`sync.peers`; blank lines kept in a merged `MEMORY.md`; a lease that cannot be read taken as held.
+**Files:** `scripts/k8s/sync.sh`, `scripts/lib/claude-sync.sh`, `scripts/cmd-sync.sh`,
+`tests/unit/test-k8s-sync.sh`, `tests/unit/test-claude-sync.sh`, `tests/unit/test-sync-pair.sh`,
+`README.md`, `docs/design-12-kubernetes.md`, the change record.
+**Acceptance:** the pod's config and NetworkPolicy name a peer's `cluster_address` when it has
+one and its `address` when not; `aidc sync pair` dials the `address` either way; the three
+branches the review named are each reached by a test.
+**Done when:** the suites green on a Linux host, a cumulative Critic with no blocking finding.
+
 ## Late requirements
 
 - **LR-1** (2026-12-13 · why: owner-change · surfaced: 01) — On a machine whose home is not the
@@ -119,3 +134,10 @@ lost where two machines hold history for the same repo.
   - `.devcontainer/claude-lease.sh`: checked, unaffected (prune reads a lease's `until_s`, the
     field that script writes; it writes none).
   - The walk greps for `cleanupPeriodDays`, `trim` and `older-than`; a paraphrase would be missed.
+- **LR-3** (2026-12-13 · why: owner-change · surfaced: 02) — A peer under `sync.peers` may give
+  the address the cluster's pod dials separately from the one the user's other machines dial.
+  - `scripts/k8s/sync.sh` (`sync_peers`, `sync_live`, the `peers` verb): change.
+  - `scripts/k8s/manifests.sh` (`k8s_sync_config_xml`, `k8s_render_sync`): checked, unaffected
+    (they take the peer lines `sync_peers` gives, already the pod's).
+  - `scripts/cmd-sync.sh` (`do_pair`, usage), `README.md`, `docs/design-12-kubernetes.md`: change.
+  - The walk greps for `sync.peers`, `.address` and `sync_peers`; a paraphrase would be missed.

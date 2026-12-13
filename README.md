@@ -1034,7 +1034,9 @@ why. On a cluster:
   `aidc sync prune --older-than 30d` removes conversations not written to for that long, with
   their subagent logs and saved tool output (`--logs-only` keeps the transcripts, `--project
   <text>` keeps to matching history folders, `--dry-run` only lists); never memory, never a
-  conversation open on some machine; what it removes is removed on every synced machine. These verbs are the cluster's alone: `--backend docker` is refused, since a Docker
+  conversation open on some machine; what it removes is removed on every synced machine.
+  A machine the cluster reaches at another address than your other machines do (another VPN
+  network) gives both: `address` for the machines, `cluster_address` for the pod. The pod's verbs (`start`, `stop`, `status`, `logs`, `push-settings`) are the cluster's alone: `--backend docker` is refused, since a Docker
   session already uses this machine's own history (`share_memory`). `aidc sync push-settings` copies this machine's `settings.json` (the template new
   cluster sessions start from, aidc's own hooks left out) and its status line script to the
   cluster, one way. History is kept under the Linux name (`-home-<user>-...`); on a Mac each
@@ -1361,7 +1363,8 @@ claude_broker_subnet: 172.29.254.0/24 # Docker: the broker's network (aidc-claud
 sync:
   peers:                              # your machines, the same list on each: the cluster's Syncthing
                                       #   dials each, and each machine the others (aidc sync pair)
-    - {name: mac, device_id: ABCDEFG-..., address: 192.168.1.20}   # LAN/VPN address (port 22000
+    - {name: mac, device_id: ABCDEFG-..., address: 192.168.1.20}   # LAN/VPN address (port 22000;
+                                                                   #   cluster_address: when the pod reaches it at another;
                                                                    #   unless `port:`); a name is resolved here
 
 # Only relevant if an orchestrator drives sessions over MCP:

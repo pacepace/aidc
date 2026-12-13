@@ -591,3 +591,9 @@ Owner: "aidc" (whether pairing a machine's Syncthing with the cluster and the ot
 
 ## 2026-12-13 aidc removes old conversations on request
 Owner: "we should also make a cleanup command that deletes conversations/artifacts older than a certain amount of time", then "that clean up can be part of some other command/script if that is appropriate". So `aidc sync prune --older-than <age>` removes a machine's conversations (and the subagent logs and saved tool output kept with them) not written to for that long; it is part of `aidc sync` because what it removes is removed on every machine the history is synced with. It lists what will go and asks first, as `aidc audit trim` does; memory is never removed, nor a conversation open on some machine.
+
+## 2026-12-13 The cluster may reach a machine at a different address than the other machines do
+Owner: "[the cluster] has to use their [other VPN network's] addresses", of machines he had listed by one VPN network's addresses for syncing with each other. So a peer under `sync.peers` may carry a second address, the one the cluster's pod dials, beside the one the other machines dial; with one address given, both use it.
+
+## 2026-12-13 Four choices of the sync-pairing build, kept
+Owner: "keey" (keep), to the four choices the boundary review listed as the builder's own: `aidc sync pair` turns off discovery and relays for the whole Syncthing unless `--keep-options`; a machine removed from `sync.peers` leaves the two folders but stays a known device; `aidc sync prune` refuses an age under one hour and leaves a conversation whose lease is held or whose folder was written to since; and, with the shared folder two-way between machines, the cluster not sending rests on the pod's Receive Only setting alone (docs/security-model.md).

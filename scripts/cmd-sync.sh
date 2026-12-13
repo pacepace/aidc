@@ -78,6 +78,8 @@ Config:
     peers:                       # your machines, the same list on each: the pod dials each one,
                                  #   and each machine the others (pair skips its own entry)
       - {name: mac, device_id: ABCDEFG-..., address: 192.168.1.20}   # port 22000 unless given
+      # cluster_address: 10.8.0.20   when the cluster reaches this machine at another address
+      #                              than your other machines do (another VPN network)
 USAGE
 }
 
@@ -202,6 +204,8 @@ do_prune() {
     [ -n "$older" ] || die "say how old: --older-than <age> (30d, 12h, 2w); nothing removed"
     age=$(aidc_audit_parse_age "$older") || die "--older-than ${older}: an age is a number of days (30 or 30d), hours (12h) or weeks (2w)"
     [ "$age" -ge 3600 ] || die "--older-than ${older}: the least is 1h (a conversation that recent is likely still in use)"
+    # The folder itself, when ~/.claude/projects is a symlink to it: find does not follow one.
+    projects=$(cd "$projects" 2>/dev/null && pwd -P) || die "no ${CLAUDE_DIR}/projects here: nothing to remove"
     rows=$(aidc_sync_prune_list "$projects" "$((age / 60))" "$text" "$logs" "$(date +%s)")
     if [ -z "$rows" ]; then
         info "nothing to remove: no conversation$([ -n "$text" ] && printf ' in a folder named *%s*' "$text") has gone ${older} without being written to"

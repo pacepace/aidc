@@ -6,7 +6,7 @@
 #                                    cluster session): reads the status JSON on stdin, leaves the
 #                                    weekly usage in the Claude config dir (.aidc-usage.json:
 #                                    {account, seven_day, resets_at, at_s, judged}; judged
-#                                    "call_time" when the numbers' API call answered after the
+#                                    "call_time" when the numbers' API call began after the
 #                                    broker named this account), and prints the user's own
 #                                    status line (their settings.json statusLine, run with the
 #                                    same input) or a short one, and the broker's notice if any.
@@ -59,42 +59,58 @@ user_statusline() {
     printf '%s' "$cmd"
 }
 
-# last_call_s <status-json>: when Claude's last API call answered (its transcript's newest
-# assistant entry, a failed call's error included), epoch seconds; "" when that cannot be read.
-last_call_s() {
+# last_call_times <status-json>: when Claude's last API call began and when it answered, as
+# "<began> <answered>" in epoch seconds ("-" for one that cannot be read; nothing when the
+# transcript shows no call). Answered is the transcript's newest assistant entry, a failed
+# call's error included; began is the entry that call answers, the newest user entry (a typed
+# message or a tool's result) before that reply's entries. A turn Claude Code refused without
+# sending it (apiError stored_login_refused) is no call.
+last_call_times() {
     local tp
     tp=$(printf '%s' "$1" | jq -r '.transcript_path // empty | select(type == "string")' 2>/dev/null) || return 0
     [ -n "$tp" ] && [ -f "$tp" ] || return 0
-    tail -n 50 -- "$tp" 2>/dev/null | jq -R -r -s '
-        [split("\n")[] | fromjson? | select(type == "object" and .type == "assistant" and (.timestamp | type) == "string")
-         | .timestamp | sub("\\.[0-9]+"; "") | fromdateiso8601?] | last // empty' 2>/dev/null
+    tail -n 200 -- "$tp" 2>/dev/null | jq -R -r -s '
+        [split("\n")[] | fromjson?
+         | select(type == "object" and (.type == "assistant" or .type == "user") and (.timestamp | type) == "string")
+         | select((.type == "assistant" and .apiError == "stored_login_refused") | not)
+         | {type, t: (.timestamp | sub("\\.[0-9]+"; "") | fromdateiso8601?)}] as $e
+        | ([range(0; $e | length) | select($e[.].type == "assistant")] | last) as $i
+        | if $i == null then empty
+          else ([range(0; $i) | select($e[.].type == "user")] | last) as $j
+               | "\(if $j == null then "-" else $e[$j].t end) \($e[$i].t)" end' 2>/dev/null
 }
 
 do_statusline() {
-    local input input_usage usage cmd line notice called switched prev stale="" judged=""
+    local input input_usage usage cmd line notice times began called switched prev stale="" judged=""
     input=$(cat 2>/dev/null) || input=""
     if managed; then
         # The report names the account it measured, and is credited only to the account whose
         # credentials produced it. Claude shows the usage of its last API call: right after the
-        # broker switches accounts the status still carries the old account's numbers. So those
-        # numbers are another account's (stale) when that call answered no later than the broker
-        # named this account (.aidc-account's time; a session whose very first call hit a limit
-        # and was switched has no earlier report to compare with), or, when the transcript
-        # cannot tell, when they are the previous report's under a new account name; the new
-        # account's first call brings its own (each account's week resets at its own time).
+        # broker switches accounts the status still carries the old account's numbers. The
+        # transcript says when that call began and answered, .aidc-account's time when the broker
+        # named this account. A call that answered no later than that is another account's
+        # (stale); so is one that began no later than that, though it answered after: it was
+        # sent with the old account's credentials (seen live 2026-12-14: such a call's 95% was
+        # counted for the account just switched to, which was moved away from a minute later).
+        # A call that began after it is this account's, whatever reset time another account
+        # shares (Claude rounds them to the hour). When the transcript cannot tell, numbers that
+        # are the previous report's under a new account name are stale; the new account's first
+        # call brings its own (each account's week resets at its own time).
         # Stale numbers are neither reported nor shown: the status line would put the old
         # account's week under the new account's name.
-        called=$(last_call_s "$input")
+        times=$(last_call_times "$input")
+        began="${times%% *}" called="${times##* }"
         switched=$(stat -c %Y -- "${dir}/.aidc-account" 2>/dev/null || stat -f %m -- "${dir}/.aidc-account" 2>/dev/null || true)
+        case "$began" in ''|*[!0-9]*) began="" ;; esac
         case "$called" in ''|*[!0-9]*) called="" ;; esac
         case "$switched" in ''|*[!0-9]*) switched="" ;; esac
         if [ -n "$called" ] && [ -n "$switched" ] && [ "$called" -le "$switched" ]; then
             stale=1
-        elif [ -n "$called" ] && [ -n "$switched" ]; then
-            # The call answered after this account was named: its numbers are this account's,
-            # whatever reset time another account shares (Claude rounds them to the hour).
+        elif [ -n "$began" ] && [ -n "$switched" ] && [ "$began" -le "$switched" ]; then
+            stale=1
+        elif [ -n "$began" ] && [ -n "$switched" ]; then
             judged=call_time
-        elif [ -z "$called" ]; then
+        else
             prev=$(cat "${dir}/.aidc-usage.json" 2>/dev/null) || prev=""
             printf '%s' "$input" | jq -e --arg a "$(account_now)" --argjson p "${prev:-null}" '
                 .rate_limits.seven_day as $w

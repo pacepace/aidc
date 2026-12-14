@@ -1203,7 +1203,11 @@ threshold), and the
 out, into each session's `.credentials.json` by atomic rename. Claude re-reads the file, so the
 next message uses the new account with no restart; sessions never refresh, so they never race
 each other over a rotating refresh token. The broker renews each account's access token before
-it expires and rewrites the sessions' files.
+it expires and rewrites the sessions' files. Claude Code (from 2.1.339) stops a
+conversation that goes on under another account than it began with, and a turn nobody typed (a
+subagent's result) is refused until someone answers; the dev and git images set
+`CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`, Claude Code's own switch for that stop (found 2026-12-14:
+a session's turn refused at a switch).
 
 As built (`broker/claude-broker.sh`, a pass a minute): every token handling is Claude Code's own
 (main, 2026-11-26: aidc never presents itself as Claude Code to Anthropic's OAuth endpoint).
@@ -1213,7 +1217,18 @@ login (read from Claude Code 2.1.332), so a one-word prompt to the smallest mode
 tools, MCP servers or slash commands, no session kept. Claude writes the renewed login back
 there; the broker copies it, without the refresh token, into every session's folder whose copy
 differs, with the account's name (`.aidc-account`) and any notice for the status line
-(`.aidc-notice`). A failed renewal is recorded with Claude's own words, shown by `aidc claude
+(`.aidc-notice`). It also names the account in the session's `.claude.json`: Claude Code keeps
+the login's account there (`oauthAccount`: email, organization, plan), written at login and
+never after, so `/status` went on showing the old account after a switch (found 2026-12-14).
+The account's own `.claude.json`, written by its login in the broker, holds the right one and
+replaces the session's when they name different accounts, every other key kept; not the git
+agent's, whose Claude runs as another user and must stay the owner of a file it rewrites. The
+session's file is read once, by an open that refuses a symbolic link and does not wait on a pipe:
+what is read goes back into the session's folder, and a link to an account's credentials swapped
+in by a prompt-injected session would otherwise hand it the refresh token. Each write is logged
+(one a switch; one every pass would be Claude writing its old account back). Checked live
+2026-12-14, Claude Code 2.1.346: a running session's `/status` showed the new account's email
+with no restart. A failed renewal is recorded with Claude's own words, shown by `aidc claude
 account list` (RENEWAL FAILING) and in the sessions' status line, and tried again in Claude's
 own refresh window (below, "Crediting usage, limit events and renewal"). A
 session's own login (a `.credentials.json` the broker did not write) is replaced only while the
@@ -1229,7 +1244,12 @@ In a cluster session the managed settings run the status line through `aidc-clau
 leaves `rate_limits.seven_day` (used percentage, reset time) in the Claude config dir
 (`.aidc-usage.json`) and then prints the user's own status line (their `settings.json`
 statusLine, its `~/.claude/` or `/Users/<name>/.claude/` path made the session's) and the
-broker's notice; a `StopFailure` hook with matcher `rate_limit` leaves `.aidc-limit.json`. Each
+broker's notice; a `StopFailure` hook with matcher `rate_limit` leaves `.aidc-limit.json`. The wrapper
+reports numbers only for the account whose credentials produced them: Claude shows the usage of
+its last API call, so a call that began (the transcript entry it answers) no later than the
+broker named the session's account is the previous account's and is dropped, though it answered
+after (found 2026-12-14: such a call's 95% was counted for the account just switched to, which
+was moved away from a minute later); a turn Claude Code refused without sending is no call. Each
 pass, a fresh report (half an hour) counts for the account the broker gave that session; the
 active account is spent when its usage is at its threshold and its week has not reset, or a
 session hit its rate limit in the last hour. Then the next account of the cycle that is not
@@ -1339,14 +1359,15 @@ so both backends have the fixes (K8S-17 as amended):
   Claude rounds reset times to the hour, so two accounts can share one, and that check alone
   dropped every report of the second account (its usage never known, its threshold never
   reached). The wrapper now marks a report it judged by its call's time (`judged:
-  "call_time"` in `.aidc-usage.json`: the call answered after the broker named the account),
+  "call_time"` in `.aidc-usage.json`: the call began after the broker named the account; it was
+  "answered after" until 2026-12-14, which counted a call sent on the old account),
   and the broker counts such a report for the account it names whatever reset time it
   carries; only a report the wrapper could not judge, carrying another account's stored usage
   and reset time both, is left out.
   The clock this rests on (recorded 2026-11-28): `judged: "call_time"` compares two whole-second
-  times, the transcript's newest assistant `timestamp` (written by Claude in the session, its
-  fraction cut off) and `.aidc-account`'s mtime (set when the broker wrote it), and counts the
-  report only when the call is strictly later. Nothing cross-checks that verdict any more (the
+  times, the `timestamp` of the transcript's user entry the last call answers (written by Claude
+  in the session, its fraction cut off) and `.aidc-account`'s mtime (set when the broker wrote it), and counts the
+  report only when the call began strictly later. Nothing cross-checks that verdict any more (the
   broker's reset-time check is skipped for it), so it holds only while both times come from one
   clock. They do: a container has no clock of its own, only its kernel's. On Docker the session's
   dev container and the broker container run on one host kernel. On Kubernetes the broker writes
@@ -1511,7 +1532,9 @@ the lines of both, and any other file that differs stays beside the synced one u
 conflict name.
 
 What to sync (ruled 2026-11-24): `projects/` (transcripts, memory), `CLAUDE.md`, `rules/`,
-`skills/`, `agents/`, `commands/`, `output-styles/` (ruled 2026-12-13), `keybindings.json`, and the status bar (`statusLine` and its
+`skills/`, `agents/`, `commands/`, `output-styles/` (ruled 2026-12-13), `hooks/` (ruled 2026-12-14: the
+scripts the settings template's hooks run, without which every tool call such a hook guards
+fails in a session), `keybindings.json`, and the status bar (`statusLine` and its
 script, laptop to cluster only; on the cluster aidc wraps it to read usage, and fixes its path). Never: `.credentials.json`, `.claude.json`, and live-process
 state (`sessions/`, `shell-snapshots/`, caches). `settings.json` only as a template, laptop to
 cluster, because it carries hooks that run code on the receiving machine. One machine at a time
@@ -1521,8 +1544,8 @@ As built (chunk 19; Q-K11: the user's own machines only):
 - **Two folders, two directions** (`scripts/lib/claude-sync.sh`). `aidc-claude-projects` is the
   conversations and memory (a machine's `~/.claude/projects`, the cluster disk's
   `.claude/projects`), both ways, under the lease. `aidc-claude-shared` is the Claude files a
-  Claude loads, `CLAUDE.md`, `rules/`, `skills/`, `agents/`, `commands/`, `output-styles/` and
-  `keybindings.json` (a machine's `~/.claude`, Send & Receive; the cluster disk's
+  Claude loads, `CLAUDE.md`, `rules/`, `skills/`, `agents/`, `commands/`, `output-styles/`,
+  `hooks/` and `keybindings.json` (a machine's `~/.claude`, Send & Receive; the cluster disk's
   `.claude-shared`, Receive Only): between the user's machines both ways (ruled 2026-12-13, so
   one machine's skills and output styles reach the others), and to the cluster, never from it.
   The 2026-11-24 ruling sent `settings.json` one way because it carries hooks that run code on

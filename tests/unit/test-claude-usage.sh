@@ -64,8 +64,8 @@ assert_eq "no temp file is left" "" "$(find "$D" -name '.*.json.*')"
 echo "== a new session switched by its first call's weekly limit: that call's week is not the new account's"
 # Seen live: the first call hit main's weekly limit, the broker switched the session to second
 # within seconds, and the status line, still showing that call's numbers, had no earlier report
-# to compare with. The transcript says when the last call answered; .aidc-account when the
-# broker named the account.
+# to compare with. The transcript says when the last call began and answered; .aidc-account
+# when the broker named the account.
 D2="$D"
 fresh 5
 T=$(date -u +%s)
@@ -82,7 +82,19 @@ printf '#!/bin/sh\njq -r ".model.display_name + \\" week \\" + (.rate_limits.sev
 printf '{"statusLine":{"type":"command","command":"%s"}}' "$D/own.sh" > "$D/settings.json"
 assert_eq "...nor handed to the user's own status line" "Opus week none  [second]" "$(printf '%s' "$LIMITED" | bash "$U" statusline)"
 rm -f "$D/settings.json"
-printf '{"type":"assistant","timestamp":"%s"}\n' "$(iso "$T")" >> "$TP"
+# Seen live 2026-12-14: a call sent with the old account's credentials answered seconds after
+# the broker named the new account, and its 95% was counted as the new account's, which the
+# broker then moved away from. The call began (the entry it answers) before the switch.
+printf '{"type":"user","timestamp":"%s"}\n{"type":"assistant","timestamp":"%s"}\n' "$(iso $((T - 30)))" "$(iso $((T - 8)))" >> "$TP"
+shown=$(printf '%s' "$LIMITED" | jq -c '.rate_limits.seven_day = {used_percentage: 95, resets_at: 1790000000}' | bash "$U" statusline)
+assert_eq "a call that began before the switch and answered after it is not reported as the new account's" "no" "$([ -e "$D/.aidc-usage.json" ] && echo yes || echo no)"
+assert_eq "...nor shown under its name" "Opus  [second]" "$shown"
+# The turn Claude Code refuses at a switch without sending it is no call: the status still
+# carries the old account's numbers.
+printf '{"type":"user","timestamp":"%s"}\n{"type":"assistant","timestamp":"%s","apiError":"stored_login_refused","isApiErrorMessage":true}\n' "$(iso $((T - 7)))" "$(iso $((T - 7)))" >> "$TP"
+printf '%s' "$LIMITED" | jq -c '.rate_limits.seven_day = {used_percentage: 95, resets_at: 1790000000}' | bash "$U" statusline >/dev/null
+assert_eq "a turn refused without being sent is not taken for the new account's first call" "no" "$([ -e "$D/.aidc-usage.json" ] && echo yes || echo no)"
+printf '{"type":"user","timestamp":"%s"}\n{"type":"assistant","timestamp":"%s"}\n' "$(iso $((T - 5)))" "$(iso "$T")" >> "$TP"
 shown=$(printf '%s' "$LIMITED" | jq -c '.rate_limits.seven_day = {used_percentage: 5, resets_at: 1790400000}' | bash "$U" statusline)
 assert_eq "the new account's first call shows its own week" "Opus  week 5%  [second]" "$shown"
 assert_eq "the first call made after the switch is reported as the new account's" '["second",5,1790400000]' \

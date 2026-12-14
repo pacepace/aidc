@@ -1016,7 +1016,7 @@ why. On a cluster:
   list (`sync.peers`), with no discovery and no relays: `aidc-claude-projects` (every session's
   conversations and memory, your disk's `.claude/projects` and each machine's
   `~/.claude/projects`, both ways) and `aidc-claude-shared` (`CLAUDE.md`, `rules/`, `skills/`,
-  `agents/`, `commands/`, `output-styles/`, `keybindings.json`: each machine's `~/.claude`,
+  `agents/`, `commands/`, `output-styles/`, `hooks/`, `keybindings.json`: each machine's `~/.claude`,
   between your machines both ways, and to the cluster, never from it; sessions read them and
   cannot change them, so nothing a session writes reaches what a Claude on your machine loads).
   Never synced: credentials, `.claude.json`, live state.

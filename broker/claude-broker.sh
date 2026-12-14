@@ -288,8 +288,8 @@ renew() {
 # usage_reports: every session's fresh usage report, one JSON object a line ({session, account,
 # seven_day, resets_at, at_s, judged}): what its statusline wrapper wrote, credited to the account
 # the report names (the wrapper's, at the source); a report naming none is not counted. judged is
-# "call_time" when the wrapper saw the numbers' API call answer after the broker named that
-# account (claude-usage.sh), else "".
+# "call_time" when the wrapper saw the numbers' API call begin after the broker named that
+# account (claude-usage.sh: the entry the call answers is later than .aidc-account), else "".
 usage_reports() {
     local d f now fresh n
     now=$(now_s) fresh="$BROKER_USAGE_FRESH_S"
@@ -334,7 +334,7 @@ JQ_EPOCH='def epoch: if type == "number" then . elif type == "string" then (sub(
 # A report is credited only to the account whose credentials produced it. The session's status
 # line shows the numbers of its last API call, which right after a switch are the previous
 # account's under the new account's name. The wrapper drops those it can tell (claude-usage.sh)
-# and marks a report judged by its call's time (judged "call_time": the call answered after the
+# and marks a report judged by its call's time (judged "call_time": the call began after the
 # session was put on the named account): that report is the named account's, counted whatever
 # reset time another account shares, since Claude rounds reset times to the hour and two
 # accounts can share one. Only a report the wrapper could not judge so is checked here: one
@@ -542,8 +542,9 @@ session_folder() {
     printf '%s' "$dir"
 }
 
-# write_session <name>: the active account's access-only credentials, its name and any notice,
-# into the session's folder, each only when it changed (a rename Claude sees as a new file).
+# write_session <name>: the active account's access-only credentials, its name, who Claude says
+# it is logged in as (write_identity) and any notice, into the session's folder, each only when
+# it changed (a rename Claude sees as a new file).
 write_session() {
     local name="$1" dir active creds mode notice waiting
     dir=$(session_folder "$name") || { log "cannot ready ${name}'s folder"; return 1; }
@@ -565,6 +566,7 @@ write_session() {
         printf '%s\n' "$creds" | _write_if_changed "${dir}/.credentials.json" "$mode"  || return 1
     fi
     printf '%s\n' "$active" | _write_if_changed "${dir}/.aidc-account" "$mode" || return 1
+    write_identity "$name" "$dir" "$active"
     waiting=$(state_json | jq -r '.waiting // ""')
     notice=""
     case "$(state_json | jq -r '.none_usable // ""')" in
@@ -591,6 +593,45 @@ write_session() {
         printf '%s\n' "$notice" | _write_if_changed "${dir}/.aidc-notice" "$mode"
     else
         rm -f -- "${dir}/.aidc-notice"
+    fi
+}
+
+# write_identity <session> <dir> <account>: who the session's Claude says it is logged in as.
+# Claude Code keeps the login's account (email, organization, plan) in its config dir's
+# .claude.json, as oauthAccount, written at login and never after: a session whose credentials
+# the broker changed went on showing the old account's email in /status. The account's own
+# .claude.json, written by its login here, holds the right one; it replaces the session's when
+# they name different accounts, every other key of the session's file kept. A session with no
+# .claude.json yet (Claude has not started there) is left for a later pass. Not the git agent's:
+# its Claude runs as another user and must stay the owner of a file it rewrites.
+#
+# The session's file is the session's to write, and a session may be prompt-injected
+# (docs/security-model.md): what is read from it goes back into its folder, so it is read once,
+# by an open that refuses a symbolic link (a link to an account's credentials here, swapped in
+# after a check by name, would hand the session the refresh token) and does not wait on a pipe,
+# and both the comparison and the new file come from that one read.
+#
+# Claude rewrites this file as it runs; one change of its own made between the read and the
+# rename here is lost (a counter, a tip shown). Each write is logged: one a switch is the rule,
+# one every pass would be Claude writing its old account back.
+write_identity() {
+    local name="$1" dir="$2" account="$3" src dst cur new
+    [ "$name" != "$BROKER_GIT_SESSION" ] || return 0
+    src="${ACCOUNTS}/${account}/.claude.json" dst="${dir}/.claude.json"
+    [ -f "$src" ] || return 0
+    cur=$(timeout 10 dd if="$dst" iflag=nofollow,nonblock status=none 2>/dev/null) || return 0
+    [ -n "$cur" ] || return 0
+    printf '%s' "$cur" | jq -e --slurpfile a "$src" '
+        . as $s
+        | ($a[0] | type) == "object" and ($s | type) == "object"
+          and ($a[0].oauthAccount | type) == "object" and ($a[0].oauthAccount.accountUuid | type) == "string"
+          and ($s.oauthAccount.accountUuid? // "") != $a[0].oauthAccount.accountUuid' >/dev/null 2>&1 || return 0
+    new=$(printf '%s' "$cur" | jq --slurpfile a "$src" '.oauthAccount = $a[0].oauthAccount' 2>/dev/null) || new=""
+    [ -n "$new" ] || { log "could not name ${account} in ${name}'s .claude.json"; return 0; }
+    if printf '%s\n' "$new" | write_file "$dst" 0600; then
+        log "named ${account} in ${name}'s .claude.json"
+    else
+        log "could not name ${account} in ${name}'s .claude.json"
     fi
 }
 

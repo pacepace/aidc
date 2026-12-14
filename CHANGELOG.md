@@ -12,6 +12,27 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Added
+- **Hook scripts are synced.** `~/.claude/hooks/` now travels with skills, commands and the
+  rest: between your machines both ways, and to the cluster, never from it. The settings
+  template `aidc sync push-settings` leaves for cluster sessions names your hooks as
+  `~/.claude/hooks/...`; without the scripts every tool call such a hook guards failed in a
+  session. After updating: `aidc sync setup` on each machine, and `aidc sync start` once for the
+  cluster, whose Syncthing takes its list of names only then; then `aidc upgrade <session>`.
+### Fixed
+- **A session keeps working when its Claude account is switched.** Claude Code 2.1.339 and later
+  stop a conversation that continues under another account than it began with and wait for a
+  typed answer, so a session working on its own stalled at every switch ("This session belongs
+  to another account, so nothing was sent"). The dev and git images now set
+  `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`. `aidc rebuild`, then `aidc upgrade <session>` and
+  `aidc git setup`, put it in place.
+- **A switch no longer sets off a second one.** A call sent on the old account that answered
+  just after a switch had its weekly usage counted for the new account, which could then look
+  spent and be moved away from at once. Usage is now counted by when the call was sent.
+- **`/status` in a session shows the account it is on.** Claude Code keeps the login's email
+  and organization from the first login, so after a switch it showed the old account. The
+  broker now updates them with the account (`aidc claude broker start` to put the new broker
+  in place).
 
 ## [2.0.0-beta.19] - 2026-12-13
 The nineteenth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,

@@ -290,7 +290,7 @@ assert_eq "the Claude config dir is filled once, as the session user, from its h
 assert_has "...its projects/ left out (the disk's is mounted over it)" "--exclude=./projects" \
     "$(dev '.spec.template.spec.initContainers[] | select(.name == "claude-seed") | .command[2]')"
 assert_has "...the user's synced Claude files linked in every start (K8S-18), a file of its own kept" \
-    'for n in CLAUDE.md rules skills agents commands output-styles keybindings.json; do if [ -L \"$d/$n\" ] || [ ! -e \"$d/$n\" ]; then ln -sfn \"$s/$n\" \"$d/$n\"' \
+    'for n in CLAUDE.md rules skills agents commands output-styles hooks keybindings.json; do if [ -L \"$d/$n\" ] || [ ! -e \"$d/$n\" ]; then ln -sfn \"$s/$n\" \"$d/$n\"' \
     "$(dev '.spec.template.spec.initContainers[] | select(.name == "claude-seed") | .command[2]')"
 assert_has "...a new session's settings.json from the template a laptop pushed, once" \
     'cp /shared-claude/settings.template.json' "$(dev '.spec.template.spec.initContainers[] | select(.name == "claude-seed") | .command[2]')"

@@ -325,7 +325,7 @@ K8S_BROKER_CONFIG=claude-broker-config
 K8S_BROKER_ACCESS=/var/aidc/claude-config
 K8S_BROKER_HOME=/var/lib/claude-broker
 # The user's disk's Claude history folder (relative to the disk), and its shared Claude files
-# (CLAUDE.md, rules/, skills/, agents/, commands/, output-styles/, keybindings.json, the settings template and
+# (CLAUDE.md, rules/, skills/, agents/, commands/, output-styles/, hooks/, keybindings.json, the settings template and
 # status line), which come from the user's machines only: sessions mount them read-only.
 K8S_DISK_PROJECTS=.claude/projects
 K8S_DISK_SHARED=.claude-shared
@@ -441,7 +441,7 @@ _k8s_claude_seed_cmd() {
 
 # _k8s_claude_shared_cmd: the session user's step that links the user's shared Claude files (on
 # the disk's .claude, which Syncthing keeps in step with the user's machines: CLAUDE.md, rules/,
-# skills/, agents/, commands/, output-styles/, keybindings.json) into the session's Claude config dir, every start;
+# skills/, agents/, commands/, output-styles/, hooks/, keybindings.json) into the session's Claude config dir, every start;
 # a file of the session's own by that name is left as it is. A new session's settings.json is
 # the template `aidc sync push-settings` left there, when there is one (laptop to cluster only).
 _k8s_claude_shared_cmd() {

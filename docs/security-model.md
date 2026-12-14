@@ -254,7 +254,7 @@ every account's login. That is the same trust a laptop gives the Claude Code it 
 with Syncthing (docs/design-12-kubernetes.md, "One history per repo"). What holds:
 
 - The Claude files a Claude loads and that can run code or steer it, `CLAUDE.md`, `rules/`,
-  `skills/`, `agents/`, `commands/`, `output-styles/`, `keybindings.json`, `settings.json` and
+  `skills/`, `agents/`, `commands/`, `output-styles/`, `hooks/`, `keybindings.json`, `settings.json` and
   the status line, go to the cluster and never from it: a Receive Only folder in the cluster,
   mounted read-only in sessions; settings by `aidc sync push-settings`. A session,
   prompt-injected or tainted, cannot write one that reaches a machine.

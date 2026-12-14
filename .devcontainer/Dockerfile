@@ -432,6 +432,11 @@ ARG CLAUDE_CODE_REFRESH=0
 # the image, not only in compose, so every way of running claude here -- the
 # tmux window, `docker exec`, the VS Code devcontainer path -- agrees on it.
 ENV CLAUDE_CONFIG_DIR=/home/vscode/.claude
+# The account broker changes the account under a running session (docs/design-12-kubernetes.md,
+# "Switching accounts mid-work"). Claude Code stops a conversation that goes on under another
+# account than it began with and waits for a typed answer, which a session working on its own
+# never gets: the turn a subagent's result starts is refused. This turns that stop off.
+ENV CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1
 USER vscode
 RUN echo "claude-code refresh: ${CLAUDE_CODE_REFRESH}" \
     && curl -fsSL https://claude.ai/install.sh | bash \

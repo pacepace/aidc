@@ -1039,7 +1039,9 @@ why. On a cluster:
   network) gives both: `address` for the machines, `cluster_address` for the pod. The pod's verbs (`start`, `stop`, `status`, `logs`, `push-settings`) are the cluster's alone: `--backend docker` is refused, since a Docker
   session already uses this machine's own history (`share_memory`). `aidc sync push-settings` copies this machine's `settings.json` (the template new
   cluster sessions start from, aidc's own hooks left out) and its status line script to the
-  cluster, one way. History is kept under the Linux name (`-home-<user>-...`); on a Mac each
+  cluster, one way. A hook of yours runs in a session as written, so its script must be under
+  `~/.claude/hooks/` (synced); one that names another file under a home directory stops the
+  push, and `--skip-hooks` pushes without such hooks, naming each. History is kept under the Linux name (`-home-<user>-...`); on a Mac each
   such folder gets a `-Users-<name>-...` alias, so Claude there finds the same transcripts and
   memory; a folder the Mac already has under its own name is merged into the Linux-named one
   (nothing of either is lost: a file that differs is kept beside the other as

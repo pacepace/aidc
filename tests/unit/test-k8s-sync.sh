@@ -56,6 +56,7 @@ case "$*" in
     *"get pvc syncthing"*) [ "${K_NO_CLAIM:-}" = 1 ] || echo "persistentvolumeclaim/syncthing" ;;
     *"apply -f -"*) { echo '---'; cat; } >> "$K_APPLIED" ;;
     *"device-id"*) echo "ZZZZZZZ-YYYYYYY-XXXXXXX-WWWWWWW-VVVVVVV-UUUUUUU-TTTTTTT-SSSSSSS" ;;
+    *"test -e"*) printf '%s' "${K_MISSING:-}" ;;
     *"exec deployment/syncthing -c syncthing -- sh -c"*)
         if [ "${K_CONNECTED:-}" = 1 ]; then
             # indented over several lines, as Syncthing itself answers
@@ -197,6 +198,52 @@ assert_eq "what was sent is this machine's" "2" "$(cat "$K_PUSHED".* | grep -c -
 tmpl=$(for f in "$K_PUSHED".*; do jq -c 'select(type == "object")' "$f" 2>/dev/null; done)
 assert_eq "...the template without the hooks aidc sync setup added (this machine's paths), its own kept" \
     '{"SessionEnd":[{"hooks":[{"type":"command","command":"mine"}]}]}' "$(printf '%s' "$tmpl" | jq -c .hooks)"
+# A hook runs in a session as written: one whose script the cluster does not have fails every
+# call it guards (seen 2026-12-14: a pushed PreToolUse hook stopped every Bash call).
+mkdir -p "$HOME/.claude/hooks" "$HOME/.claude/scripts" "$HOME/bin"
+printf '#!/bin/sh\n' > "$HOME/.claude/hooks/guard.py"; printf '#!/bin/sh\n' > "$HOME/.claude/scripts/local.sh"
+hooks_json() {   # <command>...: a settings.json whose PreToolUse hooks are these commands
+    local c; { printf '{"model":"opus","hooks":{"PreToolUse":[{"matcher":"Bash","hooks":['
+        local sep=""; for c in "$@"; do printf '%s{"type":"command","command":%s}' "$sep" "$(jq -n --arg c "$c" '$c')"; sep=","; done
+        printf ']}]}}'; } > "$HOME/.claude/settings.json"
+}
+pushed_hooks() { for f in "$K_PUSHED".*; do jq -c 'select(type == "object") | [.hooks.PreToolUse[]?.hooks[]?.command]' "$f" 2>/dev/null; done; }
+# shellcheck disable=SC2088  # the literal ~ a settings file holds
+hooks_json 'python3 ~/.claude/hooks/guard.py' "python3 ${HOME}/.claude/hooks/guard.py --strict" 'jq -e .tool_name'
+rm -f "$K_PUSHED".*; : > "$K_LOG"
+out=$(K_RUNNING=1 run push-settings)
+assert_has "hooks whose scripts the shared folder carries are pushed" "exit=0" "$out"
+assert_eq "...this machine's Claude dir written as the session's (~/.claude), a bare command as it is" \
+    '["python3 ~/.claude/hooks/guard.py","python3 ~/.claude/hooks/guard.py --strict","jq -e .tool_name"]' "$(pushed_hooks)"
+assert_not_has "...and nothing is said to be missing when the cluster has the script" "not in the cluster yet" "$out"
+out=$(K_RUNNING=1 K_MISSING="hooks/guard.py" run push-settings)
+assert_has "a script the sync has not brought to the cluster yet is named" "not in the cluster yet: ~/.claude/hooks/guard.py" "$out"
+# shellcheck disable=SC2088,SC2016  # the literal ~ and $HOME a settings file holds
+for bad in '~/.claude/scripts/local.sh' '~/.claude/hooks/gone.py' "${HOME}/bin/tool" '/Users/someone/bin/tool' '$HOME/bin/tool'; do
+    hooks_json 'python3 ~/.claude/hooks/guard.py' "sh $bad"
+    rm -f "$K_PUSHED".*; : > "$K_LOG"
+    out=$(K_RUNNING=1 run push-settings)
+    assert_has "a hook naming $bad stops the push" "exit=1" "$out"
+    assert_has "...named, with its event" "the PreToolUse hook \"sh $bad\" cannot run in a cluster session" "$out"
+    assert_not_has "...and nothing is copied" "settings.template.json" "$(cat "$K_LOG")"
+done
+out=$(K_RUNNING=1 run push-settings --skip-hooks)
+assert_has "--skip-hooks pushes without it" "exit=0" "$out"
+assert_has "...saying which hook was left out and why" 'left out of the template: the PreToolUse hook "sh $HOME/bin/tool": it names $HOME/bin/tool, which is on this machine only' "$out"
+assert_eq "...the hooks that can run kept" '["python3 ~/.claude/hooks/guard.py"]' "$(pushed_hooks)"
+# A hook is left out by where it is, never by its text: one whose command runs over lines was
+# said to be left out and pushed all the same.
+hooks_json 'python3 ~/.claude/hooks/guard.py' "$(printf 'sh /Users/someone/bin/tool \\\n\t--flag')"
+rm -f "$K_PUSHED".*
+out=$(K_RUNNING=1 run push-settings --skip-hooks)
+assert_has "a hook whose command runs over lines is named as left out" 'left out of the template: the PreToolUse hook "sh /Users/someone/bin/tool' "$out"
+assert_eq "...and is left out" '["python3 ~/.claude/hooks/guard.py"]' "$(pushed_hooks)"
+hooks_json 'sh /Users/someone/bin/tool'
+rm -f "$K_PUSHED".*
+out=$(K_RUNNING=1 run push-settings --skip-hooks)
+assert_eq "a template left with no hook has no hooks key" "null" "$(for f in "$K_PUSHED".*; do jq -c 'select(type == "object") | .hooks' "$f" 2>/dev/null; done)"
+out=$(K_RUNNING=1 run push-settings --bogus)
+assert_has "an unknown argument is refused" "unknown argument" "$out"
 out=$(run push-settings)
 assert_has "with no pod running it says so" "aidc sync start" "$out"
 

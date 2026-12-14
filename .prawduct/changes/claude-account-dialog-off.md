@@ -4,6 +4,7 @@ type: fix
 scope: claude-account-dialog-off
 date: 2026-12-14
 title: an account switch no longer stalls a session, sets off a second switch, or leaves /status on the old account
+closes: [pacepace/aidc#104, pacepace/aidc#105]
 ---
 `.devcontainer/Dockerfile` and `gitctl/Dockerfile` set `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`
 (Claude Code's own switch, changelog 2.1.339 and 2.1.341). Found 2026-12-14: at a broker switch a

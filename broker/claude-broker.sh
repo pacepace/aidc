@@ -542,8 +542,9 @@ session_folder() {
     printf '%s' "$dir"
 }
 
-# write_session <name>: the active account's access-only credentials, its name and any notice,
-# into the session's folder, each only when it changed (a rename Claude sees as a new file).
+# write_session <name>: the active account's access-only credentials, its name, who Claude says
+# it is logged in as (write_identity) and any notice, into the session's folder, each only when
+# it changed (a rename Claude sees as a new file).
 write_session() {
     local name="$1" dir active creds mode notice waiting
     dir=$(session_folder "$name") || { log "cannot ready ${name}'s folder"; return 1; }
@@ -565,6 +566,7 @@ write_session() {
         printf '%s\n' "$creds" | _write_if_changed "${dir}/.credentials.json" "$mode"  || return 1
     fi
     printf '%s\n' "$active" | _write_if_changed "${dir}/.aidc-account" "$mode" || return 1
+    write_identity "$name" "$dir" "$active"
     waiting=$(state_json | jq -r '.waiting // ""')
     notice=""
     case "$(state_json | jq -r '.none_usable // ""')" in
@@ -592,6 +594,32 @@ write_session() {
     else
         rm -f -- "${dir}/.aidc-notice"
     fi
+}
+
+# write_identity <session> <dir> <account>: who the session's Claude says it is logged in as.
+# Claude Code keeps the login's account (email, organization, plan) in its config dir's
+# .claude.json, as oauthAccount, written at login and never after: a session whose credentials
+# the broker changed went on showing the old account's email in /status. The account's own
+# .claude.json, written by its login here, holds the right one; it replaces the session's when
+# they name different accounts, every other key of the session's file kept. A session with no
+# .claude.json yet (Claude has not started there) is left for a later pass. Not the git agent's:
+# its Claude runs as another user and must stay the owner of a file it rewrites. Claude rewrites
+# this file as it runs; one change of its own made between the read and the rename here is lost
+# (a counter, a tip shown), which a failed write here never is: it is said and tried next pass.
+write_identity() {
+    local name="$1" dir="$2" account="$3" src dst mode new
+    [ "$name" != "$BROKER_GIT_SESSION" ] || return 0
+    src="${ACCOUNTS}/${account}/.claude.json" dst="${dir}/.claude.json"
+    [ -f "$src" ] && [ -f "$dst" ] && [ ! -L "$dst" ] || return 0
+    jq -e -n --slurpfile a "$src" --slurpfile s "$dst" '
+        ($a[0] | type) == "object" and ($s[0] | type) == "object"
+        and ($a[0].oauthAccount | type) == "object" and ($a[0].oauthAccount.accountUuid | type) == "string"
+        and ($s[0].oauthAccount.accountUuid? // "") != $a[0].oauthAccount.accountUuid' >/dev/null 2>&1 || return 0
+    mode=$(stat -c %a -- "$dst" 2>/dev/null) || mode=0600
+    new=$(jq --slurpfile a "$src" '.oauthAccount = $a[0].oauthAccount' "$dst" 2>/dev/null) || new=""
+    [ -n "$new" ] || { log "could not read ${name}'s .claude.json to name ${account} in it"; return 0; }
+    printf '%s\n' "$new" | write_file "$dst" "$mode" \
+        || log "could not name ${account} in ${name}'s .claude.json"
 }
 
 # _write_if_changed <path> <mode>: stdin to <path> by rename unless it holds that already.

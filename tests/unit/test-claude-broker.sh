@@ -565,6 +565,44 @@ jq --argjson t $((now - 600)) '.accounts.a.usage_at_s = $t' "$BROKER_HOME/state.
 broker pass 2>/dev/null
 assert_eq "100% ten minutes ago with no reset time: still counted (as a limit with none is, an hour)" "b" "$(cat "$BROKER_ACCESS/s1/.aidc-account")"
 
+echo "== the session's Claude is told which account it is logged in as"
+# Claude Code keeps the login's account in .claude.json (oauthAccount) and never rewrites it:
+# after a switch /status went on showing the old account's email (seen live 2026-12-14).
+fresh 27 '{"accounts":[{"name":"a"},{"name":"b"}]}'
+broker login a >/dev/null 2>&1; broker login b >/dev/null 2>&1
+printf '{"oauthAccount":{"accountUuid":"uuid-a","emailAddress":"a@example.com"},"numStartups":3}\n' > "$BROKER_HOME/accounts/a/.claude.json"
+printf '{"oauthAccount":{"accountUuid":"uuid-b","emailAddress":"b@example.com"}}\n' > "$BROKER_HOME/accounts/b/.claude.json"
+broker session s1 2>/dev/null
+assert_eq "a session whose Claude has not started (no .claude.json) is given none" "no" "$([ -e "$BROKER_ACCESS/s1/.claude.json" ] && echo yes || echo no)"
+printf '{"oauthAccount":{"accountUuid":"uuid-old","emailAddress":"old@example.com"},"projects":{"/w":{"x":1}},"tipsHistory":{"t":2}}\n' > "$BROKER_ACCESS/s1/.claude.json"
+chmod 0600 "$BROKER_ACCESS/s1/.claude.json"
+broker pass 2>/dev/null
+assert_eq "its .claude.json names the account the broker gave it" '["uuid-a","a@example.com"]' \
+    "$(jq -c '[.oauthAccount.accountUuid, .oauthAccount.emailAddress]' "$BROKER_ACCESS/s1/.claude.json")"
+assert_eq "...every other key kept, and none of the account's own" '[{"/w":{"x":1}},{"t":2},null]' \
+    "$(jq -c '[.projects, .tipsHistory, .numStartups]' "$BROKER_ACCESS/s1/.claude.json")"
+assert_eq "...its mode kept" "600" "$(stat -c %a "$BROKER_ACCESS/s1/.claude.json")"
+jq -c '.oauthAccount.displayName = "refreshed by Claude"' "$BROKER_ACCESS/s1/.claude.json" > "$W/c" && cp "$W/c" "$BROKER_ACCESS/s1/.claude.json"
+before=$(stat -c %i "$BROKER_ACCESS/s1/.claude.json")
+broker pass 2>/dev/null
+assert_eq "a file that names the account already is left alone (what Claude added to it stays)" "refreshed by Claude|$before" \
+    "$(jq -r '.oauthAccount.displayName' "$BROKER_ACCESS/s1/.claude.json")|$(stat -c %i "$BROKER_ACCESS/s1/.claude.json")"
+broker use b >/dev/null 2>&1
+assert_eq "a switch names the new account at once" "b@example.com" "$(jq -r '.oauthAccount.emailAddress' "$BROKER_ACCESS/s1/.claude.json")"
+printf 'not json' > "$BROKER_ACCESS/s1/.claude.json"
+broker use a >/dev/null 2>&1
+assert_eq "a .claude.json that is not JSON is never replaced" "not json" "$(cat "$BROKER_ACCESS/s1/.claude.json")"
+assert_eq "...and the switch still reaches the session" "a" "$(cat "$BROKER_ACCESS/s1/.aidc-account")"
+rm -f "$BROKER_HOME/accounts/a/.claude.json"
+printf '{"oauthAccount":{"accountUuid":"uuid-b"}}\n' > "$BROKER_ACCESS/s1/.claude.json"
+broker pass 2>/dev/null
+assert_eq "an account whose login left no .claude.json changes nothing" "uuid-b" "$(jq -r '.oauthAccount.accountUuid' "$BROKER_ACCESS/s1/.claude.json")"
+broker session git 2>/dev/null
+printf '{"oauthAccount":{"accountUuid":"uuid-old"}}\n' > "$BROKER_ACCESS/git/.claude.json"
+broker use b >/dev/null 2>&1
+assert_eq "the git agent's .claude.json stays its own file (its Claude runs as another user)" "uuid-old" \
+    "$(jq -r '.oauthAccount.accountUuid' "$BROKER_ACCESS/git/.claude.json")"
+
 echo
 echo "claude-broker: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

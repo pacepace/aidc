@@ -237,6 +237,80 @@ AIDC_SYNC_LEASE_HOOK="aidc sync lease-hook"
 AIDC_SYNC_RECONCILE_HOOK="aidc sync reconcile --hook"
 AIDC_SYNC_HOOK_MARK='claude-lease[.]sh|aidc sync (lease-hook|reconcile)'
 
+# aidc_sync_settings_hooks <settings.json> <claude dir>: what the hooks of a machine's Claude
+# settings (aidc's own aside) need to run in a cluster session, one a line, tab-separated:
+#   file <TAB> <event> <TAB> <path under the Claude dir>   a script the shared folder carries
+#   bad  <TAB> <event> <TAB> <why> <TAB> <command>         a hook that cannot run there
+# A hook's command is run in the session as it is written. A word of it that names a file under
+# this machine's Claude dir runs there only when the file is one the shared folder carries (its
+# names, AIDC_SYNC_SHARED_NAMES) and is here to be carried; a word that names anything else under
+# a home directory names this machine. A hook that cannot run fails every call it guards (seen
+# 2026-12-14: a PreToolUse hook whose script was not in the cluster stopped every Bash call of a
+# session). Words are split on blanks, quotes around a word dropped: a path with a blank in it is
+# not seen, and is left to run or fail as written.
+aidc_sync_settings_hooks() {
+    local f="$1" src="$2" event cmd word rel first why n ok
+    [ -f "$f" ] || return 0
+    while IFS=$'\t' read -r event cmd; do
+        [ -n "$cmd" ] || continue
+        why=""
+        # shellcheck disable=SC2086  # split into words on purpose
+        set -f; set -- $cmd; set +f
+        for word in "$@"; do
+            word="${word#[\"\']}"; word="${word%[\"\';]}"; word="${word%[\"\']}"
+            rel=""
+            # shellcheck disable=SC2016,SC2088  # the literal ~ and $HOME a settings file holds
+            case "$word" in
+                '~/.claude/'*) rel="${word#\~/.claude/}" ;;
+                '$HOME/.claude/'*) rel="${word#\$HOME/.claude/}" ;;
+                '${HOME}/.claude/'*) rel="${word#\$\{HOME\}/.claude/}" ;;
+                "${src}/"*) rel="${word#"${src}/"}" ;;
+                '~/'*|'$HOME/'*|'${HOME}/'*|/Users/*|/home/*)
+                    why="it names ${word}, which is on this machine only"; break ;;
+                *) continue ;;
+            esac
+            first="${rel%%/*}" ok=0
+            for n in $AIDC_SYNC_SHARED_NAMES; do [ "$n" = "$first" ] && ok=1; done
+            if [ "$ok" = 0 ]; then
+                why="it names ${word}, which is not synced to the cluster (of ~/.claude, only: ${AIDC_SYNC_SHARED_NAMES})"; break
+            elif [ ! -e "${src}/${rel}" ]; then
+                why="it names ${word}, which is not here"; break
+            fi
+            printf 'file\t%s\t%s\n' "$event" "$rel"
+        done
+        [ -z "$why" ] || printf 'bad\t%s\t%s\t%s\n' "$event" "$why" "$cmd"
+    done < <(jq -r --arg mark "$AIDC_SYNC_HOOK_MARK" '
+        (.hooks // {}) | select(type == "object") | to_entries[] | .key as $e
+        | .value[]? | .hooks[]? | (.command // "") | select(type == "string" and length > 0)
+        | select(test($mark) | not) | "\($e)\t\(gsub("[\t\n]"; " "))"' "$f" 2>/dev/null)
+}
+
+# aidc_sync_settings_template <settings.json> <claude dir> [<commands to leave out, a JSON array>]:
+# the settings a cluster session starts from: this machine's, without the hooks `aidc sync setup
+# --hooks` added (they name this machine, and a cluster session runs its own from its managed
+# settings), without the hooks named, and with this machine's Claude dir written as ~/.claude in
+# the rest (the session's own, where the shared folder's names are linked). Fails, saying so,
+# when the file is not JSON.
+aidc_sync_settings_template() {
+    local f="$1" src="$2" out="${3:-[]}"
+    jq --arg mark "$AIDC_SYNC_HOOK_MARK" --arg src "${src}/" --argjson out "$out" '
+        if (.hooks | type) == "object" then
+            .hooks |= (with_entries(.value |= (map(
+                           if (.hooks | type) == "array" then
+                               .hooks |= map(select(((.command // "") | type) != "string"
+                                                    or (((.command // "") | test($mark))
+                                                        or ((.command // "") as $c | $out | index($c) != null) | not)))
+                           else . end
+                           | if (.hooks | type) == "array" then
+                                 .hooks |= map(if (.command | type) == "string"
+                                               then .command |= (split($src) | join("~/.claude/")) else . end)
+                             else . end)
+                       | map(select((.hooks | type) != "array" or (.hooks | length) > 0))))
+                       | with_entries(select(.value | length > 0)))
+            | if .hooks == {} then del(.hooks) else . end
+        else . end' "$f" || { printf '[aidc] error: %s is not JSON\n' "$f" >&2; return 1; }
+}
+
 # aidc_sync_install_hooks <settings.json> <lease|reconcile>: aidc's hook added to a machine's own
 # Claude settings, keeping everything else there: the lease at SessionStart, UserPromptSubmit,
 # PostToolUse (a long turn keeps it), Stop and SessionEnd; the reconciler at SessionStart. Any

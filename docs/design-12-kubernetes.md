@@ -1558,7 +1558,16 @@ As built (chunk 19; Q-K11: the user's own machines only):
   devices, the pod among them, so it is the pod's Receive Only setting, which aidc writes on
   every start, that keeps the cluster from sending; see docs/security-model.md. `settings.json` and the status line go by `aidc sync push-settings`
   (laptop to cluster, not Syncthing, the machine's own aidc hooks left out): the template becomes
-  a new session's `settings.json` once; the status line script stays in `.claude-shared`, where
+  a new session's `settings.json` once. A hook of the user's runs in a session as it is written,
+  so before anything is copied each hook's command is checked (found 2026-12-14: a pushed
+  PreToolUse hook whose script was not in the cluster stopped every Bash call of a session): a
+  word naming a file under the machine's Claude dir must be one the shared folder carries
+  (`hooks/` and the other names) and be there to carry, and is written as `~/.claude/...` in
+  the template; a word naming anything else under a home directory names that machine. A hook
+  that cannot run stops the push, each named with why; `--skip-hooks` pushes the template
+  without them, naming each (never silently: a hook may be a guard). After the push, a script
+  the sync has not brought to the cluster yet is named. Words are split on blanks, so a path
+  with a blank in it is not seen. The status line script stays in `.claude-shared`, where
   `aidc-claude-usage` runs it from (`AIDC_SHARED_CLAUDE`). What still flows from the cluster to
   the machines is `projects/` (transcripts and memory); see docs/security-model.md.
 - **The pod** (`aidc sync start`, `scripts/k8s/sync.sh`): `syncthing` in the user's namespace,

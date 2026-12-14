@@ -67,9 +67,13 @@ In the cluster (your Syncthing pod in your namespace; the other end of both fold
   status             Running state, its device ID (pair your machines with it), each peer
                      connected or not, each folder's state
   logs [--follow]    Its log
-  push-settings      Copy this machine's Claude settings.json (as the template new sessions
+  push-settings [--skip-hooks]
+                     Copy this machine's Claude settings.json (as the template new sessions
                      start from) and its status line script to the cluster: laptop to cluster
-                     only, never synced back
+                     only, never synced back. A hook of yours runs in a session as written,
+                     so its script must be one the cluster has: under ~/.claude/hooks/ (synced).
+                     A hook that names anything else of this machine stops the push;
+                     --skip-hooks pushes the template without such hooks, naming each
 
   lease-hook         The lease hook itself (what setup --hooks adds; Claude Code runs it)
 

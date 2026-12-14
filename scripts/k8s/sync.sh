@@ -149,16 +149,37 @@ sync_live() {
 }
 
 sync_push_settings() {
-    local src="${HOME}/.claude" cmd script tmpl
+    local src="${HOME}/.claude" cmd script tmpl skip=0 arg found line event why hook bad="" files="" out missing
+    for arg in "$@"; do
+        case "$arg" in
+            --skip-hooks) skip=1 ;;
+            *) die "unknown argument for aidc sync push-settings: ${arg} (--skip-hooks leaves out the hooks that cannot run in the cluster)" ;;
+        esac
+    done
     [ "$(sync_state 2>/dev/null || true)" = RUNNING ] || die "Syncthing is not running in ${ns}: aidc sync start"
     [ -f "${src}/settings.json" ] || { info "no ${src}/settings.json here: nothing pushed (new cluster sessions keep the template they have, if any)"; return 0; }
-    # Without the hooks `aidc sync setup --hooks` added here: they name this machine's
-    # paths, and a cluster session runs its own from its managed settings.
-    tmpl=$(jq --arg mark "$AIDC_SYNC_HOOK_MARK" 'if (.hooks | type) == "object" then
-                   .hooks |= (with_entries(.value |= map(select(any(.hooks[]?; (.command // "") | test($mark)) | not)))
-                              | with_entries(select(.value | length > 0)))
-                   | if .hooks == {} then del(.hooks) else . end
-               else . end' "${src}/settings.json") || die "${src}/settings.json is not JSON"
+    # A hook whose script is not in the cluster fails every call it guards there. Each hook is
+    # checked before anything is copied; one that cannot run stops the push, unless --skip-hooks
+    # leaves it out of the template (said, never silently: it may be a guard).
+    found=$(aidc_sync_settings_hooks "${src}/settings.json" "$src")
+    out='[]'
+    while IFS=$'\t' read -r line event why hook; do
+        case "$line" in
+            file) files="${files}${why}"$'\n' ;;   # a file line's third field is its path
+            bad)
+                bad=1
+                out=$(printf '%s' "$out" | jq -c --arg c "$hook" '. + [$c]')
+                if [ "$skip" = 1 ]; then
+                    info "left out of the template: the ${event} hook \"${hook}\": ${why}"
+                else
+                    err "the ${event} hook \"${hook}\" cannot run in a cluster session: ${why}"
+                fi ;;
+        esac
+    done <<<"$found"
+    if [ -n "$bad" ] && [ "$skip" != 1 ]; then
+        die "nothing pushed. Put the hook's script under ~/.claude/hooks/ (synced to the cluster) and name it there, or leave such hooks out of the template: aidc sync push-settings --skip-hooks"
+    fi
+    tmpl=$(aidc_sync_settings_template "${src}/settings.json" "$src" "$out") || die "${src}/settings.json is not JSON"
     printf '%s\n' "$tmpl" | k8s_kubectl -n "$ns" exec -i "deployment/${K8S_SYNC_NAME}" -c syncthing -- \
         sh -c 'umask 022 && t=$(mktemp /var/syncthing/shared/.settings.template.XXXXXX) && cat > "$t" && mv -f "$t" /var/syncthing/shared/settings.template.json' \
         || die "could not copy settings.json"
@@ -176,6 +197,18 @@ sync_push_settings() {
             sh -c 'umask 022 && n="$1" && t=$(mktemp "/var/syncthing/shared/.$n.XXXXXX") && cat > "$t" && chmod 0755 "$t" && mv -f "$t" "/var/syncthing/shared/$n"' \
             sh "$(basename -- "$script")" < "$script" || die "could not copy the status line script"
         info "status line: $(basename -- "$script") (cluster sessions run it through aidc, which reads its usage)"
+    fi
+    # The scripts the template's hooks run reach the cluster by sync, not by this push: say which
+    # are not there yet.
+    files=$(printf '%s' "$files" | sort -u)
+    if [ -n "$files" ]; then
+        # shellcheck disable=SC2086,SC2016  # one argument a path; $f is the pod's
+        missing=$(k8s_kubectl -n "$ns" exec "deployment/${K8S_SYNC_NAME}" -c syncthing -- \
+            sh -c 'for f do test -e "/var/syncthing/shared/$f" || printf "%s\n" "$f"; done' sh $files </dev/null 2>/dev/null) || missing=""
+        while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            info "note: a hook's script is not in the cluster yet: ~/.claude/${line} (it arrives by sync: aidc sync status; a session started before it does fails that hook's calls)"
+        done <<<"$missing"
     fi
 }
 
@@ -198,6 +231,6 @@ case "$VERB" in
         id=$(sync_device_id); [ -n "$id" ] || exit 1
         printf '%s\n' "$id" ;;
     logs) k8s_deployment_logs "$ns" "$K8S_SYNC_NAME" syncthing "${1:-}" ;;
-    push-settings) sync_push_settings ;;
+    push-settings) sync_push_settings "$@" ;;
     *) err "unknown 'aidc sync' verb: ${VERB} (try: aidc sync help)"; exit 2 ;;
 esac

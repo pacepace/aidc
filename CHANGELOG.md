@@ -12,6 +12,12 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+
+## [2.0.0-beta.20] - 2026-12-14
+The twentieth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
+`aidc update`; then `aidc rebuild`, `aidc claude broker start`, `aidc sync setup` on each machine
+that syncs Claude history, `aidc sync start` for the cluster, and `aidc upgrade <session>` and
+`aidc git setup` for what is running. To go back, `aidc update --version v2.0.0-beta.19`.
 ### Added
 - **Hook scripts are synced.** `~/.claude/hooks/` now travels with skills, commands and the
   rest: between your machines both ways, and to the cluster, never from it. The settings
@@ -2375,7 +2381,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.19...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.20...HEAD
+[2.0.0-beta.20]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.19...v2.0.0-beta.20
 [2.0.0-beta.19]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.18...v2.0.0-beta.19
 [2.0.0-beta.18]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.17...v2.0.0-beta.18
 [2.0.0-beta.17]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.16...v2.0.0-beta.17

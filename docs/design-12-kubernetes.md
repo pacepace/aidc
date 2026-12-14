@@ -1525,7 +1525,9 @@ the lines of both, and any other file that differs stays beside the synced one u
 conflict name.
 
 What to sync (ruled 2026-11-24): `projects/` (transcripts, memory), `CLAUDE.md`, `rules/`,
-`skills/`, `agents/`, `commands/`, `output-styles/` (ruled 2026-12-13), `keybindings.json`, and the status bar (`statusLine` and its
+`skills/`, `agents/`, `commands/`, `output-styles/` (ruled 2026-12-13), `hooks/` (ruled 2026-12-14: the
+scripts the settings template's hooks run, without which every tool call such a hook guards
+fails in a session), `keybindings.json`, and the status bar (`statusLine` and its
 script, laptop to cluster only; on the cluster aidc wraps it to read usage, and fixes its path). Never: `.credentials.json`, `.claude.json`, and live-process
 state (`sessions/`, `shell-snapshots/`, caches). `settings.json` only as a template, laptop to
 cluster, because it carries hooks that run code on the receiving machine. One machine at a time
@@ -1535,8 +1537,8 @@ As built (chunk 19; Q-K11: the user's own machines only):
 - **Two folders, two directions** (`scripts/lib/claude-sync.sh`). `aidc-claude-projects` is the
   conversations and memory (a machine's `~/.claude/projects`, the cluster disk's
   `.claude/projects`), both ways, under the lease. `aidc-claude-shared` is the Claude files a
-  Claude loads, `CLAUDE.md`, `rules/`, `skills/`, `agents/`, `commands/`, `output-styles/` and
-  `keybindings.json` (a machine's `~/.claude`, Send & Receive; the cluster disk's
+  Claude loads, `CLAUDE.md`, `rules/`, `skills/`, `agents/`, `commands/`, `output-styles/`,
+  `hooks/` and `keybindings.json` (a machine's `~/.claude`, Send & Receive; the cluster disk's
   `.claude-shared`, Receive Only): between the user's machines both ways (ruled 2026-12-13, so
   one machine's skills and output styles reach the others), and to the cluster, never from it.
   The 2026-11-24 ruling sent `settings.json` one way because it carries hooks that run code on

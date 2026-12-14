@@ -127,7 +127,7 @@ assert_eq "...the alias itself stays" "yes" "$([ -L "$ALIAS" ] && echo yes)"
 
 echo "== two folders: conversations both ways; the Claude files a Claude loads between the machines and to the cluster"
 ig=$(aidc_sync_stignore_shared)
-for n in /CLAUDE.md /rules /skills /agents /commands /output-styles /keybindings.json; do
+for n in /CLAUDE.md /rules /skills /agents /commands /output-styles /hooks /keybindings.json; do
     assert_has "$n is in the shared folder" "!$n" "$ig"
 done
 assert_eq "everything else of ~/.claude is not (last line)" "*" "$(printf '%s\n' "$ig" | tail -1)"

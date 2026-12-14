@@ -12,6 +12,12 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Added
+- **Hook scripts are synced.** `~/.claude/hooks/` now travels with skills, commands and the
+  rest: between your machines both ways, and to the cluster, never from it. The settings
+  template `aidc sync push-settings` leaves for cluster sessions names your hooks as
+  `~/.claude/hooks/...`; without the scripts every tool call such a hook guards failed in a
+  session. On each machine, `aidc sync setup` after updating adds the folder to the sync.
 ### Fixed
 - **A session keeps working when its Claude account is switched.** Claude Code 2.1.339 and later
   stop a conversation that continues under another account than it began with and wait for a

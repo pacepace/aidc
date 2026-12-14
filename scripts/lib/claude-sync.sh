@@ -10,7 +10,7 @@
 #   aidc-claude-projects  conversations and memory (~/.claude/projects on a machine, the user's
 #                         disk's .claude/projects in the cluster): both ways, under the lease
 #   aidc-claude-shared    CLAUDE.md, rules/, skills/, agents/, commands/, output-styles/,
-#                         keybindings.json: between the user's machines both ways (a machine's
+#                         hooks/, keybindings.json: between the user's machines both ways (a machine's
 #                         folder is ~/.claude, Send & Receive) and to the cluster, never from it
 #                         (the cluster's .claude-shared, Receive Only, which sessions mount
 #                         read-only). These files are instructions and code a Claude loads; a
@@ -25,7 +25,11 @@ AIDC_SYNC_SHARED_ID="aidc-claude-shared"
 # The shared folder's names, one place: its ignore list lets these in, and a cluster session
 # links each from the shared folder into its own Claude config dir.
 # shellcheck disable=SC2034  # read by the scripts that source this
-AIDC_SYNC_SHARED_NAMES="CLAUDE.md rules skills agents commands output-styles keybindings.json"
+# hooks/ is the scripts a machine's settings.json hooks run (ruled 2026-12-14): the settings
+# template a session starts from names them as ~/.claude/hooks/..., and without the folder every
+# tool call such a hook guards fails in the session.
+# shellcheck disable=SC2034  # read by the scripts that source this
+AIDC_SYNC_SHARED_NAMES="CLAUDE.md rules skills agents commands output-styles hooks keybindings.json"
 
 # aidc_sync_stignore_projects: the projects folder's .stignore: everything but a Mac's alias
 # folders (each machine's own) and Finder litter. The first pattern that matches decides.

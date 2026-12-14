@@ -30,7 +30,7 @@ by Syncthing over your LAN or VPN only, as two folders:
   aidc-claude-projects  ~/.claude/projects: conversations and memory, both ways (the lease
                         keeps two machines from writing one conversation at once)
   aidc-claude-shared    ~/.claude's CLAUDE.md, rules/, skills/, agents/, commands/,
-                        output-styles/, keybindings.json: between your machines both ways, and
+                        output-styles/, hooks/, keybindings.json: between your machines both ways, and
                         to the cluster, never from it; sessions read them and cannot change them
 Never: credentials, .claude.json, live state. settings.json and the status line: push-settings.
 

@@ -23,6 +23,13 @@ account's own `.claude.json` `oauthAccount` into the session's when their `accou
 (`/status` showed the old email), other keys and the file's mode kept, the git agent's file left
 alone.
 
+`scripts/lib/claude-sync.sh`: `hooks` joins `AIDC_SYNC_SHARED_NAMES` (owner ruling 2026-12-14), so
+the shared folder's ignore list lets `~/.claude/hooks/` in and a cluster session links it into
+its Claude config dir. Found the same day: the settings template pushed from a machine named a
+PreToolUse hook at `~/.claude/hooks/...`, the script was not in the cluster, and every Bash call
+in an upgraded session failed.
+
 ## Consumer note
+`aidc sync setup` on each machine adds `hooks/` to what it syncs.
 `aidc rebuild` on each backend, then `aidc claude broker start`, `aidc upgrade <session>` for each
 running session and `aidc git setup`, put all three into running containers.

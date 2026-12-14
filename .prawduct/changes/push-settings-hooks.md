@@ -17,7 +17,8 @@ left out and pushed all the same.
 is copied, each named; `--skip-hooks` leaves them out, each named; after the push the pod is asked
 which of the hooks' scripts it does not hold yet. Found 2026-12-14: a pushed PreToolUse hook whose
 script was not in the cluster stopped every Bash call of an upgraded session. Refusing rather than
-dropping is the builder's choice, not a ruling: a dropped hook may be a guard.
+dropping was the builder's choice, kept by the owner (ruling 2026-12-14): a dropped hook may be a
+guard.
 
 Checked live the same day: from a machine whose hook names `~/.claude/hooks/...`, the push went
 through and the template in the cluster holds the hook.

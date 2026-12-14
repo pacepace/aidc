@@ -125,6 +125,35 @@ assert_eq "...the alias itself stays" "yes" "$([ -L "$ALIAS" ] && echo yes)"
 # shellcheck source=../../scripts/lib/claude-sync.sh
 . "$AIDC_ROOT/scripts/lib/claude-sync.sh"
 
+echo "== which hooks of a machine's settings can run in a cluster session"
+HK="$SCRATCH/hk"; mkdir -p "$HK/workspaces/u/.claude/hooks" "$HK/workspaces/u/.claude/scripts"
+HS="$HK/workspaces/u/.claude"; : > "$HS/hooks/guard.py"; : > "$HS/hooks/two.sh"
+hk() {   # <command>...: the hooks lines for a settings.json whose Stop hooks are these
+    local c sep=""; { printf '{"hooks":{"Stop":[{"hooks":['
+        for c in "$@"; do printf '%s{"type":"command","command":%s}' "$sep" "$(jq -n --arg c "$c" '$c')"; sep=","; done
+        printf ']}]}}'; } > "$HK/settings.json"
+    aidc_sync_settings_hooks "$HK/settings.json" "$HS"
+}
+# shellcheck disable=SC2088,SC2016  # the literal ~ and $HOME a settings file holds
+{
+assert_eq "a script under a synced name that is here is a file the hook needs" "file	Stop	hooks/guard.py" "$(hk 'python3 ~/.claude/hooks/guard.py')"
+assert_eq "...written with this machine's own Claude dir too" "file	Stop	hooks/guard.py" "$(hk "python3 $HS/hooks/guard.py")"
+assert_eq "a bare command needs nothing" "" "$(hk 'jq -e .tool_name')"
+assert_eq "the Claude dir itself is the session's own" "" "$(hk 'cd ~/.claude && ls')"
+assert_has "a path under this machine's home, wherever that home is, names this machine" \
+    "bad	Stop	0	0	it names $HK/workspaces/u/bin/tool, which is on this machine only" "$(hk "sh $HK/workspaces/u/bin/tool")"
+assert_has "...as does ~/ outside the Claude dir" "which is on this machine only" "$(hk 'sh ~/bin/tool')"
+assert_has "a part of the Claude dir that is not synced" "which is not synced to the cluster" "$(hk 'sh ~/.claude/scripts/x.sh')"
+assert_has "a synced script that is not here" "it names ~/.claude/hooks/gone.py, which is not here" "$(hk 'python3 ~/.claude/hooks/gone.py')"
+assert_eq "a hook that cannot run lists none of its scripts as needed (it is not pushed)" "1|0" \
+    "$(hk 'sh ~/.claude/hooks/two.sh ~/bin/tool' | grep -c '^bad')|$(hk 'sh ~/.claude/hooks/two.sh ~/bin/tool' | grep -c '^file')"
+assert_has "each hook is placed by its group and its place in it" "bad	Stop	0	1	" "$(hk 'jq .' 'sh ~/bin/tool')"
+assert_eq "aidc's own hooks are not looked at" "" "$(hk 'aidc sync lease-hook')"
+}
+assert_eq "the template leaves out a hook by where it is, and writes this machine's Claude dir as the session's" \
+    '["python3 ~/.claude/hooks/guard.py"]' \
+    "$(hk "python3 $HS/hooks/guard.py" 'sh ~/bin/tool' >/dev/null; aidc_sync_settings_template "$HK/settings.json" "$HS" '[["Stop",0,1]]' | jq -c '[.hooks.Stop[].hooks[].command]')"
+
 echo "== two folders: conversations both ways; the Claude files a Claude loads between the machines and to the cluster"
 ig=$(aidc_sync_stignore_shared)
 for n in /CLAUDE.md /rules /skills /agents /commands /output-styles /hooks /keybindings.json; do

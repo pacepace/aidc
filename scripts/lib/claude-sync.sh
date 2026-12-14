@@ -239,21 +239,28 @@ AIDC_SYNC_HOOK_MARK='claude-lease[.]sh|aidc sync (lease-hook|reconcile)'
 
 # aidc_sync_settings_hooks <settings.json> <claude dir>: what the hooks of a machine's Claude
 # settings (aidc's own aside) need to run in a cluster session, one a line, tab-separated:
-#   file <TAB> <event> <TAB> <path under the Claude dir>   a script the shared folder carries
-#   bad  <TAB> <event> <TAB> <why> <TAB> <command>         a hook that cannot run there
+#   file <TAB> <event> <TAB> <path under the Claude dir>
+#        a script the shared folder carries, named by a hook that can run
+#   bad  <TAB> <event> <TAB> <group> <TAB> <hook> <TAB> <why> <TAB> <command>
+#        a hook that cannot run there: where it is (the index of its group under the event and
+#        of the hook in the group, which is what names it; the command is for a person to read,
+#        its tabs and line ends made blanks)
 # A hook's command is run in the session as it is written. A word of it that names a file under
 # this machine's Claude dir runs there only when the file is one the shared folder carries (its
 # names, AIDC_SYNC_SHARED_NAMES) and is here to be carried; a word that names anything else under
-# a home directory names this machine. A hook that cannot run fails every call it guards (seen
-# 2026-12-14: a PreToolUse hook whose script was not in the cluster stopped every Bash call of a
-# session). Words are split on blanks, quotes around a word dropped: a path with a blank in it is
-# not seen, and is left to run or fail as written.
+# a home directory (this machine's own, wherever it is, or any /Users or /home path) names this
+# machine. Nothing else is checked: a program outside a home directory, or one found on this
+# machine's PATH, is taken to be in the session too. A hook that cannot run fails every call it
+# guards (seen 2026-12-14: a PreToolUse hook whose script was not in the cluster stopped every
+# Bash call of a session). Words are split on blanks, quotes around a word dropped: a path with
+# a blank in it is not seen, and is left to run or fail as written.
 aidc_sync_settings_hooks() {
-    local f="$1" src="$2" event cmd word rel first why n ok
+    local f="$1" src="$2" home event gi hi cmd word rel first why n ok files
     [ -f "$f" ] || return 0
-    while IFS=$'\t' read -r event cmd; do
+    home="${src%/.claude}"
+    while IFS=$'\t' read -r event gi hi cmd; do
         [ -n "$cmd" ] || continue
-        why=""
+        why="" files=""
         # shellcheck disable=SC2086  # split into words on purpose
         set -f; set -- $cmd; set +f
         for word in "$@"; do
@@ -261,11 +268,12 @@ aidc_sync_settings_hooks() {
             rel=""
             # shellcheck disable=SC2016,SC2088  # the literal ~ and $HOME a settings file holds
             case "$word" in
+                '~/.claude'|'$HOME/.claude'|'${HOME}/.claude'|"$src") continue ;;   # the session has its own
                 '~/.claude/'*) rel="${word#\~/.claude/}" ;;
                 '$HOME/.claude/'*) rel="${word#\$HOME/.claude/}" ;;
                 '${HOME}/.claude/'*) rel="${word#\$\{HOME\}/.claude/}" ;;
                 "${src}/"*) rel="${word#"${src}/"}" ;;
-                '~/'*|'$HOME/'*|'${HOME}/'*|/Users/*|/home/*)
+                '~/'*|'$HOME/'*|'${HOME}/'*|"${home}/"*|/Users/*|/home/*)
                     why="it names ${word}, which is on this machine only"; break ;;
                 *) continue ;;
             esac
@@ -276,37 +284,46 @@ aidc_sync_settings_hooks() {
             elif [ ! -e "${src}/${rel}" ]; then
                 why="it names ${word}, which is not here"; break
             fi
-            printf 'file\t%s\t%s\n' "$event" "$rel"
+            files="${files}file"$'\t'"${event}"$'\t'"${rel}"$'\n'
         done
-        [ -z "$why" ] || printf 'bad\t%s\t%s\t%s\n' "$event" "$why" "$cmd"
+        if [ -n "$why" ]; then
+            printf 'bad\t%s\t%s\t%s\t%s\t%s\n' "$event" "$gi" "$hi" "$why" "$cmd"
+        else
+            printf '%s' "$files"
+        fi
     done < <(jq -r --arg mark "$AIDC_SYNC_HOOK_MARK" '
         (.hooks // {}) | select(type == "object") | to_entries[] | .key as $e
-        | .value[]? | .hooks[]? | (.command // "") | select(type == "string" and length > 0)
-        | select(test($mark) | not) | "\($e)\t\(gsub("[\t\n]"; " "))"' "$f" 2>/dev/null)
+        | .value | arrays | to_entries[] | .key as $gi
+        | .value.hooks? | arrays | to_entries[] | .key as $hi
+        | (.value.command? // "") | select(type == "string" and length > 0)
+        | select(test($mark) | not) | "\($e)\t\($gi)\t\($hi)\t\(gsub("[\t\n\r]"; " "))"' "$f" 2>/dev/null)
 }
 
-# aidc_sync_settings_template <settings.json> <claude dir> [<commands to leave out, a JSON array>]:
-# the settings a cluster session starts from: this machine's, without the hooks `aidc sync setup
-# --hooks` added (they name this machine, and a cluster session runs its own from its managed
-# settings), without the hooks named, and with this machine's Claude dir written as ~/.claude in
-# the rest (the session's own, where the shared folder's names are linked). Fails, saying so,
-# when the file is not JSON.
+# aidc_sync_settings_template <settings.json> <claude dir> [<hooks to leave out>]: the settings a
+# cluster session starts from: this machine's, without the hooks `aidc sync setup --hooks` added
+# (they name this machine, and a cluster session runs its own from its managed settings),
+# without the hooks to leave out (a JSON array of [<event>, <group>, <hook>], as
+# aidc_sync_settings_hooks places them: by where a hook is, never by its text), and with this
+# machine's Claude dir written as ~/.claude in the rest (the session's own, where the shared
+# folder's names are linked). Fails, saying so, when the file is not JSON.
 aidc_sync_settings_template() {
     local f="$1" src="$2" out="${3:-[]}"
     jq --arg mark "$AIDC_SYNC_HOOK_MARK" --arg src "${src}/" --argjson out "$out" '
         if (.hooks | type) == "object" then
-            .hooks |= (with_entries(.value |= (map(
-                           if (.hooks | type) == "array" then
-                               .hooks |= map(select(((.command // "") | type) != "string"
-                                                    or (((.command // "") | test($mark))
-                                                        or ((.command // "") as $c | $out | index($c) != null) | not)))
-                           else . end
-                           | if (.hooks | type) == "array" then
-                                 .hooks |= map(if (.command | type) == "string"
-                                               then .command |= (split($src) | join("~/.claude/")) else . end)
-                             else . end)
-                       | map(select((.hooks | type) != "array" or (.hooks | length) > 0))))
-                       | with_entries(select(.value | length > 0)))
+            .hooks |= (with_entries(.key as $e | .value |= (
+                           if type == "array" then
+                               [to_entries[] | .key as $gi | .value
+                                | if (.hooks? | type) == "array" then
+                                      .hooks |= [to_entries[] | .key as $hi | .value
+                                                 | select((.command? | type) != "string"
+                                                          or ((.command | test($mark))
+                                                              or any($out[]; . == [$e, $gi, $hi]) | not))
+                                                 | if (.command? | type) == "string"
+                                                   then .command |= (split($src) | join("~/.claude/")) else . end]
+                                  else . end
+                                | select((.hooks? | type) != "array" or (.hooks | length) > 0)]
+                           else . end))
+                       | with_entries(select((.value | type) != "array" or (.value | length) > 0)))
             | if .hooks == {} then del(.hooks) else . end
         else . end' "$f" || { printf '[aidc] error: %s is not JSON\n' "$f" >&2; return 1; }
 }

@@ -17,8 +17,9 @@ Each release also has full notes on the [GitHub releases page](https://github.co
   runs in a session exactly as your `settings.json` writes it, and one whose script the cluster
   did not have failed every call it guards (a `PreToolUse` hook on Bash stopped every Bash
   call). Each hook is now checked first: its script must be under a synced part of `~/.claude`
-  (`hooks/`, for one) and exist. A hook that names anything else of the machine stops the push
-  and is named with the reason; `aidc sync push-settings --skip-hooks` pushes the template
+  (`hooks/`, for one) and exist. A hook that names any other file under a home directory stops
+  the push and is named with the reason (a program elsewhere, or one found on your PATH, is
+  taken to be in the session too); `aidc sync push-settings --skip-hooks` pushes the template
   without such hooks, naming each. A path written with this machine's home is pushed as
   `~/.claude/...`, and a script the sync has not delivered yet is named after the push.
 

@@ -72,8 +72,9 @@ In the cluster (your Syncthing pod in your namespace; the other end of both fold
                      start from) and its status line script to the cluster: laptop to cluster
                      only, never synced back. A hook of yours runs in a session as written,
                      so its script must be one the cluster has: under ~/.claude/hooks/ (synced).
-                     A hook that names anything else of this machine stops the push;
-                     --skip-hooks pushes the template without such hooks, naming each
+                     A hook that names any other file under a home directory stops the
+                     push (programs elsewhere are not checked); --skip-hooks pushes the
+                     template without such hooks, naming each
 
   lease-hook         The lease hook itself (what setup --hooks adds; Claude Code runs it)
 

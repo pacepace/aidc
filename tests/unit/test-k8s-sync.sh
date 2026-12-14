@@ -231,6 +231,13 @@ out=$(K_RUNNING=1 run push-settings --skip-hooks)
 assert_has "--skip-hooks pushes without it" "exit=0" "$out"
 assert_has "...saying which hook was left out and why" 'left out of the template: the PreToolUse hook "sh $HOME/bin/tool": it names $HOME/bin/tool, which is on this machine only' "$out"
 assert_eq "...the hooks that can run kept" '["python3 ~/.claude/hooks/guard.py"]' "$(pushed_hooks)"
+# A hook is left out by where it is, never by its text: one whose command runs over lines was
+# said to be left out and pushed all the same.
+hooks_json 'python3 ~/.claude/hooks/guard.py' "$(printf 'sh /Users/someone/bin/tool \\\n\t--flag')"
+rm -f "$K_PUSHED".*
+out=$(K_RUNNING=1 run push-settings --skip-hooks)
+assert_has "a hook whose command runs over lines is named as left out" 'left out of the template: the PreToolUse hook "sh /Users/someone/bin/tool' "$out"
+assert_eq "...and is left out" '["python3 ~/.claude/hooks/guard.py"]' "$(pushed_hooks)"
 hooks_json 'sh /Users/someone/bin/tool'
 rm -f "$K_PUSHED".*
 out=$(K_RUNNING=1 run push-settings --skip-hooks)

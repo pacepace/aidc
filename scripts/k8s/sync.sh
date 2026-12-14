@@ -149,7 +149,7 @@ sync_live() {
 }
 
 sync_push_settings() {
-    local src="${HOME}/.claude" cmd script tmpl skip=0 arg found line event why hook bad="" files="" out missing
+    local src="${HOME}/.claude" cmd script tmpl skip=0 arg found kind f2 f3 f4 f5 f6 bad="" files="" out missing
     for arg in "$@"; do
         case "$arg" in
             --skip-hooks) skip=1 ;;
@@ -163,16 +163,16 @@ sync_push_settings() {
     # leaves it out of the template (said, never silently: it may be a guard).
     found=$(aidc_sync_settings_hooks "${src}/settings.json" "$src")
     out='[]'
-    while IFS=$'\t' read -r line event why hook; do
-        case "$line" in
-            file) files="${files}${why}"$'\n' ;;   # a file line's third field is its path
-            bad)
+    while IFS=$'\t' read -r kind f2 f3 f4 f5 f6; do
+        case "$kind" in
+            file) files="${files}${f3}"$'\n' ;;   # <event> <path>
+            bad)                                  # <event> <group> <hook> <why> <command>
                 bad=1
-                out=$(printf '%s' "$out" | jq -c --arg c "$hook" '. + [$c]')
+                out=$(printf '%s' "$out" | jq -c --arg e "$f2" --argjson g "$f3" --argjson h "$f4" '. + [[$e, $g, $h]]')
                 if [ "$skip" = 1 ]; then
-                    info "left out of the template: the ${event} hook \"${hook}\": ${why}"
+                    info "left out of the template: the ${f2} hook \"${f6}\": ${f5}"
                 else
-                    err "the ${event} hook \"${hook}\" cannot run in a cluster session: ${why}"
+                    err "the ${f2} hook \"${f6}\" cannot run in a cluster session: ${f5}"
                 fi ;;
         esac
     done <<<"$found"
@@ -203,11 +203,14 @@ sync_push_settings() {
     files=$(printf '%s' "$files" | sort -u)
     if [ -n "$files" ]; then
         # shellcheck disable=SC2086,SC2016  # one argument a path; $f is the pod's
-        missing=$(k8s_kubectl -n "$ns" exec "deployment/${K8S_SYNC_NAME}" -c syncthing -- \
-            sh -c 'for f do test -e "/var/syncthing/shared/$f" || printf "%s\n" "$f"; done' sh $files </dev/null 2>/dev/null) || missing=""
-        while IFS= read -r line; do
-            [ -n "$line" ] || continue
-            info "note: a hook's script is not in the cluster yet: ~/.claude/${line} (it arrives by sync: aidc sync status; a session started before it does fails that hook's calls)"
+        if ! missing=$(k8s_kubectl -n "$ns" exec "deployment/${K8S_SYNC_NAME}" -c syncthing -- \
+            sh -c 'for f do test -e "/var/syncthing/shared/$f" || printf "%s\n" "$f"; done' sh $files </dev/null 2>/dev/null); then
+            info "note: could not ask the cluster whether the hooks' scripts are there yet (aidc sync status)"
+            missing=""
+        fi
+        while IFS= read -r f2; do
+            [ -n "$f2" ] || continue
+            info "note: a hook's script is not in the cluster yet: ~/.claude/${f2} (it arrives by sync: aidc sync status; a session started before it does fails that hook's calls)"
         done <<<"$missing"
     fi
 }

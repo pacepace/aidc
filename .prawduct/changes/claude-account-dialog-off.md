@@ -3,7 +3,7 @@ schema: 1
 type: fix
 scope: claude-account-dialog-off
 date: 2026-12-14
-title: a session's turn is no longer refused when the broker switches its Claude account
+title: an account switch no longer stalls a session, sets off a second switch, or leaves /status on the old account
 ---
 `.devcontainer/Dockerfile` and `gitctl/Dockerfile` set `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`
 (Claude Code's own switch, changelog 2.1.339 and 2.1.341). Found 2026-12-14: at a broker switch a
@@ -12,6 +12,16 @@ belongs to another account, so nothing was sent" (transcript `apiError: stored_l
 and the session waited for a typed message. The broker's own Claude calls keep no conversation
 and need nothing. `tests/unit/test-claude-account-dialog.sh` holds both images to it.
 
+Two more from the same switch. `.devcontainer/claude-usage.sh`: `last_call_times` reads when the
+last call began (the user entry it answers) as well as when it answered; a reading whose call
+began no later than `.aidc-account`'s time is stale, and only one that began after it is judged
+`call_time` (it was "answered after", which credited an in-flight call's 95% to the account just
+switched to, and the broker left that account a minute later); an assistant entry with
+`apiError: stored_login_refused` is no call. `broker/claude-broker.sh`: `write_identity` puts the
+account's own `.claude.json` `oauthAccount` into the session's when their `accountUuid` differ
+(`/status` showed the old email), other keys and the file's mode kept, the git agent's file left
+alone.
+
 ## Consumer note
-`aidc rebuild` on each backend, then `aidc upgrade <session>` for each running session and
-`aidc git setup`, put the setting into running containers.
+`aidc rebuild` on each backend, then `aidc claude broker start`, `aidc upgrade <session>` for each
+running session and `aidc git setup`, put all three into running containers.

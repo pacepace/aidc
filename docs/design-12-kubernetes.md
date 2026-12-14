@@ -1217,7 +1217,12 @@ login (read from Claude Code 2.1.332), so a one-word prompt to the smallest mode
 tools, MCP servers or slash commands, no session kept. Claude writes the renewed login back
 there; the broker copies it, without the refresh token, into every session's folder whose copy
 differs, with the account's name (`.aidc-account`) and any notice for the status line
-(`.aidc-notice`). A failed renewal is recorded with Claude's own words, shown by `aidc claude
+(`.aidc-notice`). It also names the account in the session's `.claude.json`: Claude Code keeps
+the login's account there (`oauthAccount`: email, organization, plan), written at login and
+never after, so `/status` went on showing the old account after a switch (found 2026-12-14).
+The account's own `.claude.json`, written by its login in the broker, holds the right one and
+replaces the session's when they name different accounts, every other key kept; not the git
+agent's, whose Claude runs as another user and must stay the owner of a file it rewrites. A failed renewal is recorded with Claude's own words, shown by `aidc claude
 account list` (RENEWAL FAILING) and in the sessions' status line, and tried again in Claude's
 own refresh window (below, "Crediting usage, limit events and renewal"). A
 session's own login (a `.credentials.json` the broker did not write) is replaced only while the
@@ -1233,7 +1238,12 @@ In a cluster session the managed settings run the status line through `aidc-clau
 leaves `rate_limits.seven_day` (used percentage, reset time) in the Claude config dir
 (`.aidc-usage.json`) and then prints the user's own status line (their `settings.json`
 statusLine, its `~/.claude/` or `/Users/<name>/.claude/` path made the session's) and the
-broker's notice; a `StopFailure` hook with matcher `rate_limit` leaves `.aidc-limit.json`. Each
+broker's notice; a `StopFailure` hook with matcher `rate_limit` leaves `.aidc-limit.json`. The wrapper
+reports numbers only for the account whose credentials produced them: Claude shows the usage of
+its last API call, so a call that began (the transcript entry it answers) no later than the
+broker named the session's account is the previous account's and is dropped, though it answered
+after (found 2026-12-14: such a call's 95% was counted for the account just switched to, which
+was moved away from a minute later); a turn Claude Code refused without sending is no call. Each
 pass, a fresh report (half an hour) counts for the account the broker gave that session; the
 active account is spent when its usage is at its threshold and its week has not reset, or a
 session hit its rate limit in the last hour. Then the next account of the cycle that is not

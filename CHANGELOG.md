@@ -19,6 +19,13 @@ Each release also has full notes on the [GitHub releases page](https://github.co
   to another account, so nothing was sent"). The dev and git images now set
   `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`. `aidc rebuild`, then `aidc upgrade <session>` and
   `aidc git setup`, put it in place.
+- **A switch no longer sets off a second one.** A call sent on the old account that answered
+  just after a switch had its weekly usage counted for the new account, which could then look
+  spent and be moved away from at once. Usage is now counted by when the call was sent.
+- **`/status` in a session shows the account it is on.** Claude Code keeps the login's email
+  and organization from the first login, so after a switch it showed the old account. The
+  broker now updates them with the account (`aidc claude broker start` to put the new broker
+  in place).
 
 ## [2.0.0-beta.19] - 2026-12-13
 The nineteenth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,

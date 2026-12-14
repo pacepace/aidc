@@ -1222,7 +1222,13 @@ the login's account there (`oauthAccount`: email, organization, plan), written a
 never after, so `/status` went on showing the old account after a switch (found 2026-12-14).
 The account's own `.claude.json`, written by its login in the broker, holds the right one and
 replaces the session's when they name different accounts, every other key kept; not the git
-agent's, whose Claude runs as another user and must stay the owner of a file it rewrites. A failed renewal is recorded with Claude's own words, shown by `aidc claude
+agent's, whose Claude runs as another user and must stay the owner of a file it rewrites. The
+session's file is read once, by an open that refuses a symbolic link and does not wait on a pipe:
+what is read goes back into the session's folder, and a link to an account's credentials swapped
+in by a prompt-injected session would otherwise hand it the refresh token. Each write is logged
+(one a switch; one every pass would be Claude writing its old account back). Checked live
+2026-12-14, Claude Code 2.1.346: a running session's `/status` showed the new account's email
+with no restart. A failed renewal is recorded with Claude's own words, shown by `aidc claude
 account list` (RENEWAL FAILING) and in the sessions' status line, and tried again in Claude's
 own refresh window (below, "Crediting usage, limit events and renewal"). A
 session's own login (a `.credentials.json` the broker did not write) is replaced only while the
@@ -1353,14 +1359,15 @@ so both backends have the fixes (K8S-17 as amended):
   Claude rounds reset times to the hour, so two accounts can share one, and that check alone
   dropped every report of the second account (its usage never known, its threshold never
   reached). The wrapper now marks a report it judged by its call's time (`judged:
-  "call_time"` in `.aidc-usage.json`: the call answered after the broker named the account),
+  "call_time"` in `.aidc-usage.json`: the call began after the broker named the account; it was
+  "answered after" until 2026-12-14, which counted a call sent on the old account),
   and the broker counts such a report for the account it names whatever reset time it
   carries; only a report the wrapper could not judge, carrying another account's stored usage
   and reset time both, is left out.
   The clock this rests on (recorded 2026-11-28): `judged: "call_time"` compares two whole-second
-  times, the transcript's newest assistant `timestamp` (written by Claude in the session, its
-  fraction cut off) and `.aidc-account`'s mtime (set when the broker wrote it), and counts the
-  report only when the call is strictly later. Nothing cross-checks that verdict any more (the
+  times, the `timestamp` of the transcript's user entry the last call answers (written by Claude
+  in the session, its fraction cut off) and `.aidc-account`'s mtime (set when the broker wrote it), and counts the
+  report only when the call began strictly later. Nothing cross-checks that verdict any more (the
   broker's reset-time check is skipped for it), so it holds only while both times come from one
   clock. They do: a container has no clock of its own, only its kernel's. On Docker the session's
   dev container and the broker container run on one host kernel. On Kubernetes the broker writes

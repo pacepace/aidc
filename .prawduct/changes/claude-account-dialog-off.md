@@ -30,6 +30,8 @@ PreToolUse hook at `~/.claude/hooks/...`, the script was not in the cluster, and
 in an upgraded session failed.
 
 ## Consumer note
-`aidc sync setup` on each machine adds `hooks/` to what it syncs.
+`aidc sync setup` on each machine adds `hooks/` to what it syncs, and `aidc sync start` adds it
+on the cluster (its Syncthing pod's ignore list is applied only then); both before the session
+upgrades below.
 `aidc rebuild` on each backend, then `aidc claude broker start`, `aidc upgrade <session>` for each
 running session and `aidc git setup`, put all three into running containers.

@@ -95,7 +95,7 @@ broker() { bash "$AIDC_ROOT/broker/claude-broker.sh" "$@"; }
 
 # usage <session> <account> <percent> [<resets_at epoch>] [<judged>]: the session's statusline
 # report, naming the account it measured (the broker gave the session that account: checked);
-# judged "call_time" as the wrapper marks a report whose call answered after the switch.
+# judged "call_time" as the wrapper marks a report whose call began after the switch.
 usage() {
     assert_eq "(the session $1 is on $2)" "$2" "$(cat "$BROKER_ACCESS/$1/.aidc-account")"
     jq -n -c --arg a "$2" --argjson p "$3" --argjson r "${4:-null}" --argjson t "$(date +%s)" --arg j "${5:-}" \
@@ -581,7 +581,12 @@ assert_eq "its .claude.json names the account the broker gave it" '["uuid-a","a@
     "$(jq -c '[.oauthAccount.accountUuid, .oauthAccount.emailAddress]' "$BROKER_ACCESS/s1/.claude.json")"
 assert_eq "...every other key kept, and none of the account's own" '[{"/w":{"x":1}},{"t":2},null]' \
     "$(jq -c '[.projects, .tipsHistory, .numStartups]' "$BROKER_ACCESS/s1/.claude.json")"
-assert_eq "...its mode kept" "600" "$(stat -c %a "$BROKER_ACCESS/s1/.claude.json")"
+assert_eq "...the session's own (0600)" "600" "$(stat -c %a "$BROKER_ACCESS/s1/.claude.json")"
+printf '{"oauthAccount":{"accountUuid":"uuid-old"},"projects":{"/w":{"x":1}}}\n' > "$BROKER_ACCESS/s1/.claude.json"
+out=$(broker pass 2>&1)
+assert_has "each write is logged (one every pass would be Claude writing its old account back)" "named a in s1's .claude.json" "$out"
+out=$(broker pass 2>&1)
+assert_not_has "...and a pass that changes nothing logs none" "named a in s1" "$out"
 jq -c '.oauthAccount.displayName = "refreshed by Claude"' "$BROKER_ACCESS/s1/.claude.json" > "$W/c" && cp "$W/c" "$BROKER_ACCESS/s1/.claude.json"
 before=$(stat -c %i "$BROKER_ACCESS/s1/.claude.json")
 broker pass 2>/dev/null
@@ -597,6 +602,19 @@ rm -f "$BROKER_HOME/accounts/a/.claude.json"
 printf '{"oauthAccount":{"accountUuid":"uuid-b"}}\n' > "$BROKER_ACCESS/s1/.claude.json"
 broker pass 2>/dev/null
 assert_eq "an account whose login left no .claude.json changes nothing" "uuid-b" "$(jq -r '.oauthAccount.accountUuid' "$BROKER_ACCESS/s1/.claude.json")"
+# A prompt-injected session owns this file's name: a link to an account's credentials must never
+# be read and written back into the session's folder (the refresh token would reach it).
+rm -f "$BROKER_ACCESS/s1/.claude.json"
+ln -s "$BROKER_HOME/accounts/a/.credentials.json" "$BROKER_ACCESS/s1/.claude.json"
+broker use b >/dev/null 2>&1; broker pass 2>/dev/null
+assert_eq "(the session is on b, whose identity the broker holds)" "b|yes" "$(cat "$BROKER_ACCESS/s1/.aidc-account")|$([ -f "$BROKER_HOME/accounts/b/.claude.json" ] && echo yes || echo no)"
+assert_eq "a .claude.json that is a link is not followed: it stays the link" "yes" "$([ -L "$BROKER_ACCESS/s1/.claude.json" ] && echo yes || echo no)"
+assert_eq "...and no refresh token is anywhere in the session's folder" "" \
+    "$(find "$BROKER_ACCESS/s1" -type f -exec grep -l 'rt-' {} + 2>/dev/null)"
+rm -f "$BROKER_ACCESS/s1/.claude.json"; mkfifo "$BROKER_ACCESS/s1/.claude.json"
+out=$(timeout 20 bash "$AIDC_ROOT/broker/claude-broker.sh" pass 2>&1; echo "rc=$?")
+assert_not_has "a .claude.json that is a pipe does not hold the pass up" "rc=124" "$out"
+rm -f "$BROKER_ACCESS/s1/.claude.json"
 broker session git 2>/dev/null
 printf '{"oauthAccount":{"accountUuid":"uuid-old"}}\n' > "$BROKER_ACCESS/git/.claude.json"
 broker use b >/dev/null 2>&1

@@ -23,8 +23,9 @@ AIDC_SYNC_PROJECTS_ID="aidc-claude-projects"
 # shellcheck disable=SC2034  # read by the scripts that source this
 AIDC_SYNC_SHARED_ID="aidc-claude-shared"
 # The shared folder's names, one place: its ignore list lets these in, and a cluster session
-# links each from the shared folder into its own Claude config dir.
-# shellcheck disable=SC2034  # read by the scripts that source this
+# links each from the shared folder into its own Claude config dir. A name added here reaches a
+# machine by `aidc sync setup` there and the cluster by `aidc sync start` (the pod's ignore list
+# is its ConfigMap's, applied only then): an upgrade note for such a change names both.
 # hooks/ is the scripts a machine's settings.json hooks run (ruled 2026-12-14): the settings
 # template a session starts from names them as ~/.claude/hooks/..., and without the folder every
 # tool call such a hook guards fails in the session.

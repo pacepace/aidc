@@ -1203,7 +1203,11 @@ threshold), and the
 out, into each session's `.credentials.json` by atomic rename. Claude re-reads the file, so the
 next message uses the new account with no restart; sessions never refresh, so they never race
 each other over a rotating refresh token. The broker renews each account's access token before
-it expires and rewrites the sessions' files.
+it expires and rewrites the sessions' files. Claude Code (from 2.1.339) stops a
+conversation that goes on under another account than it began with, and a turn nobody typed (a
+subagent's result) is refused until someone answers; the dev and git images set
+`CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`, Claude Code's own switch for that stop (found 2026-12-14:
+a session's turn refused at a switch).
 
 As built (`broker/claude-broker.sh`, a pass a minute): every token handling is Claude Code's own
 (main, 2026-11-26: aidc never presents itself as Claude Code to Anthropic's OAuth endpoint).

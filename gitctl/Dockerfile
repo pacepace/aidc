@@ -160,6 +160,9 @@ RUN chmod 0755 /usr/local/bin/gitctl-main.sh /usr/local/bin/aidc-hook-event /usr
 # CLAUDE_CODE_REFRESH only busts the layer cache (`aidc k8s build --force` passes a fresh one).
 ARG CLAUDE_CODE_REFRESH=0
 ENV PATH="/opt/aidc/bin:/home/git/.local/bin:${PATH}"
+# The git agent continues its conversation (git-claude.sh) under whichever account the broker
+# gives it; Claude Code would stop it when that account changes and wait for a typed answer.
+ENV CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1
 USER git
 WORKDIR /home/git
 RUN echo "claude-code refresh: ${CLAUDE_CODE_REFRESH}" \

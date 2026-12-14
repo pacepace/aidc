@@ -12,6 +12,13 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Fixed
+- **A session keeps working when its Claude account is switched.** Claude Code 2.1.339 and later
+  stop a conversation that continues under another account than it began with and wait for a
+  typed answer, so a session working on its own stalled at every switch ("This session belongs
+  to another account, so nothing was sent"). The dev and git images now set
+  `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`. `aidc rebuild`, then `aidc upgrade <session>` and
+  `aidc git setup`, put it in place.
 
 ## [2.0.0-beta.19] - 2026-12-13
 The nineteenth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,

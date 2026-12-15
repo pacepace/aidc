@@ -12,6 +12,12 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+
+## [2.0.0-beta.21] - 2026-12-14
+The twenty-first 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
+`aidc update`; then `aidc rebuild` and `aidc claude broker start` on each machine, and
+`aidc upgrade <session>` and `aidc git setup` for what is running. To go back,
+`aidc update --version v2.0.0-beta.20`.
 ### Fixed
 - **`aidc sync push-settings` no longer pushes a hook that cannot run in the cluster.** A hook
   runs in a session exactly as your `settings.json` writes it, and one whose script the cluster
@@ -2409,7 +2415,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.20...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.21...HEAD
+[2.0.0-beta.21]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.20...v2.0.0-beta.21
 [2.0.0-beta.20]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.19...v2.0.0-beta.20
 [2.0.0-beta.19]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.18...v2.0.0-beta.19
 [2.0.0-beta.18]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.17...v2.0.0-beta.18

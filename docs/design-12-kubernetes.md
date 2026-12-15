@@ -290,7 +290,7 @@ the request, in every mode, as it runs the pull request reads: a fetch changes n
 GitHub, and writes only `refs/remotes/origin/*` and objects in a working copy the user added.
 It is bound to the repo as every request is (`--expect-repo`). On Docker the holder's verbs
 that write a working copy (this fetch, the tidy after a merge) run as `gitwc`, as the agent's
-do, since the holder cannot write the user's files either. A session's own `git fetch`, `pull`
+do, since the holder cannot write files that are only the user's either. A session's own `git fetch`, `pull`
 or `clone` of a private repository still fails (GIT-02): the image names a credential helper
 for `https://github.com` (`git-credential-aidc`) that gives git nothing and says, before git's
 own "could not read Username", that there is no login here by design and what to run instead.

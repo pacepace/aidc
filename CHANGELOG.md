@@ -27,9 +27,9 @@ Each release also has full notes on the [GitHub releases page](https://github.co
   a login for ended with git's "could not read Username for 'https://github.com'", which a
   session's agent read as a login to repair. It now says first that a session holds no login
   by design, and names `gh aidc fetch`.
-- **On Docker, the tidy after a merged pull request can write your working copy.** The request
-  holder ran it as a user that cannot write your files; it now runs as your own uid, as the
-  git agent's tidy does.
+- **On Docker, the tidy after a merged pull request runs as your own uid.** The request holder
+  ran it as its own user, which cannot write a working copy whose files are not
+  group-writable; it now runs as your uid, as the git agent's tidy does.
 
 ## [2.0.0-beta.22] - 2026-12-15
 The twenty-second 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). It replaces

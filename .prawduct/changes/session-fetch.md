@@ -17,8 +17,12 @@ refusal of a command the stand-in does not do.
 
 `gitctl/gitctl.sh`: on Docker the verbs that write a working copy (`fetch`, `tidy`, `unpushed`)
 hop to `gitwc` for the request holder as they already did for the agent. The holder cannot
-write the user's files either, so its fetch would have failed at the import, and the tidy it
-runs after a merge already did. The sudo rule for it was there.
+write a working copy whose files are not group-writable either, so there its fetch would fail
+at the import, as the tidy it runs after a merge did. The sudo rule for it was there. Checked
+in real containers on Docker, old image and new, as the holder's user: the old runs the verb
+as itself, the new through `sudo -u gitwc`, and the verb completes. (On the host used, the
+user's files are group-writable, so the old image's write succeeded there; the failure is on
+hosts where they are not.)
 
 `.devcontainer/git-credential-aidc.sh` (new), named in the dev image's system git config for
 `https://github.com`: when GitHub asks for a login it gives git none and says on stderr that a

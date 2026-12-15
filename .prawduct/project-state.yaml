@@ -602,3 +602,7 @@ backlog_service_repo: pacepace/aidc
 api_versioning_decided: "semver on the MCP interface: additions (a tool, a field, a default-off setting) in any release; removing or changing an existing tool, field, callback or error code only in a major release, announced in the CHANGELOG"
 
 tests_dirs: mcp/tests tests
+
+# Ratified by the owner 2026-12-14 (owner-rulings.md): the Direction entries in
+# security-model.md and operational-spec.md, and the Enforcement table in project-preferences.md.
+norm_registry_ratified: "2026-12-14 — 6 norms"

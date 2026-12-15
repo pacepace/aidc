@@ -71,3 +71,16 @@ itself (2026-09-17), not from a survey: everything below is what the repo alread
 - **CI**: `.github/workflows/ci.yml` runs shellcheck (advisory), every `tests/unit/*.sh`
   (blocking), and the MCP suite on Python 3.14.
 - **Commit attribution**: none, ever (see CLAUDE.md). Merge commits, PRs onto `develop`.
+
+## Enforcement
+
+The repo's norm index: each row names a standing rule, what checks it, and why it holds. A row
+that reads `norm lives in <artifact> § Direction` points at the full entry there.
+
+| Preference / norm | Mechanism | Enforcement artifact | Audit home | Why |
+|---|---|---|---|---|
+| No AI attribution in commits, PRs, issues, code, docs or release notes | Critic | `CLAUDE.md` | janitor | The history reads as a maintainer's own; a message is about the change, not about what produced it. |
+| No private names in the repo (Code Style, "No private names") | Test | `scripts/hooks/pre-commit`, pinned by `tests/unit/test-private-names-hook.sh` | janitor | aidc is public and the owner's infrastructure, projects and people are not (owner ruling 2026-11-24). |
+| Merge commits only, PRs onto `develop`, never a force-push or rewritten history | Critic | `CONTRIBUTING.md`; Tooling above | janitor | A pushed commit is what others have built on and what a review covered; rewriting it loses both. Mistakes are fixed with new commits. |
+| norm lives in `security-model.md` § Direction (a brokered session never holds a refresh token) | Test | — | janitor | — |
+| norm lives in `operational-spec.md` § Direction (2.0 fixes forward; a beta only when asked) | Critic | — | janitor | — |

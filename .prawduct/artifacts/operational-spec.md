@@ -3,3 +3,16 @@
 Running aidc day to day belongs in the README (Pace, 2026-09-21), and lives there: install,
 creating and attaching to sessions, watching, tearing down, upgrading, config, and the MCP control
 plane. Releasing aidc is `docs/release-process.md`. This file only points there.
+
+## Direction
+
+- **On 2.0, a problem is fixed forward, never answered by rolling back.** A defect found while
+  using a 2.0 beta is fixed and shipped as the next beta; no machine is returned to 1.9.
+  Why: owner ruling 2026-12-01. Going back and forth between versions costs the time the fix
+  needs, and 2.0 has to be made to work.
+- **An install moves to a beta only when asked.** `aidc update` on a release install never
+  moves to a beta; `aidc update --beta` or `--version` does. A line pinned with `--version`
+  stays pinned until its user moves it, and no move leaves an older version behind.
+  Why: owner ruling 2026-12-01. A beta is for the people who chose it, and an install that
+  changes line by itself, or keeps old copies around, is one its user can no longer reason
+  about.

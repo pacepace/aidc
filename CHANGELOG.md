@@ -12,6 +12,12 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+
+## [2.0.0-beta.22] - 2026-12-15
+The twenty-second 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). It replaces
+v2.0.0-beta.21, whose account broker wrote no session's login on a cluster. From a 2.0 beta,
+`aidc update`; then `aidc rebuild` and `aidc claude broker start`, and `aidc upgrade <session>`
+and `aidc git setup` for what is running. To go back, `aidc update --version v2.0.0-beta.20`.
 ### Fixed
 - **A cluster's account broker writes sessions' logins again.** v2.0.0-beta.21's broker makes its
   temp files in a folder of its own on the sessions' volume, and on a cluster it was not allowed
@@ -2422,7 +2428,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.21...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.22...HEAD
+[2.0.0-beta.22]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.21...v2.0.0-beta.22
 [2.0.0-beta.21]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.20...v2.0.0-beta.21
 [2.0.0-beta.20]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.19...v2.0.0-beta.20
 [2.0.0-beta.19]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.18...v2.0.0-beta.19

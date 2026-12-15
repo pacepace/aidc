@@ -29,6 +29,17 @@ Each release also has full notes on the [GitHub releases page](https://github.co
   volume and renamed into place. A session's usage report, limit event and the files the broker
   compares before writing are each read by one open that refuses a link and does not wait on a
   pipe, so a pipe left there cannot stall a pass (#106).
+- **A check made with `grep -q` in a pipe could miss a match.** Under `pipefail` the pipe fails
+  when grep stops at its match while the command before it is still writing, so a long list
+  (image digests, a cluster's namespaces) could read as "not there". Every such check now reads
+  all its input, and the installer's first-match filters no longer fail an install that way.
+- **squid's health check answers "unhealthy" (1) when its port closes the connection**, where it
+  died of a signal before.
+
+### Added
+- **`tests/run-unit.sh` runs the shell unit suites, on macOS too**, where it puts Homebrew's GNU
+  tools and bash first on PATH. The few cases that only a Linux container can run are left out
+  there and named; CI runs everything on Linux.
 
 ## [2.0.0-beta.20] - 2026-12-14
 The twentieth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,

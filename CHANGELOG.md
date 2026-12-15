@@ -19,7 +19,6 @@ Each release also has full notes on the [GitHub releases page](https://github.co
   session waited in the queue (`screen_unrecognized`). A conversation an orchestrator opens is
   named after its first prompt, so this was the usual case. After updating: `aidc rebuild`, then
   `aidc mcp stop` and `aidc mcp start`.
-### Fixed
 - **A cluster's account broker writes sessions' logins again.** v2.0.0-beta.21's broker makes its
   temp files in a folder of its own on the sessions' volume, and on a cluster it was not allowed
   to make that folder, so every pass failed and a session's login stopped being renewed (it kept

@@ -150,6 +150,8 @@ assert_has "...and makes the broker's staging folder on the sessions' claim, the
     'mkdir -p $d && chown 1000:1000 $d && chmod 0700 $d' "$init_cmd"
 assert_has "...at the name the broker uses" 'd=/claude-config/.broker-staging' "$init_cmd"
 assert_has "...removing a link left under that name first" '[ ! -L $d ] || rm -f $d' "$init_cmd"
+assert_has "...in that order: the link goes before the folder is made and given away" \
+    '{ [ ! -L $d ] || rm -f $d; } && mkdir -p $d && chown 1000:1000 $d && chmod 0700 $d' "$init_cmd"
 assert_eq "...with both claims mounted in that step" \
     '[{"name":"accounts","mountPath":"/accounts"},{"name":"claude-config","mountPath":"/claude-config"}]' \
     "$(pod '.initContainers[] | select(.name == "accounts-dir") | .volumeMounts')"

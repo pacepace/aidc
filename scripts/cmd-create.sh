@@ -857,7 +857,7 @@ fi
 # container is set up, the session also gets its request folder (the aidc-git-requests volume,
 # the git container's: sessions may only drop requests in and read their own results).
 GIT_TOKEN=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
-printf '%s' "$GIT_TOKEN" | grep -Eq '^[0-9a-f]{64}$' || die "could not make the session's git token"
+printf '%s' "$GIT_TOKEN" | grep -E '^[0-9a-f]{64}$' >/dev/null || die "could not make the session's git token"
 GIT_REQUESTS_PATH="" GIT_REQUESTS_MOUNT="" GIT_REQUESTS_VOLUME_DECL=""
 if docker volume inspect aidc-git-requests >/dev/null 2>&1; then
     GIT_REQUESTS_PATH=/var/aidc/git-requests
@@ -1077,13 +1077,13 @@ if [ -n "${AIDC_CONTAINER_ONLY_PATHS:-}" ]; then
     # a footgun), absolute paths, and .. traversal.
     while IFS= read -r _pat; do
         [ -z "$_pat" ] && continue
-        if printf '%s' "$_pat" | grep -q '\*\*'; then
+        if printf '%s' "$_pat" | grep '\*\*' >/dev/null; then
             die "container_only_paths '${_pat}' uses ** (recursive glob is not supported)"
         fi
-        if printf '%s' "$_pat" | grep -q '^/'; then
+        if printf '%s' "$_pat" | grep '^/' >/dev/null; then
             die "container_only_paths '${_pat}' must be relative to the workspace"
         fi
-        if printf '%s' "$_pat" | grep -q '\.\.'; then
+        if printf '%s' "$_pat" | grep '\.\.' >/dev/null; then
             die "container_only_paths '${_pat}' must not contain .."
         fi
     done <<EOFCO_VAL
@@ -1098,7 +1098,7 @@ EOFCO_VAL
     _annotated=$(
         while IFS= read -r _g; do
             [ -z "$_g" ] && continue
-            if printf '%s' "$_g" | grep -q '[*?]'; then
+            if printf '%s' "$_g" | grep '[*?]' >/dev/null; then
                 printf 'GLOB|%s\n' "$_g"
             else
                 printf 'LIT|%s\n' "$_g"

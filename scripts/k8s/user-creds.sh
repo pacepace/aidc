@@ -39,7 +39,7 @@ k8s_require || exit 1
 # No credentials where the admission policies cannot exist (lib.sh, K8S_NO_VAP_WHY).
 k8s_has_vap || die "$K8S_NO_VAP_WHY"
 DURATION="${DURATION:-$AIDC_K8S_USER_TOKEN_TTL}"
-if [ -z "$DURATION" ] || ! printf '%s' "$DURATION" | grep -Eqx '([0-9]+h)?([0-9]+m)?([0-9]+s)?'; then
+if [ -z "$DURATION" ] || ! printf '%s' "$DURATION" | grep -Ex '([0-9]+h)?([0-9]+m)?([0-9]+s)?' >/dev/null; then
     die "token lifetime '${DURATION}' is not a duration such as 720h or 90m"
 fi
 
@@ -81,7 +81,7 @@ errf=$(mktemp)
 trap 'rm -f "$errf"' EXIT
 token=$(k8s_kubectl -n "$ns" create token "$K8S_USER_SA" --duration "$DURATION" 2>"$errf") \
     || die "could not issue a token for ${K8S_USER_SA} in ${ns}: $(tail -n1 "$errf") (is ${USER_NAME} added? aidc user add ${USER_NAME})"
-printf '%s' "$token" | grep -Eqx '[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*' \
+printf '%s' "$token" | grep -Ex '[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*' >/dev/null \
     || die "the cluster's answer to the token request is not a token"
 
 # When it really expires: the API server may give less than was asked.

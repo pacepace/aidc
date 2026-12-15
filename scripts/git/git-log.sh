@@ -9,7 +9,7 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/git/backend.sh"
 [ $# -le 1 ] || die "usage: aidc git log [<lines>]"
 n="${1:-100}"
-printf '%s' "$n" | grep -Eq '^[1-9][0-9]{0,5}$' || die "${n}: not a number of lines"
+printf '%s' "$n" | grep -E '^[1-9][0-9]{0,5}$' >/dev/null || die "${n}: not a number of lines"
 gb_require
 gb_target
 gb_exec gitctl log "$n" 2>&1 | aidc_printable

@@ -219,7 +219,7 @@ if [ -n "$docker_ids" ]; then
     if mounts=$(_aidc_audit_docker_mounts); then docker_ok=1; else docker_ok=0; fi
     while read -r id; do
         state=$(printf '%s\n' "$SELECTED" | awk -F'\t' -v id="$id" '$1 == "docker" && $2 == id { print $8 }')
-        if [ "$docker_ok" = 1 ] && printf '%s\n' "$mounts" | grep -qxF -- "$id"; then
+        if [ "$docker_ok" = 1 ] && printf '%s\n' "$mounts" | grep -xF -- "$id" >/dev/null; then
             err "${id} is now mounted by a session; not removed"; rc=1; continue
         fi
         if [ "$docker_ok" = 0 ] && [ "$state" != kept ]; then

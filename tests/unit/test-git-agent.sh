@@ -17,6 +17,9 @@
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+# shellcheck source=lib/linux-only.sh
+. "$SCRIPT_DIR/lib/linux-only.sh"
+linux_only_suite "the rules are about the git image's own filesystem (/tmp, /etc, a setgid folder), which another system lays out differently"
 S="$AIDC_ROOT/tests/scratch/git-agent-$$"
 G="$AIDC_ROOT/gitctl"
 PASS=0

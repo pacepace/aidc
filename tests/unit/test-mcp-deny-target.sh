@@ -51,7 +51,7 @@ stub_tools "$SCRATCH/bin"
 target() {   # env assignments..., runs aidc_mcp_deny_target in a clean shell
     # Under the same shell options cmd-create.sh runs with, so a failing docker
     # lookup cannot abort the resolution.
-    env -i PATH="$SCRATCH/bin:/usr/bin:/bin" "$@" bash -c '
+    env -i PATH="$PATH" "$@" bash -c '
         set -euo pipefail
         shopt -s inherit_errexit
         die() { echo "die: $*" >&2; exit 1; }

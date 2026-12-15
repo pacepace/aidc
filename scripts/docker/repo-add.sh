@@ -30,11 +30,11 @@ dk_git_target
 # The repo goes on the list before the adopt (a list the container reads at once: its folder is
 # mounted); a failed add takes a new entry off again.
 listed_here=0
-dk_git_added | grep -qxF -- "${slug,,}" || listed_here=1
+dk_git_added | grep -xF -- "${slug,,}" >/dev/null || listed_here=1
 dk_git_added_change add "$slug" || die "could not put ${slug} on the list of added repos"
 f=$(dk_git_repos_file)
 mounted_here=0
-if dk_git_repos | grep -qxF -- "$p"; then
+if dk_git_repos | grep -xF -- "$p" >/dev/null; then
     info "${p} (${slug}) is already added; checking the git container's copy"
 else
     mkdir -p "$(dirname "$f")"

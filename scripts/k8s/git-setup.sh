@@ -66,7 +66,7 @@ printf '%s\n' "$applied" >&2
 # pod pulls the image again (imagePullPolicy Always). Always, not only when the registry's
 # digest differs: the registry is reachable from the cluster, not from here, and setup is run
 # rarely and on purpose. A request running then is reported to its session as interrupted.
-if printf '%s\n' "$applied" | grep -q '^deployment.apps/git unchanged'; then
+if printf '%s\n' "$applied" | grep '^deployment.apps/git unchanged' >/dev/null; then
     info "restarting it, so it runs the image now in the registry"
     k8s_kubectl -n "$ns" rollout restart deployment/git >&2 || die "could not restart the git container"
 fi

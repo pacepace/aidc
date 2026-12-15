@@ -170,6 +170,7 @@ mkdir -p "$SCRATCH/lo-bin"
 printf '#!/bin/sh\n[ "$2" = self.example.org ] && echo "127.0.1.1 STREAM self.example.org"\n' > "$SCRATCH/lo-bin/getent"
 printf '#!/bin/sh\ncase "$*" in "-4 route get "*) echo "$4 via 10.0.23.1 dev eth0 src 10.0.23.7 uid 1000" ;; esac\n' > "$SCRATCH/lo-bin/ip"
 chmod +x "$SCRATCH/lo-bin/getent" "$SCRATCH/lo-bin/ip"
+stub_uname_linux "$SCRATCH/lo-bin"
 out=$(PATH="$SCRATCH/lo-bin:$PATH" run --egress-tcp self.example.org:443)
 assert_has "a declared relay to a name for this machine (loopback in /etc/hosts): made, not refused" "exit=0" "$out"
 assert_has "...to this machine's own address" "TCP:10.0.23.7:443" "$(yq -r '.services["egress-self-example-org"].command[0]' "$D_COMPOSE")"

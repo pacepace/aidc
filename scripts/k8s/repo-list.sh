@@ -37,7 +37,7 @@ out=$(k8s_kubectl -n "$ns" exec "$pod" -c git -- bash -c '
         printf "repo=%s\t%s\t%s\n" "$(clean "${g%/.git}")" "$(clean "$o")" "$(clean "${b:--}")"
     done
     echo end' bash "/home/${AIDC_K8S_USER}" </dev/null 2>/dev/null || true)
-if ! printf '%s\n' "$out" | grep -qx end; then
+if ! printf '%s\n' "$out" | grep -x end >/dev/null; then
     die "unknown: the git container did not answer"
 fi
 rows=$(printf '%s\n' "$out" | sed -n 's/^repo=//p' | aidc_printable)

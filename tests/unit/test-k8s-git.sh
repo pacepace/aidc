@@ -263,8 +263,12 @@ seed_cmd=$(pod '.initContainers[] | select(.name == "claude-seed") | .command[2]
 sd="$SCRATCH/seedrun"; mkdir -p "$sd/seed/.claude" "$sd/own"; chmod 0755 "$sd/seed/.claude"; chmod 0770 "$sd/own"
 : > "$sd/seed/.claude/history.jsonl"
 ( sh -c "$(printf '%s' "$seed_cmd" | sed -e "s#/claude-config-own#$sd/own#g" -e "s#/seed/#$sd/seed/#g")" ) >/dev/null 2>&1
+# shellcheck source=lib/linux-only.sh
+. "$SCRIPT_DIR/lib/linux-only.sh"
+if linux_only "the fill run for real (GNU tar on another system changes the folder's mode)"; then
 assert_eq "...and filling it keeps the folder 0770 (the broker's group can still write)" "770 yes" \
     "$(stat -c %a "$sd/own") $([ -e "$sd/own/history.jsonl" ] && echo yes || echo no)"
+fi
 assert_eq "the volumes are the user's disk claim, the git-home, git-cred and git-run claims, the transcript mirror and claude-config claims, and the two read-only lists" \
     '[{"name":"disk","persistentVolumeClaim":{"claimName":"disk"}},{"name":"home","persistentVolumeClaim":{"claimName":"git-home"}},{"name":"cred","persistentVolumeClaim":{"claimName":"git-cred"}},{"name":"run-store","persistentVolumeClaim":{"claimName":"git-run"}},{"name":"transcripts","persistentVolumeClaim":{"claimName":"transcripts"}},{"name":"claude-config","persistentVolumeClaim":{"claimName":"claude-config"}},{"name":"repos","configMap":{"name":"git-repos","defaultMode":292}},{"name":"settings","configMap":{"name":"git-settings","defaultMode":292}}]' \
     "$(pod '.volumes')"

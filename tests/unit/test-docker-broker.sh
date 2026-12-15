@@ -460,8 +460,12 @@ sd="$SCRATCH/seedrun"; mkdir -p "$sd/seed/.claude" "$sd/own"; chmod 0755 "$sd/se
   # shellcheck source=../../scripts/docker/broker.sh
   . "$AIDC_SCRIPTS/docker/broker.sh"
   sh -c "$(printf '%s' "$DK_GIT_CLAUDE_SEED_SCRIPT" | sed -e "s#/claude-config-own#$sd/own#g" -e "s#/seed/#$sd/seed/#g")" ) >/dev/null 2>&1
+# shellcheck source=lib/linux-only.sh
+. "$SCRIPT_DIR/lib/linux-only.sh"
+if linux_only "the fill run for real (GNU tar on another system changes the folder's mode)"; then
 assert_eq "...and filling it keeps the folder 0770, its history copied" "770 yes" \
     "$(stat -c %a "$sd/own") $([ -e "$sd/own/history.jsonl" ] && echo yes || echo no)"
+fi
 assert_has "...then the broker writes its credentials" "exec aidc-claude-broker claude-broker session git" "$(calls)"
 lib=$(cat "$AIDC_ROOT/scripts/docker/lib.sh")
 assert_has "the git container mounts that folder as its Claude config dir" \

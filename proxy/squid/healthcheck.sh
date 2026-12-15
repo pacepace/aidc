@@ -37,6 +37,8 @@ fi
 
 exec perl -MIO::Socket::INET -e '
     $SIG{ALRM} = sub { exit 1 };
+    # A port that takes the connection and closes it is unhealthy (1), not a death by SIGPIPE.
+    $SIG{PIPE} = "IGNORE";
     alarm 3;
     my $sock = IO::Socket::INET->new(
         PeerAddr => "127.0.0.1",

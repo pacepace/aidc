@@ -43,7 +43,11 @@ check "an interface that exists nowhere passes nothing" "<missing>" ""
 # (lo exists everywhere, so the kernel read always answers for it).
 mkdir -p "$SCRATCH/lying-sysfs/lo"; printf '1450\n' > "$SCRATCH/lying-sysfs/lo/mtu"
 got=$(AIDC_MTU_SYSFS="$SCRATCH/lying-sysfs" iface_mtu lo)
-if [ -n "$got" ] && [ "$got" != 1450 ] && [ "$got" -ge 1500 ] 2>/dev/null; then
+# shellcheck source=lib/linux-only.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/linux-only.sh"
+if ! linux_only "the kernel's own MTU for lo (read as Linux gives it)"; then
+    :
+elif [ -n "$got" ] && [ "$got" != 1450 ] && [ "$got" -ge 1500 ] 2>/dev/null; then
     echo "  PASS: the kernel's MTU wins over sysfs, which may show the node's (lo: $got)"; PASS=$((PASS + 1))
 else
     echo "  FAIL: the kernel read should win over sysfs for lo, got '$got'"; FAIL=$((FAIL + 1))

@@ -8,7 +8,7 @@ set -euo pipefail
 # shellcheck source=backend.sh
 . "$AIDC_SCRIPTS/git/backend.sh"
 [ $# -eq 2 ] || die "usage: aidc git merge <repo> <pr-number>"
-printf '%s' "$2" | grep -Eq '^[1-9][0-9]{0,9}$' || die "${2}: not a pull request number"
+printf '%s' "$2" | grep -E '^[1-9][0-9]{0,9}$' >/dev/null || die "${2}: not a pull request number"
 gb_require
 repo=$(gb_repo_arg "$1") || exit 1
 gb_target

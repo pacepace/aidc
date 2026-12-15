@@ -1,5 +1,6 @@
 import asyncio
 import os
+import sys
 
 import pytest
 
@@ -7,6 +8,27 @@ from aidc_mcp import headless, session_facts
 from aidc_mcp import transcript as ts
 from aidc_mcp.service import state as ss
 from aidc_mcp.service import turns as tn
+
+
+def _gnu_tools_first_on_macos():
+    """The commands the server runs in a session's container are written for a GNU userland
+    (stat -c, find -printf), and the tests run them on this machine in the container's place.
+    On macOS, Homebrew's GNU tools go first on PATH for the run, as tests/run-unit.sh does for
+    the shell suites; without them those tests fail as they did before."""
+    if sys.platform != "darwin":
+        return
+    for prefix in ("/opt/homebrew", "/usr/local"):
+        dirs = [
+            f"{prefix}/opt/{pkg}/libexec/gnubin"
+            for pkg in ("coreutils", "gnu-sed", "gnu-tar", "grep", "findutils", "gawk")
+        ]
+        found = [d for d in dirs if os.path.isdir(d)]
+        if found:
+            os.environ["PATH"] = os.pathsep.join([*found, os.environ.get("PATH", "")])
+            return
+
+
+_gnu_tools_first_on_macos()
 
 
 async def no_backend(*args, timeout=20.0):

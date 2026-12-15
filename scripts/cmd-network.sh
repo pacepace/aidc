@@ -97,7 +97,7 @@ do_add() {
 
     aidc_assert_attachable "$NAME" "$net" || exit 1
 
-    if aidc_container_networks "$DEV_CT" | grep -qx "$net"; then
+    if aidc_container_networks "$DEV_CT" | grep -x "$net" >/dev/null; then
         info "${DEV_CT} is already attached to ${net}"
         return 0
     fi
@@ -135,7 +135,7 @@ do_rm() {
         die "refusing to detach ${net}: it is this session's own network (that would cut it off from squid)"
     fi
 
-    if ! aidc_container_networks "$DEV_CT" | grep -qx "$net"; then
+    if ! aidc_container_networks "$DEV_CT" | grep -x "$net" >/dev/null; then
         info "${DEV_CT} is not attached to ${net} (already gone?)"
         return 0
     fi
@@ -144,7 +144,7 @@ do_rm() {
         die "docker network disconnect failed for ${net} -> ${DEV_CT}"
     info "detached: ${DEV_CT} from ${net}"
 
-    if aidc_declared_networks "$COMPOSE_FILE" 2>/dev/null | grep -qx "$net"; then
+    if aidc_declared_networks "$COMPOSE_FILE" 2>/dev/null | grep -x "$net" >/dev/null; then
         info "note: ${net} is DECLARED for this session, so it will come back on"
         info "      'aidc upgrade'. Remove it from the session's config / recreate"
         info "      without --network to drop it permanently."
@@ -178,7 +178,7 @@ do_ls() {
         if [ "$have_declared" -eq 0 ]; then
             kind="?"
             note="rendered compose file missing; cannot tell declared from adhoc"
-        elif printf '%s\n' "$declared" | grep -qx "$net"; then
+        elif printf '%s\n' "$declared" | grep -x "$net" >/dev/null; then
             kind="declared"
             note="survives restart and upgrade"
         else

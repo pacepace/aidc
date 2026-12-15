@@ -47,7 +47,7 @@ pod=$(k8s_kubectl -n "$ns" get pods -l app=registry -o jsonpath='{.items[0].meta
 [ -n "$pod" ] || die "no registry in ${ns}: run \`aidc k8s setup\` first"
 pods=$(k8s_kubectl -n "$ns" get pods -o name 2>/dev/null) \
     || die "could not ask ${ns} whether an image build is running; nothing was removed"
-if printf '%s\n' "$pods" | grep -q '^pod/builder-'; then
+if printf '%s\n' "$pods" | grep '^pod/builder-' >/dev/null; then
     die "an image build is running in ${ns} (aidc k8s build); prune when it has finished"
 fi
 rexec() { k8s_kubectl -n "$ns" exec "$pod" -- "$@" </dev/null; }
@@ -75,9 +75,9 @@ listing=$(rexec sh -c '
     done
     exit 0' sh "$REPOS") || die "could not list the registry's images (kubectl exec into ${pod})"
 
-valid_repo() { printf '%s' "$1" | grep -qE '^aidc/[a-z0-9._-]+$'; }
-valid_tag() { printf '%s' "$1" | grep -qE '^[A-Za-z0-9._-]+$'; }
-valid_digest() { printf '%s' "$1" | grep -qE '^sha256:[0-9a-f]{64}$'; }
+valid_repo() { printf '%s' "$1" | grep -E '^aidc/[a-z0-9._-]+$' >/dev/null; }
+valid_tag() { printf '%s' "$1" | grep -E '^[A-Za-z0-9._-]+$' >/dev/null; }
+valid_digest() { printf '%s' "$1" | grep -E '^sha256:[0-9a-f]{64}$' >/dev/null; }
 
 # Kept tags and their manifests' digests, then what each kept manifest lists.
 keep="" remove_paths="" n_tags=0 n_builds=0
@@ -89,7 +89,7 @@ while read -r kind repo tag digest; do
     elif aidc_newer_version_tag "$tag"; then
         keep="${keep} ${repo}@${digest}"
         printf '  keep    %s:%s (newer than this aidc, %s)\n' "$repo" "$tag" "$AIDC_VERSION_TAG"
-    elif printf '%s\n' "$in_use" | grep -qxF "${repo}:${tag}"; then
+    elif printf '%s\n' "$in_use" | grep -xF "${repo}:${tag}" >/dev/null; then
         keep="${keep} ${repo}@${digest}"
         printf '  keep    %s:%s (a workload in the cluster uses it)\n' "$repo" "$tag"
     else
@@ -116,7 +116,7 @@ while read -r kind repo digest _; do
     [ "$kind" = R ] || continue
     if ! { valid_repo "$repo" && valid_digest "$digest"; }; then continue; fi
     case " ${keep} " in *" ${repo}@${digest} "*) continue ;; esac
-    if printf '%s\n' "$listed" | grep -qxF "$digest"; then continue; fi
+    if printf '%s\n' "$listed" | grep -xF "$digest" >/dev/null; then continue; fi
     remove_paths="${remove_paths} ${repo}/_manifests/revisions/sha256/${digest#sha256:}"
     n_builds=$((n_builds + 1))
 done <<EOF
@@ -202,11 +202,11 @@ for k in $keep; do
                 fi
             }
             manifest "$3"
-            echo checked' sh "$ROOT" "$repo" "$h" 2>/dev/null) || ! printf '%s\n' "$out" | grep -qx checked; then
+            echo checked' sh "$ROOT" "$repo" "$h" 2>/dev/null) || ! printf '%s\n' "$out" | grep -x checked >/dev/null; then
         unchecked="${unchecked} ${repo#aidc/}"
         continue
     fi
-    if printf '%s\n' "$out" | grep -q '^missing '; then
+    if printf '%s\n' "$out" | grep '^missing ' >/dev/null; then
         broken="${broken} ${repo#aidc/}"
         err "${repo} at ${k##*@}: missing in the registry: $(printf '%s\n' "$out" | sed -n 's/^missing sha256:\(.\{12\}\).*/\1/p' | paste -sd' ' -)"
     fi

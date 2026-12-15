@@ -76,7 +76,7 @@ esac
 # Canonical version format. Permits semver pre-release (-dev, -rc1, -alpha.2)
 # and build metadata (+sha.abc1234). Each suffix segment requires leading AND
 # trailing alphanumeric.
-if ! printf '%s' "$AIDC_VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9]([a-zA-Z0-9.]*[a-zA-Z0-9])?)?(\+[a-zA-Z0-9]([a-zA-Z0-9.]*[a-zA-Z0-9])?)?$'; then
+if ! printf '%s' "$AIDC_VERSION" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9]([a-zA-Z0-9.]*[a-zA-Z0-9])?)?(\+[a-zA-Z0-9]([a-zA-Z0-9.]*[a-zA-Z0-9])?)?$' >/dev/null; then
     err "VERSION file content '${AIDC_VERSION}' does not match v[MAJOR].[MINOR].[PATCH][(-|.)pre][+build]"
     exit 2
 fi

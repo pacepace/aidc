@@ -14,6 +14,10 @@
 #   stub_tools_check
 #       The same check again (after a test changed PATH): exits the test, failing, unless both
 #       still resolve to stubs in the dir stub_tools was given.
+#   stub_uname_linux <dir>
+#       Puts a `uname` in <dir> that answers Linux for the system's name and is the real one for
+#       anything else. For a test that stubs iproute2's `ip`: on macOS the CLI asks ifconfig and
+#       route instead (scripts/lib/common.sh), so the `ip` stub would never be asked there.
 #
 # What is here must not need anything from the test (sourced before its own helpers).
 
@@ -49,4 +53,12 @@ stub_tools_check() {
             exit 1
         fi
     done
+}
+
+stub_uname_linux() {
+    local dir="${1:?stub_uname_linux: no directory}" real
+    real=$(command -v uname) || { echo "FAIL: stub_uname_linux: no uname; refusing to run"; exit 1; }
+    mkdir -p -- "$dir" || { echo "FAIL: stub_uname_linux: cannot make ${dir}; refusing to run"; exit 1; }
+    printf '#!/bin/sh\ncase "${1:-}" in ""|-s) echo Linux ;; *) exec "%s" "$@" ;; esac\n' "$real" > "${dir}/uname"
+    chmod +x "${dir}/uname"
 }

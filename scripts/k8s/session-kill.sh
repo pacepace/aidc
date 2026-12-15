@@ -48,7 +48,7 @@ proxy=$(k8s_kubectl -n "$ns" get pod -l "${sel},app=proxy" -o name) \
 # theirs (named for their creation times), so the label alone does not tell which; without the
 # StatefulSet (a create that stopped half way), the newest is this session's.
 own=$(k8s_get "$ns" statefulset "${NAME}-dev" -o jsonpath='{.metadata.annotations.aidc/audit}' 2>/dev/null) || own=""
-if [ -n "$own" ] && printf '%s\n' "$audit" | grep -qxF "persistentvolumeclaim/${own}"; then
+if [ -n "$own" ] && printf '%s\n' "$audit" | grep -xF "persistentvolumeclaim/${own}" >/dev/null; then
     audit="persistentvolumeclaim/${own}"
 else
     audit=$(printf '%s\n' "$audit" | sort | tail -n1)

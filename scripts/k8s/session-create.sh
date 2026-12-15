@@ -145,7 +145,7 @@ validate_session_name "$NAME"
 # Stricter than Docker's names: a Kubernetes Service name must start with a letter, and a label
 # value must end with a letter or digit. Checked before anything is created, so a refused name
 # leaves nothing behind.
-printf '%s' "$NAME" | grep -Eq '^[a-z]([a-z0-9-]*[a-z0-9])?$' \
+printf '%s' "$NAME" | grep -E '^[a-z]([a-z0-9-]*[a-z0-9])?$' >/dev/null \
     || die "on the kubernetes backend a session name starts with a letter and ends with a letter or digit: ${NAME}"
 k8s_require || exit 1
 # The user's config, and the repo's own .aidc/config.yaml as cmd-create.sh reads it (load_config
@@ -341,7 +341,7 @@ if [ -n "$REPO_SLUG" ]; then
         # at the path the session would start in, and it must be that repo.
         _not_there="${REPO_SLUG} is not at ${REPO_DISK_PATH} on your disk: add it once from your machine (aidc create <name> --repo ${REPO_SLUG}, or aidc repo add ${REPO_SLUG}); nothing of the session was made"
         k8s_git_repos_read "$ns" || exit 1
-        printf '%s\n' "$K8S_GIT_REPOS" | grep -qixF -- "$REPO_SLUG" || die "$_not_there"
+        printf '%s\n' "$K8S_GIT_REPOS" | grep -ixF -- "$REPO_SLUG" >/dev/null || die "$_not_there"
         _gpod=$(k8s_git_pod "$ns") || die "cannot reach the git container to find ${REPO_SLUG} on your disk; nothing of the session was made"
         case "$(k8s_repo_state "$ns" "$_gpod" "$REPO_DISK_PATH")" in
             "repo https://github.com/${REPO_SLUG}"|"repo https://github.com/${REPO_SLUG}.git") ;;

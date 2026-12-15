@@ -139,7 +139,7 @@ while IFS='|' read -r tag context dockerfile; do
     # cannot be read leaves no record, never an old one.
     digest=$(bexec docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" 2>/dev/null \
         | grep -F "${AIDC_K8S_REGISTRY_PUSH}/${repo}@" | head -n1 | sed 's/.*@//') || digest=""
-    printf '%s' "$digest" | grep -Eqx 'sha256:[0-9a-f]{64}' || digest=""
+    printf '%s' "$digest" | grep -Ex 'sha256:[0-9a-f]{64}' >/dev/null || digest=""
     if [ -z "$server" ]; then
         :
     elif [ -n "$digest" ]; then

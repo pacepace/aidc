@@ -21,7 +21,7 @@ done
 [ -n "$ARG" ] || die "usage: aidc repo remove <path|owner/name>"
 f=$(dk_git_repos_file)
 paths="" slug=""
-if printf '%s' "$ARG" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$' && [ ! -d "$ARG" ]; then
+if printf '%s' "$ARG" | grep -E '^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$' >/dev/null && [ ! -d "$ARG" ]; then
     slug="$ARG"
     while IFS= read -r r; do
         [ -n "$r" ] || continue
@@ -30,7 +30,7 @@ if printf '%s' "$ARG" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$' &&
     done < <(dk_git_repos)
 else
     p=$(realpath_portable "$(translate_wsl_path "$ARG")" 2>/dev/null || printf '%s' "$ARG")
-    dk_git_repos | grep -qxF -- "$p" || die "${p} is not a working copy the git container works on (aidc repo list)"
+    dk_git_repos | grep -xF -- "$p" >/dev/null || die "${p} is not a working copy the git container works on (aidc repo list)"
     paths="${p}"$'\n'
     if [ -d "$p/.git" ]; then slug=$(dk_git_slug "$(dk_git_origin "$p" || true)" || true); fi
 fi

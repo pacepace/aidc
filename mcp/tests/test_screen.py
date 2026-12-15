@@ -208,7 +208,26 @@ def test_labelled_rules_bound_the_box(rule):
         HAS_TEXT, working=False, typed="typed")
 
 
+# The top rule of a session's input box as tmux showed it, 80 columns wide (live, 2026-12-15,
+# Claude Code 2.1.347): the conversation was named after its first prompt, an orchestrator's.
+LONG_NAME_RULE = " [Sent through aidc by Aria (an agent), from conversation 01a25c0b-b4a9-7531-… ─"
+
+
+def test_a_name_too_long_for_the_rule_still_bounds_the_box():
+    """A name too long for the top rule is drawn in place of it, cut short with an ellipsis,
+    with one `─` after it. Read as "no box", every prompt sent to the session waited in the
+    queue as screen_unrecognized for thirteen hours (live, 2026-12-15)."""
+    assert len(LONG_NAME_RULE) == 80
+    assert classify(f"  a reply\n\n{LONG_NAME_RULE}\n❯\xa0\n{RULE}\n  status\n") == ScreenState(
+        EMPTY, working=False)
+    assert classify(f"{LONG_NAME_RULE}\n❯\xa0typed\n{RULE}\n  status\n") == ScreenState(
+        HAS_TEXT, working=False, typed="typed")
+
+
 @pytest.mark.parametrize("line", [
+    " a reply that happens to end in a rule character ─",    # a name that fills the rule is cut short
+    " cut… ─",                                                # far too narrow to be the box's rule
+    " two… ─ pieces… ─",                                      # the closing run comes once, at the end
     "─" * 10 + " not a rule, too little rule " + "─" * 5,   # under the minimum run
     "─" * 20 + " two " + "─" * 5 + " labels " + "─" * 5,      # more than one label
     "─" * 20 + "x" + "─" * 5,                                 # label not set off by spaces

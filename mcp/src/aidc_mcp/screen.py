@@ -14,7 +14,8 @@ only for:
 Layout measured on Claude Code 2.1.270, 2.1.274 and 2.1.300
 (docs/design-10-turn-state-and-sending.md): the input box is the region between the
 last two full-width `─` rules (the top one may carry the session's name, measured on
-2.1.284), its first row starts with `❯` and a no-break space, placeholder text is drawn
+2.1.284, or be nothing but a name too long for it, measured on 2.1.347), its first row
+starts with `❯` and a no-break space, placeholder text is drawn
 dim (SGR 2), and the status row sits right below the second rule; from 2.1.300 a list of
 running background agents may follow the status rows, one of its rows possibly under the
 pointer. Everything here fails closed: a screen
@@ -106,6 +107,9 @@ _AGENT_ROW_RE = re.compile(f"(  |{_POINTER})[●◯] \\S")
 _LIST_KEY_HINTS = ("↑/↓ to select", "Enter to view")
 
 _RULE_RE = re.compile(f"({_RULE_CHAR}+)(?: [^{_RULE_CHAR}]+ ({_RULE_CHAR}+))?")
+# A name too long for the rule takes all of it: Claude Code cuts the name short with an
+# ellipsis and draws no rule before it, only the one closing run (measured on 2.1.347).
+_NAME_ONLY_RULE_RE = re.compile(f"[^{_RULE_CHAR}]+… {_RULE_CHAR}+")
 _SGR_RE = re.compile(r"\x1b\[([0-9;]*)m")
 _OTHER_ESCAPE_RE = re.compile(r"\x1b(?:\[[\x20-\x3f]*[\x40-\x7e]|\][^\x07\x1b]*(?:\x07|\x1b\\)|.)")
 
@@ -207,9 +211,13 @@ def _cells(line: str, dim: bool) -> tuple[list[tuple[str, bool]], bool]:
 
 def _is_rule(text: str) -> bool:
     """A full-width `─` rule, which may carry one label set off by spaces: Claude Code
-    2.1.284 draws a named session's name into the box's top rule (`──── orchestrator ─`)."""
-    m = _RULE_RE.fullmatch(text.strip())
-    return m is not None and len(m.group(1)) + len(m.group(2) or "") >= _RULE_MIN_LEN
+    2.1.284 draws a named session's name into the box's top rule (`──── orchestrator ─`),
+    and a name too long for it in place of the rule (`a long name cut sh… ─`)."""
+    line = text.strip()
+    m = _RULE_RE.fullmatch(line)
+    if m is not None:
+        return len(m.group(1)) + len(m.group(2) or "") >= _RULE_MIN_LEN
+    return len(line) >= _RULE_MIN_LEN and _NAME_ONLY_RULE_RE.fullmatch(line) is not None
 
 
 def _agent_list_start(plain: list[str]) -> int:

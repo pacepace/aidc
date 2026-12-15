@@ -124,7 +124,7 @@ fi
 # Docker would refuse the rm anyway; surface a clearer error upfront.
 in_use=""
 for v in $vols; do
-    if docker ps --filter "volume=${v}" -q 2>/dev/null | grep -q .; then
+    if docker ps --filter "volume=${v}" -q 2>/dev/null | grep . >/dev/null; then
         in_use="${in_use}${v}
 "
     fi

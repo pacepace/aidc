@@ -41,7 +41,7 @@ AIDC_SESSION_NAME_RE='^[a-z0-9][a-z0-9-]{0,30}$'
 
 # session_name_ok <name>: 0 when <name> is a valid session name. Prints nothing.
 session_name_ok() {
-    [ -n "${1:-}" ] && printf '%s' "$1" | grep -Eq "$AIDC_SESSION_NAME_RE"
+    [ -n "${1:-}" ] && printf '%s' "$1" | grep -E "$AIDC_SESSION_NAME_RE" >/dev/null
 }
 
 validate_session_name() {
@@ -439,7 +439,7 @@ aidc_retire_auth_bridge() {
     case "$pid" in
         ''|*[!0-9]*) ;;
         *)
-            if ps -o command= -p "$pid" 2>/dev/null | grep -q 'aidc-auth-bridge-watcher'; then
+            if ps -o command= -p "$pid" 2>/dev/null | grep 'aidc-auth-bridge-watcher' >/dev/null; then
                 kill "$pid" 2>/dev/null || true
                 info "retired the auth-bridge watcher (pid ${pid}) left by an earlier aidc; logins now live inside each session"
             fi
@@ -809,7 +809,7 @@ wait_for_dev_ready() {
     local i=0 last_msg="" logs msg
     while [ "$i" -lt "$max_seconds" ]; do
         logs=$(docker logs "$dev_ct" 2>&1 || true)
-        if printf '%s' "$logs" | grep -qF "$AIDC_DEV_READY_MARKER"; then
+        if printf '%s' "$logs" | grep -F "$AIDC_DEV_READY_MARKER" >/dev/null; then
             info "$dev_ct ready (user-main reported ready)"
             relay_transcript_warnings "$logs"
             return 0

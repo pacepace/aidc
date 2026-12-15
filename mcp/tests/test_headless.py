@@ -83,6 +83,13 @@ def _bash(script, *args, run_env=True):
                           timeout=30).stdout
 
 
+# The in-container scripts read /proc, as the session's container has it; a host without one
+# (macOS) cannot stand in for the container here.
+needs_proc = pytest.mark.skipif(
+    not os.path.isdir("/proc/self"), reason="the in-container scripts read /proc (Linux only)"
+)
+
+
 def _alive(pid):
     try:
         os.kill(pid, 0)
@@ -93,6 +100,7 @@ def _alive(pid):
         return f.read().split(")")[-1].split()[0] != "Z"
 
 
+@needs_proc
 def test_the_listing_finds_a_headless_claude_with_its_tag_and_exact_prompt(fake_claude):
     proc, _ = fake_claude("session_invoke-abc123", "amend the spec\n§8.3, then reply")
     found = headless.parse_listing(_bash(headless._LIST_SCRIPT), time.time())
@@ -103,6 +111,7 @@ def test_the_listing_finds_a_headless_claude_with_its_tag_and_exact_prompt(fake_
     assert time.time() - mine[0]["started_at"] < 60
 
 
+@needs_proc
 def test_the_listing_finds_an_untagged_one_too(fake_claude):
     """One started before this server tagged its runs, or by anything else."""
     proc, _ = fake_claude(None)
@@ -110,6 +119,7 @@ def test_the_listing_finds_an_untagged_one_too(fake_claude):
     assert [f["run_id"] for f in found if f["pid"] == proc.pid] == [""]
 
 
+@needs_proc
 def test_stopping_a_tagged_run_stops_its_whole_tree(fake_claude):
     proc, child = fake_claude("session_invoke-abc123")
     other, other_child = fake_claude("session_invoke-other")
@@ -124,6 +134,7 @@ def test_stopping_a_tagged_run_stops_its_whole_tree(fake_claude):
     assert other.poll() is None and _alive(other_child), "another run was stopped too"
 
 
+@needs_proc
 def test_stopping_an_untagged_run_by_pid_stops_its_whole_tree(fake_claude):
     proc, child = fake_claude(None)
     out = _bash(headless._KILL_TREE_SCRIPT, str(proc.pid), "3", run_env=False)

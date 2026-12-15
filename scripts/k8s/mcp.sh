@@ -108,7 +108,7 @@ mcp_api_endpoints() {
     esac
     printf '%s:%s\n' "$ip" "$port"
     cps=$(mcp_control_plane_ips)
-    if printf '%s\n' "$cps" | grep -qxF "$ip"; then
+    if printf '%s\n' "$cps" | grep -xF "$ip" >/dev/null; then
         printf '%s\n' "$cps" | grep -vxF "$ip" | sed "s/\$/:${port}/"
     fi
     return 0
@@ -184,7 +184,7 @@ mcp_callback() {
         *:*) host="${hostport%:*}" port="${hostport##*:}" ;;
         *) host="$hostport" ;;
     esac
-    if ! printf '%s' "$host" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$' || ! k8s_port_ok "$port"; then
+    if ! printf '%s' "$host" | grep -E '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$' >/dev/null || ! k8s_port_ok "$port"; then
         err "orchestrator.callback_url ${url}: cannot read its host and port"; return 1
     fi
     over=$(_k8s_cfg '.mcp.kubernetes.callback_address')
@@ -231,7 +231,7 @@ mcp_peer() {
         *:*) host="${hostport%:*}" port="${hostport##*:}" ;;
         *) host="$hostport" port="$defport" ;;
     esac
-    if ! printf '%s' "$host" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$' || ! k8s_port_ok "$port"; then
+    if ! printf '%s' "$host" | grep -E '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$' >/dev/null || ! k8s_port_ok "$port"; then
         err "${setting}: cannot read its host and port"; return 1
     fi
     over=$(_k8s_cfg ".mcp.kubernetes.${prefix}_address")
@@ -246,13 +246,13 @@ mcp_peer() {
         127.*) err "${what} ${host} is ${ip} here, which the server's pod cannot reach: set mcp.kubernetes.${prefix}_address"; return 1 ;;
     esac
     nsname=$(_k8s_cfg ".mcp.kubernetes.${prefix}_namespace")
-    if [ -n "$nsname" ] && ! printf '%s' "$nsname" | grep -Eq '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'; then
+    if [ -n "$nsname" ] && ! printf '%s' "$nsname" | grep -E '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$' >/dev/null; then
         err "mcp.kubernetes.${prefix}_namespace ${nsname} is not a namespace name"; return 1
     fi
     label=$(_k8s_cfg ".mcp.kubernetes.${prefix}_pod_label")
     if [ -n "$label" ]; then
         [ -n "$nsname" ] || { err "mcp.kubernetes.${prefix}_pod_label needs mcp.kubernetes.${prefix}_namespace"; return 1; }
-        printf '%s' "$label" | grep -Eq '^[A-Za-z0-9]([-A-Za-z0-9_./]*[A-Za-z0-9])?=[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$' \
+        printf '%s' "$label" | grep -E '^[A-Za-z0-9]([-A-Za-z0-9_./]*[A-Za-z0-9])?=[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$' >/dev/null \
             || { err "mcp.kubernetes.${prefix}_pod_label ${label}: expected <key>=<value>, as app=${prefix}"; return 1; }
     fi
     printf -v "K8S_MCP_${var}_IP" '%s' "$ip"; printf -v "K8S_MCP_${var}_PORT" '%s' "$port"
@@ -465,7 +465,7 @@ mcp_add_endpoints() {
     local out="$1" ep
     while IFS= read -r ep; do
         [ -n "$ep" ] || continue
-        printf '%s\n' "$out" | grep -qxF "$ep" || out=$(printf '%s\n%s' "$out" "$ep")
+        printf '%s\n' "$out" | grep -xF "$ep" >/dev/null || out=$(printf '%s\n%s' "$out" "$ep")
     done <<<"$2"
     printf '%s\n' "$out"
 }
@@ -637,7 +637,7 @@ mcp_start() {
         held="$target"
         incluster=$(mcp_incluster_api) \
             || die "your MCP server started, but its in-cluster API address could not be read, so it may not reach the API server: run aidc mcp start again (aidc mcp logs says more)"
-        if ! printf '%s\n' "$eps" | grep -qxF "$incluster"; then
+        if ! printf '%s\n' "$eps" | grep -xF "$incluster" >/dev/null; then
             eps=$(mcp_add_endpoints "$eps" "$incluster")
             # shellcheck disable=SC2086  # one endpoint per word
             k8s_render_mcp "$sel" $eps | k8s_kubectl apply -f - >/dev/null \

@@ -61,7 +61,7 @@ do_add() {
     k8s_untainted "$ns" "$NAME" || exit 1
     if why=$(k8s_network_refusal "$target"); then die "refusing ${target}: ${why}"; fi
     if why=$(k8s_network_ungranted "$target"); then die "refusing ${target}: ${why}"; fi
-    if current | grep -qxF "$target"; then
+    if current | grep -xF "$target" >/dev/null; then
         info "${NAME} already reaches ${target}; reading its Services again"
         do_sync
         return 0
@@ -76,7 +76,7 @@ do_add() {
 do_rm() {
     local target="${1:-}"
     [ -n "$target" ] || die "rm requires a namespace"
-    if ! current | grep -qxF "$target"; then info "${NAME} does not reach ${target} (already gone?)"; return 0; fi
+    if ! current | grep -xF "$target" >/dev/null; then info "${NAME} does not reach ${target} (already gone?)"; return 0; fi
     k8s_kubectl -n "$ns" delete networkpolicy "${NAME}-net-${target}" --ignore-not-found >&2 \
         || die "the cluster did not remove the policy for ${target}"
     k8s_names_sync "$ns" "$NAME" || info "WARNING: ${target}'s Service names are still in ${NAME}'s names responder (they no longer reach anything)"

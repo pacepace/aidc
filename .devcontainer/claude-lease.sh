@@ -68,7 +68,7 @@ do_hook() {
     event=$(printf '%s' "$input" | jq -r '.hook_event_name // ""' 2>/dev/null) || exit 0
     sid=$(printf '%s' "$input" | jq -r '.session_id // ""' 2>/dev/null) || exit 0
     tpath=$(printf '%s' "$input" | jq -r '.transcript_path // ""' 2>/dev/null) || exit 0
-    if ! printf '%s' "$sid" | grep -Eqx '[A-Za-z0-9-]{1,80}' || [ -z "$tpath" ] \
+    if ! printf '%s' "$sid" | grep -Ex '[A-Za-z0-9-]{1,80}' >/dev/null || [ -z "$tpath" ] \
         || [ ! -d "$(dirname -- "$tpath")" ]; then
         pass_on; exit 0
     fi
@@ -105,7 +105,7 @@ do_hook() {
 # do_free_id <project-dir> <session-id>: whether that conversation is free here.
 do_free_id() {
     local other
-    printf '%s' "${2:-}" | grep -Eqx '[A-Za-z0-9-]{1,80}' || exit 0
+    printf '%s' "${2:-}" | grep -Ex '[A-Za-z0-9-]{1,80}' >/dev/null || exit 0
     other=$(holder "${1:-}/${2}.aidc-lease")
     { [ -z "$other" ] || [ "$other" = "$(machine)" ]; } && exit 0
     printf '%s' "$other"

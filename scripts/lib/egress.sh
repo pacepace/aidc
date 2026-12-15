@@ -323,7 +323,7 @@ aidc_egress_names_sync() {
     local s="$1" ct lines c kind host rest
     ct="aidc-${s}-squid"
     if ! docker inspect "$ct" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null \
-            | grep -qx 'AIDC_SQUID_SELF_RESOLVER=1'; then
+            | grep -x 'AIDC_SQUID_SELF_RESOLVER=1' >/dev/null; then
         printf "%s's proxy has no resolver of its own, so it cannot reach its relays (it was made before aidc 2.0.0-beta.13): aidc upgrade %s gives it one\n" "$s" "$s" >&2
         return 1
     fi

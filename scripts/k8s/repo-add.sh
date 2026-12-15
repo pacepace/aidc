@@ -62,7 +62,7 @@ esac
 LISTED_HERE=0
 list_repo() {
     k8s_git_repos_read "$ns" || exit 1
-    printf '%s\n' "$K8S_GIT_REPOS" | grep -qixF -- "$slug" || LISTED_HERE=1
+    printf '%s\n' "$K8S_GIT_REPOS" | grep -ixF -- "$slug" >/dev/null || LISTED_HERE=1
     k8s_git_repos_change "$ns" add "$slug" || exit 1
     info "waiting for the git container to see ${slug} on the list of added repos (up to ${AIDC_K8S_GIT_REPOS_WAIT:-180}s)"
     if ! k8s_git_repos_wait "$ns" "$pod" "$slug"; then

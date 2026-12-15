@@ -17,7 +17,7 @@ fi
 
 # GNU tar guard: BSD tar's `tzf` symlink formatting differs and would mis-audit.
 # The release workflow runs on ubuntu-latest (GNU tar); fail loudly if not.
-if ! tar --version 2>/dev/null | head -n1 | grep -q 'GNU tar'; then
+if ! tar --version 2>/dev/null | head -n1 | grep 'GNU tar' >/dev/null; then
     echo "::error::tarball-audit-extracted.sh requires GNU tar (the workflow runs on ubuntu-latest); refusing to run under a different tar implementation" >&2
     exit 2
 fi

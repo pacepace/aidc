@@ -27,6 +27,9 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 GITCTL="$AIDC_ROOT/gitctl"
+# shellcheck source=lib/linux-only.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/linux-only.sh"
+linux_only_suite "the rules are about the git image's own filesystem (/tmp, /etc, a setgid folder), which another system lays out differently"
 S="$AIDC_ROOT/tests/scratch/gitctl-rules-$$"
 # git never climbs out of the scratch folder into the aidc repo around it: a folder the test has
 # not made a repo yet (or one an interrupted run left half made) must not be taken for it, or

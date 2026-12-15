@@ -173,7 +173,7 @@ do_rate_limited() {
     printf '%s' "$input" | jq -r '[paths(strings) as $p
             | select(($p | last | tostring) | test("error|message|reason|detail"; "i"))
             | getpath($p)] | join(" ")' 2>/dev/null \
-        | grep -Eqi 'weekly|seven[ _-]?day|7[ -]day' && kind=weekly
+        | grep -Ei 'weekly|seven[ _-]?day|7[ -]day' >/dev/null && kind=weekly
     write_json .aidc-limit.json "$(jq -n -c --arg a "$(account_now)" --argjson t "$(date -u +%s)" --arg k "$kind" \
         '{account: $a, at_s: $t, kind: $k}')"
 }

@@ -285,7 +285,7 @@ dk_git_uses_broker() {
     dk_engine_has_subpath || return 1
     [ "$(dk_broker_state 2>/dev/null)" = RUNNING ] && return 0
     docker inspect -f '{{range .Mounts}}{{.Name}}|{{.Destination}} {{end}}' "${DK_GIT_CT:-aidc-git-dev}" 2>/dev/null \
-        | grep -q "${DK_CLAUDE_CONFIG_VOLUME}|/home/git/.claude"
+        | grep "${DK_CLAUDE_CONFIG_VOLUME}|/home/git/.claude" >/dev/null
 }
 
 # The git agent's folder, as the git pod's init steps make it: as root, made and given to the

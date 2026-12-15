@@ -43,7 +43,7 @@ case "$rc" in
 esac
 
 slug="" path=""
-if printf '%s' "$ARG" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$' && [ ! -d "$ARG" ]; then
+if printf '%s' "$ARG" | grep -E '^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$' >/dev/null && [ ! -d "$ARG" ]; then
     slug="$ARG"
     [ "$DELETE_WC" = 0 ] || die "--delete-working-copy needs the working copy's path, not owner/name"
 else

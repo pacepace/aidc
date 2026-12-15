@@ -183,6 +183,8 @@ export HOME="$SCRATCH/home" AIDC_SCRIPTS="$AIDC_ROOT/scripts" K_LOG="$SCRATCH/ku
 # shellcheck source=lib/stub-tools.sh
 . "$SCRIPT_DIR/lib/stub-tools.sh"
 stub_tools "$SCRATCH/bin"
+# The `ip` stub above is asked only where the CLI takes this for Linux (scripts/lib/common.sh).
+stub_uname_linux "$SCRATCH/bin"
 AIDC_VERSION_TAG=$(head -n1 "$AIDC_ROOT/VERSION" | tr -d '\r' | tr '+' '_')
 export AIDC_VERSION_TAG
 cat > "$HOME/.config/aidc/config.yaml" <<'EOF'

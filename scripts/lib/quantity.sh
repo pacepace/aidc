@@ -9,8 +9,8 @@
 # aidc_cpu_milli <quantity>: the CPU quantity in millicores ("2", "1.5", "500m"), or returns 1.
 aidc_cpu_milli() {
     case "$1" in
-        *m) printf '%s' "${1%m}" | grep -Eqx '[1-9][0-9]{0,6}' || return 1; printf '%s' "${1%m}" ;;
-        *) printf '%s' "$1" | grep -Eqx '[0-9]{1,4}(\.[0-9]{1,3})?' || return 1
+        *m) printf '%s' "${1%m}" | grep -Ex '[1-9][0-9]{0,6}' >/dev/null || return 1; printf '%s' "${1%m}" ;;
+        *) printf '%s' "$1" | grep -Ex '[0-9]{1,4}(\.[0-9]{1,3})?' >/dev/null || return 1
            awk -v q="$1" 'BEGIN { m = int(q * 1000 + 0.5); if (m < 1) exit 1; print m }' ;;
     esac
 }
@@ -22,7 +22,7 @@ aidc_cpu_milli() {
 # for Mi in a memory size) and exponents (8e9).
 aidc_memory_bytes() {
     local n u
-    printf '%s' "$1" | grep -Eqx '[0-9]{1,13}(\.[0-9]{1,3})?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?' || return 1
+    printf '%s' "$1" | grep -Ex '[0-9]{1,13}(\.[0-9]{1,3})?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?' >/dev/null || return 1
     n=$(printf '%s' "$1" | sed -E 's/([KMGTPE]i|[kMGTPE])$//') u="${1#"$n"}"
     awk -v n="$n" -v u="$u" 'BEGIN {
         f["Ki"] = 1024; f["Mi"] = 1024^2; f["Gi"] = 1024^3; f["Ti"] = 1024^4; f["Pi"] = 1024^5; f["Ei"] = 1024^6

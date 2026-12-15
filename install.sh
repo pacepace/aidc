@@ -55,10 +55,12 @@ sha256_of() { # file
     fi
 }
 
-# Print the tag of the latest GitHub release.
+# Print the tag of the latest GitHub release. The first match is taken by a filter that reads
+# all its input: one that stops at the match (grep -m1) can close the pipe while curl is still
+# writing, which under pipefail fails the install.
 latest_tag() {
     curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
-        | grep -m1 '"tag_name"' | sed 's/.*"tag_name"[^"]*"\([^"]*\)".*/\1/'
+        | awk '/"tag_name"/ && !seen++' | sed 's/.*"tag_name"[^"]*"\([^"]*\)".*/\1/'
 }
 
 list_tags() {
@@ -74,10 +76,10 @@ published_sha256() { # tag
     for formula in "aidc.rb" "aidc@${major_minor}.rb"; do
         body="$(curl -fsSL "${TAP_RAW}/${formula}" 2>/dev/null || true)"
         [ -n "$body" ] || continue
-        formula_tag="$(printf '%s\n' "$body" | grep -m1 'archive/refs/tags/' \
+        formula_tag="$(printf '%s\n' "$body" | awk '/archive\/refs\/tags\// && !seen++' \
             | sed 's|.*tags/\(v[^"]*\)\.tar\.gz.*|\1|')"
         if [ "$formula_tag" = "$tag" ]; then
-            printf '%s\n' "$body" | grep -m1 '^  sha256 ' \
+            printf '%s\n' "$body" | awk '/^  sha256 / && !seen++' \
                 | sed 's/.*"\([0-9a-f]\{64\}\)".*/\1/'
             return 0
         fi

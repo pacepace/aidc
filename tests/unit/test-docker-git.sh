@@ -143,6 +143,8 @@ export HOME="$SCRATCH/home"
 # shellcheck source=lib/stub-tools.sh
 . "$SCRIPT_DIR/lib/stub-tools.sh"
 stub_tools "$SCRATCH/bin"
+# The mount check after the start is made on Linux only (scripts/docker/lib.sh, dk_git_check_mounts).
+stub_uname_linux "$SCRATCH/bin"
 export D_LOG="$SCRATCH/docker.log" D_STDIN="$SCRATCH/stdin"
 unset XDG_STATE_HOME AIDC_MCP_STATE_HOST AIDC_HOST_HOME AIDC_MCP_MOUNTS
 HOMEP=$(cd "$HOME" && pwd -P)

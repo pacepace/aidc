@@ -54,7 +54,7 @@ if [ "$GB_UP" = 1 ]; then
 fi
 copies=$(printf '%s\n' "$out" | sed -n 's/^storage-copies //p')
 bundles=$(printf '%s\n' "$out" | sed -n 's/^storage-bundles //p')
-if [ "$GB_UP" = 1 ] && printf '%s' "$copies" | grep -Eq '^[0-9]+$'; then
+if [ "$GB_UP" = 1 ] && printf '%s' "$copies" | grep -E '^[0-9]+$' >/dev/null; then
     total=$(( copies + ${bundles:-0} ))
     human() { awk -v b="$1" 'BEGIN { split("B KiB MiB GiB TiB", u); i = 1; while (b >= 1024 && i < 5) { b /= 1024; i++ } printf (i == 1 ? "%d %s" : "%.1f %s"), b, u[i] }'; }
     storage="$(human "$total") (private copies $(human "$copies"), bundles $(human "${bundles:-0}"))"

@@ -66,7 +66,7 @@ mcp_validate_bind_address() {
     # Accept localhost.
     [ "$addr" = "127.0.0.1" ] && return 0
     # Otherwise verify the address belongs to a real host interface.
-    aidc_local_ipv4s | grep -qxF "$addr" && return 0
+    aidc_local_ipv4s | grep -xF "$addr" >/dev/null && return 0
     err "mcp.bind_address '$addr' does not match any host interface."
     err "available interface addresses:"
     aidc_local_ipv4s | sed 's/^/  /' >&2
@@ -76,12 +76,12 @@ mcp_validate_bind_address() {
 # ---- verbs -------------------------------------------------------------------
 
 mcp_start() {
-    if docker ps --filter "name=${CONTAINER}$" --format '{{.Names}}' | grep -qx "$CONTAINER"; then
+    if docker ps --filter "name=${CONTAINER}$" --format '{{.Names}}' | grep -x "$CONTAINER" >/dev/null; then
         info "aidc-mcp already running"
         mcp_status
         return 0
     fi
-    if docker ps -a --filter "name=${CONTAINER}$" --format '{{.Names}}' | grep -qx "$CONTAINER"; then
+    if docker ps -a --filter "name=${CONTAINER}$" --format '{{.Names}}' | grep -x "$CONTAINER" >/dev/null; then
         info "removing stopped container"
         docker rm "$CONTAINER" >/dev/null
     fi
@@ -153,7 +153,7 @@ mcp_start() {
 }
 
 mcp_stop() {
-    if docker ps -a --filter "name=${CONTAINER}$" --format '{{.Names}}' | grep -qx "$CONTAINER"; then
+    if docker ps -a --filter "name=${CONTAINER}$" --format '{{.Names}}' | grep -x "$CONTAINER" >/dev/null; then
         info "stopping $CONTAINER"
         docker rm -f "$CONTAINER" >/dev/null
     else
@@ -177,7 +177,7 @@ mcp_status() {
     printf '  audit dir:   %s\n' "$AUDIT_DIR"
     # From the RUNNING container, not the config: the two differ until a restart.
     if docker inspect "$CONTAINER" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null \
-            | grep -qx 'AIDC_MCP_SESSION_CREATE=true'; then
+            | grep -x 'AIDC_MCP_SESSION_CREATE=true' >/dev/null; then
         printf '  session_create: offered (this server can create sessions; %s is mounted)\n' \
             "$(docker inspect "$CONTAINER" --format '{{range .Config.Env}}{{println .}}{{end}}' \
                 2>/dev/null | sed -n 's/^AIDC_HOST_HOME=//p' | head -1)"
@@ -214,7 +214,7 @@ mcp_token() {
             tok=$(aidc_mcp_token_new) || exit 1
             aidc_mcp_token_file_write "$tok" || exit 1
             info "wrote new token to $TOKEN_FILE"
-            if docker ps --filter "name=${CONTAINER}$" --format '{{.Names}}' | grep -qx "$CONTAINER"; then
+            if docker ps --filter "name=${CONTAINER}$" --format '{{.Names}}' | grep -x "$CONTAINER" >/dev/null; then
                 info "restarting $CONTAINER to pick up the new token"
                 docker restart "$CONTAINER" >/dev/null
             fi

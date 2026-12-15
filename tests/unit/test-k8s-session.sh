@@ -675,6 +675,7 @@ mkdir -p "$SCRATCH/lo-bin"
 printf '#!/bin/sh\n[ "$2" = self.example.org ] && { echo "127.0.1.1 STREAM self.example.org"; exit 0; }\nPATH=$(printf "%%s" "$PATH" | sed "s|[^:]*lo-bin:||"); exec getent "$@"\n' > "$SCRATCH/lo-bin/getent"
 printf '#!/bin/sh\ncase "$*" in "-4 route get "*) echo "$4 via 10.0.23.1 dev eth0 src 10.0.23.7 uid 1000" ;; "-4 -o addr show") echo "2: eth0    inet 10.0.23.7/24 brd 10.0.23.255 scope global eth0" ;; esac\n' > "$SCRATCH/lo-bin/ip"
 chmod +x "$SCRATCH/lo-bin/getent" "$SCRATCH/lo-bin/ip"
+stub_uname_linux "$SCRATCH/lo-bin"
 out=$(PATH="$SCRATCH/lo-bin:$PATH" K_API_SERVER=https://192.0.2.20:6443 run create demo --backend kubernetes --egress-tcp self.example.org:443)
 assert_has "a declared relay to a name for this machine (loopback in /etc/hosts): made, not refused" "session demo is ready" "$out"
 assert_has "...to the address the cluster reaches this machine at" "TCP:10.0.23.7:443" "$(cat "$K_APPLIED")"

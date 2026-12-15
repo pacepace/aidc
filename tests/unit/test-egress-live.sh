@@ -86,7 +86,7 @@ egress() {
     local audit="$1" out rc=0
     shift
     : > "$SCRATCH/log"
-    out=$(env -i PATH="$SCRATCH/bin:/usr/bin:/bin" HOME="$SCRATCH/home" \
+    out=$(env -i PATH="$SCRATCH/bin:$PATH" HOME="$SCRATCH/home" \
         AIDC_ROOT="$AIDC_ROOT" AIDC_SCRIPTS="$AIDC_ROOT/scripts" AIDC_VERSION_TAG=v0.0.0 \
         FAKE_LOG="$SCRATCH/log" FAKE_AUDIT="$audit" FAKE_PORTS="${FAKE_PORTS:-5432}" \
         FAKE_JOIN_OK="${FAKE_JOIN_OK:-}" FAKE_TARGETS="$SCRATCH/targets" FAKE_NO_NAMES="${FAKE_NO_NAMES:-}" \
@@ -121,6 +121,7 @@ echo "=== aidc egress: a domain relay, and squid's resolver told (owner ruling 2
 printf '#!/bin/sh\ncase "$2" in sites.example.org) echo "10.9.9.9 STREAM $2" ;; db.example.org) echo "10.9.9.10 STREAM $2" ;; self.example.org) echo "127.0.1.1 STREAM $2" ;; *) exit 2 ;; esac\n' > "$SCRATCH/bin/getent"
 printf '#!/bin/sh\n[ "$1 $2 $3" = "-4 route get" ] && echo "$4 via 10.9.9.254 dev eth0 src 10.9.9.1 uid 1000"\n' > "$SCRATCH/bin/ip"
 chmod +x "$SCRATCH/bin/getent" "$SCRATCH/bin/ip"
+stub_uname_linux "$SCRATCH/bin"
 got=$(FAKE_JOIN_OK=1 egress /audit s1 add '*.sites.example.org:443')
 eq "a domain relay is added" "0" "${got%%|*}"
 log=$(cat "$SCRATCH/log")

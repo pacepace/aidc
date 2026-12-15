@@ -118,7 +118,7 @@ cred_added() {
     else out=$(AIDC_GITCTL_ROLE=run bash "$self" has-copy "$1" 2>&1 </dev/null) || rc=$?; fi
     # The answer is gitrun's "yes" line and its exit status; anything else sudo printed (a
     # warning) is neither the answer nor the reason.
-    if [ "$rc" = 0 ] && printf '%s\n' "$out" | grep -qx yes; then return 0; fi
+    if [ "$rc" = 0 ] && printf '%s\n' "$out" | grep -x yes >/dev/null; then return 0; fi
     why=$(printf '%s\n' "$out" | sed -n 's/^gitctl: refused: //p' | tail -n1)
     [ -n "$why" ] || why="cannot tell whether ${1} is one of the user's repos (gitrun did not answer): nothing done"
     die "$why"

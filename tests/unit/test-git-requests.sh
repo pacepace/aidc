@@ -780,7 +780,11 @@ reset_calls
 OUT=$(AIDC_GH_WAIT=15 bash "$GH" api repos/o/r/issues/12 2>&1); RC=$?
 assert_eq "and when the first stops, the second takes over" "0|1" "$RC|$(calls | grep -c 'api GET repos/o/r/issues/12')"
 kill "$w2" 2>/dev/null; wait "$w2" 2>/dev/null
+# shellcheck source=lib/linux-only.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/linux-only.sh"
+if linux_only "the time a call takes (${ms} ms each here; the bound is the image's)"; then
 assert_eq "ten issue calls in a row, against the running watcher: under half a second each (${ms} ms each)" yes "$([ "$ms" -lt 500 ] && echo yes || echo no)"
+fi
 reset_calls
 watching 6; OUT=$(AIDC_SESSION=git AIDC_GIT_TOKEN="" AIDC_GH_WAIT=15 bash "$GH" issue comment 12 -b "From the agent." 2>&1); RC=$?; wait
 assert_eq "the git agent's own issue write runs at once as well (no token: ask mode holds no issue call)" "0" "$RC"

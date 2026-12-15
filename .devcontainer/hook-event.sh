@@ -53,7 +53,7 @@ rm -f -- "$tmp" 2>/dev/null
 # see only this session's conversations.
 own="$(dirname -- "$dir")/own-transcripts"
 tname=$(printf '%s' "$event" | jq -r '.transcript_path // "" | split("/") | last' 2>/dev/null) || tname=""
-if printf '%s' "$tname" | grep -Eqx '[A-Za-z0-9-]{1,100}\.jsonl' && ! grep -qxF -- "$tname" "$own" 2>/dev/null; then
+if printf '%s' "$tname" | grep -Ex '[A-Za-z0-9-]{1,100}\.jsonl' >/dev/null && ! grep -qxF -- "$tname" "$own" 2>/dev/null; then
     printf '%s\n' "$tname" >> "$own" 2>/dev/null
 fi
 

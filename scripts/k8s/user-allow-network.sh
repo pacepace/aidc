@@ -64,8 +64,8 @@ fi
 if why=$(k8s_network_refusal "$TARGET"); then die "refusing ${TARGET}: ${why}"; fi
 have=$(k8s_kubectl get namespace "$TARGET" "$ns" --ignore-not-found -o name --request-timeout=10s) \
     || die "the cluster did not answer"
-printf '%s\n' "$have" | grep -qx "namespace/${ns}" || die "${USER_NAME} is not a user here (no ${ns}): aidc user add ${USER_NAME}"
-printf '%s\n' "$have" | grep -qx "namespace/${TARGET}" || die "there is no namespace ${TARGET}"
+printf '%s\n' "$have" | grep -x "namespace/${ns}" >/dev/null || die "${USER_NAME} is not a user here (no ${ns}): aidc user add ${USER_NAME}"
+printf '%s\n' "$have" | grep -x "namespace/${TARGET}" >/dev/null || die "there is no namespace ${TARGET}"
 { k8s_render_network_clusterrole; k8s_render_network_access "$USER_NAME" "$TARGET"; } | k8s_kubectl apply -f - >&2
 info "${USER_NAME} may give their sessions ${TARGET}: aidc create --network ${TARGET}, aidc network <s> add ${TARGET}"
 info "  (a RoleBinding ${rb} in ${TARGET}: list its Services, nothing else; aidc user allow-network ${USER_NAME} ${TARGET} --remove takes it back)"

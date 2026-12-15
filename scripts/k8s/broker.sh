@@ -53,7 +53,7 @@ k8s_broker_start() {
     applied=$(k8s_render_broker "$sel" | k8s_kubectl apply -f -) \
         || { err "could not apply the Claude account broker"; return 1; }
     printf '%s\n' "$applied" >&2
-    if printf '%s\n' "$applied" | grep -q "^deployment.apps/${K8S_BROKER_NAME} unchanged"; then
+    if printf '%s\n' "$applied" | grep "^deployment.apps/${K8S_BROKER_NAME} unchanged" >/dev/null; then
         info "restarting it, so it runs the image now in the registry (its accounts are kept)"
         k8s_kubectl -n "$ns" rollout restart "deployment/${K8S_BROKER_NAME}" >&2 \
             || { err "could not restart the Claude account broker"; return 1; }

@@ -7,7 +7,7 @@ set -euo pipefail
 # shellcheck source=backend.sh
 . "$AIDC_SCRIPTS/git/backend.sh"
 [ $# -le 1 ] || die "usage: aidc git requests [<id>]"
-if [ $# = 1 ]; then printf '%s' "$1" | grep -Eq '^[0-9a-f]{32}$' || die "${1}: not a request id"; fi
+if [ $# = 1 ]; then printf '%s' "$1" | grep -E '^[0-9a-f]{32}$' >/dev/null || die "${1}: not a request id"; fi
 gb_require
 gb_target
 if [ $# = 1 ]; then

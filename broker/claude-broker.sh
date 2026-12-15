@@ -78,7 +78,7 @@ now_s() { date -u +%s; }
 # valid_name <name>: an account or session name: lower-case letters, digits and dashes, as a
 # Kubernetes name is (it is a folder name here, so nothing that could leave the folder).
 valid_name() {
-    printf '%s' "$1" | grep -Eqx '[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+    printf '%s' "$1" | grep -Ex '[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?' >/dev/null
 }
 
 # A session's folder is the session's to write, and a session may be prompt-injected
@@ -244,8 +244,8 @@ LIMIT_WEEKLY_RE='weekly|seven[ _-]?day|7[ -]day'
 # weekly limit, by the hook's pattern, or a session or rate limit), not for a login it could not
 # use.
 limit_refusal() {
-    printf '%s' "$1" | grep -Eqi 'limit' || return 1
-    printf '%s' "$1" | grep -Eqi "${LIMIT_WEEKLY_RE}|(hit|reached|exceeded).{0,40}limit|limit.{0,20}(reached|resets|exceeded)|usage limit|rate limit"
+    printf '%s' "$1" | grep -Ei 'limit' >/dev/null || return 1
+    printf '%s' "$1" | grep -Ei "${LIMIT_WEEKLY_RE}|(hit|reached|exceeded).{0,40}limit|limit.{0,20}(reached|resets|exceeded)|usage limit|rate limit" >/dev/null
 }
 
 # renew <account>: Claude Code refreshes the account's token when it is within the margin of

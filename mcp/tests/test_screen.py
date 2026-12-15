@@ -209,8 +209,9 @@ def test_labelled_rules_bound_the_box(rule):
 
 
 # The top rule of a session's input box as tmux showed it, 80 columns wide (live, 2026-12-15,
-# Claude Code 2.1.347): the conversation was named after its first prompt, an orchestrator's.
-LONG_NAME_RULE = " [Sent through aidc by Aria (an agent), from conversation 01a25c0b-b4a9-7531-… ─"
+# Claude Code 2.1.347): the conversation was named after its first prompt, an orchestrator's
+# (the agent's name and the conversation id replaced, at their own lengths).
+LONG_NAME_RULE = " [Sent through aidc by Nemo (an agent), from conversation 01234567-89ab-7cde-… ─"
 
 
 def test_a_name_too_long_for_the_rule_still_bounds_the_box():

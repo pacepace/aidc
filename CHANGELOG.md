@@ -22,6 +22,13 @@ Each release also has full notes on the [GitHub releases page](https://github.co
   taken to be in the session too); `aidc sync push-settings --skip-hooks` pushes the template
   without such hooks, naming each. A path written with this machine's home is pushed as
   `~/.claude/...`, and a script the sync has not delivered yet is named after the push.
+- **The account broker no longer opens a name in a session's folder for writing.** Its temp
+  files were made inside the session's own folder, where a prompt-injected session could swap
+  one for a link to an account's stored login, and the write would have overwritten that login
+  (damaging it, not leaking it). They are now made in a folder of the broker's own on the same
+  volume and renamed into place. A session's usage report, limit event and the files the broker
+  compares before writing are each read by one open that refuses a link and does not wait on a
+  pipe, so a pipe left there cannot stall a pass (#106).
 
 ## [2.0.0-beta.20] - 2026-12-14
 The twentieth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,

@@ -621,6 +621,64 @@ broker use b >/dev/null 2>&1
 assert_eq "the git agent's .claude.json stays its own file (its Claude runs as another user)" "uuid-old" \
     "$(jq -r '.oauthAccount.accountUuid' "$BROKER_ACCESS/git/.claude.json")"
 
+echo "== a session's folder is the session's: no name in it is trusted between two steps (#106)"
+# A prompt-injected session can turn any name in its folder into a link or a pipe at any moment.
+# If the broker made its temp file there, the name could become a link to an account's
+# credentials before the write, which would then overwrite that login.
+fresh 28 '{"accounts":[{"name":"a","switch_at":90},{"name":"b","switch_at":90}]}'
+broker login a >/dev/null 2>&1; broker login b >/dev/null 2>&1
+cat > "$SCRATCH/bin/mktemp" <<'STUB_MKTEMP_r7'
+#!/bin/sh
+printf '%s\n' "$*" >> "$MKTEMP_LOG"
+PATH="$REAL_PATH" exec mktemp "$@"
+STUB_MKTEMP_r7
+chmod +x "$SCRATCH/bin/mktemp"
+export MKTEMP_LOG="$W/mktemp.log" REAL_PATH="$PATH"
+: > "$MKTEMP_LOG"
+PATH="$SCRATCH/bin:$PATH" broker session s1 2>/dev/null
+PATH="$SCRATCH/bin:$PATH" broker pass 2>/dev/null
+rm -f "$SCRATCH/bin/mktemp"
+assert_eq "(the session got its account)" "a" "$(cat "$BROKER_ACCESS/s1/.aidc-account")"
+assert_has "(the broker's temp files were seen)" ".aidc-account." "$(cat "$MKTEMP_LOG")"
+assert_eq "no temp file is ever made inside a session's folder" "" "$(grep -F "$BROKER_ACCESS/s1/" "$MKTEMP_LOG")"
+assert_eq "none is left behind where they are made" "" "$(find "$BROKER_ACCESS/.broker-staging" -type f 2>/dev/null)"
+assert_eq "the folder they are made in is no session" "" "$(broker list --json 2>/dev/null | grep -F broker-staging)"
+touch -d '20 minutes ago' "$BROKER_ACCESS/.broker-staging/.credentials.json.dead"
+broker pass 2>/dev/null
+assert_eq "a temp file a killed pass left is removed by a later one" "no" \
+    "$([ -e "$BROKER_ACCESS/.broker-staging/.credentials.json.dead" ] && echo yes || echo no)"
+# What the session wrote is read by one open that refuses a link: a report or a limit event
+# that is a link to a file elsewhere is not the session's, and is not acted on.
+jq -n -c --argjson t "$(date +%s)" '{account: "a", seven_day: 100, resets_at: null, at_s: $t, judged: "call_time"}' > "$W/elsewhere-usage.json"
+ln -s "$W/elsewhere-usage.json" "$BROKER_ACCESS/s1/.aidc-usage.json"
+broker pass 2>/dev/null
+assert_eq "a usage report that is a link is not read" "a" "$(cat "$BROKER_ACCESS/s1/.aidc-account")"
+rm -f "$BROKER_ACCESS/s1/.aidc-usage.json"
+sleep 1
+printf '{"account":"a","at_s":%s,"kind":"weekly"}\n' "$(date +%s)" > "$W/elsewhere-limit.json"
+ln -s "$W/elsewhere-limit.json" "$BROKER_ACCESS/s1/.aidc-limit.json"
+broker pass 2>/dev/null
+assert_eq "a limit event that is a link is not read" "a" "$(cat "$BROKER_ACCESS/s1/.aidc-account")"
+rm -f "$BROKER_ACCESS/s1/.aidc-limit.json"
+# A name the broker writes, made a link to an account's login: the rename replaces the link.
+rm -f "$BROKER_ACCESS/s1/.aidc-account"
+ln -s "$BROKER_HOME/accounts/b/.credentials.json" "$BROKER_ACCESS/s1/.aidc-account"
+broker pass 2>/dev/null
+assert_eq "a written name that is a link is replaced, not written through" "file|a" \
+    "$([ -L "$BROKER_ACCESS/s1/.aidc-account" ] && echo link || echo file)|$(cat "$BROKER_ACCESS/s1/.aidc-account")"
+assert_eq "...and the account's login it pointed at is untouched" "rt-b" \
+    "$(jq -r '.claudeAiOauth.refreshToken' "$BROKER_HOME/accounts/b/.credentials.json")"
+# Pipes with no writer, at every name the broker reads there: an open that waited would hold
+# the pass (and so every session's credentials) up for ever.
+for f in .aidc-usage.json .aidc-limit.json .aidc-account .credentials.json .aidc-notice; do
+    rm -f "$BROKER_ACCESS/s1/$f"; mkfifo "$BROKER_ACCESS/s1/$f"
+done
+out=$(timeout 30 bash "$AIDC_ROOT/broker/claude-broker.sh" pass 2>&1; echo "rc=$?")
+assert_not_has "pipes at the names the broker reads do not hold the pass up" "rc=124" "$out"
+assert_eq "...and the names it writes are files again, with the session's account" "file|file|a" \
+    "$([ -f "$BROKER_ACCESS/s1/.credentials.json" ] && [ ! -p "$BROKER_ACCESS/s1/.credentials.json" ] && echo file)|$([ -p "$BROKER_ACCESS/s1/.aidc-account" ] && echo pipe || echo file)|$(timeout 5 cat "$BROKER_ACCESS/s1/.aidc-account")"
+rm -f "$BROKER_ACCESS/s1/.aidc-usage.json" "$BROKER_ACCESS/s1/.aidc-limit.json" "$BROKER_ACCESS/s1/.aidc-notice"
+
 echo
 echo "claude-broker: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

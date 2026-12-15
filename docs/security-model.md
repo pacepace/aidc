@@ -240,6 +240,12 @@ A cluster user's Claude accounts are held by their account broker, one pod in th
 - A session mounts only its own folder of `claude-config` (its Claude config dir); it cannot
   read or write another session's credentials, and what it writes there (its usage report, a
   rate limit) can only move the user's own accounts along their own cycle.
+- A name in a session's folder is never trusted between two of the broker's steps: a session
+  can make any of them a symbolic link or a pipe. The broker reads one by a single open that
+  refuses a link, does not wait on a pipe and stops at a few megabytes, makes its temp files in a folder of its own that
+  no session mounts, and puts a file in place by rename, which replaces a link rather than
+  writing through it. So a session cannot make the broker copy an account's login into its
+  folder, overwrite one, or hold a pass up for more than seconds.
 - The broker reaches no cluster API (no token) and nothing inside the cluster; it may reach
   public addresses on 443 and Quad9, where Claude's login and renewal go. Nothing may connect to
   it. Every login and renewal is Claude Code's own, run in it.

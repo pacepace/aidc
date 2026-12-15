@@ -44,7 +44,8 @@
 # reaches its limit (a session hit the weekly limit, or its weekly usage is 100%; not its switch_at,
 # which governs the shared order), it moves on to the next account in the order that is not.
 #
-# Files are written by temp then rename in the same folder; state.json is the broker's own
+# Files are written by temp then rename (a session's from a folder of the broker's own, never
+# from inside the session's: stage_dir); state.json is the broker's own
 # record (active, waiting switch, sessions' own accounts, per account: renewal, usage seen, rate
 # limit).
 set -uo pipefail
@@ -80,10 +81,43 @@ valid_name() {
     printf '%s' "$1" | grep -Ex '[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?' >/dev/null
 }
 
-# write_file <path> <mode> : stdin to <path> by temp then rename in its folder.
+# A session's folder is the session's to write, and a session may be prompt-injected
+# (docs/security-model.md): any name in it can become a symbolic link or a pipe between two of
+# the broker's steps. So the broker opens no name there for writing (stage_dir), and reads one
+# only by a single open that refuses a link and does not wait on a pipe (read_session_file).
+
+# stage_dir <path>: the folder <path>'s temp file is made in. For a file of a session's folder
+# it is a folder of the broker's own beside the sessions' (same volume, so the rename is one
+# step; no session mounts it, each mounting its own folder alone): a temp name inside the
+# session's folder could be swapped for a link to an account's credentials, which the write
+# would then follow. Its name starts with a dot, which no session's name can (valid_name).
+# Anything else is written in its own folder, which only the broker can write.
+STAGING="${BROKER_ACCESS}/.broker-staging"
+stage_dir() {
+    case "$1" in
+        "${BROKER_ACCESS}"/*)
+            [ ! -L "$STAGING" ] || rm -f -- "$STAGING"
+            [ -d "$STAGING" ] || mkdir -m 0700 -- "$STAGING" || return 1
+            printf '%s' "$STAGING" ;;
+        *) dirname -- "$1" ;;
+    esac
+}
+
+# read_session_file <path>: a file of a session's folder on stdout, non-zero when it cannot be
+# read. A symbolic link is refused, a pipe with no writer reads as empty, no more than 4 MiB is
+# read (the largest of these files, Claude's .claude.json, is well under 1 MiB; a session could
+# leave one of any size, or a pipe it keeps writing to, and what is read is held in memory), and
+# nothing waits longer than five seconds. A file cut short is not valid JSON and matches nothing,
+# so it is not acted on.
+read_session_file() {
+    timeout 5 dd if="$1" iflag=nofollow,nonblock bs=65536 count=64 status=none 2>/dev/null
+}
+
+# write_file <path> <mode> : stdin to <path> by temp (stage_dir) then rename. The rename
+# replaces the name itself, so a link or a pipe a session left there is not followed.
 write_file() {
     local path="$1" mode="$2" dir tmp
-    dir=$(dirname -- "$path")
+    dir=$(stage_dir "$path") || return 1
     tmp=$(mktemp "${dir}/.$(basename -- "$path").XXXXXX") || return 1
     # -T: a name a session made a folder is refused, never written into.
     if cat > "$tmp" && chmod "$mode" "$tmp" && mv -fT -- "$tmp" "$path"; then
@@ -291,18 +325,16 @@ renew() {
 # "call_time" when the wrapper saw the numbers' API call begin after the broker named that
 # account (claude-usage.sh: the entry the call answers is later than .aidc-account), else "".
 usage_reports() {
-    local d f now fresh n
+    local f now fresh n
     now=$(now_s) fresh="$BROKER_USAGE_FRESH_S"
     while IFS= read -r n; do
         [ -n "$n" ] || continue
-        d="${BROKER_ACCESS}/${n}" f="${BROKER_ACCESS}/${n}/.aidc-usage.json"
-        [ -f "$f" ] && [ ! -L "$f" ] || continue
-        jq -c --arg s "$n" --argjson now "$now" --argjson fresh "$fresh" '
+        f="${BROKER_ACCESS}/${n}/.aidc-usage.json"
+        read_session_file "$f" | jq -c --arg s "$n" --argjson now "$now" --argjson fresh "$fresh" '
             select(type == "object" and (.at_s | type) == "number" and ($now - .at_s) <= $fresh
                    and (.seven_day | type) == "number" and (.account | type) == "string" and .account != "")
             | {session: $s, account, seven_day, resets_at: (.resets_at // null), at_s,
-               judged: (if .judged == "call_time" then "call_time" else "" end)}' \
-            "$f" 2>/dev/null
+               judged: (if .judged == "call_time" then "call_time" else "" end)}' 2>/dev/null
     done < <(sessions)
 }
 
@@ -315,11 +347,10 @@ rate_limited_since() {
     while IFS= read -r n; do
         [ -n "$n" ] || continue
         f="${BROKER_ACCESS}/${n}/.aidc-limit.json"
-        [ -f "$f" ] && [ ! -L "$f" ] || continue
-        jq -c --arg s "$n" --argjson since "$since" '
+        read_session_file "$f" | jq -c --arg s "$n" --argjson since "$since" '
             select((.at_s | type) == "number" and .at_s > $since and (.account | type) == "string"
                    and .account != "")
-            | {session: $s, account, at_s, kind: (if .kind == "weekly" then "weekly" else "rate" end)}' "$f" 2>/dev/null
+            | {session: $s, account, at_s, kind: (if .kind == "weekly" then "weekly" else "rate" end)}' 2>/dev/null
     done < <(sessions)
 }
 
@@ -619,7 +650,7 @@ write_identity() {
     [ "$name" != "$BROKER_GIT_SESSION" ] || return 0
     src="${ACCOUNTS}/${account}/.claude.json" dst="${dir}/.claude.json"
     [ -f "$src" ] || return 0
-    cur=$(timeout 10 dd if="$dst" iflag=nofollow,nonblock status=none 2>/dev/null) || return 0
+    cur=$(read_session_file "$dst") || return 0
     [ -n "$cur" ] || return 0
     printf '%s' "$cur" | jq -e --slurpfile a "$src" '
         . as $s
@@ -637,9 +668,9 @@ write_identity() {
 
 # _write_if_changed <path> <mode>: stdin to <path> by rename unless it holds that already.
 _write_if_changed() {
-    local path="$1" mode="$2" new
+    local path="$1" mode="$2" new cur
     new=$(cat)
-    if [ -f "$path" ] && [ ! -L "$path" ] && [ "$(cat -- "$path" 2>/dev/null)" = "$new" ]; then
+    if cur=$(read_session_file "$path") && [ "$cur" = "$new" ]; then
         return 0
     fi
     printf '%s\n' "$new" | write_file "$path" "$mode"
@@ -669,6 +700,8 @@ locked() {
 do_pass() {
     local n bad=0
     STATE_FAILED=0
+    # A temp file a killed pass left behind (passes hold the lock, so none this old is in use).
+    [ ! -d "$STAGING" ] || find "$STAGING" -type f -mmin +10 -delete 2>/dev/null
     while IFS= read -r n; do
         [ -n "$n" ] && renew "$n"
     done < <(logged_in_accounts)

@@ -289,8 +289,10 @@ aidc_fetch() {
     [ $# = 0 ] || die "usage: gh aidc fetch"
     need_folder; need_repo
     submit fetch
-    finish "$ID" read || exit 1
-    field message
+    # Finished as a change is: a fetch still running after the wait is said so, with its id,
+    # and not as a read with no answer, whose "try again" would start a second fetch.
+    finish "$ID" change || exit 1
+    [ "$(field state)" != "done" ] || field message
 }
 
 # number_for ARG: a PR number for <number>, <branch> or nothing (the current branch).

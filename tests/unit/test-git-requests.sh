@@ -31,11 +31,13 @@ assert_eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (want '$2', got 
 assert_has() { case "$3" in *"$2"*) pass "$1" ;; *) fail "$1 (no '$2' in: $(printf '%s' "$3" | tail -5))" ;; esac; }
 assert_not_has() { case "$3" in *"$2"*) fail "$1 ('$2' in: $(printf '%s' "$3" | tail -5))" ;; *) pass "$1" ;; esac; }
 
-# Stub gitctl: logs each call (%q words) to gitctl.log; G_FAIL=<verb> makes that verb fail.
+# Stub gitctl: logs each call (%q words) to gitctl.log; G_FAIL=<verb> makes that verb fail,
+# G_SLOW=<verb> makes it take four seconds.
 cat > "$S/bin/gitctl" <<'STUB'
 #!/usr/bin/env bash
 d=$(dirname "$0")
 { printf '%q ' "$@"; echo; } >> "$d/gitctl.log"
+[ "${G_SLOW:-}" = "$1" ] && sleep 4
 [ "${G_FAIL:-}" = "$1" ] && { echo "${G_MSG:-gitctl: refused: no GitHub login (gitctl login)}" >&2; exit 1; }
 case "$1" in
     push) echo "pushed $3 $(git -C "$2" rev-parse "refs/heads/$3")" ;;
@@ -824,6 +826,18 @@ reset_calls; watching 8; OUT=$(AIDC_GH_WAIT=15 bash "$GH" aidc fetch 2>&1); RC=$
 unset G_FAIL
 assert_eq "a fetch that failed exits 1" 1 "$RC"
 assert_has "...with the git container's reason" "no GitHub login" "$OUT"
+# A fetch of a large repository outlasts the wait: the request is still running, which is not
+# a failure and not a reason to ask again.
+export G_SLOW=fetch
+reset_calls; watching 8; OUT=$(AIDC_GH_WAIT=2 bash "$GH" aidc fetch 2>&1); RC=$?
+unset G_SLOW
+assert_eq "a fetch still running when the wait ends exits 0" 0 "$RC"
+assert_has "...saying the git container is running it, with the request's id" "requested; the git container is running it (request " "$OUT"
+assert_not_has "...not to try again (that would queue a second fetch)" "try again" "$OUT"
+assert_not_has "...and not that it fetched" "fetched" "$OUT"
+sid=$(printf '%s' "$OUT" | grep -Eo '[0-9a-f]{32}' | head -n1)
+wait
+ghs aidc request "$sid"; assert_has "gh aidc request shows it once it is done" "fetched o/r" "$OUT"
 ghs aidc fetch origin; assert_eq "it takes no argument (origin, all its branches)" "1|gh: usage: gh aidc fetch" "$RC|$OUT"
 OUT=$(env -u AIDC_GIT_REQUESTS bash "$GH" aidc fetch 2>&1); RC=$?
 assert_eq "with no git container it fails" 1 "$RC"
@@ -851,11 +865,11 @@ done
 assert_eq "the image names the helper for GitHub only" "$S/bin/git-credential-aidc" \
     "$(GIT_CONFIG_SYSTEM="$S/sysgit-cred" git config --system --get credential.https://github.com.helper)"
 OUT=$(cd "$P" && printf 'protocol=https\nhost=github.com\n\n' | GIT_CONFIG_SYSTEM="$S/sysgit-cred" GIT_CONFIG_GLOBAL=/dev/null \
-    GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= SSH_ASKPASS= timeout 20 git credential fill 2>&1); RC=$?
+    GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' SSH_ASKPASS='' timeout 20 git credential fill 2>&1); RC=$?
 assert_has "git, asked for a GitHub login, shows the session what to do" "gh aidc fetch" "$OUT"
 assert_eq "...and still gets no login" "failed" "$([ "$RC" != 0 ] && echo failed || echo ok)"
 OUT=$(cd "$P" && printf 'protocol=https\nhost=example.com\n\n' | GIT_CONFIG_SYSTEM="$S/sysgit-cred" GIT_CONFIG_GLOBAL=/dev/null \
-    GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= SSH_ASKPASS= timeout 20 git credential fill 2>&1)
+    GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' SSH_ASKPASS='' timeout 20 git credential fill 2>&1)
 assert_not_has "another host's login is none of the helper's business" "aidc:" "$OUT"
 
 echo ""
@@ -868,10 +882,12 @@ md=$(cat "$AIDC_ROOT/.devcontainer/session-CLAUDE.md")
 help=$(bash "$GH" --help 2>&1)
 # Instructions that name a command the stand-in does not do would send every session's agent
 # to a refusal: each one named there is one gh --help lists.
-for c in "gh aidc fetch" "gh aidc push" "gh pr create" "gh pr merge" "gh pr view" "gh pr list" "gh pr status" "gh repo view" "gh aidc request"; do
-    assert_has "the instructions name ${c}" "\`${c}" "$md"
-    assert_has "...which the stand-in does" "$c" "$help"
-done
+named=$(printf '%s\n' "$md" | grep -o '`gh [a-z][a-z]*\( [a-z][a-z]*\)\{0,1\}' | tr -d '`' | grep -v '^gh$' | sort -u)
+assert_eq "the instructions name the stand-in's commands (the list is read from them)" 11 "$(printf '%s\n' "$named" | grep -c .)"
+while IFS= read -r c; do
+    assert_has "the stand-in does what the instructions name: ${c}" "$c" "$help"
+done <<<"$named"
+assert_has "the fetch is among them" "gh aidc fetch" "$named"
 assert_has "they say a session's own fetch of a private repository fails" "git fetch" "$md"
 assert_has "...and that no login here is by design" "by design" "$md"
 assert_not_has "they name no private repository or person" "pace" "$(printf '%s' "$md" | tr '[:upper:]' '[:lower:]')"

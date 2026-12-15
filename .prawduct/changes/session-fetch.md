@@ -33,6 +33,13 @@ user fetches on the host). A public repo never reaches it.
 image: the session's managed instructions, about git only. A test holds each command it names
 to the stand-in's own `gh --help`.
 
+The smoke suite holds the real path on both backends' harnesses: the holder's `gitctl unpushed`
+is traced switching to `gitwc` on Docker, and in a real session `gh aidc fetch` is run at once
+in ask mode, a login asked of the session's git names it, and the managed instructions are in
+the image. Run on images built from this branch the suite passes; on the released images those
+four checks fail. `gh aidc fetch` waits as a change does, since a fetch can be slow, and its
+"try again" advice is only for a request the holder never took.
+
 GIT-02 is amended (owner ruling 2026-12-15): the session's own git still reaches nothing.
 
 Seen live 2026-12-15: a cluster session's agent took its failed fetch for broken auth and asked

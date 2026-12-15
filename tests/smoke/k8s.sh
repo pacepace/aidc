@@ -76,6 +76,8 @@ sg_in() { k8s_kubectl -n "$NS" exec "$POD" -c dev -- sudo -E -H -u vscode bash -
 # shellcheck disable=SC2329  # called by git.sh
 sg_git() { k8s_kubectl -n "$NS" exec deploy/git -c git -- "$@" </dev/null; }
 # shellcheck disable=SC2329  # called by git.sh
+sg_holder() { k8s_kubectl -n "$NS" exec deploy/git -c gitreq -- "$@" </dev/null; }
+# shellcheck disable=SC2329  # called by git.sh
 sg_make_gh_wc() {
     "$AIDC" repo add "$AIDC_SMOKE_GIT_REPO" --path "$SG_GH_WC_PATH" --backend kubernetes </dev/null >&2 || return 1
     printf '%s' "$SG_GH_WC_PATH"

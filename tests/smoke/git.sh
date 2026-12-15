@@ -97,6 +97,14 @@ sg_part_gitwc() {
         assert "and refuses any other verb as gitwc (${out:0:80})" \
             "printf '%s' \"\$out\" | grep -q 'does not run as gitwc'"
         assert "the agent's own gitctl unpushed switches to gitwc and works" "sg_git gitctl unpushed '${SG_WC}'"
+        # The request holder's working-copy verbs take the same switch (a session's fetch
+        # request, the tidy after a merge): it cannot write files that are only the user's
+        # either. Seen in the trace, since on a host whose files are group-writable the verb
+        # works without the switch too.
+        out=$(sg_holder bash -x "$ctl" unpushed "$SG_WC" --asked-by 00000000000000000000000000000000 2>&1 || true)
+        assert "the request holder's gitctl unpushed switches to gitwc" \
+            "printf '%s' \"\$out\" | grep -q 'exec sudo -n -u gitwc'"
+        assert "and works" "printf '%s' \"\$out\" | grep -qx 'end'"
     fi
     out=$(sg_git sudo -n -u gitwc /bin/sh -c id 2>&1 || true)
     assert "the sudo rule allows gitctl only, nothing else as gitwc" \
@@ -123,6 +131,16 @@ sg_part_requests() {
         "sg_in \"cd '${SG_WC}' && git worktree add -q -b '${SG_BRANCH}' '${SG_WT}' HEAD && cd '${SG_WT}' && echo smoke > aidc-smoke.txt && git add aidc-smoke.txt && git commit -q -m 'aidc smoke'\""
     assert "git push explains: ask the git container with gh pr create" \
         "sg_in_has 'gh pr create' \"cd '${SG_WT}' && git push origin '${SG_BRANCH}'\""
+
+    # A fetch changes nothing on GitHub, so it runs at once in every mode (this session is in
+    # ask): the request reaches gitctl and is answered, done or refused, never left waiting.
+    sg_request "AIDC_GH_WAIT=60" aidc fetch
+    assert "gh aidc fetch is run at once in ask mode, never waiting for approval (${SG_OUT:0:100})" \
+        "! printf '%s' \"\$SG_OUT\" | grep -q 'waiting for approval' && printf '%s' \"\$SG_OUT\" | grep -Eq 'fetched |the git container failed request'"
+    assert "a GitHub login asked of the session's git says to use gh aidc fetch" \
+        "sg_in_has 'gh aidc fetch' 'echo url=https://github.com | GIT_TERMINAL_PROMPT=0 git credential fill'"
+    assert "the session's Claude is given the git instructions at start (the image's managed CLAUDE.md)" \
+        "sg_in 'grep -q \"gh aidc fetch\" /etc/claude-code/CLAUDE.md'"
 
     sg_request "AIDC_GH_WAIT=3" pr create --title "aidc smoke" --body "aidc smoke test"
     assert "gh pr create waits for approval in ask mode (request ${SG_REQUEST:-none})" \

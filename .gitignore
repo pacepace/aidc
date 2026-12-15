@@ -79,3 +79,6 @@ mcp/tests/scratch/
 
 # testament wheels aidc stages for an image build (scripts/lib/testament.sh)
 /.devcontainer/testament/*.whl
+
+# Prawduct session files
+.prawduct/.turn-anchor.json

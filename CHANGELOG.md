@@ -12,6 +12,12 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+
+## [2.0.0-beta.23] - 2026-12-15
+The twenty-third 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0
+beta, `aidc update`; then `aidc rebuild` and `aidc git setup`, and `aidc upgrade <session>` for
+each running session (the session's `gh`, its git message and its instructions are in its
+image). To go back, `aidc update --version v2.0.0-beta.22`.
 ### Added
 - **A session can ask for a fetch: `gh aidc fetch`.** A session holds no GitHub login, so its
   own `git fetch` of a private repo fails, and until now only you or the git agent could
@@ -2453,7 +2459,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.22...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.23...HEAD
+[2.0.0-beta.23]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.22...v2.0.0-beta.23
 [2.0.0-beta.22]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.21...v2.0.0-beta.22
 [2.0.0-beta.21]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.20...v2.0.0-beta.21
 [2.0.0-beta.20]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.19...v2.0.0-beta.20

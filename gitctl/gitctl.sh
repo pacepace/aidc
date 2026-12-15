@@ -269,7 +269,9 @@ case "$ROLE" in
         # On Docker the verbs that write a working copy run as gitwc, its owner's uid (sudo: the
         # one rule naming gitctl; the caller's environment is dropped).
         # The mount check runs here (a plain answer) and again as gitwc (the one that counts).
-        if [ "$INSTALLED" = 1 ] && [ "$ON_DOCKER" = 1 ] && [ "$(id -un)" = git ]; then
+        # The request holder runs them too (a session's fetch request, the tidy after a merge)
+        # and can no more write the user's files than the agent can.
+        if [ "$INSTALLED" = 1 ] && [ "$ON_DOCKER" = 1 ] && { [ "$(id -un)" = git ] || [ "$(id -un)" = gitreq ]; }; then
             case "$verb" in
                 fetch|tidy|unpushed)
                     p=$(realpath -e -- "${1:-}" 2>/dev/null) || die "${1:-}: no such folder"

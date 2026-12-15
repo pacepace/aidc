@@ -544,6 +544,29 @@ assert_has "the watcher logs why it cannot use the request folder" "waiting for 
 assert_eq "once, not every try" 1 "$(printf '%s\n' "$OUT" | grep -c 'writable by others')"
 
 echo ""
+echo "=== a fetch changes nothing on GitHub: it runs at once, in every mode ==="
+# A session holds no login, so a fetch request is its only way to see what origin has now
+# (seen live 2026-12-15: an agent asked for GitHub auth to be repaired instead).
+reset_calls; id=$(newid); put "$id" "$(req "$id" fetch)"
+OUT=$(bash "$GR" once 2>&1)
+assert_eq "in ask mode a fetch is run when taken, bound to the repo the session named" \
+    "done|fetch $P --expect-repo o/r --asked-by $id " "$(state "$id")|$(calls | paste -sd'|' -)"
+assert_eq "...and waits for nobody" 0 "$(bash "$GR" list 2>&1 | grep -c "$id")"
+assert_has "its result says where origin's branches are now" "fetched o/r: origin's branches are in this working copy as origin/<branch>" \
+    "$(jq -r .message "$REQ/results/$id.json")"
+reset_calls; id=$(newid); put "$id" "$(req "$id" fetch)"
+OUT=$(G_FAIL=fetch G_MSG="gitctl: refused: o/r is not a repo the user added" bash "$GR" once 2>&1)
+assert_eq "a fetch gitctl refuses fails the request, with gitctl's reason" "failed|gitctl: refused: o/r is not a repo the user added" \
+    "$(state "$id")|$(jq -r .message "$REQ/results/$id.json")"
+reset_calls; id=$(newid); put "$id" "$(req "$id" fetch)"
+OUT=$(G_FAIL=fetch G_MSG="fatal: could not read Username for 'https://github.com': terminal prompts disabled" bash "$GR" once 2>&1)
+assert_eq "a git container with no login says so, with what the user runs" \
+    "the git container is not logged in to GitHub (the user runs: aidc git login)" "$(jq -r .message "$REQ/results/$id.json")"
+reset_calls; id=$(newid); put "$id" "$(req "$id" fetch | jq --arg r "$S/disk/nowhere" '.repo = $r')"
+OUT=$(bash "$GR" once 2>&1)
+assert_eq "a fetch of a folder that is no working copy is refused, and gitctl never runs" "failed|" "$(state "$id")|$(calls)"
+
+echo ""
 echo "=== the session's gh stand-in ==="
 cd "$P" || exit 1
 ghs() { OUT=$(bash "$GH" "$@" 2>&1); RC=$?; }
@@ -788,6 +811,70 @@ fi
 reset_calls
 watching 6; OUT=$(AIDC_SESSION=git AIDC_GIT_TOKEN="" AIDC_GH_WAIT=15 bash "$GH" issue comment 12 -b "From the agent." 2>&1); RC=$?; wait
 assert_eq "the git agent's own issue write runs at once as well (no token: ask mode holds no issue call)" "0" "$RC"
+
+echo ""
+echo "=== a session asks for a fetch: gh aidc fetch ==="
+cd "$P" || exit 1
+reset_calls; watching 8; OUT=$(AIDC_GH_WAIT=15 bash "$GH" aidc fetch 2>&1); RC=$?; wait
+assert_eq "gh aidc fetch asks the git container and says what it did, exit 0" \
+    "0|fetched o/r: origin's branches are in this working copy as origin/<branch>" "$RC|$OUT"
+assert_has "the holder ran gitctl fetch on this working copy" "fetch $P --expect-repo o/r --asked-by" "$(calls)"
+export G_FAIL=fetch   # the watcher's gitctl is the one that fails
+reset_calls; watching 8; OUT=$(AIDC_GH_WAIT=15 bash "$GH" aidc fetch 2>&1); RC=$?; wait
+unset G_FAIL
+assert_eq "a fetch that failed exits 1" 1 "$RC"
+assert_has "...with the git container's reason" "no GitHub login" "$OUT"
+ghs aidc fetch origin; assert_eq "it takes no argument (origin, all its branches)" "1|gh: usage: gh aidc fetch" "$RC|$OUT"
+OUT=$(env -u AIDC_GIT_REQUESTS bash "$GH" aidc fetch 2>&1); RC=$?
+assert_eq "with no git container it fails" 1 "$RC"
+assert_has "...saying none is set up" "no git container is set up" "$OUT"
+ghs --help; assert_has "gh --help lists it" "gh aidc fetch" "$OUT"
+ghs pr checks; assert_has "and so does the refusal of a command the stand-in does not do" "aidc fetch" "$OUT"
+
+echo ""
+echo "=== git fetch of a private repository in a session says what to do instead ==="
+CH="$AIDC_ROOT/.devcontainer/git-credential-aidc.sh"
+OUT=$(printf 'protocol=https\nhost=github.com\n\n' | sh "$CH" get 2>"$S/ch.err"); RC=$?
+assert_eq "asked for a login, the helper gives git none and does not fail" "0|" "$RC|$OUT"
+assert_has "...and names the fetch request" "gh aidc fetch" "$(cat "$S/ch.err")"
+assert_has "...and that no login here is by design" "holds no GitHub login (by design)" "$(cat "$S/ch.err")"
+OUT=$(printf 'protocol=https\nhost=github.com\n\n' | env -u AIDC_GIT_REQUESTS sh "$CH" get 2>&1)
+assert_has "with no git container it sends the user to the host machine" "the user fetches on the host machine" "$OUT"
+OUT=$(printf 'protocol=https\nhost=github.com\nusername=u\npassword=p\n\n' | sh "$CH" store 2>&1)
+assert_eq "it says nothing when git stores or erases a login" "" "$OUT"
+# The image's system config, as its Dockerfile writes it, with the helper where the image has it.
+printf '#!/bin/sh\nexec sh "%s" "$@"\n' "$CH" > "$S/bin/git-credential-aidc"; chmod +x "$S/bin/git-credential-aidc"
+: > "$S/sysgit-cred"
+grep -o 'git config --system --add credential[^\\&]*' "$AIDC_ROOT/.devcontainer/Dockerfile" | while read -r cmd; do
+    eval "GIT_CONFIG_SYSTEM=\"\$S/sysgit-cred\" ${cmd//\/usr\/local\/bin\/git-credential-aidc/$S/bin/git-credential-aidc}"
+done
+assert_eq "the image names the helper for GitHub only" "$S/bin/git-credential-aidc" \
+    "$(GIT_CONFIG_SYSTEM="$S/sysgit-cred" git config --system --get credential.https://github.com.helper)"
+OUT=$(cd "$P" && printf 'protocol=https\nhost=github.com\n\n' | GIT_CONFIG_SYSTEM="$S/sysgit-cred" GIT_CONFIG_GLOBAL=/dev/null \
+    GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= SSH_ASKPASS= timeout 20 git credential fill 2>&1); RC=$?
+assert_has "git, asked for a GitHub login, shows the session what to do" "gh aidc fetch" "$OUT"
+assert_eq "...and still gets no login" "failed" "$([ "$RC" != 0 ] && echo failed || echo ok)"
+OUT=$(cd "$P" && printf 'protocol=https\nhost=example.com\n\n' | GIT_CONFIG_SYSTEM="$S/sysgit-cred" GIT_CONFIG_GLOBAL=/dev/null \
+    GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= SSH_ASKPASS= timeout 20 git credential fill 2>&1)
+assert_not_has "another host's login is none of the helper's business" "aidc:" "$OUT"
+
+echo ""
+echo "=== a session's Claude is told how git works here, at start ==="
+df=$(cat "$AIDC_ROOT/.devcontainer/Dockerfile")
+assert_has "the image installs the session's instructions where Claude Code always reads them" \
+    "COPY session-CLAUDE.md     /etc/claude-code/CLAUDE.md" "$df"
+assert_has "...and the credential helper" "COPY git-credential-aidc.sh /usr/local/bin/git-credential-aidc" "$df"
+md=$(cat "$AIDC_ROOT/.devcontainer/session-CLAUDE.md")
+help=$(bash "$GH" --help 2>&1)
+# Instructions that name a command the stand-in does not do would send every session's agent
+# to a refusal: each one named there is one gh --help lists.
+for c in "gh aidc fetch" "gh aidc push" "gh pr create" "gh pr merge" "gh pr view" "gh pr list" "gh pr status" "gh repo view" "gh aidc request"; do
+    assert_has "the instructions name ${c}" "\`${c}" "$md"
+    assert_has "...which the stand-in does" "$c" "$help"
+done
+assert_has "they say a session's own fetch of a private repository fails" "git fetch" "$md"
+assert_has "...and that no login here is by design" "by design" "$md"
+assert_not_has "they name no private repository or person" "pace" "$(printf '%s' "$md" | tr '[:upper:]' '[:lower:]')"
 
 echo ""
 echo "=== approve and deny race: exactly one happens, and each says what it did ==="

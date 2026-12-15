@@ -12,6 +12,24 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Added
+- **A session can ask for a fetch: `gh aidc fetch`.** A session holds no GitHub login, so its
+  own `git fetch` of a private repo fails, and until now only you or the git agent could
+  refresh origin for it. `gh aidc fetch` has your git container fetch origin into the working
+  copy the session is in. It runs at once in every git mode, since it changes nothing on
+  GitHub.
+- **A session's Claude is told how git works there.** The dev image now carries managed
+  instructions (`/etc/claude-code/CLAUDE.md`): what goes through the git container, what
+  fails in a session, and never to ask for credentials.
+
+### Fixed
+- **A failed `git fetch` in a session says what to do.** A fetch, pull or clone GitHub wants
+  a login for ended with git's "could not read Username for 'https://github.com'", which a
+  session's agent read as a login to repair. It now says first that a session holds no login
+  by design, and names `gh aidc fetch`.
+- **On Docker, the tidy after a merged pull request can write your working copy.** The request
+  holder ran it as a user that cannot write your files; it now runs as your own uid, as the
+  git agent's tidy does.
 
 ## [2.0.0-beta.22] - 2026-12-15
 The twenty-second 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). It replaces

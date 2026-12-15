@@ -769,8 +769,11 @@ or created again, to get the request folder). Its `gh` is aidc's stand-in, not G
 `/prawduct:pr` and plain `gh pr create` work unchanged. GitHub issues work the same way:
 `gh issue list|view|create|edit|comment|close|reopen` and `gh api` on the issue endpoints (what
 prawduct's backlog uses) run at once, on repos you added, with no AI attribution, and never
-delete, transfer or lock an issue. `git push` in a session fails and says to
-use `gh pr create`. The stand-in waits up to a minute for the answer, then prints
+delete, transfer or lock an issue. `gh aidc fetch` brings origin's branches into the working
+copy, as `git fetch origin` would, at once and in every mode (it changes nothing on GitHub).
+`git push` in a session fails and says to use `gh pr create`; a `git fetch`, `pull` or `clone`
+of a private repo fails too, since a session holds no login, and says to use `gh aidc fetch`.
+A session's Claude is told all this when it starts. The stand-in waits up to a minute for the answer, then prints
 "requested; waiting for approval" with the request's id (`gh aidc request <id>` reads it later);
 when the git container has not taken the request at all it says so instead, and fails.
 

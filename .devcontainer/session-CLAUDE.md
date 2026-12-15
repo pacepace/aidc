@@ -1,0 +1,24 @@
+# This is an aidc session
+
+You are working inside an aidc dev container. It holds no GitHub login. That is by design, not
+a fault to repair.
+
+## Git and GitHub here
+
+- Local git works as usual: commit, branch, merge, rebase, worktrees, log, diff.
+- Nothing here reaches GitHub with a login. Where the user has a git container
+  (`AIDC_GIT_REQUESTS` is set in your environment), `gh` is a stand-in that asks it for you:
+  - `gh aidc fetch`: origin's branches into this working copy, as `git fetch origin` would
+    bring them. Then use `origin/<branch>` as usual.
+  - `gh aidc push [<branch>]`: push a branch. `gh pr create` pushes and opens the pull
+    request. `gh pr merge` merges with a merge commit.
+  - `gh pr view`, `gh pr list`, `gh pr status`, `gh repo view`, `gh issue ...` and
+    `gh api <issue path>`. `gh --help` lists everything it does.
+  - A push, a pull request or a merge may wait for the user's approval. The command says so
+    and gives a request id, and `gh aidc request <id>` shows the result. Waiting is not a
+    failure: carry on with other work, or report that the request waits.
+- `git push` fails here, and so does a `git fetch`, `git pull` or `git clone` of a private
+  repository. Use the commands above. Do not ask for credentials, a token, or for GitHub
+  access to be set up in this container.
+- Where `AIDC_GIT_REQUESTS` is not set there is no git container: say what needs fetching or
+  pushing, and the user does it from their own machine.

@@ -15,6 +15,7 @@
 #   gh pr status                                                      this session's requests
 #   gh repo view [--json F] [-q EXPR]                                 from the working copy
 #   gh aidc push [<branch>]                                           push only
+#   gh aidc fetch                                                     origin's branches, as git fetch
 #   gh aidc request <id> | gh aidc requests                           a request's result; the list
 #   gh api <path> [--method M] [--input F|-] [-i] [-H "If-None-Match: <etag>"]
 #                                   an issue call (the git container passes on only its table of
@@ -49,7 +50,7 @@ printable() { LC_ALL=C tr -d '\000-\010\013-\037\177'; }
 
 unsupported() {
     case "$1" in *" -C"|*" --cwd") die "${1}: -C <dir> goes right after gh (gh -C <dir> pr create ...) or right after the subcommand (gh pr create -C <dir> ...)" ;; esac
-    die "${1}: not available in an aidc session. This gh is a stand-in that asks your git container; it does: pr create (pushes too), pr merge (merge commit), pr view, pr list, pr status, repo view, api (issue calls), issue list|view|create|edit|comment|close|reopen, aidc push, aidc request <id> (gh --help)"
+    die "${1}: not available in an aidc session. This gh is a stand-in that asks your git container; it does: pr create (pushes too), pr merge (merge commit), pr view, pr list, pr status, repo view, api (issue calls), issue list|view|create|edit|comment|close|reopen, aidc push, aidc fetch, aidc request <id> (gh --help)"
 }
 
 # The request folder: set when the user has a git container (on Docker, for sessions created
@@ -279,6 +280,17 @@ aidc_push() {
     submit push --arg branch "$b"
     finish "$ID" change || exit 1
     [ "$(field state)" != "done" ] || field message
+}
+
+# aidc_fetch: what `git fetch origin` would do, done by the git container (a session holds no
+# GitHub login, so its own fetch of a private repo fails asking for one). The working copy is
+# shared, so the refs are here once the request is done. Runs at once in every git mode.
+aidc_fetch() {
+    [ $# = 0 ] || die "usage: gh aidc fetch"
+    need_folder; need_repo
+    submit fetch
+    finish "$ID" read || exit 1
+    field message
 }
 
 # number_for ARG: a PR number for <number>, <branch> or nothing (the current branch).
@@ -683,6 +695,7 @@ case "${1:-} ${2:-}" in
     "pr status") shift 2; [ $# = 0 ] || unsupported "gh pr status $*"; pr_status ;;
     "repo view") shift 2; repo_view "$@" ;;
     "aidc push") shift 2; aidc_push "$@" ;;
+    "aidc fetch") shift 2; aidc_fetch "$@" ;;
     "aidc request") shift 2; aidc_request "$@" ;;
     "aidc requests") shift 2; pr_status ;;
     "issue list") shift 2; issue_list "$@" ;;

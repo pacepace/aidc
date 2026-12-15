@@ -487,12 +487,20 @@ COPY claude-state-install.sh /usr/local/bin/aidc-claude-state-install.sh
 COPY dockerd-start.sh      /usr/local/bin/aidc-dockerd-start.sh
 COPY gh-standin.sh         /usr/local/bin/gh
 COPY git-remote-aidc.sh    /usr/local/bin/git-remote-aidc
+COPY git-credential-aidc.sh /usr/local/bin/git-credential-aidc
+# What a session's Claude is told at start about where it runs (how git reaches GitHub here):
+# the managed instructions, root's, always loaded, beside the managed settings.
+COPY session-CLAUDE.md     /etc/claude-code/CLAUDE.md
 # git push to GitHub goes to git-remote-aidc, which explains how to push from a session and
 # pushes nothing (without it git asks GitHub first and fails for a login, before the hook).
 RUN git config --system --add url.aidc::https://github.com/.pushInsteadOf https://github.com/ \
     && git config --system --add url.aidc::https://github.com/.pushInsteadOf git@github.com: \
     && git config --system --add url.aidc::https://github.com/.pushInsteadOf ssh://git@github.com/
-RUN chmod 0755 /usr/local/bin/gh /usr/local/bin/git-remote-aidc /usr/local/bin/aidc-post-create.sh \
+# A fetch GitHub wants a login for (a private repository) goes on to fail, since a session holds
+# none, but first git-credential-aidc says what to do instead. Public fetches never ask.
+RUN git config --system --add credential.https://github.com.helper /usr/local/bin/git-credential-aidc
+RUN chmod 0755 /usr/local/bin/gh /usr/local/bin/git-remote-aidc /usr/local/bin/git-credential-aidc \
+                /usr/local/bin/aidc-post-create.sh \
                 /usr/local/bin/aidc-tmux-start.sh \
                 /usr/local/bin/aidc-entrypoint.sh \
                 /usr/local/bin/aidc-user-main.sh \

@@ -1,0 +1,42 @@
+---
+schema: 1
+type: feature
+scope: session-fetch
+date: 2026-12-15
+title: a session asks the git container for a fetch, and is told how git works where it runs
+closes: [pacepace/aidc#117]
+---
+`gitctl/git-requests.sh`: a new request action, `fetch`. Checked as every request is (the repo
+a working copy on the user's disk, its origin on GitHub), run when taken in every mode, as the
+pull request reads are, with `gitctl fetch <repo> --expect-repo <slug> --asked-by <id>`; its
+result says where origin's branches now are, or carries gitctl's refusal.
+
+`.devcontainer/gh-standin.sh`: `gh aidc fetch` writes that request for the working copy the
+session is in, waits as a read does and prints the result. Listed in `gh --help` and in the
+refusal of a command the stand-in does not do.
+
+`gitctl/gitctl.sh`: on Docker the verbs that write a working copy (`fetch`, `tidy`, `unpushed`)
+hop to `gitwc` for the request holder as they already did for the agent. The holder cannot
+write the user's files either, so its fetch would have failed at the import, and the tidy it
+runs after a merge already did. The sudo rule for it was there.
+
+`.devcontainer/git-credential-aidc.sh` (new), named in the dev image's system git config for
+`https://github.com`: when GitHub asks for a login it gives git none and says on stderr that a
+session holds none by design, and to use `gh aidc fetch` (or, with no git container, that the
+user fetches on the host). A public repo never reaches it.
+
+`.devcontainer/session-CLAUDE.md` (new), installed as `/etc/claude-code/CLAUDE.md` in the dev
+image: the session's managed instructions, about git only. A test holds each command it names
+to the stand-in's own `gh --help`.
+
+GIT-02 is amended (owner ruling 2026-12-15): the session's own git still reaches nothing.
+
+Seen live 2026-12-15: a cluster session's agent took its failed fetch for broken auth and asked
+for GitHub access to be repaired. Checked on that cluster before the change: the holder's user
+runs `gitctl fetch` on a working copy there and the session sees origin's new commits.
+
+## Consumer note
+After updating: `aidc rebuild`, then `aidc git setup` (the git container takes fetch requests
+only from the new image) and `aidc upgrade <session>` (the session's `gh`, the message and the
+instructions are in its image). In a session, `gh aidc fetch` where you would run `git fetch`.
+Every session's Claude now reads a short managed note about git at start.

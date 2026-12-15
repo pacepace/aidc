@@ -26,6 +26,11 @@ def _gnu_tools_first_on_macos():
         if found:
             os.environ["PATH"] = os.pathsep.join([*found, os.environ.get("PATH", "")])
             return
+    print(
+        "aidc tests: no Homebrew GNU tools found (brew install coreutils findutils); "
+        "tests that run the container's commands here will fail",
+        file=sys.stderr,
+    )
 
 
 _gnu_tools_first_on_macos()

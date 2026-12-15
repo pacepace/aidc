@@ -134,7 +134,7 @@ dk_git_path_ok() {
     local p="$1" home c parts
     home=$(dk_git_disk)
     case "$p" in "${home}/"?*) ;; *) return 1 ;; esac
-    printf '%s' "$p" | grep -Eq '^(/[A-Za-z0-9._-]+)+$' || return 1
+    printf '%s' "$p" | grep -E '^(/[A-Za-z0-9._-]+)+$' >/dev/null || return 1
     IFS=/ read -ra parts <<<"${p#/}"
     for c in "${parts[@]}"; do case "$c" in .|..) return 1 ;; esac; done
 }
@@ -440,7 +440,7 @@ gb_session_token() {
     session_exists "$1" || die "no session '${1}'"
     token=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$(container_name "$1" dev)" 2>/dev/null \
         | sed -n 's/^AIDC_GIT_TOKEN=//p' | head -n1) || true
-    printf '%s' "$token" | grep -Eq '^[0-9a-f]{64}$' \
+    printf '%s' "$token" | grep -E '^[0-9a-f]{64}$' >/dev/null \
         || die "session '${1}' was created before sessions had their own git mode: create it again (aidc kill ${1}; aidc create ${1})"
     printf '%s' "$token"
 }
@@ -453,7 +453,7 @@ gb_sessions() {
         { [ -n "$n" ] && ! aidc_is_git_session "$n"; } || continue
         tok=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$(container_name "$n" dev)" 2>/dev/null \
             | sed -n 's/^AIDC_GIT_TOKEN=//p' | head -n1) || continue
-        printf '%s' "$tok" | grep -Eq '^[0-9a-f]{64}$' && printf '%s %s\n' "$n" "$tok"
+        printf '%s' "$tok" | grep -E '^[0-9a-f]{64}$' >/dev/null && printf '%s %s\n' "$n" "$tok"
     done <<<"$names"
     return 0
 }
@@ -480,13 +480,13 @@ gb_status_tail() {
     internal=$(docker network inspect -f '{{.Internal}}' "$DK_GIT_NET" 2>/dev/null || true)
     proxy_env=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$DK_GIT_PROXY" 2>/dev/null || true)
     proxy_up=$(docker inspect -f '{{.State.Running}}' "$DK_GIT_PROXY" 2>/dev/null || true)
-    if [ "$internal" = true ] && printf '%s\n' "$proxy_env" | grep -qx 'AIDC_PUBLIC_ONLY=1' && [ "$proxy_up" = true ]; then
+    if [ "$internal" = true ] && printf '%s\n' "$proxy_env" | grep -x 'AIDC_PUBLIC_ONLY=1' >/dev/null && [ "$proxy_up" = true ]; then
         printf 'egress:    enforced: internal network, out only through its proxy to public addresses (Quad9 DNS); no connections in\n'
     elif [ -z "$internal" ] && [ "${GB_STATE:-}" = absent ]; then
         printf 'egress:    not set up\n'
     else
         printf 'egress:    NOT ENFORCED: network internal=%s, proxy running=%s, public-only=%s\n' "${internal:-?}" "${proxy_up:-?}" \
-            "$(printf '%s\n' "$proxy_env" | grep -qx 'AIDC_PUBLIC_ONLY=1' && echo yes || echo no)"
+            "$(printf '%s\n' "$proxy_env" | grep -x 'AIDC_PUBLIC_ONLY=1' >/dev/null && echo yes || echo no)"
     fi
     n=$(dk_git_repos | grep -c . || true)
     printf 'repos:     %s working cop%s added (aidc repo list)\n' "$n" "$([ "$n" = 1 ] && echo y || echo ies)"

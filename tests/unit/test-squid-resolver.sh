@@ -119,6 +119,16 @@ assert_eq "squid answers and its resolver answers: healthy" 0 "$(hc AIDC_SQUID_R
 assert_eq "its resolver silent: unhealthy" 1 "$(hc AIDC_SQUID_RESOLVER=127.0.0.1 AIDC_HEALTH_DNS_PORT="$SILENT")"
 assert_eq "an answer to another query (another id): unhealthy" 1 "$(hc AIDC_SQUID_RESOLVER=127.0.0.1 AIDC_HEALTH_DNS_PORT="$WRONG")"
 assert_eq "no resolver of the session's: only squid's port is checked" 0 "$(hc AIDC_HEALTH_DNS_PORT="$SILENT")"
+# A port that takes the connection and resets it at once (squid dying as it is asked): unhealthy,
+# answered as 1, never the check itself killed by the write to a closed connection.
+cat > "$SCRATCH/reset-stub.pl" <<'RST_STUB_t2'
+use strict; use warnings; use IO::Socket::INET; use Socket qw(SOL_SOCKET SO_LINGER);
+my $s = IO::Socket::INET->new(LocalAddr => '127.0.0.1', LocalPort => $ARGV[0], Listen => 5, ReuseAddr => 1) or die;
+while (my $c = $s->accept) { setsockopt($c, SOL_SOCKET, SO_LINGER, pack('ii', 1, 0)); close $c }
+RST_STUB_t2
+start "$SCRATCH/reset-stub.pl" "$((base + 8))"
+sleep 1
+assert_eq "squid's port closing the connection: unhealthy (1)" 1 "$(env AIDC_HEALTH_SQUID_PORT=$((base + 8)) sh "$AIDC_ROOT/proxy/squid/healthcheck.sh" >/dev/null 2>&1; echo $?)"
 assert_eq "squid not answering: unhealthy, resolver or not" 1 "$(env AIDC_HEALTH_SQUID_PORT=$((base + 7)) sh "$AIDC_ROOT/proxy/squid/healthcheck.sh" >/dev/null 2>&1; echo $?)"
 
 echo

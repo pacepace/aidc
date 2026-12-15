@@ -852,7 +852,7 @@ mcp_faces_check() {
     esac
     if [ -z "$AIDC_MCP_MESH_POD_ID" ]; then
         printf '[aidc] error: mcp.mesh_pod_id is not set: the tool pod id the mesh registered for this server\n' >&2; bad=1
-    elif ! printf '%s' "$AIDC_MCP_MESH_POD_ID" | grep -qxE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'; then
+    elif ! printf '%s' "$AIDC_MCP_MESH_POD_ID" | grep -xE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' >/dev/null; then
         # the server refuses any other spelling at start (mesh.py, the identity's kid and the
         # subject name it); refused here first, so a cluster server is never left restarting
         printf '[aidc] error: mcp.mesh_pod_id is not a uuid in lower case with hyphens: %s\n' "$AIDC_MCP_MESH_POD_ID" >&2; bad=1

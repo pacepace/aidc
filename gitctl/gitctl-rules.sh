@@ -336,20 +336,20 @@ gitctl_agent_git() {
 gitctl_hook_command() {
     local s="$1"
     GITCTL_REASON=""
-    if printf '%s' "$s" | grep -qE '(^|[^[:alnum:]_./-])(sudo|su|doas|runuser|setpriv|pkexec)([^[:alnum:]_-]|$)'; then
+    if printf '%s' "$s" | grep -E '(^|[^[:alnum:]_./-])(sudo|su|doas|runuser|setpriv|pkexec)([^[:alnum:]_-]|$)' >/dev/null; then
         gitctl_refuse "switching user is refused; gitctl switches for its own verbs"; return 1
     fi
-    if printf '%s' "$s" | grep -qE '/var/lib/gitctl|/etc/sudoers'; then
+    if printf '%s' "$s" | grep -E '/var/lib/gitctl|/etc/sudoers' >/dev/null; then
         gitctl_refuse "the command touches the GitHub login's home or the sudo rules"; return 1
     fi
-    if printf '%s' "$s" | grep -qE '/etc/claude-code|/opt/aidc|/etc/gitconfig' \
-        && printf '%s' "$s" | grep -qE '>|(^|[^[:alnum:]_-])(tee|cp|mv|rm|ln|chmod|chown|install|truncate|dd|sed[[:space:]]+-i|perl|python3?)([^[:alnum:]_-]|$)'; then
+    if printf '%s' "$s" | grep -E '/etc/claude-code|/opt/aidc|/etc/gitconfig' >/dev/null \
+        && printf '%s' "$s" | grep -E '>|(^|[^[:alnum:]_-])(tee|cp|mv|rm|ln|chmod|chown|install|truncate|dd|sed[[:space:]]+-i|perl|python3?)([^[:alnum:]_-]|$)' >/dev/null; then
         gitctl_refuse "the command changes the git container's protected files"; return 1
     fi
-    if printf '%s' "$s" | grep -qE '(^|[^[:alnum:]_-])gh([^[:alnum:]_-]|$).*auth.*login'; then
+    if printf '%s' "$s" | grep -E '(^|[^[:alnum:]_-])gh([^[:alnum:]_-]|$).*auth.*login' >/dev/null; then
         gitctl_refuse "gh auth login here would keep the login where the agent can read it; the user runs: gitctl login"; return 1
     fi
-    if printf '%s' "$s" | grep -qE '(^|[^[:alnum:]_-])(git|gitctl)([^[:alnum:]_-]|$)' && gitctl_attribution "$s"; then
+    if printf '%s' "$s" | grep -E '(^|[^[:alnum:]_-])(git|gitctl)([^[:alnum:]_-]|$)' >/dev/null && gitctl_attribution "$s"; then
         gitctl_refuse "the command carries AI attribution (${GITCTL_HIT:0:120}); no attribution in commits, PRs or comments"; return 1
     fi
     return 0

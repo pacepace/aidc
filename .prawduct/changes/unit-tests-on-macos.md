@@ -22,9 +22,12 @@ What failed on macOS and why, each fixed where the cause was:
   them on Linux as before.
 
 `make lint` failed under shellcheck 0.12 (SC2337): under `pipefail`, `cmd | grep -q` can report
-no match when grep stops at its match while the writer is still writing. Each of the 61 sites now
-reads all its input (`grep ... >/dev/null`), and `install.sh`'s three `grep -m1` filters, which
-could fail an install the same way, take the first match with awk.
+no match when grep stops at its match while the writer is still writing. shellcheck names only the
+files that set `pipefail` themselves; the libraries they source run under it too (the review's
+finding), so every `| grep -q` in the shipped scripts now reads all its input
+(`grep ... >/dev/null`), and the `grep -m1` filters of `install.sh` and `scripts/lib/update.sh`,
+which could fail an install or an update check the same way, take the first match with awk
+(`tests/unit/test-install-lookups.sh`).
 
 ## Consumer note
 Nothing to do. On a Mac, `tests/run-unit.sh` needs Homebrew's bash, coreutils, gnu-sed, gnu-tar,

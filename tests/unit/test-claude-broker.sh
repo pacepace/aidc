@@ -237,7 +237,7 @@ assert_eq "...once" "" "$(cat "$W/log2")"
 
 echo "== the broker reads the weekly limit with the StopFailure hook's own words"
 assert_eq "the same pattern in both" \
-    "$(grep -o "grep -Eqi '[^']*' && kind=weekly" "$AIDC_ROOT/.devcontainer/claude-usage.sh" | sed "s/^grep -Eqi '//; s/' && kind=weekly$//")" \
+    "$(grep -o "grep -Ei '[^']*' >/dev/null && kind=weekly" "$AIDC_ROOT/.devcontainer/claude-usage.sh" | sed "s/^grep -Ei '//; s/' >\/dev\/null && kind=weekly$//")" \
     "$(sed -n "s/^LIMIT_WEEKLY_RE='\(.*\)'$/\1/p" "$AIDC_ROOT/broker/claude-broker.sh")"
 
 echo "== switching on weekly usage, automatically, in the configured order"

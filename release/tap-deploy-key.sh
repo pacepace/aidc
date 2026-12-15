@@ -49,7 +49,7 @@ status() {
     else
         info "deploy key: none titled \"${KEY_TITLE}\""
     fi
-    if gh secret list -R "$SRC_REPO" | awk '{print $1}' | grep -qx "$SECRET_NAME"; then
+    if gh secret list -R "$SRC_REPO" | awk '{print $1}' | grep -x "$SECRET_NAME" >/dev/null; then
         info "secret:     ${SECRET_NAME} is set on ${SRC_REPO}"
     else
         info "secret:     ${SECRET_NAME} is NOT set on ${SRC_REPO}"

@@ -97,7 +97,7 @@ aidc_semver_cmp() { # a b
 # ($AIDC_VERSION_TAG, compared as aidc_semver_cmp does). A tag that is not a version is never
 # newer. `aidc images prune` keeps such images: an older CLI must not remove a newer release's.
 aidc_newer_version_tag() { # tag
-    printf '%s' "$1" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+([.+_-].*)?$' || return 1
+    printf '%s' "$1" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+([.+_-].*)?$' >/dev/null || return 1
     [ "$(aidc_semver_cmp "${1//_/+}" "${AIDC_VERSION_TAG//_/+}")" = 1 ]
 }
 
@@ -120,7 +120,7 @@ aidc_newest_release_tag() { # repo
     tags=$(printf '%s' "$json" | grep -o '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' \
         | sed 's/.*"\([^"]*\)"$/\1/')
     for t in $tags; do
-        printf '%s' "$t" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+' || continue
+        printf '%s' "$t" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+' >/dev/null || continue
         if [ -z "$best" ] || [ "$(aidc_semver_cmp "$t" "$best")" = 1 ]; then best="$t"; fi
     done
     [ -z "$best" ] || printf '%s\n' "$best"
@@ -132,8 +132,9 @@ aidc_brew_line_formula() { # tag
 }
 
 # Print the tag of the latest GitHub release for $1 (owner/repo), or nothing
-# if the API call fails. Same parse as install.sh's latest_tag.
+# if the API call fails. Same parse as install.sh's latest_tag: the first match by a filter that
+# reads all its input, so the pipe is never closed on curl while it writes.
 aidc_latest_release_tag() { # repo
     curl -fsSL "https://api.github.com/repos/${1}/releases/latest" 2>/dev/null \
-        | grep -m1 '"tag_name"' | sed 's/.*"tag_name"[^"]*"\([^"]*\)".*/\1/'
+        | awk '/"tag_name"/ && !seen++' | sed 's/.*"tag_name"[^"]*"\([^"]*\)".*/\1/'
 }

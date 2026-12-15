@@ -229,7 +229,7 @@ k8s_has_vap() {
     local i
     for i in 1 2 3; do
         if k8s_kubectl api-resources --api-group=admissionregistration.k8s.io -o name 2>/dev/null \
-                | grep -q '^validatingadmissionpolicies'; then
+                | grep '^validatingadmissionpolicies' >/dev/null; then
             return 0
         fi
         [ "$i" = 3 ] || sleep "${AIDC_K8S_DISCOVERY_RETRY_SLEEP:-2}"
@@ -248,7 +248,7 @@ K8S_NO_VAP_WHY="this cluster has no ValidatingAdmissionPolicy (Kubernetes 1.30 o
 
 # k8s_valid_domain <name>: 0 when <name> is a domain name of lowercase DNS labels (two or more).
 k8s_valid_domain() {
-    printf '%s' "$1" | grep -Eq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
+    printf '%s' "$1" | grep -E '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$' >/dev/null
 }
 
 # Names. A namespace name is a DNS label: at most 63 characters of [a-z0-9-].
@@ -257,7 +257,7 @@ k8s_user_ns()    { printf '%s-u-%s' "$AIDC_K8S_PREFIX" "${1:-$AIDC_K8S_USER}"; }
 
 # k8s_valid_label <value>: 0 when <value> can be part of a namespace name.
 k8s_valid_label() {
-    printf '%s' "$1" | grep -Eq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$' && [ "${#1}" -le 63 ]
+    printf '%s' "$1" | grep -E '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$' >/dev/null && [ "${#1}" -le 63 ]
 }
 
 # k8s_require: the tools and settings every Kubernetes verb needs; prints what is missing
@@ -407,7 +407,7 @@ k8s_cluster_side_ip() {
     K8S_CLUSTER_SIDE="" K8S_CLUSTER_SIDE_IP="$1"
     # This machine: one of its addresses, or loopback (a name in /etc/hosts for this machine, as
     # 127.0.1.1 is on Debian and Ubuntu, found live 2026-12-04).
-    if case "$ip" in 127.*) true ;; *) false ;; esac || aidc_local_ipv4s | grep -qxF "$ip"; then
+    if case "$ip" in 127.*) true ;; *) false ;; esac || aidc_local_ipv4s | grep -xF "$ip" >/dev/null; then
         api_ip=$(k8s_kubeconfig_api_ip)
         [ -z "$api_ip" ] || src=$(aidc_route_src "$api_ip")
         if [ -z "$src" ]; then
@@ -584,7 +584,7 @@ k8s_wait_dev_ready() {
             [ "$gone" != "$now" ] || gone=""
             if [ -n "$uid" ] && [ "$uid" != "$old" ] && [ -z "$gone" ] \
                     && k8s_kubectl -n "$ns" logs "${s}-dev-0" -c dev --request-timeout=10s </dev/null 2>/dev/null \
-                        | grep -qF "$AIDC_DEV_READY_MARKER"; then
+                        | grep -F "$AIDC_DEV_READY_MARKER" >/dev/null; then
                 return 0
             fi
         fi
@@ -630,7 +630,7 @@ k8s_github_slug() {
     esac
     slug="${slug%/}"; slug="${slug%.git}"
     name="${slug#*/}"
-    printf '%s' "$slug" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$' || return 1
+    printf '%s' "$slug" | grep -E '^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$' >/dev/null || return 1
     [ "$name" != . ] && [ "$name" != .. ] || return 1
     printf '%s\n' "$slug"
 }
@@ -679,7 +679,7 @@ k8s_cluster_repo_path() {
 k8s_repo_path_ok() {
     local p="$1" c parts
     case "$p" in "/home/${AIDC_K8S_USER}/"?*) ;; *) return 1 ;; esac
-    printf '%s' "$p" | grep -Eq '^(/[A-Za-z0-9._-]+)+$' || return 1
+    printf '%s' "$p" | grep -E '^(/[A-Za-z0-9._-]+)+$' >/dev/null || return 1
     IFS=/ read -ra parts <<<"${p#/}"
     for c in "${parts[@]}"; do case "$c" in .|..) return 1 ;; esac; done
 }
@@ -813,10 +813,10 @@ k8s_images_check() {
                   then "missing \(.name) \((.state.waiting.message // $r) | gsub("[[:cntrl:]]"; " "))"
                   elif $r == "ContainerCreating" or $r == "" and .state.running == null and .state.terminated == null
                   then "pending \(.name)" else "ok \(.name)" end' 2>/dev/null) || verdict=""
-            printf '%s\n' "$verdict" | grep -q '^missing ' && break
+            printf '%s\n' "$verdict" | grep '^missing ' >/dev/null && break
             pending=""
             for role in $roles; do
-                printf '%s\n' "$verdict" | grep -qx "ok ${role}" || pending="${pending:+${pending} }${role}"
+                printf '%s\n' "$verdict" | grep -x "ok ${role}" >/dev/null || pending="${pending:+${pending} }${role}"
             done
             [ -n "$pending" ] || break
         fi
@@ -838,7 +838,7 @@ k8s_images_check() {
     fi
     pending=""
     for role in $roles; do
-        printf '%s\n' "$verdict" | grep -qx "ok ${role}" || pending="${pending:+${pending} }${role}"
+        printf '%s\n' "$verdict" | grep -x "ok ${role}" >/dev/null || pending="${pending:+${pending} }${role}"
     done
     if [ -n "$pending" ]; then
         printf '[aidc] images: no answer within %ss for %s (a node still pulling, or none free to run the check); going on\n' "$wait_s" "$pending" >&2
@@ -897,10 +897,10 @@ k8s_git_repos_change() {
     for _ in 1 2 3; do
         k8s_git_repos_read "$ns" || return 1
         if [ "$op" = add ]; then
-            printf '%s\n' "$K8S_GIT_REPOS" | grep -qxF -- "$slug" && [ -n "$K8S_GIT_REPOS_RV" ] && return 0
+            printf '%s\n' "$K8S_GIT_REPOS" | grep -xF -- "$slug" >/dev/null && [ -n "$K8S_GIT_REPOS_RV" ] && return 0
             new=$(printf '%s\n%s\n' "$K8S_GIT_REPOS" "$slug" | grep -v '^$' | sort -u)
         else
-            printf '%s\n' "$K8S_GIT_REPOS" | grep -qxF -- "$slug" || return 0
+            printf '%s\n' "$K8S_GIT_REPOS" | grep -xF -- "$slug" >/dev/null || return 0
             new=$(printf '%s\n' "$K8S_GIT_REPOS" | grep -vxF -- "$slug" | grep -v '^$' || true)
         fi
         k8s_git_repos_write "$ns" "$new" && return 0
@@ -919,7 +919,7 @@ k8s_git_repos_wait() {
     end=$(( $(date +%s) + ${AIDC_K8S_GIT_REPOS_WAIT:-180} ))
     while :; do
         k8s_kubectl -n "$ns" exec "$pod" -c git -- cat "$K8S_GIT_REPOS_FILE" </dev/null 2>/dev/null \
-            | tr '[:upper:]' '[:lower:]' | grep -qxF -- "$slug" && return 0
+            | tr '[:upper:]' '[:lower:]' | grep -xF -- "$slug" >/dev/null && return 0
         [ "$(date +%s)" -lt "$end" ] || return 1
         sleep 3
     done
@@ -987,7 +987,7 @@ gb_session_token() {
     token=$(k8s_kubectl -n "$GIT_NS" get statefulset "${1}-dev" \
         -o jsonpath='{.spec.template.spec.containers[?(@.name=="dev")].env[?(@.name=="AIDC_GIT_TOKEN")].value}') \
         || die "cannot read session '${1}': the cluster did not answer"
-    printf '%s' "$token" | grep -Eq '^[0-9a-f]{64}$' \
+    printf '%s' "$token" | grep -E '^[0-9a-f]{64}$' >/dev/null \
         || die "session '${1}' was created before sessions had their own git mode: create it again (aidc kill ${1}; aidc create ${1})"
     printf '%s' "$token"
 }
@@ -1027,7 +1027,7 @@ gb_status_tail() {
     if have=$(k8s_kubectl -n "$GIT_NS" get networkpolicy -o name --request-timeout=10s 2>/dev/null); then
         missing=""
         for p in default-deny git-egress; do
-            printf '%s\n' "$have" | grep -qx "networkpolicy.networking.k8s.io/${p}" || missing="${missing} ${p}"
+            printf '%s\n' "$have" | grep -x "networkpolicy.networking.k8s.io/${p}" >/dev/null || missing="${missing} ${p}"
         done
         if [ -z "$missing" ]; then
             printf 'egress:   enforced: NetworkPolicy, public addresses and Quad9 DNS only; no connections in\n'

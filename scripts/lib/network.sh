@@ -52,7 +52,7 @@ aidc_session_network() { printf 'aidc-%s-net' "$1"; }
 aidc_valid_network_name() {
     local name="${1:-}"
     [ -n "$name" ] || return 1
-    printf '%s' "$name" | grep -Eq '^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$'
+    printf '%s' "$name" | grep -E '^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$' >/dev/null
 }
 
 # Networks that must never be attached:
@@ -230,7 +230,7 @@ aidc_adhoc_networks() {
     declared="$(aidc_declared_networks "$compose_file")" || return 1
     aidc_session_attached_networks "$session" | while IFS= read -r net; do
         [ -z "$net" ] && continue
-        printf '%s\n' "$declared" | grep -qx "$net" || printf '%s\n' "$net"
+        printf '%s\n' "$declared" | grep -x "$net" >/dev/null || printf '%s\n' "$net"
     done
 }
 
@@ -262,7 +262,7 @@ aidc_session_egress_mode() {
 
 # Does `docker network connect` accept --gw-priority? (Docker >= 28)
 aidc_connect_supports_gw_priority() {
-    docker network connect --help 2>&1 | grep -q -- '--gw-priority'
+    docker network connect --help 2>&1 | grep -- '--gw-priority' >/dev/null
 }
 
 # Does this docker compose understand `gw_priority`? (Compose >= 2.34)

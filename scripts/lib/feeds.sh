@@ -14,7 +14,7 @@
 # predates this file).
 aidc_feeds_describe() {
     local state="$1" now="$2"
-    if ! printf '%s\n' "$state" | grep -q '^feed_[a-z0-9]*='; then
+    if ! printf '%s\n' "$state" | grep '^feed_[a-z0-9]*=' >/dev/null; then
         printf 'unknown: no refresh recorded yet (the first one may still be running)\n'
         return 2
     fi

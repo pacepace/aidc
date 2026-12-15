@@ -42,11 +42,11 @@ scan() {
         lineno=$((lineno + 1))
 
         if [ "$in_heredoc" -eq 1 ]; then
-            if printf '%s' "$line" | grep -qE "^[[:space:]]*${term}[[:space:]]*$"; then
+            if printf '%s' "$line" | grep -E "^[[:space:]]*${term}[[:space:]]*$" >/dev/null; then
                 in_heredoc=0; term=""
                 continue
             fi
-            if printf '%s' "$line" | grep -qE "$FORBIDDEN_INTERP"; then
+            if printf '%s' "$line" | grep -E "$FORBIDDEN_INTERP" >/dev/null; then
                 echo "FAIL ${f}:${lineno}: dangerous interpolation in heredoc -> ${line}" >&2
                 fail=1
             fi
@@ -54,18 +54,18 @@ scan() {
         fi
 
         # Full-line comment (`# ...`, but not `#{...}`): skip.
-        if printf '%s' "$line" | grep -qE '^[[:space:]]*#([^{]|$)'; then
+        if printf '%s' "$line" | grep -E '^[[:space:]]*#([^{]|$)' >/dev/null; then
             continue
         fi
 
         # Code line: apply full forbidden set.
-        if printf '%s' "$line" | grep -qE "$FORBIDDEN_CODE"; then
+        if printf '%s' "$line" | grep -E "$FORBIDDEN_CODE" >/dev/null; then
             echo "FAIL ${f}:${lineno}: forbidden construct -> ${line}" >&2
             fail=1
         fi
 
         # Heredoc start? (`<<~EOS`, `<<-EOS`, `<<EOS`, `<<"EOS"`, `<<'EOS'`)
-        if printf '%s' "$line" | grep -qE '<<[~-]?["'\'']?[A-Za-z_][A-Za-z0-9_]*'; then
+        if printf '%s' "$line" | grep -E '<<[~-]?["'\'']?[A-Za-z_][A-Za-z0-9_]*' >/dev/null; then
             term="$(printf '%s' "$line" | sed -E 's/.*<<[~-]?["'\'']?([A-Za-z_][A-Za-z0-9_]*).*/\1/')"
             in_heredoc=1
         fi

@@ -53,7 +53,7 @@ k8s_tunnel_pid() {
     [ -f "$f" ] || return 1
     pid=$(cat "$f" 2>/dev/null)
     case "$pid" in ''|*[!0-9]*) rm -f "$f"; return 1 ;; esac
-    if kill -0 "$pid" 2>/dev/null && ps -p "$pid" -o args= 2>/dev/null | grep -q 'tunnel-supervisor'; then
+    if kill -0 "$pid" 2>/dev/null && ps -p "$pid" -o args= 2>/dev/null | grep 'tunnel-supervisor' >/dev/null; then
         printf '%s' "$pid"
         return 0
     fi

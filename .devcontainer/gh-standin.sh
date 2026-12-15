@@ -68,7 +68,7 @@ need_repo() {
     common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || die "not in a git working copy"
     case "$common" in */.git) REPO="${common%/.git}" ;; *) die "${common}: not a working copy's .git folder" ;; esac
     WORKTREE=$(git rev-parse --show-toplevel 2>/dev/null) || WORKTREE="$REPO"
-    git -C "$REPO" config --get remote.origin.url 2>/dev/null | grep -Eq '^https://github\.com/[^/]+/[^/]+$' \
+    git -C "$REPO" config --get remote.origin.url 2>/dev/null | grep -E '^https://github\.com/[^/]+/[^/]+$' >/dev/null \
         || die "origin is not a GitHub repo (https://github.com/<owner>/<name>); the git container works only with those"
 }
 

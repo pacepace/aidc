@@ -342,7 +342,7 @@ esac
 
 rules=$(jq -r '.permissions.allow[]' "$settings" 2>/dev/null) \
     || block "the hook cannot read the allow list in ${settings}"
-if printf '%s\n' "$rules" | grep -qxF -- "$tool"; then
+if printf '%s\n' "$rules" | grep -xF -- "$tool" >/dev/null; then
     case "$tool" in
         # No decision (see 1. above): the list names it, so Claude opens the real question.
         AskUserQuestion) exit 0 ;;
@@ -359,7 +359,7 @@ case "$tool" in
         deny "$GITCTL_REASON" ;;
     Edit|Write|MultiEdit|NotebookEdit)
         _deny_protected
-        printf '%s\n' "$rules" | grep -qxF -- Edit && allow "the tool ${tool}: the list's Edit" Edit
+        printf '%s\n' "$rules" | grep -xF -- Edit >/dev/null && allow "the tool ${tool}: the list's Edit" Edit
         _path_allowed Edit "$path" "$rules" && allow "the tool ${tool} on ${path}" "$GITCTL_MATCHED" ;;
     *) ;;
 esac

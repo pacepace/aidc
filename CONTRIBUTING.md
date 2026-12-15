@@ -36,6 +36,10 @@ Run these before opening a PR — they are the project's enforcement gates:
 # Shell scripts (the aidc CLI + proxy sidecars)
 make lint            # shellcheck over scripts/ and proxy/
 
+# Shell unit tests (no Docker): every suite, or the ones named. On macOS this puts Homebrew's
+# GNU tools and bash first on PATH and names any that are missing.
+tests/run-unit.sh    # tests/run-unit.sh test-k8s-sync.sh
+
 # MCP control-plane unit tests (Python)
 cd mcp && uv run pytest      # pytest + pytest-asyncio; add --extra dev if pytest is missing
 

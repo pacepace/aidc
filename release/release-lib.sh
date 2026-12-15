@@ -74,7 +74,7 @@ release_check_value() { # value
 release_major_minor() { # tag
     local mm
     mm="$(printf '%s\n' "$1" | sed -E 's/^v([0-9]+\.[0-9]+).*/\1/')"
-    if printf '%s' "$mm" | grep -Eqx '[0-9]+\.[0-9]+'; then echo "$mm"; return 0; fi
+    if printf '%s' "$mm" | grep -Ex '[0-9]+\.[0-9]+' >/dev/null; then echo "$mm"; return 0; fi
     echo "could not derive MAJOR_MINOR from $1" >&2
     return 1
 }
@@ -109,16 +109,16 @@ release_formula_others() { # tap-formula-dir this-major-minor
         [ "$line" != "$2" ] || continue
         tag="$(release_formula_tag "$f")"
         sha="$(release_formula_sha "$f")"
-        if ! printf '%s' "$line" | grep -Eqx '[0-9]+\.[0-9]+'; then
+        if ! printf '%s' "$line" | grep -Ex '[0-9]+\.[0-9]+' >/dev/null; then
             echo "${name}: not a formula of a major.minor line" >&2; bad=1; continue
         fi
-        if ! printf '%s' "$tag" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9]([a-zA-Z0-9.]*[a-zA-Z0-9])?)?(\+[a-zA-Z0-9]([a-zA-Z0-9.]*[a-zA-Z0-9])?)?'; then
+        if ! printf '%s' "$tag" | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9]([a-zA-Z0-9.]*[a-zA-Z0-9])?)?(\+[a-zA-Z0-9]([a-zA-Z0-9.]*[a-zA-Z0-9])?)?' >/dev/null; then
             echo "${name}: the tag it pins cannot be read (got '${tag}')" >&2; bad=1; continue
         fi
         if [ "$(release_major_minor "$tag")" != "$line" ]; then
             echo "${name}: pins ${tag}, which is not of the ${line} line" >&2; bad=1; continue
         fi
-        if ! printf '%s' "$sha" | grep -Eqx '[0-9a-f]{64}'; then
+        if ! printf '%s' "$sha" | grep -Ex '[0-9a-f]{64}' >/dev/null; then
             echo "${name}: the sha256 it pins cannot be read (got '${sha}')" >&2; bad=1; continue
         fi
         out="${out}${f} ${tag} ${sha}

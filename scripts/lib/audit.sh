@@ -145,7 +145,7 @@ aidc_audit_docker_rows() {
         if [ -n "$tainted_at" ] || [ -e "${d}tainted" ]; then tainted=yes; else tainted=no; fi
         size=$(aidc_audit_du_bytes "$d")
         if [ "$docker_ok" = 1 ]; then
-            if printf '%s\n' "$mounts" | grep -qxF -- "$id"; then state=running
+            if printf '%s\n' "$mounts" | grep -xF -- "$id" >/dev/null; then state=running
             elif [ -n "$killed" ]; then state=kept
             else state=ended
             fi

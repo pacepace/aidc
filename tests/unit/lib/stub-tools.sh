@@ -57,7 +57,9 @@ stub_tools_check() {
 
 stub_uname_linux() {
     local dir="${1:?stub_uname_linux: no directory}" real
-    real=$(command -v uname) || { echo "FAIL: stub_uname_linux: no uname; refusing to run"; exit 1; }
+    # The real one, looked for with <dir> off PATH: a second call must not find the stub itself.
+    real=$(PATH=$(printf '%s' ":${PATH}:" | sed "s|:${dir}:|:|g; s|^:||; s|:\$||") command -v uname) \
+        || { echo "FAIL: stub_uname_linux: no uname; refusing to run"; exit 1; }
     mkdir -p -- "$dir" || { echo "FAIL: stub_uname_linux: cannot make ${dir}; refusing to run"; exit 1; }
     printf '#!/bin/sh\ncase "${1:-}" in ""|-s) echo Linux ;; *) exec "%s" "$@" ;; esac\n' "$real" > "${dir}/uname"
     chmod +x "${dir}/uname"

@@ -773,7 +773,10 @@ attributes are visible). Measured on Claude Code 2.1.270 and 2.1.274:
 - **The input box** is the region between the last two full-width `─` rules near the bottom of
   the pane; the status row sits directly below the second rule. From 2.1.284 the top rule of a
   named session carries its name (`──── orchestrator ─`), so a rule may hold one label set off by
-  spaces. From 2.1.300, while background agents run, a blank row and one row per agent
+  spaces. A name too long for the rule is drawn in place of it, cut short with an ellipsis and
+  followed by one `─` run, with no rule before it (measured on 2.1.347, where a conversation an
+  orchestrator opened was named after its first prompt); such a line counts as the rule when it
+  is at least as wide as the shortest rule. From 2.1.300, while background agents run, a blank row and one row per agent
   (`  ● main`, `  ◯ general-purpose  <activity>`) follow the status rows; that list is set aside
   before the rows below the box are counted, and a row with an unmeasured glyph fails closed.
   The row under the mouse, or the one selected from the keyboard, carries the pointer `❯ ` (a

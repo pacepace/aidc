@@ -19,6 +19,12 @@ v2.0.0-beta.21, whose account broker wrote no session's login on a cluster. From
 `aidc update`; then `aidc rebuild` and `aidc claude broker start`, and `aidc upgrade <session>`
 and `aidc git setup` for what is running. To go back, `aidc update --version v2.0.0-beta.20`.
 ### Fixed
+- **A long conversation name no longer stops prompts reaching a session.** Claude Code draws a
+  conversation's name into the top line of its input box, and a name too long for the line
+  takes all of it. aidc then did not recognize the input box, and every prompt sent to the
+  session waited in the queue (`screen_unrecognized`). A conversation an orchestrator opens is
+  named after its first prompt, so this was the usual case. After updating: `aidc rebuild`, then
+  `aidc mcp stop` and `aidc mcp start`.
 - **A cluster's account broker writes sessions' logins again.** v2.0.0-beta.21's broker makes its
   temp files in a folder of its own on the sessions' volume, and on a cluster it was not allowed
   to make that folder, so every pass failed and a session's login stopped being renewed (it kept

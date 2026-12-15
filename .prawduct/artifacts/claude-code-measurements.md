@@ -38,7 +38,7 @@ Notes:
 
 | # | Case | What the `claude` window shows |
 |---|---|---|
-| S1 | Input box | The last two full-width `─` rules near the bottom enclose the box; the status row is directly below the second rule |
+| S1 | Input box | The last two full-width `─` rules near the bottom enclose the box; the status row is directly below the second rule; the top rule may carry the session's name (2.1.284), or be only a name too long for it, cut short with `…` before one `─` run (2.1.347) |
 | S2 | Empty box | Box row is `\x1b[39m❯\xa0` and nothing after (NBSP after the glyph). Cursor x=2 on the box row |
 | S3 | Typed, unsent | `❯\xa0can you also check the`, typed text not styled; cursor at the end of the text. Status row drops `· ← for agents` |
 | S4 | Multi-line unsent | Continuation rows between the rules indented two spaces (`  line two`) |

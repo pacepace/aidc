@@ -505,10 +505,15 @@ spec:
       securityContext: {seccompProfile: {type: RuntimeDefault}}
       initContainers:
         # The accounts' claim is the broker's alone (0700); a new claim is empty and root-owned.
+        # So is the top of the sessions' claim, where the broker (uid 1000) cannot make a folder:
+        # its staging folder (claude-broker.sh, STAGING) is made here, the broker's alone, and a
+        # link left under that name is removed first.
         - name: accounts-dir
           image: ${K8S_INIT_IMAGE}
-          command: [sh, -c, 'chown 1000:1000 /accounts && chmod 0700 /accounts']
-          volumeMounts: [{name: accounts, mountPath: /accounts}]
+          command: [sh, -c, 'chown 1000:1000 /accounts && chmod 0700 /accounts && d=/claude-config/.broker-staging && { [ ! -L \$d ] || rm -f \$d; } && mkdir -p \$d && chown 1000:1000 \$d && chmod 0700 \$d']
+          volumeMounts:
+            - {name: accounts, mountPath: /accounts}
+            - {name: claude-config, mountPath: /claude-config}
       containers:
         - name: broker
           image: ${AIDC_K8S_REGISTRY_PULL}/aidc/broker:${AIDC_VERSION_TAG}

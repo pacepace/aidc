@@ -694,6 +694,31 @@ assert_eq "a .claude.json past the bound is read no further, and is left as it i
     "$(jq -r '.oauthAccount.accountUuid' "$BROKER_ACCESS/s1/.claude.json")"
 rm -f "$BROKER_ACCESS/s1/.claude.json"
 
+echo "=== where the folder above the sessions' is not the broker's (a cluster's claim), its staging folder is made for it ==="
+# A cluster's claim has root's top folder: the broker cannot make its staging folder there, so
+# its start makes one for it. Without one the broker must say what is wrong, since no session
+# gets a login until it is put right; with one it writes as anywhere else. Root can write
+# anywhere, so this is only told apart as another user.
+if [ "$(id -u)" -ne 0 ]; then
+    fresh 29 '{"accounts":[{"name":"a","switch_at":90}]}'
+    broker login a >/dev/null 2>&1
+    mkdir "$BROKER_ACCESS/s1"
+    chmod 0555 "$BROKER_ACCESS"
+    out=$(broker pass 2>&1)
+    assert_has "with no staging folder and no way to make one, the broker names it" \
+        "cannot make $BROKER_ACCESS/.broker-staging" "$out"
+    assert_eq "...and writes nothing into the session's folder" "" "$(ls -A "$BROKER_ACCESS/s1")"
+    chmod 0755 "$BROKER_ACCESS"; mkdir -m 0700 "$BROKER_ACCESS/.broker-staging"; chmod 0555 "$BROKER_ACCESS"
+    broker pass >/dev/null 2>&1
+    assert_eq "with the staging folder made for it, the session gets its login" "a" \
+        "$(cat "$BROKER_ACCESS/s1/.aidc-account" 2>/dev/null)"
+    assert_eq "...without the refresh token" "false" \
+        "$(jq -r '.claudeAiOauth | has("refreshToken")' "$BROKER_ACCESS/s1/.credentials.json" 2>/dev/null)"
+    chmod 0755 "$BROKER_ACCESS"
+else
+    echo "  SKIP (running as root): a folder root cannot write to cannot be made"
+fi
+
 echo
 echo "claude-broker: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

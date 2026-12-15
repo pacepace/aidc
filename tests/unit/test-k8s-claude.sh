@@ -142,8 +142,21 @@ assert_has "it runs the broker image of this version" '"localhost:5000/aidc/brok
 assert_has "Claude Code never updates itself into an account's folder" '{"name":"DISABLE_AUTOUPDATER","value":"1"}' "$(pod '.containers[0].env')"
 assert_eq "it lands where sessions do (their claims are on that node)" '[{"kubernetes.io/hostname":"n1"}]' "$(pod '[.nodeSelector]')"
 assert_eq "Quad9 is its only DNS" '["None",["9.9.9.9","149.112.112.112"]]' "$(pod '[.dnsPolicy, .dnsConfig.nameservers]')"
-assert_eq "a root step gives the accounts' claim to it alone" 'chown 1000:1000 /accounts && chmod 0700 /accounts' \
-    "$(pod '.initContainers[] | select(.name == "accounts-dir") | .command[2]' | tr -d '"')"
+init_cmd=$(pod '.initContainers[] | select(.name == "accounts-dir") | .command[2]' | tr -d '"')
+assert_has "a root step gives the accounts' claim to it alone" 'chown 1000:1000 /accounts && chmod 0700 /accounts' "$init_cmd"
+# The top of the sessions' claim is root's, so the broker (uid 1000) cannot make its staging
+# folder there; without this step every pass fails and no session gets a login.
+assert_has "...and makes the broker's staging folder on the sessions' claim, the broker's alone" \
+    'mkdir -p $d && chown 1000:1000 $d && chmod 0700 $d' "$init_cmd"
+assert_has "...at the name the broker uses" 'd=/claude-config/.broker-staging' "$init_cmd"
+assert_has "...removing a link left under that name first" '[ ! -L $d ] || rm -f $d' "$init_cmd"
+assert_has "...in that order: the link goes before the folder is made and given away" \
+    '{ [ ! -L $d ] || rm -f $d; } && mkdir -p $d && chown 1000:1000 $d && chmod 0700 $d' "$init_cmd"
+assert_eq "...with both claims mounted in that step" \
+    '[{"name":"accounts","mountPath":"/accounts"},{"name":"claude-config","mountPath":"/claude-config"}]' \
+    "$(pod '.initContainers[] | select(.name == "accounts-dir") | .volumeMounts')"
+assert_eq "the staging name in the manifest is the broker's own" '.broker-staging' \
+    "$(sed -n 's|^STAGING="${BROKER_ACCESS}/\(.*\)"$|\1|p' "$AIDC_ROOT/broker/claude-broker.sh")"
 
 echo "=== the broker's network policy: no way in; out to Quad9 and public addresses on 443 only ==="
 pol() { q "[select(.kind == \"NetworkPolicy\")] | .[-1] | $1"; }

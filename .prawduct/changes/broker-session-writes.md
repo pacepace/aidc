@@ -11,7 +11,7 @@ closes: [pacepace/aidc#106]
 the rename stays one step; no session mounts it, and no session's name can start with a dot), and
 renames it into the session's folder. Before, the temp name was inside the session's folder: a
 session could swap it for a link to an account's `.credentials.json` between `mktemp` and the
-write. `read_session_file` (one `dd iflag=nofollow,nonblock` under `timeout`) is now the one way
+write. `read_session_file` (one `dd iflag=nofollow,nonblock` of at most 4 MiB, under `timeout`) is now the one way
 a file of a session's folder is read: `usage_reports`, `rate_limited_since`, `_write_if_changed`
 and `write_identity` used a check by name and then an open, or their own copy of the read. A pass
 removes staging files older than ten minutes (a killed pass's).

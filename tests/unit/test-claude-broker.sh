@@ -678,6 +678,21 @@ assert_not_has "pipes at the names the broker reads do not hold the pass up" "rc
 assert_eq "...and the names it writes are files again, with the session's account" "file|file|a" \
     "$([ -f "$BROKER_ACCESS/s1/.credentials.json" ] && [ ! -p "$BROKER_ACCESS/s1/.credentials.json" ] && echo file)|$([ -p "$BROKER_ACCESS/s1/.aidc-account" ] && echo pipe || echo file)|$(timeout 5 cat "$BROKER_ACCESS/s1/.aidc-account")"
 rm -f "$BROKER_ACCESS/s1/.aidc-usage.json" "$BROKER_ACCESS/s1/.aidc-limit.json" "$BROKER_ACCESS/s1/.aidc-notice"
+# A file of any size: what the broker reads it holds in memory, so the read stops at a bound
+# (4 MiB), and a file cut short there is not acted on.
+printf '{"oauthAccount":{"accountUuid":"uuid-b"}}\n' > "$BROKER_HOME/accounts/b/.claude.json"
+printf '{"oauthAccount":{"accountUuid":"uuid-other"}}\n' > "$BROKER_ACCESS/s1/.claude.json"
+broker use b >/dev/null 2>&1
+assert_eq "(a .claude.json of ordinary size is given the session's account)" "uuid-b" \
+    "$(jq -r '.oauthAccount.accountUuid' "$BROKER_ACCESS/s1/.claude.json")"
+{ printf '{"oauthAccount":{"accountUuid":"uuid-other"},"pad":"'; head -c 5000000 /dev/zero | tr '\0' x; printf '"}\n'; } > "$BROKER_ACCESS/s1/.claude.json"
+rm -f "$BROKER_ACCESS/s1/.aidc-account"; truncate -s 8G "$BROKER_ACCESS/s1/.aidc-account"
+out=$(timeout 15 bash "$AIDC_ROOT/broker/claude-broker.sh" pass 2>&1; echo "rc=$?")
+assert_not_has "a file of 8 GB at a name the broker reads does not hold the pass up" "rc=124" "$out"
+assert_eq "...and the session's account is written over it" "b" "$(head -c 100 "$BROKER_ACCESS/s1/.aidc-account")"
+assert_eq "a .claude.json past the bound is read no further, and is left as it is" "uuid-other" \
+    "$(jq -r '.oauthAccount.accountUuid' "$BROKER_ACCESS/s1/.claude.json")"
+rm -f "$BROKER_ACCESS/s1/.claude.json"
 
 echo
 echo "claude-broker: $PASS passed, $FAIL failed"

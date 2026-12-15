@@ -104,10 +104,13 @@ stage_dir() {
 }
 
 # read_session_file <path>: a file of a session's folder on stdout, non-zero when it cannot be
-# read. A symbolic link is refused, a pipe with no writer reads as empty, and nothing waits
-# longer than ten seconds.
+# read. A symbolic link is refused, a pipe with no writer reads as empty, no more than 4 MiB is
+# read (the largest of these files, Claude's .claude.json, is well under 1 MiB; a session could
+# leave one of any size, or a pipe it keeps writing to, and what is read is held in memory), and
+# nothing waits longer than five seconds. A file cut short is not valid JSON and matches nothing,
+# so it is not acted on.
 read_session_file() {
-    timeout 10 dd if="$1" iflag=nofollow,nonblock status=none 2>/dev/null
+    timeout 5 dd if="$1" iflag=nofollow,nonblock bs=65536 count=64 status=none 2>/dev/null
 }
 
 # write_file <path> <mode> : stdin to <path> by temp (stage_dir) then rename. The rename

@@ -16,8 +16,9 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 ## [2.0.0-beta.22] - 2026-12-15
 The twenty-second 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). It replaces
 v2.0.0-beta.21, whose account broker wrote no session's login on a cluster. From a 2.0 beta,
-`aidc update`; then `aidc rebuild` and `aidc claude broker start`, and `aidc upgrade <session>`
-and `aidc git setup` for what is running. To go back, `aidc update --version v2.0.0-beta.20`.
+`aidc update`; then `aidc rebuild`, `aidc claude broker start`, `aidc mcp stop` and
+`aidc mcp start`, and `aidc upgrade <session>` and `aidc git setup` for what is running. To go
+back, `aidc update --version v2.0.0-beta.20`.
 ### Fixed
 - **A long conversation name no longer stops prompts reaching a session.** Claude Code draws a
   conversation's name into the top line of its input box, and a name too long for the line

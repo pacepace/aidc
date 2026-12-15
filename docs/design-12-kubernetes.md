@@ -246,7 +246,7 @@ hooks and fsmonitor off.
 
 Session requests (owner rulings 2026-11-24): a session's `gh` is a stand-in
 (`.devcontainer/gh-standin.sh`) that writes `pr create` (push included), `pr merge`, `pr view`,
-`pr list` and `aidc push` as request files into `/home/<user>/.aidc/git-requests/requests/`
+`pr list`, `aidc push` and `aidc fetch` as request files into `/home/<user>/.aidc/git-requests/requests/`
 (the git container's folder, made by `aidc git setup`; sessions may add files there but not
 list it, and read results by id from `results/`), waits up to a minute and prints the result as
 gh would, "requested; waiting for approval" with the id when the request waits for the user,
@@ -283,6 +283,21 @@ nothing and says to use `gh pr create`. Results, written only by the request hol
 restart is reported as interrupted, never retried. Requests and results are deleted after 30
 days (a request still waiting then is logged as expired), and what a killed take or save leaves
 in `work/` after an hour.
+
+A fetch is a request too (owner ruling 2026-12-15): `gh aidc fetch` asks for origin's branches
+in the working copy the session is in, and the holder runs `gitctl fetch` for it when it takes
+the request, in every mode, as it runs the pull request reads: a fetch changes nothing on
+GitHub, and writes only `refs/remotes/origin/*` and objects in a working copy the user added.
+It is bound to the repo as every request is (`--expect-repo`). On Docker the holder's verbs
+that write a working copy (this fetch, the tidy after a merge) run as `gitwc`, as the agent's
+do, since the holder cannot write files that are only the user's either. A session's own `git fetch`, `pull`
+or `clone` of a private repository still fails (GIT-02): the image names a credential helper
+for `https://github.com` (`git-credential-aidc`) that gives git nothing and says, before git's
+own "could not read Username", that there is no login here by design and what to run instead.
+A session's Claude is told the same at start, in the image's managed instructions
+(`/etc/claude-code/CLAUDE.md`, from `.devcontainer/session-CLAUDE.md`): what goes through the
+git container, what fails here, and never to ask for credentials. Seen live 2026-12-15: with
+neither, a session's agent took the failed fetch for broken auth and asked for it to be fixed.
 
 The git agent (owner rulings 2026-11-24: it is an aidc session; it does no prawduct work; its
 instructions are one managed CLAUDE.md, no skills; it tidies after every merge; ask-mode

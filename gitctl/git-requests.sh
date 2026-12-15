@@ -338,7 +338,7 @@ check() {
     [[ "$Q_session" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || { WHY="session: not a session name"; return 1; }
     if [ -n "$Q_token" ]; then [[ "$Q_token" =~ ^[0-9a-f]{64}$ ]] || { WHY="token: not a session token"; return 1; }; fi
     Q_mode=$(mode_for "$Q_session" "$Q_token") Q_token=""
-    case "$Q_action" in push|pr-create|pr-merge|pr-view|pr-list|api) ;; *) WHY="action: not one of push, pr-create, pr-merge, pr-view, pr-list, api"; return 1 ;; esac
+    case "$Q_action" in push|pr-create|pr-merge|pr-view|pr-list|fetch|api) ;; *) WHY="action: not one of push, pr-create, pr-merge, pr-view, pr-list, fetch, api"; return 1 ;; esac
     if [ "$Q_action" = api ]; then check_api; return; fi
     for i in method path input headers etag; do
         v="Q_${i}"; [ -z "${!v}" ] || { WHY="${i}: only an api request has one"; return 1; }
@@ -571,6 +571,11 @@ run() {
             if [ -n "$Q_head" ]; then out=$("$GITCTL" pr-list-json "$Q_repo" "${Q_state:-open}" "$Q_head" "${expect[@]}" "${ASK[@]}" 2>&1 </dev/null) || rc=$?
             else out=$("$GITCTL" pr-list-json "$Q_repo" "${Q_state:-open}" "${expect[@]}" "${ASK[@]}" 2>&1 </dev/null) || rc=$?; fi
             R_OUTPUT=$(printf '%s' "$out" | printable) ;;
+        fetch)
+            # origin's branches into the working copy's refs/remotes/origin/* (gitctl fetch): a
+            # session holds no login, so this is its only way to see what origin has now.
+            out=$("$GITCTL" fetch "$Q_repo" "${expect[@]}" "${ASK[@]}" 2>&1 </dev/null) || rc=$?
+            R_OUTPUT=$(printf '%s' "$out" | printable) ;;
     esac
     note=$(protection_note "$R_PROTECTION")
     [ -z "$R_PROTECTION" ] && note=""
@@ -580,6 +585,7 @@ run() {
             pr-create) result "$id" "done" "pushed ${Q_branch} and opened ${R_URL:-the pull request}${note:+. $note}" ;;
             pr-merge) result "$id" "done" "merged pull request ${Q_number} (merge commit)" ;;
             api) result "$id" "done" "${Q_method} ${Q_path}" ;;
+            fetch) result "$id" "done" "fetched ${Q_slug}: origin's branches are in this working copy as origin/<branch>" ;;
             *) result "$id" "done" "read" ;;
         esac
     else
@@ -661,7 +667,8 @@ take() {
     fi
     save "$id" || { result "$id" failed "cannot keep the request"; return 0; }
     case "$Q_action" in
-        pr-view|pr-list) run "$id" "" ;;
+        # A fetch changes nothing on GitHub: it runs at once in every mode, as the reads do.
+        pr-view|pr-list|fetch) run "$id" "" ;;
         # An issue call, read or write, runs at once in every mode, once checked (owner ruling
         # 2026-11-26, Q-G1): prawduct's backlog makes several writes for one change.
         api) run "$id" "" ;;

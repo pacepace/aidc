@@ -135,6 +135,8 @@ SG_SESSION_MADE=""
 sg_in() { docker exec -u vscode "aidc-${SG_SESSION}-dev" bash -c "$1" </dev/null; }
 # shellcheck disable=SC2329  # called by git.sh
 sg_git() { docker exec -u git aidc-git-dev "$@" </dev/null; }
+# shellcheck disable=SC2329  # called by git.sh
+sg_holder() { docker exec -u gitreq aidc-git-dev "$@" </dev/null; }
 # The scratch repo's working copy: on Docker the user's own clone; this one is made empty with
 # origin set, the git container's copy fetched (with its login), and its default branch
 # checked out from that.

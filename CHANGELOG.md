@@ -12,6 +12,13 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Fixed
+- **A cluster's account broker writes sessions' logins again.** v2.0.0-beta.21's broker makes its
+  temp files in a folder of its own on the sessions' volume, and on a cluster it was not allowed
+  to make that folder, so every pass failed and a session's login stopped being renewed (it kept
+  working until its current token ran out, hours later). The broker's start now makes the folder
+  for it. After updating: `aidc rebuild`, then `aidc claude broker start`. Docker was not
+  affected.
 
 ## [2.0.0-beta.21] - 2026-12-14
 The twenty-first 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,

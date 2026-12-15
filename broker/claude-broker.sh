@@ -97,7 +97,10 @@ stage_dir() {
     case "$1" in
         "${BROKER_ACCESS}"/*)
             [ ! -L "$STAGING" ] || rm -f -- "$STAGING"
-            [ -d "$STAGING" ] || mkdir -m 0700 -- "$STAGING" || return 1
+            if [ ! -d "$STAGING" ] && ! mkdir -m 0700 -- "$STAGING" 2>/dev/null; then
+                log "cannot make ${STAGING}: the folder above it must be the broker's, or the staging folder already there"
+                return 1
+            fi
             printf '%s' "$STAGING" ;;
         *) dirname -- "$1" ;;
     esac

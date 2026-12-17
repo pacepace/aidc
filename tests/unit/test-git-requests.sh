@@ -194,6 +194,33 @@ assert_eq "rules mode runs a passing push at once, with no question: nothing of 
     "$(state "$id")|$(bash "$GR" list 2>&1 | grep -c "$id")"
 
 echo ""
+echo "=== admin merge: a repo the user listed merges only on the user's own approval ==="
+# Owner ruling 2026-12-17: the git container authors its pull requests as the user, so a base
+# branch requiring a review blocks every one; for a repo in admin merge mode the user's own
+# approval merges past it. Only theirs: an orchestrator's answer is not.
+export AIDC_GIT_ADMIN_MERGE="x/y O/R"
+reset_calls; id=$(newid); put "$id" "$(req "$id" pr-merge '{"number":"12"}')"
+OUT=$(AIDC_GIT_MODE=rules bash "$GR" once 2>&1)
+assert_eq "in rules mode a merge there still waits for the user, and nothing but the head's read ran" \
+    "pending|pr-view-json $P 12 --expect-repo o/r --asked-by $id " "$(state "$id")|$(calls)"
+assert_has "...saying it is an admin merge only the user approves" "admin merge mode, so only the user approves this merge" "$(jq -r .message "$REQ/results/$id.json")"
+gr prompt "$id"
+assert_has "the git agent is told so, for its question" "Admin merge: o/r is in the user's admin merge mode" "$OUT"
+reset_calls; gr approve "$id"
+assert_eq "an approval that is not the user's (the MCP server carrying out an orchestrator's answer) is refused, exit 1" 1 "$RC"
+assert_has "...naming the user's command" "only the user approves it, with aidc git approve ${id} on their own machine" "$OUT"
+assert_eq "...and it still waits, nothing run" "pending|" "$(state "$id")|$(calls)"
+gr approve "$id" --by-someone; assert_has "approve takes --by-user and nothing else" "usage: git-requests approve <id> [--by-user]" "$OUT"
+reset_calls; gr approve "$id" --by-user
+assert_eq "the user's own approval merges past the protection, bound to the head" \
+    "done|pr-merge $P 12 --expect-repo o/r --expect-head $HEADSHA --admin-merge yes --asked-by $id " "$(state "$id")|$(calls | grep pr-merge)"
+unset AIDC_GIT_ADMIN_MERGE
+reset_calls; id=$(newid); put "$id" "$(req "$id" pr-merge '{"number":"12"}')"; gr once
+reset_calls; gr approve "$id" --by-user
+assert_eq "a repo not listed: the user's approval merges as ever, with no override" \
+    "done|pr-merge $P 12 --expect-repo o/r --expect-head $HEADSHA --asked-by $id " "$(state "$id")|$(calls | grep pr-merge)"
+
+echo ""
 echo "=== the git agent (uid git) cannot decide: only the user, from outside, can ==="
 # The agent and everything it runs share uid git (owner ruling 2026-11-26). Each verb that
 # decides runs only as gitreq reached directly (the user's aidc on their machine, or the MCP

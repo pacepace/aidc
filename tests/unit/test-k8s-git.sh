@@ -346,6 +346,15 @@ printf 'git:\n  mode: yolo\n' >> "$HOME/.config/aidc/config.yaml"
 out=$(run git setup)
 assert_has "a bad git.mode is refused in a cluster, naming git.mode" "git.mode 'yolo' is not ask or rules" "$out"
 cp "$SCRATCH/config.bak" "$HOME/.config/aidc/config.yaml"
+printf 'git:\n  admin_merge: [o/r]\n' >> "$HOME/.config/aidc/config.yaml"
+out=$(run git setup)
+assert_has "git.admin_merge reaches the cluster's request holder" "admin_merge=o/r" \
+    "$(q 'select(.kind == "ConfigMap" and .metadata.name == "git-settings") | .data.settings')"
+cp "$SCRATCH/config.bak" "$HOME/.config/aidc/config.yaml"
+printf 'git:\n  admin_merge: [not-a-slug]\n' >> "$HOME/.config/aidc/config.yaml"
+out=$(run git setup)
+assert_has "a bad git.admin_merge is refused in a cluster" "git.admin_merge: a list of owner/name" "$out"
+cp "$SCRATCH/config.bak" "$HOME/.config/aidc/config.yaml"
 out=$(run git setup)
 
 echo "=== the git agent: an aidc session, its Claude refreshed, ask mode handed to it ==="
@@ -363,7 +372,7 @@ assert_eq "it has the disk, the login and private copies (gitctl's sudo), and th
     '[{"name":"disk","mountPath":"/home/alice"},{"name":"cred","mountPath":"/var/lib/gitctl/gitcred"},{"name":"run-store","mountPath":"/var/lib/gitctl/gitrun"},{"name":"repos","mountPath":"/etc/aidc/git-repos","readOnly":true},{"name":"settings","mountPath":"/etc/aidc/git-settings","readOnly":true}]' \
     "$(pod '.containers[] | select(.name == "gitreq") | .volumeMounts')"
 assert_eq "its settings name the request folder, the disk and the user's mode" \
-    '"requests=/home/alice/.aidc/git-requests\ndisk=/home/alice\nmode=ask\n"' \
+    '"requests=/home/alice/.aidc/git-requests\ndisk=/home/alice\nmode=ask\nadmin_merge=\n"' \
     "$(q 'select(.kind == "ConfigMap" and .metadata.name == "git-settings") | .data.settings')"
 assert_not_has "the agent's container no longer runs or notifies a watcher of its own" "AIDC_GIT_NOTIFY" "$genv"
 assert_not_has "..." "AIDC_GIT_WATCH_HERE" "$genv"

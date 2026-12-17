@@ -124,6 +124,9 @@ class Holder:
                        "result:   x\nsession:  proj\naction:   push")
         if self.decide_exit == -1:
             return -1, f"git-requests {argv[0]} did not finish in 300 s"
+        if self.decide_exit == ga.EXIT_USER_ONLY and argv[0] == "approve":
+            return ga.EXIT_USER_ONLY, (f"git-requests: request {argv[1]} merges o/r, which is in "
+                                       "admin merge mode: only the user approves it")
         if argv[1] not in self.waiting:
             return (1 if self.legacy else ga.EXIT_NOT_WAITING), (
                 f"git-requests: request {argv[1]} is not waiting for approval "
@@ -653,6 +656,23 @@ async def test_a_holder_not_reached_leaves_the_request_and_its_question_open(git
     assert "failed" not in gr and "already_decided" not in gr
     assert res["data"]["question_not_answered"] == "request_not_decided"
     assert "still waits" in res["data"]["delivery"] and "did not finish" in res["data"]["delivery"]
+    assert git.menu.keys == [] and git.wiring.paste_calls == []
+    assert git.waiting == {A}
+
+
+async def test_an_approval_only_the_user_may_give_says_so_and_leaves_it_waiting(git):
+    """A merge in a repo in admin merge mode is the user's alone to approve (owner ruling
+    2026-12-17): the holder refuses an orchestrator's Approve (EXIT_USER_ONLY), the request
+    still waits, and the orchestrator is told not to re-send but to have the user run aidc git
+    approve."""
+    git.decide_exit = ga.EXIT_USER_ONLY
+    res = await _send("Approve")
+    gr = res["data"]["git_request"]
+    assert gr["done"] is False and gr["code"] == "git_request_user_only"
+    assert "failed" not in gr and "already_decided" not in gr
+    assert res["data"]["question_not_answered"] == "user_only"
+    assert "Do NOT send the answer again" in res["data"]["delivery"]
+    assert f"aidc git approve {A}" in res["data"]["delivery"]
     assert git.menu.keys == [] and git.wiring.paste_calls == []
     assert git.waiting == {A}
 

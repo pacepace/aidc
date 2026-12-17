@@ -409,7 +409,7 @@ out=$(run git requests)
 assert_not_has "control characters from sessions never reach the terminal" $'\033' "$out"
 out=$(run git approve 0123456789abcdef0123456789abcdef)
 assert_has "approve runs git-requests approve as the request holder, from outside the container" \
-    "exec -u gitreq -e HOME=/var/lib/gitctl/gitreq aidc-git-dev git-requests approve 0123456789abcdef0123456789abcdef" "$(calls)"
+    "exec -u gitreq -e HOME=/var/lib/gitctl/gitreq aidc-git-dev git-requests approve 0123456789abcdef0123456789abcdef --by-user" "$(calls)"
 out=$(run git deny 0123456789abcdef0123456789abcdef "not now")
 assert_has "deny too" "exec -u gitreq -e HOME=/var/lib/gitctl/gitreq aidc-git-dev git-requests deny 0123456789abcdef0123456789abcdef not now" "$(calls)"
 out=$(run git logout)

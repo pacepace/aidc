@@ -160,7 +160,7 @@ dk_git_repos() {
 # running container reads.
 dk_git_added_dir() { printf '%s/.config/aidc/git-added' "$(aidc_host_home)"; }
 # The request holder's settings (git-requests.sh: requests, disk, mode), written here at every
-# start and mounted read-only at /etc/aidc/git-settings: sudo drops the environment, and nothing
+# start (requests, disk, mode, admin_merge) and mounted read-only at /etc/aidc/git-settings: sudo drops the environment, and nothing
 # in the container may change the user's mode.
 dk_git_settings_dir() { printf '%s/.config/aidc/git-settings' "$(aidc_host_home)"; }
 dk_git_added() {

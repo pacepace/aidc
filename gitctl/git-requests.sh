@@ -33,7 +33,8 @@
 #   state/      0700  the holder's: the sessions' modes, the repos whose protections were
 #                     read, the watcher's lock
 #
-# Settings, installed: /etc/aidc/git-settings/settings (lines key=value: requests, disk, mode),
+# Settings, installed: /etc/aidc/git-settings/settings (lines key=value: requests, disk, mode,
+# admin_merge: the repos in admin merge mode, owner/name, space-separated),
 # written only from the user's machine and mounted read-only (on Docker a file under
 # ~/.config/aidc, on Kubernetes the git-settings ConfigMap). sudo drops the environment, and
 # nothing in the container can change the mode. Run from a checkout (the tests): from
@@ -42,7 +43,7 @@
 # Modes (the settings' mode: the user's git.mode, or in a cluster the 2.0 betas' kubernetes.git_mode): "ask"
 # (default) holds a request that changes GitHub until the user approves it (`aidc git
 # approve`); "rules" runs it at once by gitctl's rules, the check done here, out of the agent's
-# reach. Reading a pull request runs at once in both. So does every issue call (action api,
+# reach, except a merge in a repo in admin merge mode, which waits for the user in both. Reading a pull request runs at once in both. So does every issue call (action api,
 # GIT-07: gh api and gh issue, through gitctl api's table of issue endpoints), read or write,
 # once the holder's checks pass: issue writes never wait for approval (owner ruling 2026-11-26,
 # Q-G1).
@@ -89,12 +90,17 @@
 #   git-requests once                 one pass: take new requests, expire old ones
 #   git-requests list                 the requests waiting for approval
 #   git-requests show <id>            one request, its state and result, its texts made printable
-#   git-requests approve <id>         run a waiting request (the user's, or the MCP server's)
+#   git-requests approve <id> [--by-user]
+#                                     run a waiting request (the user's, or the MCP server's);
+#                                     --by-user: the user's own (aidc git approve), the only
+#                                     approval of a merge in a repo in admin merge mode
 #   git-requests deny <id> [reason]   refuse it (the user's, or the MCP server's)
 #     approve and deny exit 0 when they did it; 1 when they ran it and it failed (the result
 #     says failed, and why: a push refused, no GitHub login, the working copy moved); 3 when
 #     they decided nothing because the request was not waiting (decided or gone already, or
-#     another answer holds it or got there first). EXIT_NOT_WAITING below.
+#     another answer holds it or got there first). EXIT_NOT_WAITING below. approve exits 4
+#     when the request is a merge in a repo in admin merge mode and the approval is not the
+#     user's own: decided nothing, it still waits (EXIT_USER_ONLY).
 #   git-requests prompt <id>          the text the git agent is given for a waiting request
 #   git-requests handoff              the waiting request to hand to the git agent now, if any
 #   git-requests handed <id>          that request was typed into the git agent's terminal
@@ -162,6 +168,9 @@ BY_USER=0
 # carrying out an orchestrator's answer) tells this from a run that failed (exit 1).
 EXIT_NOT_WAITING=3
 not_waiting() { printf 'git-requests: %s\n' "$1" >&2; exit "$EXIT_NOT_WAITING"; }
+# approve decided nothing because only the user approves this request (admin merge mode), and
+# this approval is not theirs: it still waits.
+EXIT_USER_ONLY=4
 usage() { sed -n '/^#   git-requests/s/^#   //p' "$self"; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 # The watcher's own record, in work/ (trimmed by expire).
@@ -871,7 +880,9 @@ case "$cmd" in
         waiting "$1" || not_waiting "request ${1} is not waiting for approval ($(result_state "$1" || true))"
         # A merge in a repo in admin merge mode is the user's alone to approve: left waiting.
         if [ "$BY_USER" != 1 ] && load "$1" 2>/dev/null && [ "$Q_action" = pr-merge ] && admin_merge "$Q_slug"; then
-            die "request ${1} merges ${Q_slug}, which is in admin merge mode: only the user approves it, with aidc git approve ${1} on their own machine (it is still waiting)"
+            log "${1} approval refused: ${Q_slug} is in admin merge mode, and only the user approves its merges (still waiting)"
+            printf 'git-requests: request %s merges %s, which is in admin merge mode: only the user approves it, with aidc git approve %s on their own machine (it is still waiting)\n' "$1" "$Q_slug" "$1" >&2
+            exit "$EXIT_USER_ONLY"
         fi
         rc=0; run "$1" pending || rc=$?
         # 2: another approver moved it first (run said which way); nothing was done here.

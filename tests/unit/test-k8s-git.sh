@@ -592,7 +592,7 @@ out=$(run git requests)
 assert_has "requests lists the waiting ones from the git container" "git-requests list" "$(xl)"
 assert_not_has "with control characters a session wrote stripped" $'\033' "$out"
 id=0123456789abcdef0123456789abcdef
-out=$(run git approve "$id"); assert_has "approve <id>" "git-requests approve $id" "$(xl)"
+out=$(run git approve "$id"); assert_has "approve <id>, saying the approval is the user's own (admin merge mode takes no other)" "git-requests approve $id --by-user" "$(xl)"
 out=$(run git deny "$id" "not now"); assert_has "deny <id> <why>" "git-requests deny $id not now" "$(xl)"
 out=$(run git approve "../x"); assert_has "an id that is not one is refused" "not a request id" "$out"
 out=$(run git login)

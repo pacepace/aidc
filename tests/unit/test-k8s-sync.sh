@@ -350,6 +350,12 @@ want=$(for f in "$K_PUSHED".*; do jq -e 'type == "object"' "$f" >/dev/null 2>&1 
 assert_eq "...the same id on the next push" "$ME" "$(cat "$HOME/.config/aidc/machine-id")"
 printf 'garbage\n' > "$HOME/.config/aidc/machine-id"; K_RUNNING=1 run push-settings --no-sessions >/dev/null
 assert_eq "an id file that is not one is made again" "32" "$(tr -d '\n' < "$HOME/.config/aidc/machine-id" | wc -c | tr -d ' ')"
+rm -f "$HOME/.config/aidc/machine-id"; mkdir "$HOME/.config/aidc/machine-id"; : > "$K_LOG"
+out=$(K_RUNNING=1 run push-settings --no-sessions)
+assert_has "when this machine's id cannot be kept, nothing is pushed" "exit=1" "$out"
+assert_has "...saying why" "machine-id (this machine's id for the settings template)" "$out"
+assert_not_has "..." "exec -i deployment/syncthing" "$(cat "$K_LOG")"
+rmdir "$HOME/.config/aidc/machine-id"
 printf '%s\n' "$ME" > "$HOME/.config/aidc/machine-id"
 old=$(printf 'old' | sha256sum | cut -c1-64)
 OTHER=ffffffffffffffffffffffffffffffff

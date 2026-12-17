@@ -184,7 +184,8 @@ sync_push_settings() {
         die "nothing pushed. Put the hook's script under ~/.claude/hooks/ (synced to the cluster) and name it there, or leave such hooks out of the template: aidc sync push-settings --skip-hooks"
     fi
     tmpl=$(aidc_sync_settings_template "${src}/settings.json" "$src" "$out") || die "${src}/settings.json is not JSON"
-    me="$(sync_machine_id) $(sync_machine_name)"
+    me=$(sync_machine_id) || exit 1
+    me="${me} $(sync_machine_name)"
     sync_template_origin_check "$tmpl" "$me" "$replace"
     printf '%s\n' "$tmpl" | k8s_kubectl -n "$ns" exec -i "deployment/${K8S_SYNC_NAME}" -c syncthing -- \
         sh -c "$SYNC_TEMPLATE_WRITE" sh "$me" || die "could not copy settings.json"

@@ -115,6 +115,8 @@ dk_git_settings() {
         fi
     fi
     AIDC_DK_GIT_MODE="${m:-ask}"
+    # shellcheck disable=SC2034  # written into the git container's settings (dk_git_start)
+    AIDC_DK_GIT_ADMIN_MERGE=$(aidc_git_admin_merge) || die "fix git.admin_merge in your config"
     # shellcheck disable=SC2034  # read by git-status.sh
     AIDC_DK_GIT_STORAGE_WARN="${w:-1Gi}"
     case "$AIDC_DK_GIT_MODE" in ask|rules) ;; *) die "git.mode '${AIDC_DK_GIT_MODE}' is not ask or rules" ;; esac
@@ -158,7 +160,7 @@ dk_git_repos() {
 # running container reads.
 dk_git_added_dir() { printf '%s/.config/aidc/git-added' "$(aidc_host_home)"; }
 # The request holder's settings (git-requests.sh: requests, disk, mode), written here at every
-# start and mounted read-only at /etc/aidc/git-settings: sudo drops the environment, and nothing
+# start (requests, disk, mode, admin_merge) and mounted read-only at /etc/aidc/git-settings: sudo drops the environment, and nothing
 # in the container may change the user's mode.
 dk_git_settings_dir() { printf '%s/.config/aidc/git-settings' "$(aidc_host_home)"; }
 dk_git_added() {
@@ -368,7 +370,7 @@ dk_git_start() {
     { mkdir -p "$added" && { [ -f "$added/repos" ] || : > "$added/repos"; }; } || die "cannot make ${added}"
     settings=$(dk_git_settings_dir)
     { mkdir -p "$settings" \
-        && printf 'requests=%s\ndisk=%s\nmode=%s\n' "$DK_GIT_REQUESTS" "$disk" "$AIDC_DK_GIT_MODE" > "$settings/settings.tmp" \
+        && printf 'requests=%s\ndisk=%s\nmode=%s\nadmin_merge=%s\n' "$DK_GIT_REQUESTS" "$disk" "$AIDC_DK_GIT_MODE" "$AIDC_DK_GIT_ADMIN_MERGE" > "$settings/settings.tmp" \
         && mv -f "$settings/settings.tmp" "$settings/settings"; } || die "cannot write ${settings}/settings"
     while IFS= read -r p; do
         [ -n "$p" ] || continue

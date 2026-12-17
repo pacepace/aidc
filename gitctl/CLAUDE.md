@@ -79,6 +79,9 @@ applies it, not you:
        answer may not have been carried out): say it is still waiting, and that the user
        decides it on their own machine, outside this container, with
        `aidc git approve <id>` or `aidc git deny <id> "<why>"`. Never run either yourself.
+- A merge in a repo the user put in admin merge mode always waits, in both modes, and only the
+  user approves it (`aidc git approve` on their machine): an orchestrator's Approve is refused.
+  `git-requests prompt` says when a merge is one; say so in your question.
 - Reads (`pr view`, `pr list`) run at once in both modes.
 - When you start, and whenever the user asks, run `git-requests list` and handle what waits.
   A request that is no longer waiting needs nothing from you.

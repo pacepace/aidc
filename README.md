@@ -792,6 +792,16 @@ container holds and decides requests), so text a session wrote can never talk th
 one. Reads (`gh pr view`, `gh pr list`) run at once. Requests and results are deleted after 30
 days.
 
+**Admin merge.** The git container acts as you, so a pull request it opens is yours, and GitHub
+never counts its author's own review: where a base branch requires an approving review, nothing
+it opens can be merged. A repo listed in `git.admin_merge` (owner/name, applied by `aidc git
+setup`) is in admin merge mode: a merge there always waits for you, in every git mode, and runs
+with GitHub's administrator override, past the branch's protection, when you approve it with
+`aidc git approve <id>`. Only that approves it: an orchestrator's answer through aidc's MCP
+server is refused, and the request keeps waiting. Your GitHub login needs admin rights on the
+repo for GitHub to take the override. The alternative is to require your CI checks on the
+branch instead of a review, which keeps GitHub enforcing them.
+
 **Modes.** `rules` lets gitctl's rules decide at once. Your mode is `git.mode` in the global
 config, on Docker and in a cluster alike (applied by `aidc git setup`; a cluster still reads the
 2.0 betas' `kubernetes.git_mode` when `git.mode` is not set).
@@ -1325,6 +1335,8 @@ git:
   mode: ask                           # sessions' push/PR/merge requests: ask (you approve each) or
                                       # rules (gitctl's rules decide); applied by `aidc git setup`
   storage_warn: 1Gi                   # `aidc git status` warns when its private copies take more
+  admin_merge: []                     # owner/name repos whose merges you approve past the base
+                                      # branch's protection (see "Admin merge"); none by default
 
 # Only relevant if you use `aidc mcp`:
 mcp:

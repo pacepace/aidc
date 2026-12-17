@@ -175,7 +175,10 @@ class SessionSend(SessionAwareTool):
         refused, not logged in to GitHub) is git_request's code git_request_not_decided
         with failed true and the container's reason in message: tell the user; sending the
         answer again decides nothing. Code git_request_outcome_unknown: whether it ran
-        cannot be told; check aidc git requests before answering again. Approve or Deny
+        cannot be told; check aidc git requests before answering again. Code
+        git_request_user_only: only the user approves that request (a merge in a repo in
+        admin merge mode); it still waits: do not re-send, tell the user to run aidc git
+        approve <id>. Approve or Deny
         with no question open is refused,
         git_request_not_waiting; with a question open that names no readable request id,
         git_request_not_named; when the agent's transcript and screen cannot be read it

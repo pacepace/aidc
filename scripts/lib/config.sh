@@ -702,6 +702,22 @@ _aidc_global_config_file() {
     fi
 }
 
+# aidc_git_admin_merge: the repos the user put in admin merge mode (git.admin_merge, a list of
+# owner/name), space-separated, or nothing. A merge there always waits for the user, and runs
+# past the branch's protection when the user approves it (owner ruling 2026-12-17). Returns 1,
+# saying why, for an entry that is not owner/name, or a list yq cannot read.
+aidc_git_admin_merge() {
+    local cfg out r
+    cfg=$(_aidc_global_config_file)
+    [ -n "$cfg" ] || return 0
+    out=$(aidc_yq '(.git.admin_merge // []) | (select(type == "!!seq") // error("not a list")) | .[]' "$cfg" 2>/dev/null) \
+        || { printf 'git.admin_merge: not a list of owner/name\n' >&2; return 1; }
+    for r in $out; do
+        [[ "$r" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { printf 'git.admin_merge: %s is not owner/name\n' "$r" >&2; return 1; }
+    done
+    printf '%s' "$out" | tr '\n' ' ' | sed 's/ *$//'
+}
+
 # aidc_claude_broker_config_json: the Claude account broker's settings from the user's config, as
 # one line of JSON ({accounts: [{name, switch_at}], switch}): claude_accounts (the order, each
 # account's switch_at, default 90) and claude_account_switch (auto, the default, or wait). Both

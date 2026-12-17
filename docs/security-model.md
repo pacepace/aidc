@@ -226,8 +226,15 @@ copies. Its network reaches public addresses only. What remains, by design or no
 - **A session's name in a request is self-reported;** every mode decision is keyed by a token only
   that session holds: a request without its session's registered token always waits for you, so a
   session can be held to `ask` under your `rules` and gains nothing by leaving its token out.
-- **Branch protection is GitHub's backstop.** `aidc git protect` offers a ruleset; a fine-grained
-  token without admin scope limits what a mistake can reach.
+- **Branch protection is GitHub's backstop,** except in a repo the user puts in admin merge mode
+  (`git.admin_merge`, owner ruling 2026-12-17). There a merge always waits for the user and runs
+  with GitHub's administrator override only on the user's own `aidc git approve` (the request
+  holder is told it is the user's; the MCP server carrying out an orchestrator's answer does not
+  say so, and is refused). gitcred gives the override only for a repo in the list, which is
+  written from the user's machine and mounted read-only; the agent cannot ask for it, since
+  pr-merge runs only for the holder. On Docker that list sits in `~/.config/aidc`, like the
+  added-repos list. `aidc git protect` offers a ruleset; a fine-grained token without admin
+  scope limits what a mistake can reach, and refuses the override.
 
 ### Claude logins in a cluster: the account broker (K8S-16, K8S-17)
 

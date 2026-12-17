@@ -1624,6 +1624,7 @@ data:
     requests=$(k8s_git_requests_path)
     disk=/home/${AIDC_K8S_USER}
     mode=${AIDC_K8S_GIT_MODE:-ask}
+    admin_merge=${AIDC_K8S_GIT_ADMIN_MERGE:-}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

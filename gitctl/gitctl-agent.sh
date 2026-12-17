@@ -583,6 +583,7 @@ agent_side() {
         pr-list|protection|protect) nargs $# 1; agent_slug "$1"; switch_to cred "$verb" "$SLUG" ;;
         pr-merge)
             nargs $# 2; agent_slug "$1"
+            if [ -n "$ADMIN_MERGE_ASKED" ]; then switch_to cred "$verb" "$SLUG" "$2" "$EXPECT_HEAD" admin; fi
             if [ -n "$EXPECT_HEAD" ]; then switch_to cred "$verb" "$SLUG" "$2" "$EXPECT_HEAD"; fi
             switch_to cred "$verb" "$SLUG" "$2" ;;
         pr-view|pr-view-json) nargs $# 2; agent_slug "$1"; switch_to cred "$verb" "$SLUG" "$2" ;;
@@ -623,7 +624,7 @@ agent_side() {
 # --expect-repo <owner/name> [--expect-commit <sha>], at the end of a verb on a working copy:
 # what the caller (the request watcher) recorded and the user approved. Taken off here, checked
 # against what the verb reads (agent_slug, agent_push); never passed on.
-EXPECT_SLUG="" EXPECT_SHA="" EXPECT_HEAD=""
+EXPECT_SLUG="" EXPECT_SHA="" EXPECT_HEAD="" ADMIN_MERGE_ASKED=""
 expect_args() {
     ARGS=("$@")
     while [ ${#ARGS[@]} -ge 2 ]; do
@@ -634,6 +635,11 @@ expect_args() {
                 [[ "$EXPECT_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || die "${EXPECT_SHA}: not a full commit id" ;;
             --expect-head) [ -z "$EXPECT_HEAD" ] || die "--expect-head given twice"; EXPECT_HEAD="${ARGS[-1]}"
                 [[ "$EXPECT_HEAD" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || die "${EXPECT_HEAD}: not a full commit id" ;;
+            # --admin-merge yes: the request holder's, for a merge the user approved in a repo they
+            # put in admin merge mode; gitcred checks that list again before it uses GitHub's
+            # administrator override.
+            --admin-merge) [ -z "$ADMIN_MERGE_ASKED" ] || die "--admin-merge given twice"
+                [ "${ARGS[-1]}" = yes ] || die "--admin-merge takes yes"; ADMIN_MERGE_ASKED=yes ;;
             *) break ;;
         esac
         unset 'ARGS[-1]'; unset 'ARGS[-1]'
@@ -646,5 +652,7 @@ expect_args() {
     fi
     [ -z "$EXPECT_SHA" ] || [ "$verb" = push ] || die "only push takes --expect-commit"
     [ -z "$EXPECT_HEAD" ] || [ "$verb" = pr-merge ] || die "only pr-merge takes --expect-head"
+    [ -z "$ADMIN_MERGE_ASKED" ] || [ "$verb" = pr-merge ] || die "only pr-merge takes --admin-merge"
+    [ -z "$ADMIN_MERGE_ASKED" ] || [ -n "$EXPECT_HEAD" ] || die "--admin-merge needs --expect-head (the head the user approved)"
 }
 

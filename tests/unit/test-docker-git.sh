@@ -217,7 +217,7 @@ assert_has "mounted at that path" "-v aidc-git-requests:/var/aidc/git-requests" 
 assert_not_has "the mode is not in its environment: the holder reads it from its read-only settings" "AIDC_GIT_MODE" "$git_run"
 assert_has "the request watcher runs here, as gitreq (started through its sudo rule)" "-e AIDC_GIT_WATCH_HERE=1" "$git_run"
 assert_has "the holder's settings are mounted read-only" "-v ${HOMEP}/.config/aidc/git-settings:/etc/aidc/git-settings:ro" "$git_run"
-assert_eq "and name the request folder, the disk and the user's mode" "requests=/var/aidc/git-requests|disk=${HOMEP}|mode=ask" \
+assert_eq "and name the request folder, the disk, the user's mode and the repos in admin merge mode (none)" "requests=/var/aidc/git-requests|disk=${HOMEP}|mode=ask|admin_merge=" \
     "$(paste -sd'|' "$HOMEP/.config/aidc/git-settings/settings")"
 assert_has "the user's disk is their home here" "-e AIDC_GIT_DISK=${HOMEP} " "$git_run"
 assert_has "its Claude goes out through the proxy" "-e HTTPS_PROXY=http://aidc-proxy:3128" "$git_run"
@@ -268,6 +268,15 @@ assert_eq "git.mode reaches the request holder's settings" "mode=rules" "$(grep 
 printf 'git:\n  mode: yolo\n' > "$HOME/.config/aidc/config.yaml"
 out=$(run git setup)
 assert_has "a git.mode that is not ask or rules is refused" "git.mode 'yolo' is not ask or rules" "$out"
+printf 'git:\n  admin_merge: [o/r, Other/Repo.js]\n' > "$HOME/.config/aidc/config.yaml"
+run git setup >/dev/null
+assert_eq "git.admin_merge reaches the request holder's settings, one line" "admin_merge=o/r Other/Repo.js" "$(grep '^admin_merge=' "$HOMEP/.config/aidc/git-settings/settings")"
+printf 'git:\n  admin_merge: [o/r, "x y"]\n' > "$HOME/.config/aidc/config.yaml"
+out=$(run git setup)
+assert_has "an entry that is not owner/name is refused" "git.admin_merge: x is not owner/name" "$out"
+printf 'git:\n  admin_merge: o/r\n' > "$HOME/.config/aidc/config.yaml"
+out=$(run git setup)
+assert_has "...and so is a value that is not a list" "git.admin_merge: not a list of owner/name" "$out"
 assert_not_has "before anything is started" "run -d" "$(calls)"
 : > "$HOME/.config/aidc/config.yaml"
 out=$(D_INTERNAL=false run git setup)
@@ -400,7 +409,7 @@ out=$(run git requests)
 assert_not_has "control characters from sessions never reach the terminal" $'\033' "$out"
 out=$(run git approve 0123456789abcdef0123456789abcdef)
 assert_has "approve runs git-requests approve as the request holder, from outside the container" \
-    "exec -u gitreq -e HOME=/var/lib/gitctl/gitreq aidc-git-dev git-requests approve 0123456789abcdef0123456789abcdef" "$(calls)"
+    "exec -u gitreq -e HOME=/var/lib/gitctl/gitreq aidc-git-dev git-requests approve 0123456789abcdef0123456789abcdef --by-user" "$(calls)"
 out=$(run git deny 0123456789abcdef0123456789abcdef "not now")
 assert_has "deny too" "exec -u gitreq -e HOME=/var/lib/gitctl/gitreq aidc-git-dev git-requests deny 0123456789abcdef0123456789abcdef not now" "$(calls)"
 out=$(run git logout)

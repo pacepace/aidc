@@ -510,6 +510,29 @@ ctl pr-merge "$H" 5 --expect-head "$(printf 'a%.0s' $(seq 40))"
 assert_has "the approved head, unchanged, is merged, bound to it" "--match-head-commit $(printf 'a%.0s' $(seq 40))" "$CALLS"
 ctl pr-view "$H" 5 --expect-head "$(printf 'a%.0s' $(seq 40))"; refused "only pr-merge takes --expect-head"
 AIDC_GITCTL_ROLE=cred ctl pr-merge o/r 5 "abc"; refused "as gitcred, the head is a full commit id"
+# Admin merge (owner ruling 2026-12-17): the request holder asks for GitHub's administrator
+# override only for a merge the user approved; gitcred uses it only for a repo the user put in
+# admin merge mode (the settings written from their machine; here AIDC_GIT_ADMIN_MERGE).
+AIDC_GIT_ADMIN_MERGE="x/y O/R" ctl pr-merge "$H" 5 --expect-head "$(printf 'a%.0s' $(seq 40))" --admin-merge yes
+assert_has "--admin-merge yes on a repo in admin merge mode merges with the override, bound to the approved head" \
+    "pr merge 5 --repo o/r --merge --match-head-commit $(printf 'a%.0s' $(seq 40)) --admin" "$CALLS"
+ctl pr-merge "$H" 5 --expect-head "$(printf 'a%.0s' $(seq 40))"
+assert_not_has "without it, no override" "--admin" "$CALLS"
+AIDC_GIT_ADMIN_MERGE="x/y" ctl pr-merge "$H" 5 --expect-head "$(printf 'a%.0s' $(seq 40))" --admin-merge yes
+refused "a repo not in admin merge mode is not merged past its protection"
+assert_not_has "...nothing merged" "pr merge" "$CALLS"
+assert_has "...saying so" "not in admin merge mode" "$OUT"
+AIDC_GIT_ADMIN_MERGE="o/r" ctl pr-merge "$H" 5 --admin-merge yes
+refused "--admin-merge needs the head the user approved"
+AIDC_GIT_ADMIN_MERGE="o/r" ctl pr-merge "$H" 5 --expect-head "$(printf 'a%.0s' $(seq 40))" --admin-merge no
+refused "--admin-merge takes yes only"
+AIDC_GIT_ADMIN_MERGE="o/r" ctl pr-view "$H" 5 --admin-merge yes; refused "only pr-merge takes --admin-merge"
+AIDC_GIT_ADMIN_MERGE="o/r" AIDC_GITCTL_ROLE=cred ctl pr-merge o/r 5 "$(printf 'a%.0s' $(seq 40))" admin
+assert_has "called as gitcred directly (as through sudo), the override is given for a listed repo" "--admin" "$CALLS"
+AIDC_GITCTL_ROLE=cred ctl pr-merge o/r 5 "$(printf 'a%.0s' $(seq 40))" admin
+refused "...and refused for one the user did not list, however gitcred is reached"
+AIDC_GIT_ADMIN_MERGE="o/r" AIDC_GITCTL_ROLE=cred ctl pr-merge o/r 5 "$(printf 'a%.0s' $(seq 40))" anything
+refused "...whose fourth word is admin, nothing else"
 
 printf 'Looks good.\n' > "$S/comment"
 ctl pr-comment "$H" 5 --body-file "$S/comment"

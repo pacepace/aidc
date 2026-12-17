@@ -55,7 +55,10 @@
 # the working copy's origin is that repo (the request watcher passes what the user approved).
 # push may also end with `--expect-commit <sha>`: refused unless that is the branch's commit;
 # pr-merge with `--expect-head <sha>`: refused unless that is the pull request's head now, and the
-# merge is GitHub's only while it still is (--match-head-commit). Any verb may end with
+# merge is GitHub's only while it still is (--match-head-commit); with `--admin-merge yes` as
+# well (the request holder's, for a merge the user approved), past the base branch's protection
+# with GitHub's administrator override, only in a repo the user put in admin merge mode
+# (git.admin_merge, gitcred checks the settings' list). Any verb may end with
 # `--asked-by <request id>` (the request watcher's), which goes into the action log.
 #
 # The gitrun and gitcred sides each keep an action log of what they changed on GitHub (push,

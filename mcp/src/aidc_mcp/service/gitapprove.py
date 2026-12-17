@@ -67,6 +67,11 @@ APPROVE, DENY = "approve", "deny"
 #: not waiting: decided or gone already, or another answer holds it or got there first
 #: (gitctl/git-requests.sh EXIT_NOT_WAITING). Exit 1 is a run that failed.
 EXIT_NOT_WAITING = 3
+#: git-requests approve's exit status when only the user may approve the request (a merge in a
+#: repo in admin merge mode, git.admin_merge) and this approval, an orchestrator's, is not
+#: theirs: decided nothing, it still waits (gitctl/git-requests.sh EXIT_USER_ONLY). Sending the
+#: answer again changes nothing; the user approves it with aidc git approve <id>.
+EXIT_USER_ONLY = 4
 
 _ANSWER = re.compile(r"\s*(approve|deny)\b(.*)\Z", re.IGNORECASE | re.DOTALL)
 #: what may follow Approve: punctuation only (no condition, no second thought)
@@ -243,7 +248,10 @@ async def carry_out(decision: Decision) -> dict[str, Any]:
     and the access log. `already_decided` (a result field, never an error code) says the
     request was not waiting: decided before this answer, gone, or decided by another answer
     that reached the holder first (a race the holder lets only one side win, and reports by
-    its exit status EXIT_NOT_WAITING). Any other refusal is `code` git_request_not_decided
+    its exit status EXIT_NOT_WAITING). An approval only the user may give (a merge in a repo in
+    admin merge mode, EXIT_USER_ONLY) is `code` git_request_user_only: it still waits, for the
+    user's aidc git approve, and the same answer sent again changes nothing. Any other refusal
+    is `code` git_request_not_decided
     with the holder's message; `failed` adds that the holder ran it and it failed (it is no
     longer waiting), rather than not reaching it (still waiting, so it can be sent again).
     `code` git_request_outcome_unknown: the holder did not say it was done, and neither the
@@ -264,6 +272,9 @@ async def carry_out(decision: Decision) -> dict[str, Any]:
         if rc == EXIT_NOT_WAITING:
             # Another answer moved it first, or it was decided meanwhile: nothing done here.
             outcome["already_decided"] = True
+        elif rc == EXIT_USER_ONLY and decision.verb == APPROVE:
+            # The user's alone to approve (admin merge mode): it still waits for them.
+            outcome["code"] = "git_request_user_only"
         elif rc != 0:
             # The holder ran it and it failed (it writes `failed` with the reason before exit
             # 1, so it no longer waits), or the holder could not be reached (still waiting).

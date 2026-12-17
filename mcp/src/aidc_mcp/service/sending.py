@@ -1287,6 +1287,8 @@ QUESTION_NOT_ANSWERED = {
                       "was chosen in the question cannot be told",
     "outcome_unknown": "whether the git container ran the request cannot be told, so its "
                        "question is left as it is",
+    "user_only": "only the user approves this git request (a merge in a repo in admin merge "
+                 "mode), so its question is left open for them",
 }
 
 #: the dialog a screen shows (screen.ScreenState.dialog), as the result names it
@@ -1529,6 +1531,16 @@ _GIT_ANSWER_OUTCOMES: dict[str, _GitAnswerOutcome] = {
                   "run aidc git requests); if it still waits, decide with aidc git {verb} "
                   "{request_id}."),
         failed_menu=_NOT_ANSWERED_MENU),
+    "user_only": _GitAnswerOutcome(
+        status="question_open", answered=False, reports_why_not=True,
+        delivery=("The {option} was NOT carried out (git_request.code "
+                  "git_request_user_only): the git container says \"{holder_said}\". Only the "
+                  "user approves git request {request_id}: it merges a repo in admin merge "
+                  "mode, past the branch's protection. It still waits, and the git agent's "
+                  "question is left open. Nothing was typed into the session. Do NOT send the "
+                  "answer again (it changes nothing): tell the user to run aidc git approve "
+                  "{request_id} on their own machine."),
+        failed_menu=_NOT_ANSWERED_MENU),
     "request_not_decided": _GitAnswerOutcome(
         status="question_open", answered=False, reports_why_not=True,
         delivery=("The {option} was NOT carried out (git_request.code "
@@ -1575,6 +1587,8 @@ async def _answer_git_question(name: str, conversation_id: str | None, container
                                                          decision.request_id)
     elif decided.get("code") == "git_request_outcome_unknown":
         why_not = "outcome_unknown"
+    elif decided.get("code") == "git_request_user_only":
+        why_not = "user_only"
     else:
         why_not = "request_not_decided"
     outcome = _GIT_ANSWER_OUTCOMES.get(why_not, _GIT_ANSWER_NOT_ANSWERED)

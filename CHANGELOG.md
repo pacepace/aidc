@@ -12,6 +12,20 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Added
+- **Admin merge, for a repo you name.** The git container opens pull requests as you, and GitHub
+  never counts an author's own review, so a base branch that requires an approving review
+  blocked every merge it was asked for. A repo listed in `git.admin_merge` now has every merge
+  wait for you, whatever the git mode, and `aidc git approve <id>` merges it past the branch's
+  protection with GitHub's administrator override. An orchestrator's approval through the MCP
+  server does not count, and the git agent cannot ask for the override. Off unless you list a
+  repo; run `aidc git setup` after changing it.
+- **`aidc sync push-settings` says which running sessions keep an older `settings.json`, and
+  offers to update them.** A pushed template reached only new sessions, silently. Each running
+  session whose copy differs is listed, with whether it was changed in the session, and on your
+  yes (or `--sessions`) the template is written there, the old copy kept as
+  `settings.json.aidc-before`; the session's Claude reads it at its next start. `--no-sessions`
+  only lists.
 
 ## [2.0.0-beta.23] - 2026-12-15
 The twenty-third 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0

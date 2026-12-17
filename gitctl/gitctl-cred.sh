@@ -109,6 +109,17 @@ apply_protection() {
     fi
 }
 
+# cred_admin_merge OWNER/NAME: the user put the repo in admin merge mode. The list is the git
+# container's settings file, written from the user's machine and mounted read-only; run from a
+# checkout, the tests name it (AIDC_GIT_ADMIN_MERGE).
+cred_admin_merge() {
+    local list r
+    if [ "$INSTALLED" = 1 ]; then list=$(sed -n 's/^admin_merge=//p' /etc/aidc/git-settings/settings 2>/dev/null | head -n1)
+    else list="${AIDC_GIT_ADMIN_MERGE:-}"; fi
+    for r in $list; do [ "${r,,}" != "${1,,}" ] || return 0; done
+    return 1
+}
+
 # cred_added OWNER/NAME: gitcred's own check that the user added the repo, asked of gitrun (the
 # one that holds the private copies) through the one rule gitcred has to it: has-copy, read only
 # (gitctl/sudoers). A caller who reaches gitcred directly through sudo cannot skip it.
@@ -238,12 +249,20 @@ run_cred() {
             if ! gh_ pr comment "$2" --repo "$1" --body "$BODY"; then action pr-comment "$1" "#$2" - failed; exit 1; fi
             action pr-comment "$1" "#$2" - ok ;;
         pr-merge)
-            # pr-merge <repo> <number> [<head sha>]: with a head sha (what the user approved), only
-            # while the pull request's head is still that commit.
-            { [ $# = 2 ] || [ $# = 3 ]; } || die "pr-merge takes 2 or 3 arguments"
+            # pr-merge <repo> <number> [<head sha> [admin]]: with a head sha (what the user approved),
+            # only while the pull request's head is still that commit; with admin, past the base
+            # branch's protection (GitHub's administrator override), only for a repo the user put
+            # in admin merge mode (git.admin_merge, in the settings written from their machine).
+            { [ $# -ge 2 ] && [ $# -le 4 ]; } || die "pr-merge takes 2 to 4 arguments"
             no_options "$@"
             gitctl_slug_ok "$1" || die "$GITCTL_REASON"; gitctl_number_ok "$2" || die "$GITCTL_REASON"
-            if [ $# = 3 ]; then [[ "$3" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || die "${3}: not a full commit id"; fi
+            if [ $# -ge 3 ]; then [[ "$3" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || die "${3}: not a full commit id"; fi
+            local override=()
+            if [ $# = 4 ]; then
+                [ "$4" = admin ] || die "pr-merge: ${4}: not admin"
+                cred_admin_merge "$1" || die "${1} is not in admin merge mode (git.admin_merge): nothing merged"
+                override=(--admin)
+            fi
             # The merge commit's message is GitHub's, carrying the PR's title; the PR's commits
             # land on the base branch. All of it is checked first, whoever wrote it, and the merge
             # is bound to the head that was checked (--match-head-commit): a head moved on GitHub
@@ -260,10 +279,10 @@ run_cred() {
             own_identity
             ids=$(printf '%s' "$pr" | jq -r '.commits[]? | .authors[]? | "\(.name) <\(.email)>"')
             gitctl_ai_identity "$ids" && die "pull request ${2} has a commit authored as an AI tool or bot"
-            if ! gh_ pr merge "$2" --repo "$1" --merge --match-head-commit "$head"; then
-                action pr-merge "$1" "#$2" "$head" failed; exit 1
+            if ! gh_ pr merge "$2" --repo "$1" --merge --match-head-commit "$head" "${override[@]}"; then
+                action pr-merge "$1" "#$2" "$head" "failed${override:+ admin}"; exit 1
             fi
-            action pr-merge "$1" "#$2" "$head" ok ;;
+            action pr-merge "$1" "#$2" "$head" "ok${override:+ admin}" ;;
     esac
 }
 

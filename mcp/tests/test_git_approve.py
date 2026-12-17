@@ -124,6 +124,9 @@ class Holder:
                        "result:   x\nsession:  proj\naction:   push")
         if self.decide_exit == -1:
             return -1, f"git-requests {argv[0]} did not finish in 300 s"
+        if self.decide_exit == ga.EXIT_USER_ONLY and argv[0] == "approve":
+            return ga.EXIT_USER_ONLY, (f"git-requests: request {argv[1]} merges o/r, which is in "
+                                       "admin merge mode: only the user approves it")
         if argv[1] not in self.waiting:
             return (1 if self.legacy else ga.EXIT_NOT_WAITING), (
                 f"git-requests: request {argv[1]} is not waiting for approval "
@@ -657,6 +660,23 @@ async def test_a_holder_not_reached_leaves_the_request_and_its_question_open(git
     assert git.waiting == {A}
 
 
+async def test_an_approval_only_the_user_may_give_says_so_and_leaves_it_waiting(git):
+    """A merge in a repo in admin merge mode is the user's alone to approve (owner ruling
+    2026-12-17): the holder refuses an orchestrator's Approve (EXIT_USER_ONLY), the request
+    still waits, and the orchestrator is told not to re-send but to have the user run aidc git
+    approve."""
+    git.decide_exit = ga.EXIT_USER_ONLY
+    res = await _send("Approve")
+    gr = res["data"]["git_request"]
+    assert gr["done"] is False and gr["code"] == "git_request_user_only"
+    assert "failed" not in gr and "already_decided" not in gr
+    assert res["data"]["question_not_answered"] == "user_only"
+    assert "Do NOT send the answer again" in res["data"]["delivery"]
+    assert f"aidc git approve {A}" in res["data"]["delivery"]
+    assert git.menu.keys == [] and git.wiring.paste_calls == []
+    assert git.waiting == {A}
+
+
 async def test_an_answer_that_lost_the_race_at_the_holder_says_already_decided(git, monkeypatch):
     """The request waited when the answer was read, and another answer decided it before
     this one reached the holder: the holder exits EXIT_NOT_WAITING, which alone is
@@ -762,6 +782,15 @@ def test_exit_not_waiting_is_the_holders_own_value():
     found = re.findall(r"^EXIT_NOT_WAITING=(\d+)$", src, re.MULTILINE)
     assert found == [str(ga.EXIT_NOT_WAITING)]
     assert 'exit "$EXIT_NOT_WAITING"' in src
+
+
+def test_exit_user_only_is_the_holders_own_value():
+    """An approval only the user may give (admin merge mode) is told apart by the holder's
+    exit status: if the two drifted, the refusal would read as "send the answer again"."""
+    src = (Path(__file__).resolve().parents[2] / "gitctl" / "git-requests.sh").read_text()
+    found = re.findall(r"^EXIT_USER_ONLY=(\d+)$", src, re.MULTILINE)
+    assert found == [str(ga.EXIT_USER_ONLY)]
+    assert 'exit "$EXIT_USER_ONLY"' in src
 
 
 async def test_a_second_answer_that_lost_the_race_says_already_decided(git, monkeypatch):

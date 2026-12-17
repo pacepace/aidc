@@ -1581,7 +1581,9 @@ As built (chunk 19; Q-K11: the user's own machines only):
   the hash was kept, and on the user's yes (`--sessions`) writes the template there, the old
   copy kept as `settings.json.aidc-before`. Claude reads it at its next start. The template is
   one machine's own settings, so the machine that pushed it is recorded beside it
-  (`settings.template.from`, its short host name), and a push from another machine whose
+  (`settings.template.from`: an id the machine makes once and keeps in `~/.config/aidc/machine-id`,
+  and its short host name as the label, since machines can share a host name and a Mac's can
+  change with the network), and a push from another machine whose
   template differs (or over a template pushed before the origin was recorded) is the user's
   decision: asked at a terminal, refused without one, `--replace-template` to replace it (seen
   2026-12-16: a push from a machine set up for another project replaced the template and, with

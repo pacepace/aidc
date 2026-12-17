@@ -1573,7 +1573,13 @@ As built (chunk 19; Q-K11: the user's own machines only):
   devices, the pod among them, so it is the pod's Receive Only setting, which aidc writes on
   every start, that keeps the cluster from sending; see docs/security-model.md. `settings.json` and the status line go by `aidc sync push-settings`
   (laptop to cluster, not Syncthing, the machine's own aidc hooks left out): the template becomes
-  a new session's `settings.json` once. A hook of the user's runs in a session as it is written,
+  a new session's `settings.json` once, and the copy's SHA-256 is kept beside it
+  (`.aidc-settings-from-template`). A later push reaches a running session only when asked
+  (seen 2026-12-16: a setting removed on the laptop and pushed stayed in a running session):
+  push-settings reads each running session's copy as the session user, lists each one that is
+  not the template, as unchanged since aidc copied it, changed in the session, or copied before
+  the hash was kept, and on the user's yes (`--sessions`) writes the template there, the old
+  copy kept as `settings.json.aidc-before`. Claude reads it at its next start. A hook of the user's runs in a session as it is written,
   so before anything is copied each hook's command is checked (found 2026-12-14: a pushed
   PreToolUse hook whose script was not in the cluster stopped every Bash call of a session): a
   word naming a file under the machine's Claude dir must be one the shared folder carries

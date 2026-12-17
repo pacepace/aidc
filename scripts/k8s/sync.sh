@@ -150,10 +150,13 @@ sync_live() {
 
 sync_push_settings() {
     local src="${HOME}/.claude" cmd script tmpl skip=0 arg found kind f2 f3 f4 f5 f6 bad="" files="" out missing
+    local sessions=ask
     for arg in "$@"; do
         case "$arg" in
             --skip-hooks) skip=1 ;;
-            *) die "unknown argument for aidc sync push-settings: ${arg} (--skip-hooks leaves out the hooks that cannot run in the cluster)" ;;
+            --sessions) sessions=yes ;;
+            --no-sessions) sessions=no ;;
+            *) die "unknown argument for aidc sync push-settings: ${arg} (--skip-hooks leaves out the hooks that cannot run in the cluster; --sessions writes the template into running sessions without asking, --no-sessions only lists them)" ;;
         esac
     done
     [ "$(sync_state 2>/dev/null || true)" = RUNNING ] || die "Syncthing is not running in ${ns}: aidc sync start"
@@ -184,6 +187,7 @@ sync_push_settings() {
         sh -c 'umask 022 && t=$(mktemp /var/syncthing/shared/.settings.template.XXXXXX) && cat > "$t" && mv -f "$t" /var/syncthing/shared/settings.template.json' \
         || die "could not copy settings.json"
     info "settings.json: the template new cluster sessions start from"
+    sync_sessions_settings "$tmpl" "$sessions"
     cmd=$(jq -r '.statusLine.command // empty' "${src}/settings.json" 2>/dev/null || true)
     script=""
     # shellcheck disable=SC2088  # the literal ~ a settings file holds
@@ -213,6 +217,73 @@ sync_push_settings() {
             info "note: a hook's script is not in the cluster yet: ~/.claude/${f2} (it arrives by sync: aidc sync status; a session started before it does fails that hook's calls)"
         done <<<"$missing"
     fi
+}
+
+# sync_sha256: the SHA-256 of stdin, as 64 hex characters.
+sync_sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -c1-64; else shasum -a 256 | cut -c1-64; fi
+}
+
+# The session's own copy, read and written as the session user: its settings.json, and the
+# marker holding the SHA-256 of what aidc last copied there (empty for a copy made before aidc
+# kept it). A session's settings.json is copied from the template once; afterwards it is the
+# session's, so a template pushed later reaches a running session only by this.
+SYNC_SETTINGS_READ='d=/home/vscode/.claude; c=""; m=""; [ ! -f "$d/settings.json" ] || c=$(sha256sum < "$d/settings.json" | cut -c1-64); [ ! -f "$d/.aidc-settings-from-template" ] || m=$(head -c 64 "$d/.aidc-settings-from-template"); printf "%s|%s\n" "${c:-none}" "${m:-none}"'
+SYNC_SETTINGS_WRITE='set -e; umask 077; d=/home/vscode/.claude; t=$(mktemp "$d/.settings.XXXXXX"); cat > "$t"; if [ -f "$d/settings.json" ] && [ ! -L "$d/settings.json" ]; then cp "$d/settings.json" "$d/.settings.before.$$" && mv -f "$d/.settings.before.$$" "$d/settings.json.aidc-before"; fi; mv -f "$t" "$d/settings.json"; sha256sum < "$d/settings.json" | cut -c1-64 > "$d/.aidc-settings-from-template"'
+
+# sync_sessions_settings <template> <ask|yes|no>: each running session whose own settings.json
+# is not the template just pushed, named with whether it was changed in the session; then, as
+# asked, the template written into them (each one's copy kept as settings.json.aidc-before).
+sync_sessions_settings() {
+    local tmpl="$1" mode="$2" want rows s ready got cur mark why behind="" n=0 answer rc=0
+    want=$(printf '%s\n' "$tmpl" | sync_sha256)
+    if ! rows=$(k8s_kubectl -n "$ns" get statefulset -l app=dev --request-timeout=10s \
+        -o jsonpath='{range .items[*]}{.metadata.labels.aidc/session}{"\t"}{.status.readyReplicas}{"\n"}{end}' </dev/null 2>/dev/null); then
+        info "note: could not list the cluster's sessions; a running session keeps its own settings.json (aidc sync push-settings again to check them)"
+        return 0
+    fi
+    while IFS=$'\t' read -r s ready; do
+        [ -n "$s" ] && [ "${ready:-0}" != 0 ] || continue
+        if ! got=$(k8s_kubectl -n "$ns" exec "${s}-dev-0" -c dev -- su vscode -s /bin/sh -c "$SYNC_SETTINGS_READ" </dev/null 2>/dev/null); then
+            info "note: could not read ${s}'s settings.json; it is left as it is"
+            continue
+        fi
+        IFS='|' read -r cur mark <<<"$got"
+        [ "$cur" != "$want" ] || continue
+        if [ "$cur" = none ]; then why="it has none"
+        elif [ "$mark" = none ]; then why="copied before aidc kept a record of what it copied: whether it was changed in the session cannot be told"
+        elif [ "$cur" = "$mark" ]; then why="not changed in the session since aidc copied it"
+        else why="CHANGED IN THE SESSION since aidc copied it: writing the template replaces those changes"
+        fi
+        behind="${behind}${s}"$'\n'; n=$((n + 1))
+        info "  ${s}: its settings.json is not this template (${why})"
+    done <<<"$rows"
+    if [ "$n" = 0 ]; then
+        info "every running session's settings.json is this template"
+        return 0
+    fi
+    info "${n} running session(s) keep their own settings.json, listed above: a pushed template reaches only new sessions"
+    case "$mode" in
+        no) info "write it into them: aidc sync push-settings --sessions"; return 0 ;;
+        ask)
+            if [ ! -t 0 ]; then
+                info "not a terminal, so not asked: aidc sync push-settings --sessions writes it into them"
+                return 0
+            fi
+            printf 'Write the template into these %s session(s)? Each one'"'"'s copy is kept as settings.json.aidc-before. [y/N] ' "$n" >&2
+            read -r answer || answer=""
+            case "$answer" in y|Y|yes|YES) ;; *) info "left as they are"; return 0 ;; esac ;;
+    esac
+    while IFS= read -r s; do
+        [ -n "$s" ] || continue
+        if printf '%s\n' "$tmpl" | k8s_kubectl -n "$ns" exec -i "${s}-dev-0" -c dev -- su vscode -s /bin/sh -c "$SYNC_SETTINGS_WRITE" >/dev/null 2>&1; then
+            info "  ${s}: written; its Claude reads it at its next start (aidc restart ${s})"
+        else
+            err "  ${s}: could not write its settings.json; it is left as it was"
+            rc=1
+        fi
+    done <<<"$behind"
+    [ "$rc" = 0 ] || die "the template did not reach every session (above)"
 }
 
 VERB="${1:-}"

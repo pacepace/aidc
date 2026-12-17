@@ -53,6 +53,16 @@ printf '%s\n' "$*" >> "$K_LOG"
 case "$*" in
     *"get runtimeclass"*) echo '{"scheduling":{"nodeSelector":{"kubernetes.io/hostname":"n1"}}}' ;;
     *"get deployment syncthing"*) [ "${K_RUNNING:-}" = 1 ] && printf 'syncthing|1' ;;
+    *"get statefulset -l app=dev"*) [ -z "${K_SESSIONS:-}" ] || printf "$K_SESSIONS" ;;
+    *"-dev-0 -c dev -- su vscode"*)
+        # a session's own settings.json: K_SESSDIR/<session> holds "<sha>|<marker>" to answer a
+        # read; a write is kept as K_SESSDIR/<session>.written
+        for a in "$@"; do case "$a" in *-dev-0) sess="${a%-dev-0}" ;; esac; done
+        [ "$sess" != "${K_FAIL_SESSION:-}" ] || exit 1
+        case "$*" in
+            *"exec -i"*) cat > "$K_SESSDIR/${sess}.written" ;;
+            *) cat "$K_SESSDIR/${sess}" ;;
+        esac ;;
     *"get pvc syncthing"*) [ "${K_NO_CLAIM:-}" = 1 ] || echo "persistentvolumeclaim/syncthing" ;;
     *"apply -f -"*) { echo '---'; cat; } >> "$K_APPLIED" ;;
     *"device-id"*) echo "ZZZZZZZ-YYYYYYY-XXXXXXX-WWWWWWW-VVVVVVV-UUUUUUU-TTTTTTT-SSSSSSS" ;;
@@ -242,6 +252,71 @@ hooks_json 'sh /Users/someone/bin/tool'
 rm -f "$K_PUSHED".*
 out=$(K_RUNNING=1 run push-settings --skip-hooks)
 assert_eq "a template left with no hook has no hooks key" "null" "$(for f in "$K_PUSHED".*; do jq -c 'select(type == "object") | .hooks' "$f" 2>/dev/null; done)"
+# A running session keeps the settings.json it was given: a template pushed later reaches it only
+# when the user says so (seen 2026-12-16: a setting removed on the laptop and pushed stayed in a
+# running session).
+export K_SESSDIR="$SCRATCH/sessions"; mkdir -p "$K_SESSDIR"
+printf '{"model":"opus"}' > "$HOME/.claude/settings.json"; rm -f "$HOME/.claude/statusline.sh"
+rm -f "$K_PUSHED".*
+out=$(K_RUNNING=1 run push-settings --no-sessions)
+want=$(for f in "$K_PUSHED".*; do jq -e 'type == "object"' "$f" >/dev/null 2>&1 && sha256sum < "$f" | cut -c1-64; done)
+assert_eq "with no session running, nothing is said to differ" 1 "$(printf '%s' "$out" | grep -c "every running session's settings.json is this template")"
+old=$(printf 'old' | sha256sum | cut -c1-64); other=$(printf 'other' | sha256sum | cut -c1-64)
+printf '%s|%s\n' "$want" "$want" > "$K_SESSDIR/current"
+printf '%s|%s\n' "$old" "$old" > "$K_SESSDIR/behind"
+printf '%s|%s\n' "$old" "$other" > "$K_SESSDIR/edited"
+printf '%s|none\n' "$old" > "$K_SESSDIR/early"
+printf 'none|none\n' > "$K_SESSDIR/bare"
+export K_SESSIONS='current\t1\nbehind\t1\nedited\t1\nearly\t1\nbare\t1\nstopped\t0\n'
+rm -f "$K_SESSDIR"/*.written
+out=$(K_RUNNING=1 run push-settings --no-sessions)
+assert_has "--no-sessions: exit 0" "exit=0" "$out"
+assert_has "a session's copy unchanged since aidc copied it is listed as such" "behind: its settings.json is not this template (not changed in the session since aidc copied it)" "$out"
+assert_has "one changed in the session is listed, saying the template would replace those changes" "edited: its settings.json is not this template (CHANGED IN THE SESSION" "$out"
+assert_has "one copied before aidc kept the copy's hash says that cannot be told" "early: its settings.json is not this template (copied before aidc kept a record" "$out"
+assert_has "one with no settings.json says so" "bare: its settings.json is not this template (it has none)" "$out"
+assert_not_has "a session already on the template is not listed" "current:" "$out"
+assert_has "...the count is of those that differ" "4 running session(s) keep their own settings.json" "$out"
+assert_not_has "a stopped session is not read" "stopped-dev-0" "$(cat "$K_LOG")"
+assert_has "it is read as the session user" "exec behind-dev-0 -c dev -- su vscode -s /bin/sh -c" "$(cat "$K_LOG")"
+assert_has "...and the way to write them is named" "aidc sync push-settings --sessions" "$out"
+assert_eq "...and nothing is written" "" "$(ls "$K_SESSDIR"/*.written 2>/dev/null)"
+out=$(K_RUNNING=1 run push-settings)
+assert_has "asked with no terminal, it does not ask and writes nothing" "not a terminal, so not asked" "$out"
+assert_eq "..." "" "$(ls "$K_SESSDIR"/*.written 2>/dev/null)"
+out=$(K_RUNNING=1 run push-settings --sessions)
+assert_has "--sessions: exit 0" "exit=0" "$out"
+assert_eq "it writes the template into each session that differs, and no other" "bare behind early edited" \
+    "$(cd "$K_SESSDIR" && ls *.written | sed 's/\.written$//' | paste -sd' ' -)"
+assert_eq "...what it writes is the template pushed" "$want" "$(sha256sum < "$K_SESSDIR/edited.written" | cut -c1-64)"
+assert_has "...saying the session's Claude reads it at its next start" "behind: written; its Claude reads it at its next start (aidc restart behind)" "$out"
+rm -f "$K_SESSDIR"/*.written
+out=$(K_RUNNING=1 K_FAIL_SESSION=edited run push-settings --sessions)
+assert_has "a session whose copy could not be read is named and left as it is" "could not read edited's settings.json; it is left as it is" "$out"
+assert_eq "...the others are written" "bare behind early" "$(cd "$K_SESSDIR" && ls *.written | sed 's/\.written$//' | paste -sd' ' -)"
+
+# The session side, run here as written with the session's folder moved into scratch: the copy
+# kept, the new one in place with its hash, the read giving both.
+sd="$SCRATCH/vscode-claude"; mkdir -p "$sd"
+sess_sh() { sed "s|d=/home/vscode/.claude|d=${sd}|" <<<"$1"; }
+read_sh=$(sess_sh "$(sed -n "s/^SYNC_SETTINGS_READ='\(.*\)'$/\1/p" "$AIDC_ROOT/scripts/k8s/sync.sh")")
+write_sh=$(sess_sh "$(sed -n "s/^SYNC_SETTINGS_WRITE='\(.*\)'$/\1/p" "$AIDC_ROOT/scripts/k8s/sync.sh")")
+assert_eq "a session with no copy reads as none" "none|none" "$(sh -c "$read_sh")"
+printf '{"mine":1}\n' > "$sd/settings.json"
+printf '{"new":1}\n' | sh -c "$write_sh"
+assert_eq "the write puts the template in place" '{"new":1}' "$(cat "$sd/settings.json")"
+assert_eq "...keeps the session's copy" '{"mine":1}' "$(cat "$sd/settings.json.aidc-before")"
+assert_eq "...private to the session user" "600" "$(stat -c %a "$sd/settings.json" 2>/dev/null || stat -f %Lp "$sd/settings.json")"
+n=$(printf '{"new":1}\n' | sha256sum | cut -c1-64)
+assert_eq "...and the read gives the copy's hash and the one aidc recorded, the same" "${n}|${n}" "$(sh -c "$read_sh")"
+printf 'elsewhere\n' > "$SCRATCH/target"; rm -f "$sd/settings.json.aidc-before"; ln -s "$SCRATCH/target" "$sd/settings.json.aidc-before"
+printf '{"newer":1}\n' | sh -c "$write_sh"
+assert_eq "a link left under the kept copy's name is replaced, never written through" "elsewhere" "$(cat "$SCRATCH/target")"
+manifest_cmd=$(AIDC_SCRIPTS="$AIDC_ROOT/scripts" bash -c '. "$1/scripts/k8s/lib.sh"; . "$1/scripts/k8s/manifests.sh"; _k8s_claude_shared_cmd' _ "$AIDC_ROOT" 2>&1)
+assert_has "a new session's first copy records its hash, so a later push can tell the session's own changes" \
+    'sha256sum < "$d/settings.json" | cut -c1-64 > "$d/.aidc-settings-from-template"' "$manifest_cmd"
+unset K_SESSIONS
+
 out=$(K_RUNNING=1 run push-settings --bogus)
 assert_has "an unknown argument is refused" "unknown argument" "$out"
 out=$(run push-settings)

@@ -784,6 +784,15 @@ def test_exit_not_waiting_is_the_holders_own_value():
     assert 'exit "$EXIT_NOT_WAITING"' in src
 
 
+def test_exit_user_only_is_the_holders_own_value():
+    """An approval only the user may give (admin merge mode) is told apart by the holder's
+    exit status: if the two drifted, the refusal would read as "send the answer again"."""
+    src = (Path(__file__).resolve().parents[2] / "gitctl" / "git-requests.sh").read_text()
+    found = re.findall(r"^EXIT_USER_ONLY=(\d+)$", src, re.MULTILINE)
+    assert found == [str(ga.EXIT_USER_ONLY)]
+    assert 'exit "$EXIT_USER_ONLY"' in src
+
+
 async def test_a_second_answer_that_lost_the_race_says_already_decided(git, monkeypatch):
     """Two Approves race: the first decides the request and answers the menu; the holder
     refuses the second (exit 3, EXIT_NOT_WAITING: another approver moved it first). The second is told the

@@ -67,6 +67,10 @@ case "$*" in
     *"apply -f -"*) { echo '---'; cat; } >> "$K_APPLIED" ;;
     *"device-id"*) echo "ZZZZZZZ-YYYYYYY-XXXXXXX-WWWWWWW-VVVVVVV-UUUUUUU-TTTTTTT-SSSSSSS" ;;
     *"test -e"*) printf '%s' "${K_MISSING:-}" ;;
+    *"exec deployment/syncthing -c syncthing -- sh -c"*"settings.template.from"*)
+        # the cluster's template: "<sha>|<the machine that pushed it>"
+        [ -z "${K_FAIL_TEMPLATE:-}" ] || exit 1
+        printf '%s\n' "${K_TEMPLATE:-none|none}" ;;
     *"exec deployment/syncthing -c syncthing -- sh -c"*)
         if [ "${K_CONNECTED:-}" = 1 ]; then
             # indented over several lines, as Syncthing itself answers
@@ -88,6 +92,8 @@ case "$2" in
 esac
 GETENT_K8S_SYNC_t2
 chmod +x "$SCRATCH/bin/getent"
+printf '#!/bin/sh\nprintf "%%s\\n" "${K_HOST:-here}"\n' > "$SCRATCH/bin/hostname"
+chmod +x "$SCRATCH/bin/hostname"
 
 export HOME="$SCRATCH/home" K_LOG="$SCRATCH/kubectl.log" K_APPLIED="$SCRATCH/applied.yaml" \
     K_PUSHED="$SCRATCH/pushed" PATH="$SCRATCH/bin:$PATH"
@@ -325,6 +331,65 @@ manifest_cmd=$(AIDC_SCRIPTS="$AIDC_ROOT/scripts" bash -c '. "$1/scripts/k8s/lib.
 assert_has "a new session's first copy records its hash, so a later push can tell the session's own changes" \
     'sha256sum < "$d/settings.json" | cut -c1-64 > "$d/.aidc-settings-from-template"' "$manifest_cmd"
 unset K_SESSIONS
+
+# The template is one machine's own settings.json: a push from another machine replaces it only
+# when the user says so (seen 2026-12-16: a push from a machine set up for another project
+# replaced the template and, with --sessions, a running session's copy).
+printf '{"model":"opus"}' > "$HOME/.claude/settings.json"
+rm -f "$K_PUSHED".*; : > "$K_LOG"
+out=$(K_RUNNING=1 run push-settings --no-sessions)
+assert_has "a cluster with no template takes this machine's" "exit=0" "$out"
+assert_has "...recording which machine pushed it" "settings.template.from" "$(grep 'exec -i deployment/syncthing' "$K_LOG")"
+assert_has "...this one" "sh here" "$(grep 'exec -i deployment/syncthing' "$K_LOG")"
+assert_has "...and says so" "the template new cluster sessions start from (pushed from here)" "$out"
+want=$(for f in "$K_PUSHED".*; do jq -e 'type == "object"' "$f" >/dev/null 2>&1 && sha256sum < "$f" | cut -c1-64; done)
+old=$(printf 'old' | sha256sum | cut -c1-64)
+export K_SESSIONS='behind\t1\n'
+printf '%s|%s\n' "$old" "$old" > "$K_SESSDIR/behind"
+rm -f "$K_SESSDIR"/*.written
+for from in "other" "none"; do
+    : > "$K_LOG"
+    out=$(K_RUNNING=1 K_TEMPLATE="${old}|${from}" run push-settings --sessions)
+    assert_has "a different template pushed from ${from} is not replaced without asking" "exit=1" "$out"
+    assert_not_has "...nothing is copied" "exec -i deployment/syncthing" "$(cat "$K_LOG")"
+    assert_eq "...nor written into any session, --sessions or not" "" "$(ls "$K_SESSDIR"/*.written 2>/dev/null)"
+done
+out=$(K_RUNNING=1 K_TEMPLATE="${old}|other" run push-settings)
+assert_has "the refusal names both machines and the way past it" "nothing pushed: the cluster's template was pushed from other, not from this machine (here), and differs from this machine's settings.json. Push from that machine, or replace it with this machine's: aidc sync push-settings --replace-template" "$out"
+out=$(K_RUNNING=1 K_TEMPLATE="${old}|none" run push-settings)
+assert_has "a template pushed before its origin was kept says so" "pushed from a machine aidc did not record (pushed before it kept the origin)" "$out"
+for t in "${old}|here" "${want}|other" "${want}|none"; do
+    : > "$K_LOG"
+    out=$(K_RUNNING=1 K_TEMPLATE="$t" run push-settings --no-sessions)
+    assert_has "the template is replaced without asking when it is ${t#*|}'s and this machine is here, or its content is this machine's" "exit=0" "$out"
+    assert_has "..." "exec -i deployment/syncthing" "$(cat "$K_LOG")"
+done
+: > "$K_LOG"
+out=$(K_RUNNING=1 K_TEMPLATE="${old}|other" run push-settings --replace-template --sessions)
+assert_has "--replace-template replaces another machine's template" "exit=0" "$out"
+assert_has "...saying whose it was" "the cluster's template was pushed from other; replacing it with here's (--replace-template)" "$out"
+assert_eq "...and the sessions step goes on as asked" "behind" "$(cd "$K_SESSDIR" && ls *.written | sed 's/\.written$//' | paste -sd' ' -)"
+rm -f "$K_SESSDIR"/*.written
+: > "$K_LOG"
+out=$(K_RUNNING=1 K_FAIL_TEMPLATE=1 run push-settings)
+assert_has "when the cluster's template cannot be read, nothing is pushed" "nothing pushed: could not read which machine pushed the cluster's template" "$out"
+assert_not_has "..." "exec -i deployment/syncthing" "$(cat "$K_LOG")"
+out=$(K_RUNNING=1 K_FAIL_TEMPLATE=1 run push-settings --replace-template --no-sessions)
+assert_has "...unless --replace-template" "exit=0" "$out"
+unset K_SESSIONS
+
+# The cluster side of it, run here as written with the shared folder moved into scratch.
+tf="$SCRATCH/shared"; mkdir -p "$tf"
+tmpl_sh() { sed "s|f=/var/syncthing/shared|f=${tf}|" <<<"$1"; }
+tread_sh=$(tmpl_sh "$(sed -n "s/^SYNC_TEMPLATE_READ='\(.*\)'$/\1/p" "$AIDC_ROOT/scripts/k8s/sync.sh")")
+twrite_sh=$(tmpl_sh "$(sed -n "s/^SYNC_TEMPLATE_WRITE='\(.*\)'$/\1/p" "$AIDC_ROOT/scripts/k8s/sync.sh")")
+assert_eq "a cluster with no template reads as none" "none|none" "$(sh -c "$tread_sh")"
+printf '{"t":1}\n' > "$tf/settings.template.json"
+assert_eq "one pushed before the origin was kept reads with no origin" "$(printf '{"t":1}\n' | sha256sum | cut -c1-64)|none" "$(sh -c "$tread_sh")"
+printf '{"t":2}\n' | sh -c "$twrite_sh" sh box1
+assert_eq "the write puts the template in place" '{"t":2}' "$(cat "$tf/settings.template.json")"
+assert_eq "...and the read gives its hash and the machine that pushed it" "$(printf '{"t":2}\n' | sha256sum | cut -c1-64)|box1" "$(sh -c "$tread_sh")"
+assert_eq "...leaving no temporary file" "settings.template.from settings.template.json" "$(ls -A "$tf" | paste -sd' ' -)"
 
 out=$(K_RUNNING=1 run push-settings --bogus)
 assert_has "an unknown argument is refused" "unknown argument" "$out"

@@ -67,14 +67,18 @@ In the cluster (your Syncthing pod in your namespace; the other end of both fold
   status             Running state, its device ID (pair your machines with it), each peer
                      connected or not, each folder's state
   logs [--follow]    Its log
-  push-settings [--skip-hooks] [--sessions | --no-sessions]
+  push-settings [--skip-hooks] [--sessions | --no-sessions] [--replace-template]
                      Copy this machine's Claude settings.json (as the template new sessions
                      start from) and its status line script to the cluster: laptop to cluster
                      only, never synced back. A running session keeps its own copy: each one
                      that is not the template is listed, with whether it was changed in the
                      session, and you are asked whether to write the template into them (each
                      one's copy kept as settings.json.aidc-before; its Claude reads it at its
-                     next start). --sessions writes without asking, --no-sessions only lists. A hook of yours runs in a session as written,
+                     next start). --sessions writes without asking, --no-sessions only lists.
+                     The cluster records which machine pushed its template: a push from
+                     another machine (or over a template pushed before that was recorded)
+                     whose settings differ asks first, and with no terminal pushes nothing;
+                     --replace-template replaces it without asking. A hook of yours runs in a session as written,
                      so its script must be one the cluster has: under ~/.claude/hooks/ (synced).
                      A hook that names any other file under a home directory stops the
                      push (programs elsewhere are not checked); --skip-hooks pushes the

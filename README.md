@@ -1055,7 +1055,10 @@ why. On a cluster:
   cluster, one way. A running session keeps its own copy: each one that is not the template
   is listed (saying whether it was changed in the session) and, when you say so, the template
   is written into them, each one's copy kept as `settings.json.aidc-before`; its Claude reads
-  it at its next start (`--sessions` without asking, `--no-sessions` to only list). A hook of yours runs in a session as written, so its script must be under
+  it at its next start (`--sessions` without asking, `--no-sessions` to only list). The
+  cluster records which machine pushed its template; a push from another machine whose
+  settings differ (or over a template pushed before the origin was recorded) asks first, and
+  with no terminal pushes nothing: `--replace-template` replaces it without asking. A hook of yours runs in a session as written, so its script must be under
   `~/.claude/hooks/` (synced); one that names another file under a home directory stops the
   push, and `--skip-hooks` pushes without such hooks, naming each. History is kept under the Linux name (`-home-<user>-...`); on a Mac each
   such folder gets a `-Users-<name>-...` alias, so Claude there finds the same transcripts and

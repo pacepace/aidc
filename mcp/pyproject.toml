@@ -1,6 +1,6 @@
 [project]
 name = "aidc-mcp"
-version = "2.0.0b23"
+version = "2.0.0b24"
 description = "aidc control plane: MCP server exposing aidc CLI as tools + resources"
 requires-python = ">=3.14"
 dependencies = [

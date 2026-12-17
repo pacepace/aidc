@@ -1579,7 +1579,15 @@ As built (chunk 19; Q-K11: the user's own machines only):
   push-settings reads each running session's copy as the session user, lists each one that is
   not the template, as unchanged since aidc copied it, changed in the session, or copied before
   the hash was kept, and on the user's yes (`--sessions`) writes the template there, the old
-  copy kept as `settings.json.aidc-before`. Claude reads it at its next start. A hook of the user's runs in a session as it is written,
+  copy kept as `settings.json.aidc-before`. Claude reads it at its next start. The template is
+  one machine's own settings, so the machine that pushed it is recorded beside it
+  (`settings.template.from`: an id the machine makes once and keeps in `~/.config/aidc/machine-id`,
+  and its short host name as the label, since machines can share a host name and a Mac's can
+  change with the network), and a push from another machine whose
+  template differs (or over a template pushed before the origin was recorded) is the user's
+  decision: asked at a terminal, refused without one, `--replace-template` to replace it (seen
+  2026-12-16: a push from a machine set up for another project replaced the template and, with
+  `--sessions`, a running session's copy). A hook of the user's runs in a session as it is written,
   so before anything is copied each hook's command is checked (found 2026-12-14: a pushed
   PreToolUse hook whose script was not in the cluster stopped every Bash call of a session): a
   word naming a file under the machine's Claude dir must be one the shared folder carries

@@ -12,6 +12,13 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Fixed
+- **`aidc sync push-settings` no longer lets one machine's settings silently replace
+  another's.** The template sessions start from is the pushing machine's own `settings.json`,
+  so a push from the wrong machine gave every new session (and, with `--sessions`, running
+  ones) that machine's settings. The cluster now records which machine pushed its template; a
+  push from another machine with different settings asks first, and with no terminal pushes
+  nothing. `--replace-template` replaces it without asking.
 
 ## [2.0.0-beta.24] - 2026-12-16
 The twenty-fourth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0

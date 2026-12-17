@@ -150,13 +150,14 @@ sync_live() {
 
 sync_push_settings() {
     local src="${HOME}/.claude" cmd script tmpl skip=0 arg found kind f2 f3 f4 f5 f6 bad="" files="" out missing
-    local sessions=ask
+    local sessions=ask replace=0 me
     for arg in "$@"; do
         case "$arg" in
             --skip-hooks) skip=1 ;;
             --sessions) sessions=yes ;;
             --no-sessions) sessions=no ;;
-            *) die "unknown argument for aidc sync push-settings: ${arg} (--skip-hooks leaves out the hooks that cannot run in the cluster; --sessions writes the template into running sessions without asking, --no-sessions only lists them)" ;;
+            --replace-template) replace=1 ;;
+            *) die "unknown argument for aidc sync push-settings: ${arg} (--skip-hooks leaves out the hooks that cannot run in the cluster; --sessions writes the template into running sessions without asking, --no-sessions only lists them; --replace-template replaces a template another machine pushed without asking)" ;;
         esac
     done
     [ "$(sync_state 2>/dev/null || true)" = RUNNING ] || die "Syncthing is not running in ${ns}: aidc sync start"
@@ -183,10 +184,12 @@ sync_push_settings() {
         die "nothing pushed. Put the hook's script under ~/.claude/hooks/ (synced to the cluster) and name it there, or leave such hooks out of the template: aidc sync push-settings --skip-hooks"
     fi
     tmpl=$(aidc_sync_settings_template "${src}/settings.json" "$src" "$out") || die "${src}/settings.json is not JSON"
+    me=$(sync_machine_id) || exit 1
+    me="${me} $(sync_machine_name)"
+    sync_template_origin_check "$tmpl" "$me" "$replace"
     printf '%s\n' "$tmpl" | k8s_kubectl -n "$ns" exec -i "deployment/${K8S_SYNC_NAME}" -c syncthing -- \
-        sh -c 'umask 022 && t=$(mktemp /var/syncthing/shared/.settings.template.XXXXXX) && cat > "$t" && mv -f "$t" /var/syncthing/shared/settings.template.json' \
-        || die "could not copy settings.json"
-    info "settings.json: the template new cluster sessions start from"
+        sh -c "$SYNC_TEMPLATE_WRITE" sh "$me" || die "could not copy settings.json"
+    info "settings.json: the template new cluster sessions start from (pushed from ${me#* })"
     cmd=$(jq -r '.statusLine.command // empty' "${src}/settings.json" 2>/dev/null || true)
     script=""
     # shellcheck disable=SC2088  # the literal ~ a settings file holds
@@ -218,6 +221,78 @@ sync_push_settings() {
     fi
     # Last, so a session that cannot be written stops nothing above.
     sync_sessions_settings "$tmpl" "$sessions"
+}
+
+# sync_machine_id: this machine's own id for the template's origin, made once and kept in its
+# aidc config dir. A host name alone is no identity: machines can share one (WSL distributions
+# on one PC, cloned VMs) and a Mac's can change with the network it joins.
+sync_machine_id() {
+    local f="${HOME}/.config/aidc/machine-id" id=""
+    [ ! -f "$f" ] || id=$(head -c 64 "$f" | tr -cd '0-9a-f')
+    if [ "${#id}" != 32 ]; then
+        id=$(od -An -N16 -tx1 /dev/urandom | tr -cd '0-9a-f')
+        [ "${#id}" = 32 ] || die "could not make this machine's id for the settings template"
+        mkdir -p "${HOME}/.config/aidc" && printf '%s\n' "$id" > "$f" \
+            || die "could not write ${f} (this machine's id for the settings template)"
+    fi
+    printf '%s' "$id"
+}
+
+# sync_machine_name: this machine's short host name, the label the template's origin carries.
+sync_machine_name() {
+    local n
+    n=$(hostname -s 2>/dev/null) || n=""
+    [ -n "$n" ] || n=$(uname -n | cut -d. -f1)
+    printf '%s' "${n:-this-machine}"
+}
+
+# The cluster's template, read before a push replaces it: its SHA-256 and the machine that
+# pushed it, "<id> <host name>" ("none" for either it has not got).
+SYNC_TEMPLATE_READ='f=/var/syncthing/shared; c=""; o=""; [ ! -f "$f/settings.template.json" ] || c=$(sha256sum < "$f/settings.template.json" | cut -c1-64); [ ! -f "$f/settings.template.from" ] || o=$(head -n1 "$f/settings.template.from"); printf "%s|%s\n" "${c:-none}" "${o:-none}"'
+
+# The template written, with the machine it came from ($1, "<id> <host name>").
+SYNC_TEMPLATE_WRITE='set -e; umask 022; f=/var/syncthing/shared; t=$(mktemp "$f/.settings.template.XXXXXX"); cat > "$t"; mv -f "$t" "$f/settings.template.json"; o=$(mktemp "$f/.settings.template.from.XXXXXX"); printf "%s\n" "$1" > "$o"; mv -f "$o" "$f/settings.template.from"'
+
+# sync_template_origin_check <template> <this machine> <replace 0|1>: returns when the push may
+# replace the cluster's template; dies, having pushed nothing, when it may not. The template is
+# this machine's own settings.json, so a push from another machine replaces one machine's
+# settings with another's in every session started after it (seen 2026-12-16: a push from a
+# machine set up for another project replaced the template and, with --sessions, a running
+# session's copy). Another machine's template, or one pushed before its origin was recorded,
+# with other content, is replaced only on a yes at a terminal or with --replace-template.
+sync_template_origin_check() {
+    local tmpl="$1" me="$2" replace="$3" got="" cur="" from="" want answer
+    if got=$(k8s_kubectl -n "$ns" exec "deployment/${K8S_SYNC_NAME}" -c syncthing -- sh -c "$SYNC_TEMPLATE_READ" </dev/null 2>/dev/null); then
+        IFS='|' read -r cur from <<<"$got"
+    fi
+    if [ -z "$cur" ] || [ -z "$from" ]; then
+        [ "$replace" = 1 ] || die "nothing pushed: could not read which machine pushed the cluster's template (aidc sync status); --replace-template pushes without asking"
+        info "could not read which machine pushed the cluster's template; replacing it (--replace-template)"
+        return 0
+    fi
+    want=$(printf '%s\n' "$tmpl" | sync_sha256)
+    [ "$cur" != none ] && [ "$cur" != "$want" ] || return 0
+    [ "${from%% *}" != "${me%% *}" ] || return 0
+    me="${me#* }"
+    if [ "$from" = none ]; then
+        from="a machine aidc did not record (pushed before it kept the origin)"
+    else
+        from="${from#* }"
+        [ "$from" != "$me" ] || from="another machine also named ${from}"
+    fi
+    if [ "$replace" = 1 ]; then
+        info "the cluster's template was pushed from ${from}; replacing it with ${me}'s (--replace-template)"
+        return 0
+    fi
+    if [ ! -t 0 ]; then
+        die "nothing pushed: the cluster's template was pushed from ${from}, not from this machine (${me}), and differs from this machine's settings.json. Push from that machine, or replace it with this machine's: aidc sync push-settings --replace-template"
+    fi
+    printf 'The cluster'"'"'s template was pushed from %s, not from this machine (%s), and differs from this machine'"'"'s settings.json. Replace it with this machine'"'"'s? [y/N] ' "$from" "$me" >&2
+    read -r answer || answer=""
+    case "$answer" in
+        y|Y|yes|YES) return 0 ;;
+        *) die "nothing pushed: the cluster's template is left as ${from} pushed it" ;;
+    esac
 }
 
 # sync_sha256: the SHA-256 of stdin, as 64 hex characters.

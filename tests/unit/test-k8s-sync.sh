@@ -60,7 +60,7 @@ case "$*" in
         for a in "$@"; do case "$a" in *-dev-0) sess="${a%-dev-0}" ;; esac; done
         [ "$sess" != "${K_FAIL_SESSION:-}" ] || exit 1
         case "$*" in
-            *"exec -i"*) cat > "$K_SESSDIR/${sess}.written" ;;
+            *"exec -i"*) [ "$sess" != "${K_FAIL_WRITE:-}" ] || exit 1; cat > "$K_SESSDIR/${sess}.written" ;;
             *) cat "$K_SESSDIR/${sess}" ;;
         esac ;;
     *"get pvc syncthing"*) [ "${K_NO_CLAIM:-}" = 1 ] || echo "persistentvolumeclaim/syncthing" ;;
@@ -294,6 +294,15 @@ rm -f "$K_SESSDIR"/*.written
 out=$(K_RUNNING=1 K_FAIL_SESSION=edited run push-settings --sessions)
 assert_has "a session whose copy could not be read is named and left as it is" "could not read edited's settings.json; it is left as it is" "$out"
 assert_eq "...the others are written" "bare behind early" "$(cd "$K_SESSDIR" && ls *.written | sed 's/\.written$//' | paste -sd' ' -)"
+rm -f "$K_SESSDIR"/*.written
+printf '#!/bin/sh\necho mine\n' > "$HOME/.claude/statusline.sh"
+printf '{"model":"opus","statusLine":{"type":"command","command":"~/.claude/statusline.sh"}}' > "$HOME/.claude/settings.json"
+out=$(K_RUNNING=1 K_FAIL_WRITE=behind run push-settings --sessions)
+assert_has "a session that cannot be written is named, and push-settings fails" "behind: could not write its settings.json; it is left as it was" "$out"
+assert_has "..." "exit=1" "$out"
+assert_eq "...the others are written (this template has a status line, so none is on it)" "bare current early edited" "$(cd "$K_SESSDIR" && ls *.written | sed 's/\.written$//' | paste -sd' ' -)"
+assert_has "...and it stops nothing before it: the status line script is pushed" "statusline.sh" "$(cat "$K_LOG")"
+rm -f "$HOME/.claude/statusline.sh"
 
 # The session side, run here as written with the session's folder moved into scratch: the copy
 # kept, the new one in place with its hash, the read giving both.

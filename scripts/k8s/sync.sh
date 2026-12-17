@@ -187,7 +187,6 @@ sync_push_settings() {
         sh -c 'umask 022 && t=$(mktemp /var/syncthing/shared/.settings.template.XXXXXX) && cat > "$t" && mv -f "$t" /var/syncthing/shared/settings.template.json' \
         || die "could not copy settings.json"
     info "settings.json: the template new cluster sessions start from"
-    sync_sessions_settings "$tmpl" "$sessions"
     cmd=$(jq -r '.statusLine.command // empty' "${src}/settings.json" 2>/dev/null || true)
     script=""
     # shellcheck disable=SC2088  # the literal ~ a settings file holds
@@ -217,6 +216,8 @@ sync_push_settings() {
             info "note: a hook's script is not in the cluster yet: ~/.claude/${f2} (it arrives by sync: aidc sync status; a session started before it does fails that hook's calls)"
         done <<<"$missing"
     fi
+    # Last, so a session that cannot be written stops nothing above.
+    sync_sessions_settings "$tmpl" "$sessions"
 }
 
 # sync_sha256: the SHA-256 of stdin, as 64 hex characters.

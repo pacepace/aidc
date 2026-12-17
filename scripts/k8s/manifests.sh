@@ -443,9 +443,10 @@ _k8s_claude_seed_cmd() {
 # the disk's .claude, which Syncthing keeps in step with the user's machines: CLAUDE.md, rules/,
 # skills/, agents/, commands/, output-styles/, hooks/, keybindings.json) into the session's Claude config dir, every start;
 # a file of the session's own by that name is left as it is. A new session's settings.json is
-# the template `aidc sync push-settings` left there, when there is one (laptop to cluster only).
+# the template `aidc sync push-settings` left there, when there is one (laptop to cluster only);
+# the marker holds the SHA-256 of that copy, so push-settings can tell a session's own changes.
 _k8s_claude_shared_cmd() {
-    printf '%s' "d=/claude-config-own; s=/home/${AIDC_K8S_USER}/${K8S_DISK_SHARED}; for n in ${AIDC_SYNC_SHARED_NAMES}; do if [ -L \"\$d/\$n\" ] || [ ! -e \"\$d/\$n\" ]; then ln -sfn \"\$s/\$n\" \"\$d/\$n\"; fi; done; if [ -f /shared-claude/settings.template.json ] && [ ! -e \"\$d/.aidc-settings-from-template\" ]; then cp /shared-claude/settings.template.json \"\$d/settings.json\" && : > \"\$d/.aidc-settings-from-template\"; fi; true"
+    printf '%s' "d=/claude-config-own; s=/home/${AIDC_K8S_USER}/${K8S_DISK_SHARED}; for n in ${AIDC_SYNC_SHARED_NAMES}; do if [ -L \"\$d/\$n\" ] || [ ! -e \"\$d/\$n\" ]; then ln -sfn \"\$s/\$n\" \"\$d/\$n\"; fi; done; if [ -f /shared-claude/settings.template.json ] && [ ! -e \"\$d/.aidc-settings-from-template\" ]; then cp /shared-claude/settings.template.json \"\$d/settings.json\" && sha256sum < \"\$d/settings.json\" | cut -c1-64 > \"\$d/.aidc-settings-from-template\"; fi; true"
 }
 
 # k8s_render_broker_config: the broker's settings from the user's config (claude_accounts: the

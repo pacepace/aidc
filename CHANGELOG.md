@@ -12,6 +12,12 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+
+## [2.0.0-beta.25] - 2026-12-22
+The twenty-fifth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0
+beta, `aidc update`; then `aidc rebuild`, and `aidc upgrade <session>` for each running session
+that should install its plugins or push to local paths. The first start after that takes a few
+seconds longer for each plugin it installs.
 ### Added
 - **`aidc create --conversation <id|latest>`: move a conversation into a session.** A new cluster
   session starts a new conversation, so carrying on one from your machine meant typing `/resume`
@@ -2512,7 +2518,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.24...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.25...HEAD
+[2.0.0-beta.25]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.24...v2.0.0-beta.25
 [2.0.0-beta.24]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.23...v2.0.0-beta.24
 [2.0.0-beta.23]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.22...v2.0.0-beta.23
 [2.0.0-beta.22]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.21...v2.0.0-beta.22

@@ -31,7 +31,7 @@ esac
 # shellcheck disable=SC2016  # expanded by the container's shell
 out=$(k8s_kubectl -n "$ns" exec "$pod" -c git -- bash -c '
     clean() { printf "%s" "$1" | LC_ALL=C tr -d "\000-\037\177"; }
-    find "$1" -maxdepth 12 \( -name node_modules -o -name .venv \) -prune -o -type d -name .git -print0 -prune 2>/dev/null | sort -z |
+    find "$1" \( -name node_modules -o -name .venv \) -prune -o -type d -name .git -print0 -prune 2>/dev/null | sort -z |
     while IFS= read -r -d "" g; do
         o=$(git config --file "$g/config" --get remote.origin.url 2>/dev/null) || continue
         case "$o" in https://github.com/*) ;; *) continue ;; esac

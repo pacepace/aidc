@@ -294,6 +294,8 @@ RUN apt-get update \
 #                       bypassPermissions, dontAsk, plan.
 #   AIDC_CLAUDE_RESUME  true (default) -> --continue (resume previous convo)
 #                       false          -> start fresh every time
+#   AIDC_CLAUDE_CONVERSATION  <id>:<bytes>: the conversation to resume at the first start
+#                       (aidc create --conversation), before the rule above applies
 # Per-session memory is bind-mounted from the host, so --continue picks up
 # wherever the previous container left off. Only passed when conversation
 # transcripts exist for the current directory — avoids a hard error on first run.
@@ -357,14 +359,16 @@ if [ "$resume" = "true" ]; then
     # aidc_has_resumable_conversation.
     . /usr/local/bin/aidc-claude-state-install.sh
     proj="${HOME}/.claude/projects/$(aidc_claude_project_name "$(pwd)")"
-    named=""
+    named="" refused=false
     if [ -n "${AIDC_CLAUDE_CONVERSATION:-}" ]; then
         # The conversation `aidc create --conversation` named, on the session's first start.
         named=$(aidc_take_named_conversation "$proj" "${CLAUDE_CONFIG_DIR:-${HOME}/.claude}" \
-            "$AIDC_CLAUDE_CONVERSATION" /usr/local/bin/aidc-claude-lease)
+            "$AIDC_CLAUDE_CONVERSATION" /usr/local/bin/aidc-claude-lease) || refused=true
     fi
     if [ -n "$named" ]; then
         args+=(--resume "$named")
+    elif [ "$refused" = true ]; then
+        : # said to the user: a new conversation starts, not another old one
     elif [ "${AIDC_BACKEND:-}" = kubernetes ]; then
         # The history folder is the user's disk's, shared by their sessions: only this
         # session's own newest conversation is resumed, by id (see

@@ -287,10 +287,10 @@ assert_eq "a newline in a folder name cannot forge a row (one row per working co
     "$(printf '%s\n' "$out" | grep -c '^/')"
 assert_not_has "and no row starts at the forged path" $'\n/forged' "$out"
 assert_has "the names are still shown, without the control characters" "$LD/red[31mx" "$out"
-mkrepo "$LD/crypt/pub/dev/vscode/group/deep" https://github.com/octo/deep main
+mkrepo "$LD/a/b/c/d/e/f/g/deep" https://github.com/octo/deep main
 mkrepo "$LD/plain/node_modules/dep" https://github.com/octo/dep main
 out=$(K_LIST_REAL="$LD" run repo list)
-assert_has "a repo many folders down, where it is on the user's machine, is listed" "vscode/group/deep" "$out"
+assert_has "a repo many folders down, where it is on the user's machine, is listed" "f/g/deep" "$out"
 assert_not_has "a dependency's own checkout is not" "octo/dep " "$out"
 out=$(run repo frobnicate); assert_has "an unknown subcommand is refused" "unknown repo subcommand" "$out"
 

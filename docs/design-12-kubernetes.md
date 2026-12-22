@@ -1181,7 +1181,7 @@ which would take the newest there, another session's, and append to it; a new se
 a new one, unless `aidc create --conversation <id|latest>` named the one it is to take up
 (CLI-27, ruling 2026-12-22). Create measures the conversation on the user's machine and hands the
 pod `<id>:<bytes>`; the wrapper waits for the synced copy to be that long (resuming a shorter one
-would fork it), resumes it if its lease is free, and leaves a marker in the session's Claude
+would fork it) and its lease free (its release syncs too), resumes it, and leaves a marker in the session's Claude
 config dir, so later starts resume the session's own newest, which it now is. Likewise: the hook writer keeps `own-transcripts` (the file names
 of the transcripts its Claude's hook events name) in the session's mirror folder, the mirror
 copies only those on Kubernetes, and the audit sidecar takes its Claude transcripts from that

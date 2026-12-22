@@ -374,6 +374,7 @@ if [ -n "$REPO_SLUG" ]; then
         # Asked for with --repo: no session without it. Picked up from the folder it was run in:
         # the session starts at that folder's place on the disk, as before, saying why.
         [ -z "${REPO_ARG:-}" ] || die "could not put ${REPO_SLUG} on your disk (above); nothing of the session was made"
+        [ -z "$CONVERSATION_ARG" ] || die "could not put ${REPO_SLUG} on your disk (above), and --conversation is that repo's; nothing of the session was made"
         [ -n "$REPO_FALLBACK" ] || die "could not put ${REPO_SLUG} on your disk (above); nothing of the session was made"
         info "WARNING: could not put ${REPO_SLUG} on your disk (above); the session starts at this folder's place on the disk instead (aidc create --repo ${REPO_SLUG} once it can)"
         REPO_PATH="$REPO_FALLBACK"

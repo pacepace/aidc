@@ -44,7 +44,7 @@ fresh; printf '{"enabledPlugins":{"g@guard":true},%s}' "$MARKET" > "$REPO/.claud
 out=$(go)
 check "its marketplace is added at the ref the settings give, then it is installed" \
     "plugin marketplace add o/guard#main|plugin install g@guard --scope user|" "$(tr '\n' '|' < "$LOG")"
-check "...and said" yes "$(has 'installed plugin g@guard' "$out")"
+check "...and said" yes "$(has 'installing plugin g@guard' "$out")"
 : > "$LOG"; out=$(go)
 check "the next start runs nothing and says nothing" "|" "$(cat "$LOG")|$out"
 
@@ -66,14 +66,22 @@ echo "=== what is refused, and said ==="
 fresh; printf '{"enabledPlugins":{"g@guard":true},"extraKnownMarketplaces":{"guard":{"source":{"source":"directory","path":"/home/x/guard"}}}}' > "$REPO/.claude/settings.json"
 out=$(go)
 check "a marketplace that is a folder of some machine is not added" "" "$(cat "$LOG")"
-check "...and that the plugin is not there is said" yes "$(has 'g@guard is enabled but not installed' "$out")"
+check "...and that the plugin is not there is said" yes "$(has 'g@guard is enabled but NOT running: no settings here' "$out")"
 fresh; printf '{"enabledPlugins":{"--help@x":true,"a b@guard":true,"t@builtin":true},%s}' "$MARKET" > "$REPO/.claude/settings.json"
-go >/dev/null
+out=$(go)
 check "a name that is no plugin id, or is built in, never reaches the command line" "" "$(cat "$LOG")"
+check "...and the ones that are no id are named" "yes yes" "$(has 'NOT running: --help@x' "$out") $(has 'NOT running: a b@guard' "$out")"
 fresh; printf '{"enabledPlugins":{"g@guard":true,"h@guard":true},%s}' "$MARKET" > "$REPO/.claude/settings.json"
 out=$(STUB_FAIL=1 go); rc=$?
 check "a marketplace that cannot be added: tried once, Claude still starts" "0 1" "$rc $(wc -l < "$LOG" | tr -d ' ')"
-check "...with the reason, and that the plugin is not running" yes "$(has 'g@guard is NOT running: no such repo' "$out")"
+check "...each of its plugins named as not running, with the reason" "yes yes" \
+    "$(has 'g@guard is enabled but NOT running: could not add its marketplace o/guard#main: no such repo' "$out") $(has 'h@guard is enabled but NOT running: could not add' "$out")"
+printf '#!/bin/sh\nsleep 5\n' > "$SCRATCH/slow"; chmod +x "$SCRATCH/slow"
+out=$(AIDC_PLUGIN_TIMEOUT=1 aidc_install_enabled_plugins "$SCRATCH/slow" "$CFG" "$REPO" 2>&1)
+check "one that never answers is given up on, saying so" yes "$(has 'no answer in 1s' "$out")"
+fresh; printf '{"enabledPlugins":{"s@claude-plugins-official":true}}' > "$CFG/settings.json"
+go >/dev/null
+check "Anthropic's marketplace needs no declaring" yes "$(has 'marketplace add anthropics/claude-plugins-official' "$(cat "$LOG")")"
 if [ "$(id -u)" != 0 ]; then
     fresh; mkdir "$CFG/plugins"; chmod a-w "$CFG/plugins"
     printf '{"enabledPlugins":{"g@guard":true},%s}' "$MARKET" > "$REPO/.claude/settings.json"

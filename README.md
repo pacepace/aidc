@@ -943,8 +943,8 @@ why. On a cluster:
   sees your whole disk; one created without a repo starts at the current directory's place on it.
   To carry on in the cluster with the conversation you were having here, exit Claude, push, and
   name it: `aidc create app --conversation latest` in the repo's folder (or a conversation's id).
-  It needs `aidc sync`; the session waits until the whole conversation has synced. It works on
-  Docker too. Without it a new cluster session starts a new conversation.
+  It needs `aidc sync`; the session waits until the whole conversation has synced. aidc refuses one
+  it knows is open (`aidc sync setup --hooks` is what tells it). It works on Docker too. Without it a new cluster session starts a new conversation.
   A session makes its own worktree and branch in the repo
   (`git -C <repo> worktree add -b <branch> <repo>/<folder> origin/HEAD`). Its commits carry your
   git identity (this machine's `git config user.name` and `user.email`), as on Docker. A top-level

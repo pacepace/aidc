@@ -189,35 +189,39 @@ aidc_own_resumable_conversation() {
 }
 
 # aidc_take_named_conversation <project-dir> <config-dir> <id>:<bytes> <lease-command>
-# The conversation `aidc create --conversation` named, once: prints its id when this start is to
-# resume it, nothing otherwise (said on stderr). It was measured where create ran and reaches this
-# folder by syncing, so it is waited for until the copy here is at least that long: resuming a
-# shorter one would carry on from an older point and fork the conversation. The marker in the
-# session's Claude config dir (which `aidc kill` removes) makes it once: from then on the session
-# resumes its own newest conversation, which this one now is.
+# The conversation `aidc create --conversation` named, once. 0 and its id: this start resumes it.
+# 0 and nothing: it was dealt with at an earlier start. 1: it cannot be resumed now (said on
+# stderr), and this start must resume nothing else either, since the user was told a new one starts.
+#
+# It was measured where create ran and reaches this folder by syncing, so it is waited for until
+# the copy here is at least that long: resuming a shorter one would carry on from an older point
+# and fork the conversation. Its lease is waited for with it: the machine it was just closed on
+# lets it go there, and that reaches this folder by syncing too, in no order with the transcript.
+# The marker in the session's Claude config dir (which `aidc kill` removes) makes it once: from
+# then on the session resumes its own newest conversation, which this one now is.
 aidc_take_named_conversation() {
     local dir="$1" cfg="$2" id="${3%%:*}" want="${3#*:}" lease="$4"
-    local f marker="${cfg}/.aidc-conversation-taken" have=0 waited=0 max="${AIDC_CONVERSATION_WAIT:-300}" holder
+    local f marker="${cfg}/.aidc-conversation-taken" have waited=0 max="${AIDC_CONVERSATION_WAIT:-300}" holder why
     [ ! -e "$marker" ] || return 0
-    printf '%s' "$id" | grep -Ex '[A-Za-z0-9-]{1,80}' >/dev/null || return 0
-    case "$want" in ''|*[!0-9]*) want=0 ;; esac
+    case "$want" in ''|*[!0-9]*) want=1 ;; esac
     f="${dir}/${id}.jsonl"
     while :; do
-        have=$(wc -c 2>/dev/null < "$f" | tr -d ' ') || have=0
-        [ -n "$have" ] || have=0
-        [ "$have" -gt 0 ] && [ "$have" -ge "$want" ] && break
-        if [ "$waited" -ge "$max" ]; then
-            echo "aidc: conversation ${id} has not finished syncing here (${have} of ${want} bytes after ${max}s; aidc sync status): starting a new one. Once it has, type: /resume ${id}" >&2
+        have=$(wc -c 2>/dev/null < "$f" | tr -d ' ')
+        have="${have:-0}"
+        if [ "$have" -eq 0 ] || [ "$have" -lt "$want" ]; then
+            why="has not finished syncing here (${have} of ${want} bytes; aidc sync status)"
+        elif ! holder=$("$lease" free-id "$dir" "$id"); then
+            why="is open on ${holder}"
+        else
             : > "$marker" 2>/dev/null
+            printf '%s' "$id"
             return 0
         fi
-        [ "$waited" -gt 0 ] || echo "aidc: waiting for conversation ${id} to finish syncing here (${have} of ${want} bytes)" >&2
+        [ "$waited" -lt "$max" ] || break
+        [ "$waited" -gt 0 ] || echo "aidc: conversation ${id} ${why}: waiting up to ${max}s" >&2
         sleep 2; waited=$((waited + 2))
     done
     : > "$marker" 2>/dev/null
-    if ! holder=$("$lease" free-id "$dir" "$id"); then
-        echo "aidc: conversation ${id} is open on ${holder}: starting a new one. Once it is closed there, type: /resume ${id}" >&2
-        return 0
-    fi
-    printf '%s' "$id"
+    echo "aidc: conversation ${id} ${why}: starting a new one. To take it up later, type: /resume ${id}" >&2
+    return 1
 }

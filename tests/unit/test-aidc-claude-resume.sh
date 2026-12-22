@@ -126,6 +126,16 @@ printf '{"machine":"mac","until_s":%s}' "$(( $(date +%s) + 600 ))" > "$CONV/othe
 out=$(run env $N AIDC_LEASE_MACHINE=cluster/s AIDC_CLAUDE_CONVERSATION="other:1" 2>&1)
 assert "one open on another machine is not resumed, and where is said" \
     "! grep -qx other '$SEEN' && printf '%s' \"\$out\" | grep -q 'open on mac'"
+rm -f "$CFG/.aidc-conversation-taken"
+# shellcheck disable=SC2086  # one assignment per word
+run env $N AIDC_BACKEND=docker AIDC_CLAUDE_CONVERSATION="other:1" 2>/dev/null
+assert "refused on Docker: no other conversation is continued instead" "! grep -qxE -- '--continue|--resume' '$SEEN'"
+rm -f "$CFG/.aidc-conversation-taken"
+( sleep 3; rm -f "$CONV/other.aidc-lease" ) &
+run env AIDC_BACKEND=kubernetes AIDC_TRANSCRIPT_OUT="$OUT" CLAUDE_CONFIG_DIR="$CFG" AIDC_CONVERSATION_WAIT=20 \
+    AIDC_CLAUDE_CONVERSATION="other:1" 2>/dev/null
+wait
+assert "one just closed elsewhere, its lease's removal still syncing, is waited for" "grep -qx other '$SEEN'"
 rm -f "$CONV/other.aidc-lease" "$CFG/.aidc-conversation-taken"
 ARGS=(--print x)
 # shellcheck disable=SC2086
@@ -146,8 +156,10 @@ touch -d '1 minute ago' "$CONV/other.jsonl"
 size=$(wc -c < "$CONV/other.jsonl" | tr -d ' ')
 assert "latest: the newest that holds a message, and its size" \
     "[ \"\$(aidc_conversation_spec '$CONV' latest '$LEASE' demo)\" = 'other:$size' ]"
-assert "an id this machine does not hold: taken, with no size to wait for" \
-    "[ \"\$(aidc_conversation_spec '$CONV' elsewhere '$LEASE' demo)\" = 'elsewhere:0' ]"
+assert "an id this machine does not hold (a typo) fails" "! aidc_conversation_spec '$CONV' elsewhere '$LEASE' demo"
+printf '{"type":"user"}\n' > "$CONV/other.sync-conflict-20261222-1-ABC.jsonl"
+assert "latest passes over a copy Syncthing set aside" \
+    "[ \"\$(aidc_conversation_spec '$CONV' latest '$LEASE' demo)\" = 'other:$size' ]"
 assert "latest with no conversation here fails" "! aidc_conversation_spec '$SCRATCH/none' latest '$LEASE' demo"
 assert "an id that is a path fails" "! aidc_conversation_spec '$CONV' ../other '$LEASE' demo"
 printf '{"machine":"%s","until_s":%s}' "$(hostname)" "$(( $(date +%s) + 600 ))" > "$CONV/other.aidc-lease"

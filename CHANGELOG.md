@@ -16,8 +16,9 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 - **`aidc create --conversation <id|latest>`: move a conversation into a session.** A new cluster
   session starts a new conversation, so carrying on one from your machine meant typing `/resume`
   with its id in the session. Name it at create, or `latest` for this machine's newest of the
-  repo, and the session's Claude starts in it, once all of it has synced. One still open
-  somewhere is refused. Both backends.
+  repo, and the session's Claude starts in it, once all of it has synced. One still open on a
+  machine with `aidc sync`'s hooks, or in a cluster session, is refused; without the hooks aidc
+  cannot tell, so exit Claude first. Both backends.
 - **A session installs the plugins its settings and its repo's enable.** A repo's
   `.claude/settings.json` could turn a plugin on, and a cluster session ran without it, saying
   nothing. Missing ones are now installed before Claude starts, from the marketplaces those

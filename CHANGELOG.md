@@ -12,7 +12,39 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+
+## [2.0.0-beta.25] - 2026-12-22
+The twenty-fifth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0
+beta, `aidc update`; then `aidc rebuild`, and `aidc upgrade <session>` for each running session
+that should install its plugins or push to local paths. The first start after that takes a few
+seconds longer for each plugin it installs.
+### Added
+- **`aidc create --conversation <id|latest>`: move a conversation into a session.** A new cluster
+  session starts a new conversation, so carrying on one from your machine meant typing `/resume`
+  with its id in the session. Name it at create, or `latest` for this machine's newest of the
+  repo, and the session's Claude starts in it, once all of it has synced. One still open on a
+  machine with `aidc sync`'s hooks, or in a cluster session, is refused; without the hooks aidc
+  cannot tell, so exit Claude first. Both backends.
+- **A session installs the plugins its settings and its repo's enable.** A repo's
+  `.claude/settings.json` could turn a plugin on, and a cluster session ran without it, saying
+  nothing. Missing ones are now installed before Claude starts, from the marketplaces those
+  settings declare and Anthropic's own; one that cannot be is named with why. On Docker with your plugins shared, it
+  says to install it on your machine.
+### Changed
+- **`git push` to a local path works in a session.** Every push was blocked, so tests that push to
+  a bare repo on the container's own disk could not run. A push to `/...`, `./...`, `../...` or
+  `file://...` now goes through; every network push is refused as before.
 ### Fixed
+- **`aidc repo list` shows every repo on your cluster disk.** It looked six folders down, so one
+  added at a deeper path (the same place as on your machine) was left out.
+- **`aidc create` on Kubernetes no longer fails with `metadata.annotations: Too long`.** The Claude
+  state a session starts from was copied with this machine's Claude caches, which had grown past
+  what the cluster accepts. They are left out: a session fetches its own.
+- **A Docker session no longer runs your machine's `aidc sync` hooks.** They were copied in with
+  your settings and failed there (`aidc: not found`) at every prompt and turn. New sessions start
+  without them.
+- **`aidc restart` waits up to 60 seconds for a session on a busy machine**, not 10, after which
+  it reported a restart that had worked as failed.
 - **`aidc sync push-settings` no longer lets one machine's settings silently replace
   another's.** The template sessions start from is the pushing machine's own `settings.json`,
   so a push from the wrong machine gave every new session (and, with `--sessions`, running
@@ -2486,7 +2518,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.24...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.25...HEAD
+[2.0.0-beta.25]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.24...v2.0.0-beta.25
 [2.0.0-beta.24]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.23...v2.0.0-beta.24
 [2.0.0-beta.23]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.22...v2.0.0-beta.23
 [2.0.0-beta.22]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.21...v2.0.0-beta.22

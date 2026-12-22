@@ -4,7 +4,7 @@ A disposable, isolated dev container for running Claude Code in `--dangerously-s
 
 ## What's enforced
 
-- **Sessions hold no way to GitHub.** No SSH keys. No GitHub tokens. No GitHub CLI (a session's `gh` is aidc's stand-in). Pre-push hook hard-fails any push attempt. The container has full local git — branches, commits, rebases, stashes. With no git container nothing leaves; with one set up, a session's commits reach GitHub only as requests it pushes by fixed rules (in `ask` mode only after you approve; in `rules` mode at once): see [The git container](#the-git-container-pushes-and-prs-for-your-sessions).
+- **Sessions hold no way to GitHub.** No SSH keys. No GitHub tokens. No GitHub CLI (a session's `gh` is aidc's stand-in). Pre-push hook hard-fails any push but one to a local path. The container has full local git — branches, commits, rebases, stashes. With no git container nothing leaves; with one set up, a session's commits reach GitHub only as requests it pushes by fixed rules (in `ask` mode only after you approve; in `rules` mode at once): see [The git container](#the-git-container-pushes-and-prs-for-your-sessions).
 - **Network egress is enforced.** The session bridge is a Docker `internal` network — no NAT, so there is no route out except through the Squid sidecar. Blocklist (URLhaus + HaGeZi-TIF, refreshed every 6h), state-actor TLD policy, Quad9 upstream. Not just `HTTP_PROXY`: a privileged process that strips the proxy vars and adds its own route still gets `Network is unreachable`.
 - **Docker is isolated.** DinD inside the sandbox. The host Docker daemon is unreachable. Claude can build and run images; they live and die with the session.
 - **The MCP control plane is off limits.** A session's Squid denies the `aidc mcp` server's bind address and port (from `mcp.bind_address` / `mcp.port` when the session is created), so a sandboxed agent cannot reach the server that drives every session, even with a stolen token. Sessions created before this change get the rule on `aidc kill` + `aidc create`. That rule is the whole enforcement, so it holds for a session whose traffic goes through its Squid: one created with `--egress direct`, or attached to another network with `--network`, can route around it — as those options already warn at create time.
@@ -16,7 +16,7 @@ A disposable, isolated dev container for running Claude Code in `--dangerously-s
 - Per-project memory (`~/.claude/projects/<encoded>/`) — your conversations and memory follow the repo, read-write, the same directory the host uses.
 - Per-project scratchpad (`/tmp/claude-<uid>/<encoded>/`) — the working files that go with those conversations (`scratchpad/` and `tasks/`), read-write at the identical path on both sides, so a session popped out to the host and back still finds them. Only this repo's subdirectory is bridged, never the whole scratchpad root — and it is a live read-write host path by design, since a one-way copy could not carry work back *in*. Skipped when your host uid isn't the container's `vscode` (1000), which currently includes macOS. See [tearing down](#tearing-down) for what stays behind.
 - `settings.json` — theme, model, env vars, plugins, hooks: **copied** into the session when it is created, not shared live. That file can carry hooks your host Claude Code runs, so a session must never be able to write it. A preference you change inside a session stays there; one you change on the host reaches sessions created afterwards. The status-line script `~/.claude/statusline-command.sh`, if your settings name it, is bridged read-only so the same line shows inside, with that session's own context, cost and limits.
-- Plugins (`~/.claude/plugins/`, read-only) — what you have installed resolves and is enabled inside.
+- Plugins (`~/.claude/plugins/`, read-only) — what you have installed resolves and is enabled inside. A plugin a repo's `.claude/settings.json` enables that you have not installed is named when the session's Claude starts. With `share_plugins: false`, and in a cluster session, the plugins your settings and the repo's enable are installed in the session instead, from the marketplaces those settings declare (a GitHub repo or git URL) and Anthropic's own.
 - Onboarding state, seeded once from `~/.claude.json` — theme, output style, and this project's trust and allowed-tools entry, so the first launch goes straight to the login prompt. Your account, API keys, MCP server definitions, and prompt history are never copied.
 
 Claude auth is deliberately **not** bridged. The container owns its Claude config directory and you log in inside it once (or configure a long-lived token). See [Claude auth](#claude-auth--the-container-logs-in-on-its-own).
@@ -771,7 +771,7 @@ or created again, to get the request folder). Its `gh` is aidc's stand-in, not G
 prawduct's backlog uses) run at once, on repos you added, with no AI attribution, and never
 delete, transfer or lock an issue. `gh aidc fetch` brings origin's branches into the working
 copy, as `git fetch origin` would, at once and in every mode (it changes nothing on GitHub).
-`git push` in a session fails and says to use `gh pr create`; a `git fetch`, `pull` or `clone`
+`git push` in a session fails and says to use `gh pr create` (a push to a local path, such as a test's own bare repo, works); a `git fetch`, `pull` or `clone`
 of a private repo fails too, since a session holds no login, and says to use `gh aidc fetch`.
 A session's Claude is told all this when it starts. The stand-in waits up to a minute for the answer, then prints
 "requested; waiting for approval" with the request's id (`gh aidc request <id>` reads it later);
@@ -922,7 +922,7 @@ why. On a cluster:
   private copies take more than `git.storage_warn` (default 1Gi; `kubernetes.git_storage_warn`
   is still read when that is not set).
 - `aidc create <name> --backend kubernetes [--repo REPO] [--profile P] [--cpu N] [--memory Q] [--cpu-limit N]
-  [--memory-limit Q] [--resume|--no-resume] [--trust-repo-config]`: a session in the cluster, in
+  [--memory-limit Q] [--resume|--no-resume] [--conversation ID|latest] [--trust-repo-config]`: a session in the cluster, in
   your namespace. `--cpu`/`--memory` are what
   it is guaranteed, the limits what it may use when the node has room (defaults below); a request
   above the configured limit raises the limit with it, and `aidc status` shows the size.
@@ -941,6 +941,10 @@ why. On a cluster:
   `/home/<user>/<name>`, or for a local copy at the same path under your home), and the session
   starts in it. Nothing is uploaded from your machine, so push local work first. Every session
   sees your whole disk; one created without a repo starts at the current directory's place on it.
+  To carry on in the cluster with the conversation you were having here, exit Claude, push, and
+  name it: `aidc create app --conversation latest` in the repo's folder (or a conversation's id).
+  It needs `aidc sync`; the session waits until the whole conversation has synced. aidc refuses one
+  it knows is open (`aidc sync setup --hooks` is what tells it). It works on Docker too. Without it a new cluster session starts a new conversation.
   A session makes its own worktree and branch in the repo
   (`git -C <repo> worktree add -b <branch> <repo>/<folder> origin/HEAD`). Its commits carry your
   git identity (this machine's `git config user.name` and `user.email`), as on Docker. A top-level
@@ -1153,7 +1157,8 @@ a reason:
 - **Things only a cluster has.** `aidc user ...` and `aidc k8s ...` (users, the registry, image
   builds), and `aidc sync` (Docker sessions share this machine's Claude history directly,
   `share_memory`). `share_plugins` and `share_scratchpad` bind folders of this machine, so a
-  cluster session does not use them, and `aidc create` says so.
+  cluster session does not use them, and `aidc create` says so; it installs the plugins your
+  settings and the repo's enable itself.
 - **Names and persistence.** A cluster session's name starts with a letter and may not be `mcp`;
   a cluster's tunnels and network grants survive `restart` and `upgrade`, Docker's ad-hoc
   forwards and networks do not.

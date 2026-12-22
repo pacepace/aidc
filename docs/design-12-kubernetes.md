@@ -1178,7 +1178,11 @@ folder's (Q-K2), so two sessions in one repo share its history folder. What read
 conversations still reads only its own, and a session writes only its own: its aidc-claude
 resumes the newest conversation its own Claude wrote, by id (`--resume`), never `--continue`,
 which would take the newest there, another session's, and append to it; a new session starts
-a new one. Likewise: the hook writer keeps `own-transcripts` (the file names
+a new one, unless `aidc create --conversation <id|latest>` named the one it is to take up
+(CLI-27, ruling 2026-12-22). Create measures the conversation on the user's machine and hands the
+pod `<id>:<bytes>`; the wrapper waits for the synced copy to be that long (resuming a shorter one
+would fork it) and its lease free (its release syncs too), resumes it, and leaves a marker in the session's Claude
+config dir, so later starts resume the session's own newest, which it now is. Likewise: the hook writer keeps `own-transcripts` (the file names
 of the transcripts its Claude's hook events name) in the session's mirror folder, the mirror
 copies only those on Kubernetes, and the audit sidecar takes its Claude transcripts from that
 mirror folder (read-only) rather than the shared folder. The MCP, which reads the mirror, never
@@ -1643,7 +1647,8 @@ As built (chunk 19; Q-K11: the user's own machines only):
   SessionStart, renewed for 15 minutes at each prompt, each tool call (a turn longer than the
   lease time keeps it) and each turn end, let go at SessionEnd. A prompt to a conversation
   another machine holds is refused (the hook's exit 2, the reason shown); a cluster session's
-  `aidc-claude` resumes only its own conversation, and not one another machine holds. Cluster
+  `aidc-claude` resumes only its own conversation (or the one named at create), and not one
+  another machine holds. Cluster
   sessions run it from their managed settings (machine `cluster/<session>`), a machine from its
   own settings. In a cluster session a prompt goes through the lease before the hook-event
   writer (`--then`): one that goes through is recorded as its UserPromptSubmit, a refused one as

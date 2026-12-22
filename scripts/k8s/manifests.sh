@@ -1520,6 +1520,7 @@ spec:
             - {name: AIDC_REPO_PATH, value: "${repo}"}
             - {name: AIDC_CLAUDE_MODE, value: "${AIDC_CLAUDE_MODE:-yolo}"}
             - {name: AIDC_CLAUDE_RESUME, value: "${AIDC_CLAUDE_RESUME:-true}"}
+            - {name: AIDC_CLAUDE_CONVERSATION, value: "${AIDC_CLAUDE_CONVERSATION:-}"}
             - {name: CLAUDE_CONFIG_DIR, value: /home/vscode/.claude}
             # One history per repo (K8S-18): this session's name in a conversation's lease, and
             # the user's shared Claude folder on the disk (a synced status line runs from it).

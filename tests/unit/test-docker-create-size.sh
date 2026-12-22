@@ -94,6 +94,28 @@ assert_eq "the template's size line renders to nothing without the flags" \
     "$(grep -v 'DEV_RESOURCES_BLOCK' "$AIDC_ROOT/proxy/compose.yaml.template" | render)" \
     "$(render < "$AIDC_ROOT/proxy/compose.yaml.template")"
 
+echo "=== --conversation: the conversation the session takes up first ==="
+out=$(run)
+assert_eq "without it none is named" "" "$(dev '.environment.AIDC_CLAUDE_CONVERSATION' | tr -d '"')"
+out=$(run --conversation latest)
+assert_has "latest with none of this repo here: refused" "no conversation of this repo" "$out"
+assert_eq "...before anything is made" "no" "$([ -e "$D_COMPOSE" ] && echo yes || echo no)"
+CONV_DIR="$HOME/.claude/projects/$(printf '%s' "$(cd "$HOME/code/proj" && pwd -P)" | LC_ALL=C sed 's/[^a-zA-Z0-9]/-/g')"
+mkdir -p "$CONV_DIR"; printf '{"type":"user"}\n' > "$CONV_DIR/c-1.jsonl"
+out=$(run --conversation latest)
+assert_eq "latest: this machine's newest of the repo, with its size" "c-1:16" \
+    "$(dev '.environment.AIDC_CLAUDE_CONVERSATION' | tr -d '"')"
+out=$(run --conversation c-1 --no-resume)
+assert_has "with --no-resume: refused" "say opposite things" "$out"
+rm -rf "$CONV_DIR"
+
+echo "=== the session's settings: this machine's, without aidc sync's hooks (its aidc is not there) ==="
+printf '{"theme":"dark","hooks":{"Stop":[{"hooks":[{"type":"command","command":"aidc sync lease-hook"}]},{"hooks":[{"type":"command","command":"echo mine"}]}]}}' > "$HOME/.claude/settings.json"
+rm -rf "$SCRATCH/audit"; run >/dev/null
+assert_eq "the user's own hook and the rest are kept" '{"theme":"dark","hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo mine"}]}]}}' \
+    "$(find "$SCRATCH/audit" -name claude-settings-seed.json -exec jq -c . {} +)"
+rm -f "$HOME/.claude/settings.json"
+
 echo "=== a CPU request is a weight, a memory request a reservation, limits are limits ==="
 out=$(run --cpu 2 --memory 8Gi --cpu-limit 16 --memory-limit=32Gi)
 assert_has "the create completes" "Session 'demo' created." "$out"

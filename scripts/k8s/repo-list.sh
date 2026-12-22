@@ -22,6 +22,8 @@ esac
 
 # One exec. Each repo is a line "repo=<path>\t<origin>\t<branch>": only lines the script
 # printed count, and the list ends with "end", so an exec cut short is not a short list.
+# A repo is at its path under the user's home on their own machine, which can be many folders
+# down; dependency folders, the bulk of a working copy, are not searched.
 # Worktrees (a .git file, not a folder) are not listed: they belong to their repo. Folder names,
 # origins and branches are the sessions' to write: each field loses its control characters
 # (tabs and newlines included) before it is printed, so none can split a row, forge one or reach
@@ -29,7 +31,7 @@ esac
 # shellcheck disable=SC2016  # expanded by the container's shell
 out=$(k8s_kubectl -n "$ns" exec "$pod" -c git -- bash -c '
     clean() { printf "%s" "$1" | LC_ALL=C tr -d "\000-\037\177"; }
-    find "$1" -maxdepth 6 -type d -name .git -prune -print0 2>/dev/null | sort -z |
+    find "$1" \( -name node_modules -o -name .venv \) -prune -o -type d -name .git -print0 -prune 2>/dev/null | sort -z |
     while IFS= read -r -d "" g; do
         o=$(git config --file "$g/config" --get remote.origin.url 2>/dev/null) || continue
         case "$o" in https://github.com/*) ;; *) continue ;; esac

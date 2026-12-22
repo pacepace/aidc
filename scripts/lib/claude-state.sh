@@ -15,13 +15,15 @@
 #     (the host account, an API key, the approved-API-key hashes, user-scope
 #     MCP servers and their env), by name and by a name pattern that also
 #     catches keys a later Claude Code adds;
+#   - Claude's caches (feature flags, model costs), which a session fetches itself: two thirds of
+#     the file, they took a cluster session's seed past the 256 KiB a kubectl apply can carry;
 #   - every other project's entry, and from THIS project's entry everything but
 #     its trust / onboarding / allowed-tools state (never its prompt history or
 #     project-scope MCP servers).
 
 # Top-level keys dropped outright, plus a case-insensitive name pattern.
 _AIDC_SEED_DROP_KEYS='["oauthAccount","primaryApiKey","customApiKeyResponses","mcpServers"]'
-_AIDC_SEED_DROP_PATTERN='apikey|token|secret|credential|password|oauth|mcp'
+_AIDC_SEED_DROP_PATTERN='apikey|token|secret|credential|password|oauth|mcp|cache'
 # Per-project keys kept for the mounted project (allowlist).
 _AIDC_SEED_PROJECT_KEEP='["hasTrustDialogAccepted","hasCompletedProjectOnboarding","projectOnboardingSeenCount","allowedTools","ignorePatterns","dontCrawlDirectory"]'
 
@@ -112,4 +114,36 @@ aidc_statusline_scripts() {
         fi
     done
     return 0
+}
+
+# aidc_conversation_spec <project-dir> <id|latest> <lease-script> <session>
+# What `aidc create --conversation` hands the session: "<id>:<bytes>", the conversation and how
+# long it is on this machine, so the session can tell its synced copy is whole
+# (.devcontainer/claude-state-install.sh, aidc_take_named_conversation). Fails, saying why on
+# stderr, for one this machine does not hold (a mistyped id; and with no length to compare, a
+# half-synced copy would pass for whole) and for one whose lease says it is open somewhere now.
+aidc_conversation_spec() {
+    local dir="$1" id="$2" lease="$3" session="$4" f holder
+    if [ "$id" = latest ]; then
+        id=""
+        # shellcheck disable=SC2012  # transcript names are Claude's session ids (no newlines)
+        while IFS= read -r f; do
+            # Not a copy Syncthing set aside (<id>.sync-conflict-...): no id Claude can resume.
+            f=$(basename -- "$f" .jsonl)
+            printf '%s' "$f" | grep -Ex '[A-Za-z0-9-]{1,80}' >/dev/null || continue
+            grep -qsE '"type":"(user|assistant)"' "${dir}/${f}.jsonl" || continue
+            id="$f"; break
+        done < <(ls -t -- "$dir"/*.jsonl 2>/dev/null)
+        [ -n "$id" ] || { echo "[aidc] --conversation latest: this machine has no conversation of this repo (${dir})" >&2; return 1; }
+    fi
+    printf '%s' "$id" | grep -Ex '[A-Za-z0-9-]{1,80}' >/dev/null \
+        || { echo "[aidc] --conversation takes a conversation id (the name of its .jsonl file) or latest: ${id}" >&2; return 1; }
+    [ -s "${dir}/${id}.jsonl" ] \
+        || { echo "[aidc] conversation ${id} is not on this machine (${dir}): give the id of one of this repo's, or run this where it is" >&2; return 1; }
+    # Asked under a name no machine has, so one open on this machine counts as open elsewhere.
+    if ! holder=$(AIDC_LEASE_MACHINE="new/${session}" bash "$lease" free-id "$dir" "$id"); then
+        echo "[aidc] conversation ${id} is open on ${holder}: exit Claude there first" >&2
+        return 1
+    fi
+    printf '%s:%s' "$id" "$(wc -c < "${dir}/${id}.jsonl" | tr -d ' ')"
 }

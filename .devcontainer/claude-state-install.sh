@@ -187,3 +187,41 @@ aidc_own_resumable_conversation() {
         break
     done
 }
+
+# aidc_take_named_conversation <project-dir> <config-dir> <id>:<bytes> <lease-command>
+# The conversation `aidc create --conversation` named, once. 0 and its id: this start resumes it.
+# 0 and nothing: it was dealt with at an earlier start. 1: it cannot be resumed now (said on
+# stderr), and this start must resume nothing else either, since the user was told a new one starts.
+#
+# It was measured where create ran and reaches this folder by syncing, so it is waited for until
+# the copy here is at least that long: resuming a shorter one would carry on from an older point
+# and fork the conversation. Its lease is waited for with it: the machine it was just closed on
+# lets it go there, and that reaches this folder by syncing too, in no order with the transcript.
+# The marker in the session's Claude config dir (which `aidc kill` removes) makes it once: from
+# then on the session resumes its own newest conversation, which this one now is.
+aidc_take_named_conversation() {
+    local dir="$1" cfg="$2" id="${3%%:*}" want="${3#*:}" lease="$4"
+    local f marker="${cfg}/.aidc-conversation-taken" have waited=0 max="${AIDC_CONVERSATION_WAIT:-300}" holder why
+    [ ! -e "$marker" ] || return 0
+    case "$want" in ''|*[!0-9]*) want=1 ;; esac
+    f="${dir}/${id}.jsonl"
+    while :; do
+        have=$(wc -c 2>/dev/null < "$f" | tr -d ' ')
+        have="${have:-0}"
+        if [ "$have" -eq 0 ] || [ "$have" -lt "$want" ]; then
+            why="has not finished syncing here (${have} of ${want} bytes; aidc sync status)"
+        elif ! holder=$("$lease" free-id "$dir" "$id"); then
+            why="is open on ${holder}"
+        else
+            : > "$marker" 2>/dev/null
+            printf '%s' "$id"
+            return 0
+        fi
+        [ "$waited" -lt "$max" ] || break
+        [ "$waited" -gt 0 ] || echo "aidc: conversation ${id} ${why}: waiting up to ${max}s" >&2
+        sleep 2; waited=$((waited + 2))
+    done
+    : > "$marker" 2>/dev/null
+    echo "aidc: conversation ${id} ${why}: starting a new one. To take it up later, type: /resume ${id}" >&2
+    return 1
+}

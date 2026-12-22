@@ -39,6 +39,7 @@ awk '/^RUN cat > \/usr\/local\/bin\/aidc-claude <<.EOF./ {on = 1; getline; next}
      on && /^EOF$/ {exit} on {print}' "$AIDC_ROOT/.devcontainer/Dockerfile" \
     | sed -e "s#/usr/local/bin/aidc-claude-state-install.sh#$AIDC_ROOT/.devcontainer/claude-state-install.sh#" \
           -e "s#/usr/local/bin/aidc-claude-lease#$AIDC_ROOT/.devcontainer/claude-lease.sh#" \
+          -e "s#/usr/local/bin/aidc-claude-plugins.sh#$AIDC_ROOT/.devcontainer/claude-plugins.sh#" \
     > "$WRAPPER"
 assert "the wrapper body was found in the Dockerfile" "grep -q 'exec \"\${HOME}/.local/bin/claude\"' '$WRAPPER'"
 SEEN="$SCRATCH/seen"
@@ -52,7 +53,7 @@ printf '{"type":"user","message":{"role":"user","content":"hi"}}\n' > "$CONV/s1.
 
 run() { (cd "$PROJECT" && HOME="$HOMEDIR" "$@" bash "$WRAPPER" "${ARGS[@]}") ; }
 
-echo "[1/2] the interactive agent resumes"
+echo "[1/5] the interactive agent resumes"
 ARGS=()
 run env
 assert "a bare launch with a conversation to resume gets --continue" "grep -qx -- --continue '$SEEN'"
@@ -60,7 +61,7 @@ run env AIDC_CLAUDE_RESUME=false
 assert "AIDC_CLAUDE_RESUME=false turns it off" "! grep -qx -- --continue '$SEEN'"
 echo
 
-echo "[2/2] a headless run never resumes"
+echo "[2/5] a headless run never resumes"
 ARGS=(--print "what does f return?")
 run env
 assert "--print gets no --continue" "! grep -qx -- --continue '$SEEN'"
@@ -73,7 +74,7 @@ run env AIDC_CLAUDE_RESUME=true
 assert "not even with AIDC_CLAUDE_RESUME=true" "! grep -qx -- --continue '$SEEN'"
 echo
 
-echo "[3/3] a cluster session resumes only its own conversation (the history folder is shared)"
+echo "[3/5] a cluster session resumes only its own conversation (the history folder is shared)"
 OUT="$SCRATCH/transcript-out"; mkdir -p "$OUT"
 printf '{"type":"user","message":{"role":"user","content":"theirs"}}\n' > "$CONV/other.jsonl"
 touch -d '2 minutes ago' "$CONV/s1.jsonl"
@@ -95,6 +96,74 @@ rm -f "$CONV/s1.aidc-lease"
 ARGS=(--print x)
 run env AIDC_BACKEND=kubernetes AIDC_TRANSCRIPT_OUT="$OUT"
 assert "a headless run still resumes nothing" "! grep -qx -- --resume '$SEEN'"
+echo
+
+echo "[4/5] the conversation named at create (aidc create --conversation) is taken up once"
+ARGS=()
+CFG="$HOMEDIR/.claude"
+N="AIDC_BACKEND=kubernetes AIDC_TRANSCRIPT_OUT=$OUT CLAUDE_CONFIG_DIR=$CFG AIDC_CONVERSATION_WAIT=0"
+size=$(wc -c < "$CONV/other.jsonl" | tr -d ' ')
+# shellcheck disable=SC2086  # one assignment per word
+run env $N AIDC_CLAUDE_CONVERSATION="other:$size"
+assert "it is resumed by id, though the session wrote another" "grep -qx -- --resume '$SEEN' && grep -qx other '$SEEN'"
+# shellcheck disable=SC2086
+run env $N AIDC_CLAUDE_CONVERSATION="other:$size"
+assert "the next start resumes the session's own newest instead" "grep -qx s1 '$SEEN' && ! grep -qx other '$SEEN'"
+rm -f "$CFG/.aidc-conversation-taken"
+# shellcheck disable=SC2086
+out=$(run env $N AIDC_CLAUDE_CONVERSATION="other:$((size + 1))" 2>&1)
+assert "a copy still shorter than the one named is not resumed" "! grep -qx other '$SEEN'"
+assert "...and how to take it up later is said" "printf '%s' \"\$out\" | grep -q '/resume other'"
+rm -f "$CFG/.aidc-conversation-taken"
+( sleep 3; printf '{"type":"user"}\n' >> "$CONV/other.jsonl" ) &
+run env AIDC_BACKEND=kubernetes AIDC_TRANSCRIPT_OUT="$OUT" CLAUDE_CONFIG_DIR="$CFG" AIDC_CONVERSATION_WAIT=20 \
+    AIDC_CLAUDE_CONVERSATION="other:$((size + 5))" 2>/dev/null
+wait
+assert "one still syncing is waited for, then resumed" "grep -qx other '$SEEN'"
+rm -f "$CFG/.aidc-conversation-taken"
+printf '{"machine":"mac","until_s":%s}' "$(( $(date +%s) + 600 ))" > "$CONV/other.aidc-lease"
+# shellcheck disable=SC2086,SC2034  # one assignment per word; out is read in the assert below
+out=$(run env $N AIDC_LEASE_MACHINE=cluster/s AIDC_CLAUDE_CONVERSATION="other:1" 2>&1)
+assert "one open on another machine is not resumed, and where is said" \
+    "! grep -qx other '$SEEN' && printf '%s' \"\$out\" | grep -q 'open on mac'"
+rm -f "$CFG/.aidc-conversation-taken"
+# shellcheck disable=SC2086  # one assignment per word
+run env $N AIDC_BACKEND=docker AIDC_CLAUDE_CONVERSATION="other:1" 2>/dev/null
+assert "refused on Docker: no other conversation is continued instead" "! grep -qxE -- '--continue|--resume' '$SEEN'"
+rm -f "$CFG/.aidc-conversation-taken"
+( sleep 3; rm -f "$CONV/other.aidc-lease" ) &
+run env AIDC_BACKEND=kubernetes AIDC_TRANSCRIPT_OUT="$OUT" CLAUDE_CONFIG_DIR="$CFG" AIDC_CONVERSATION_WAIT=20 \
+    AIDC_CLAUDE_CONVERSATION="other:1" 2>/dev/null
+wait
+assert "one just closed elsewhere, its lease's removal still syncing, is waited for" "grep -qx other '$SEEN'"
+rm -f "$CONV/other.aidc-lease" "$CFG/.aidc-conversation-taken"
+ARGS=(--print x)
+# shellcheck disable=SC2086
+run env $N AIDC_CLAUDE_CONVERSATION="other:1"
+assert "a headless run neither resumes it nor uses it up" \
+    "! grep -qx -- --resume '$SEEN' && [ ! -e '$CFG/.aidc-conversation-taken' ]"
+echo
+
+echo "[5/5] what aidc create hands over (aidc_conversation_spec)"
+# shellcheck source=lib/stub-tools.sh
+. "$SCRIPT_DIR/lib/stub-tools.sh"
+stub_tools "$SCRATCH/bin"
+# shellcheck source=../../scripts/lib/claude-state.sh
+. "$AIDC_ROOT/scripts/lib/claude-state.sh"
+LEASE="$AIDC_ROOT/.devcontainer/claude-lease.sh"
+printf '{"cost":1}\n' > "$CONV/empty.jsonl"
+touch -d '1 minute ago' "$CONV/other.jsonl"
+size=$(wc -c < "$CONV/other.jsonl" | tr -d ' ')
+assert "latest: the newest that holds a message, and its size" \
+    "[ \"\$(aidc_conversation_spec '$CONV' latest '$LEASE' demo)\" = 'other:$size' ]"
+assert "an id this machine does not hold (a typo) fails" "! aidc_conversation_spec '$CONV' elsewhere '$LEASE' demo"
+printf '{"type":"user"}\n' > "$CONV/other.sync-conflict-20261222-1-ABC.jsonl"
+assert "latest passes over a copy Syncthing set aside" \
+    "[ \"\$(aidc_conversation_spec '$CONV' latest '$LEASE' demo)\" = 'other:$size' ]"
+assert "latest with no conversation here fails" "! aidc_conversation_spec '$SCRATCH/none' latest '$LEASE' demo"
+assert "an id that is a path fails" "! aidc_conversation_spec '$CONV' ../other '$LEASE' demo"
+printf '{"machine":"%s","until_s":%s}' "$(hostname)" "$(( $(date +%s) + 600 ))" > "$CONV/other.aidc-lease"
+assert "one open on this very machine is refused" "! aidc_conversation_spec '$CONV' other '$LEASE' demo"
 echo
 
 echo "Results: $PASS passed, $FAIL failed"

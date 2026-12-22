@@ -43,6 +43,8 @@ cat > "$HOST" <<'EOF'
   "theme": "dark",
   "editorMode": "vim",
   "numStartups": 42,
+  "cachedFeatureFlags": {"a": true},
+  "additionalModelCostsCache": {"m": 1},
   "oauthAccount": {"emailAddress": "someone@example.com", "organizationUuid": "org-1"},
   "primaryApiKey": "sk-ant-api03-not-for-the-container",
   "customApiKeyResponses": {"approved": ["abcd"]},
@@ -71,6 +73,8 @@ assert "API key, approved-key hashes and user MCP servers are dropped" \
     "jq -e '(has(\"primaryApiKey\") or has(\"customApiKeyResponses\") or has(\"mcpServers\")) | not' '$OUT'"
 assert "a key that merely LOOKS like a secret is dropped too (name pattern)" \
     "jq -e '(has(\"someFutureAccessToken\") or has(\"claudeCodeFirstTokenDate\")) | not' '$OUT'"
+assert "Claude's caches are dropped (they outgrew what a kubectl apply can carry)" \
+    "jq -e '[keys[] | test(\"cache\"; \"i\")] | any | not' '$OUT'"
 assert "no remaining top-level key matches the secret-name pattern" \
     "jq -e '[keys[] | test(\"apikey|token|secret|credential|password|oauth|mcp\"; \"i\")] | any | not' '$OUT'"
 assert "this repo's prompt history is not copied" \

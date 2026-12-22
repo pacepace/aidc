@@ -26,9 +26,19 @@ assert_eq() {
     else echo "  FAIL: $1 (want '$2', got '$3')"; FAIL=$((FAIL + 1)); fi
 }
 
-# Ports: four free ones from this process id.
-base=$(( 20000 + ($$ % 20000) ))
-RES=$base; UP=$((base + 1)); DOCK=$((base + 2)); SQ=$((base + 3)); SILENT=$((base + 4)); WRONG=$((base + 5))
+# Ports the kernel gives as free for both UDP and TCP, all held until all are chosen. (Worked out
+# from the process id, they were at times another process's: a test then asked that one.)
+# shellcheck disable=SC2046  # one port per word
+set -- $(perl -MIO::Socket::INET -e '
+    my @held; my @ports;
+    while (@ports < 9) {
+        my $t = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => 0, Proto => "tcp", Listen => 1) or die;
+        my $u = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => $t->sockport, Proto => "udp");
+        push @held, $t, $u; push @ports, $t->sockport if $u;
+    }
+    print "@ports\n"')
+[ $# = 9 ] || { echo "could not find 9 free ports"; exit 1; }
+RES=$1; UP=$2; DOCK=$3; SQ=$4; SILENT=$5; WRONG=$6; SECOND=$7; CLOSED=$8; RESET=$9
 
 # A stub DNS server: answers A for the names in $2 ("name=ip,..."), id as asked ($3 = "wrong":
 # another id), "none" for none; NXDOMAIN otherwise.
@@ -98,12 +108,12 @@ assert_eq "a changed targets file is read at the next lookup" "0 172.30.0.9" "$(
 assert_eq "...a relay removed goes upstream again" "0 203.0.113.9" "$(ask dash.sites.example.org)"
 
 echo "=== upstream that does not answer: the next one ==="
-AIDC_RESOLVER_LISTEN="127.0.0.1:$((base + 6))" AIDC_RESOLVER_UPSTREAM="127.0.0.1:${SILENT} 127.0.0.1:${UP}" \
+AIDC_RESOLVER_LISTEN="127.0.0.1:$SECOND" AIDC_RESOLVER_UPSTREAM="127.0.0.1:${SILENT} 127.0.0.1:${UP}" \
     AIDC_RESOLVER_TARGETS="$SCRATCH/none" AIDC_RESOLVER_LOOKUP="127.0.0.1:${DOCK}" \
     perl "$AIDC_ROOT/proxy/squid/aidc-squid-resolver.pl" >/dev/null 2>&1 &
 PIDS="$PIDS $!"
 sleep 1
-assert_eq "the first silent: the answer comes from the second" "0 140.82.112.3" "$(perl "$SCRATCH/ask.pl" $((base + 6)) github.com)"
+assert_eq "the first silent: the answer comes from the second" "0 140.82.112.3" "$(perl "$SCRATCH/ask.pl" $SECOND github.com)"
 
 echo "=== squid's healthcheck ==="
 cat > "$SCRATCH/squid-stub.pl" <<'SQ_STUB_t2'
@@ -126,10 +136,10 @@ use strict; use warnings; use IO::Socket::INET; use Socket qw(SOL_SOCKET SO_LING
 my $s = IO::Socket::INET->new(LocalAddr => '127.0.0.1', LocalPort => $ARGV[0], Listen => 5, ReuseAddr => 1) or die;
 while (my $c = $s->accept) { setsockopt($c, SOL_SOCKET, SO_LINGER, pack('ii', 1, 0)); close $c }
 RST_STUB_t2
-start "$SCRATCH/reset-stub.pl" "$((base + 8))"
+start "$SCRATCH/reset-stub.pl" "$RESET"
 sleep 1
-assert_eq "squid's port closing the connection: unhealthy (1)" 1 "$(env AIDC_HEALTH_SQUID_PORT=$((base + 8)) sh "$AIDC_ROOT/proxy/squid/healthcheck.sh" >/dev/null 2>&1; echo $?)"
-assert_eq "squid not answering: unhealthy, resolver or not" 1 "$(env AIDC_HEALTH_SQUID_PORT=$((base + 7)) sh "$AIDC_ROOT/proxy/squid/healthcheck.sh" >/dev/null 2>&1; echo $?)"
+assert_eq "squid's port closing the connection: unhealthy (1)" 1 "$(env AIDC_HEALTH_SQUID_PORT=$RESET sh "$AIDC_ROOT/proxy/squid/healthcheck.sh" >/dev/null 2>&1; echo $?)"
+assert_eq "squid not answering: unhealthy, resolver or not" 1 "$(env AIDC_HEALTH_SQUID_PORT=$CLOSED sh "$AIDC_ROOT/proxy/squid/healthcheck.sh" >/dev/null 2>&1; echo $?)"
 
 echo
 echo "passed: ${PASS}  failed: ${FAIL}"

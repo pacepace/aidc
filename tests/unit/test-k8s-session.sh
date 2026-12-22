@@ -705,6 +705,20 @@ out=$(run create demo --backend kubernetes --no-resume)
 assert_eq "--no-resume overrides the default (true)" "false" "$(resume_env)"
 out=$(run create demo --backend kubernetes)
 assert_eq "with neither, the default stays: resume" "true" "$(resume_env)"
+conv_env() { q 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "dev") | .env[] | select(.name == "AIDC_CLAUDE_CONVERSATION") | .value' | tail -1 | tr -d '"'; }
+assert_eq "...and no conversation is named" "" "$(conv_env)"
+: > "$K_APPLIED"
+out=$(run create demo --backend kubernetes --conversation latest)
+assert_has "--conversation latest with none on this machine: refused" "no conversation of this repo" "$out"
+assert_eq "...before anything is made" "" "$(cat "$K_APPLIED")"
+start_path=$(run create demo --backend kubernetes >/dev/null; q 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "dev") | .env[] | select(.name == "AIDC_REPO_PATH") | .value' | tail -1 | tr -d '"')
+CONV_DIR="$HOME/.claude/projects/$(printf '%s' "$start_path" | LC_ALL=C sed 's/[^a-zA-Z0-9]/-/g')"
+mkdir -p "$CONV_DIR"; printf '{"type":"user"}\n' > "$CONV_DIR/c-1.jsonl"
+out=$(run create demo --backend kubernetes --conversation latest)
+assert_eq "--conversation latest: this machine's newest of the repo, with its size" "c-1:16" "$(conv_env)"
+out=$(run create demo --backend kubernetes --conversation latest --no-resume)
+assert_has "--conversation with --no-resume: refused" "say opposite things" "$out"
+rm -rf "$CONV_DIR"
 
 echo "=== create at parity: --repo, or the working copy it is run in, as on Docker ==="
 started_in() { q 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "dev") | .env[] | select(.name == "AIDC_REPO_PATH") | .value' | tr -d '"'; }
@@ -740,6 +754,12 @@ out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && K_REPO_ADD_FAIL=1 "$AIDC_R
 assert_has "run inside a working copy whose clone cannot be made (no git container, say): the create goes on" "exit=0" "$out"
 assert_has "...warning why, and how to get the repo later" "WARNING: could not put o/tool on your disk (above); the session starts at this folder's place on the disk instead" "$out"
 assert_eq "...the session at that folder's place on the disk, as before --repo existed" /home/alice/src/tool/sub "$(started_in)"
+CONV_DIR="$HOME/.claude/projects/-home-alice-src-tool-sub"
+mkdir -p "$CONV_DIR"; printf '{"type":"user"}\n' > "$CONV_DIR/c-1.jsonl"
+out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && K_REPO_ADD_FAIL=1 "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes --conversation c-1 2>&1 </dev/null; echo "exit=$?")
+assert_has "...but not with --conversation: a conversation about files that are not there is refused" "--conversation is that repo's; nothing of the session was made" "$out"
+assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
+rm -rf "$CONV_DIR"
 mkdir -p "$WC/we\"ird"
 out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/we\"ird" && K_REPO_ADD_FAIL=1 "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
 assert_has "a fallback start folder with a quote in its name is refused like any other" "may not contain quotes, backslashes or newlines" "$out"

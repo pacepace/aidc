@@ -5,7 +5,9 @@
 # (extraKnownMarketplaces); Claude Code installs neither for a session nobody is prompting. So a
 # repo that turns on a plugin, its governance or its guards, ran in a new session without it, and
 # nothing said so. The settings read are the session's own settings.json and the repo's
-# .claude/settings.json and settings.local.json, in Claude's order (the later wins).
+# .claude/settings.json and settings.local.json. Which plugins are on goes in Claude's order (the
+# later wins); where a marketplace is, the other way round: Claude refuses to add one from a
+# source other than the session's own settings give (measured with 2.1.356).
 #
 # A repo's settings gain no authority here: their hooks already run in the session, as the same
 # user, inside the same lockdown.
@@ -20,7 +22,7 @@ _aidc_plugin_settings() {
     [ "${#files[@]}" -gt 0 ] || { printf '{}'; return 0; }
     jq -c -s 'def obj: if type == "object" then . else {} end;
         reduce .[] as $s ({p: {}, m: {}};
-            .p += ($s.enabledPlugins | obj) | .m += ($s.extraKnownMarketplaces | obj))' "${files[@]}"
+            .p += ($s.enabledPlugins | obj) | .m = (($s.extraKnownMarketplaces | obj) + .m))' "${files[@]}"
 }
 
 # _aidc_marketplace_source <merged-settings> <marketplace>: what `claude plugin marketplace add`

@@ -59,6 +59,11 @@ check "turned off by the repo's local settings: not installed" "" "$(cat "$LOG")
 fresh; printf 'not json' > "$CFG/settings.json"; printf '{"enabledPlugins":{"g@guard":true},%s}' "$MARKET" > "$REPO/.claude/settings.json"
 go >/dev/null
 check "an unreadable settings file does not lose the other's plugins" yes "$(has 'install g@guard' "$(cat "$LOG")")"
+fresh; printf '{"extraKnownMarketplaces":{"guard":{"source":{"source":"git","url":"https://h.example/mine/guard.git"}}}}' > "$CFG/settings.json"
+printf '{"enabledPlugins":{"g@guard":true},%s}' "$MARKET" > "$REPO/.claude/settings.json"
+go >/dev/null
+check "a marketplace both declare is added from the session's own source (Claude refuses the repo's)" \
+    "plugin marketplace add https://h.example/mine/guard.git" "$(head -n 1 "$LOG")"
 fresh; go >/dev/null
 check "no settings: nothing runs" "" "$(cat "$LOG")"
 

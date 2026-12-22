@@ -83,7 +83,8 @@ Claude and config, as on Docker:
                    starts it fresh. Both override claude_resume: for this session.
   --conversation C carry on in this conversation of the repo: its id, or latest for this
                    machine's newest (synced by aidc sync; the session waits for all of it).
-                   Exit Claude there first. Without it a new session starts a new one.
+                   Exit Claude there first: one left open is refused only where aidc sync's
+                   hooks are set up. Without it a new session starts a new one.
   --trust-repo-config  apply the settings in the repo's .aidc/config.yaml that widen the
                    sandbox (ports, dns_servers, networks, egress_tcp, a softer taint_response,
                    ...). Without it they are listed and ignored: that file is writable from

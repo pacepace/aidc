@@ -25,6 +25,8 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/lib/config.sh"
 # shellcheck source=lib/claude-state.sh
 . "$AIDC_SCRIPTS/lib/claude-state.sh"
+# shellcheck source=lib/claude-sync.sh
+. "$AIDC_SCRIPTS/lib/claude-sync.sh"
 # shellcheck source=lib/git-common.sh
 . "$AIDC_SCRIPTS/lib/git-common.sh"
 # shellcheck source=docker/lib.sh
@@ -125,7 +127,8 @@ aidc create <name> [--profile P] [--repo PATH] [--workspace PATH] [--resume|--no
   --no-resume   start claude fresh, ignore any prior conversation
                 (both override `claude_resume` from config.yaml for this session)
   --conversation  carry on in this conversation of the repo: its id, or `latest` for
-                this machine's newest. Exit Claude there first.
+                this machine's newest. Exit Claude there first: one left open is
+                refused only where aidc sync's hooks are set up.
   --port        publish a host port to the dev container. Repeatable.
                 Accepts H:C (host:container) or N (shorthand for N:N).
                 Merges with `ports:` list from .aidc/config.yaml (CLI wins
@@ -698,14 +701,17 @@ export AIDC_CLAUDE_TOKEN USING_LONG_LIVED_TOKEN
 # so a session could write `hooks` into it and the HOST's Claude Code would run
 # them (review rev-20260922T015403Z-28cf6fcf). The cost: a preference changed inside
 # a session stays inside it, and a host change reaches only sessions created after it.
+# Without `aidc sync`'s hooks, as in a cluster session: they run this machine's aidc, which no
+# session has, so each failed at every prompt and turn there.
 CLAUDE_SETTINGS_MOUNT=""
 HOST_CLAUDE_SETTINGS="$(aidc_host_home)/.claude/settings.json"
 if [ -f "$HOST_CLAUDE_SETTINGS" ]; then
-    if ( umask 0077; cp "$HOST_CLAUDE_SETTINGS" "${AUDIT_WRITE}/claude-settings-seed.json" ); then
+    if ( umask 0077; aidc_sync_settings_template "$HOST_CLAUDE_SETTINGS" "$(aidc_host_home)/.claude" \
+             > "${AUDIT_WRITE}/claude-settings-seed.json" ); then
         info "settings: copied from host ~/.claude/settings.json (installed on first start; not shared live)"
     else
         rm -f "${AUDIT_WRITE}/claude-settings-seed.json"
-        info "settings: could not read host ~/.claude/settings.json (the session starts with Claude's defaults)"
+        info "settings: could not use host ~/.claude/settings.json (the session starts with Claude's defaults)"
     fi
     # The status line's script: the command runs inside the session too, and
     # without the file the line stays empty. Only ~/.claude/statusline-command.sh

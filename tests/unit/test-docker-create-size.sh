@@ -109,6 +109,13 @@ out=$(run --conversation c-1 --no-resume)
 assert_has "with --no-resume: refused" "say opposite things" "$out"
 rm -rf "$CONV_DIR"
 
+echo "=== the session's settings: this machine's, without aidc sync's hooks (its aidc is not there) ==="
+printf '{"theme":"dark","hooks":{"Stop":[{"hooks":[{"type":"command","command":"aidc sync lease-hook"}]},{"hooks":[{"type":"command","command":"echo mine"}]}]}}' > "$HOME/.claude/settings.json"
+rm -rf "$SCRATCH/audit"; run >/dev/null
+assert_eq "the user's own hook and the rest are kept" '{"theme":"dark","hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo mine"}]}]}}' \
+    "$(find "$SCRATCH/audit" -name claude-settings-seed.json -exec jq -c . {} +)"
+rm -f "$HOME/.claude/settings.json"
+
 echo "=== a CPU request is a weight, a memory request a reservation, limits are limits ==="
 out=$(run --cpu 2 --memory 8Gi --cpu-limit 16 --memory-limit=32Gi)
 assert_has "the create completes" "Session 'demo' created." "$out"

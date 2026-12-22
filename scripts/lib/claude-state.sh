@@ -15,13 +15,15 @@
 #     (the host account, an API key, the approved-API-key hashes, user-scope
 #     MCP servers and their env), by name and by a name pattern that also
 #     catches keys a later Claude Code adds;
+#   - Claude's caches (feature flags, model costs), which a session fetches itself: two thirds of
+#     the file, they took a cluster session's seed past the 256 KiB a kubectl apply can carry;
 #   - every other project's entry, and from THIS project's entry everything but
 #     its trust / onboarding / allowed-tools state (never its prompt history or
 #     project-scope MCP servers).
 
 # Top-level keys dropped outright, plus a case-insensitive name pattern.
 _AIDC_SEED_DROP_KEYS='["oauthAccount","primaryApiKey","customApiKeyResponses","mcpServers"]'
-_AIDC_SEED_DROP_PATTERN='apikey|token|secret|credential|password|oauth|mcp'
+_AIDC_SEED_DROP_PATTERN='apikey|token|secret|credential|password|oauth|mcp|cache'
 # Per-project keys kept for the mounted project (allowlist).
 _AIDC_SEED_PROJECT_KEEP='["hasTrustDialogAccepted","hasCompletedProjectOnboarding","projectOnboardingSeenCount","allowedTools","ignorePatterns","dontCrawlDirectory"]'
 

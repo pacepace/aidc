@@ -78,7 +78,7 @@ eq 'no settings file at all' "" "$(aidc_statusline_scripts "$SCRATCH/nope.json" 
 eq "aidc create no longer mounts settings.json" "0" \
     "$(grep -c 'settings.json:/home/vscode/.claude/settings.json' "$AIDC_ROOT/scripts/cmd-create.sh")"
 eq "and copies it next to the onboarding seed instead" "1" \
-    "$(grep -c 'cp "$HOST_CLAUDE_SETTINGS" "${AUDIT_WRITE}/claude-settings-seed.json"' "$AIDC_ROOT/scripts/cmd-create.sh")"
+    "$(grep -c '> "${AUDIT_WRITE}/claude-settings-seed.json"' "$AIDC_ROOT/scripts/cmd-create.sh")"
 eq "which the session installs on first start" "1" \
     "$(grep -c 'aidc_install_claude_settings_seed "$CLAUDE_CONFIG_DIR" /var/aidc/audit/claude-settings-seed.json' "$AIDC_ROOT/.devcontainer/user-main.sh")"
 

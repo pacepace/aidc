@@ -22,11 +22,23 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 - **A session installs the plugins its settings and its repo's enable.** A repo's
   `.claude/settings.json` could turn a plugin on, and a cluster session ran without it, saying
   nothing. Missing ones are now installed before Claude starts, from the marketplaces those
-  settings declare; one that cannot be is named with why. On Docker with your plugins shared, it
+  settings declare and Anthropic's own; one that cannot be is named with why. On Docker with your plugins shared, it
   says to install it on your machine.
+### Changed
+- **`git push` to a local path works in a session.** Every push was blocked, so tests that push to
+  a bare repo on the container's own disk could not run. A push to `/...`, `./...`, `../...` or
+  `file://...` now goes through; every network push is refused as before.
 ### Fixed
 - **`aidc repo list` shows every repo on your cluster disk.** It looked six folders down, so one
   added at a deeper path (the same place as on your machine) was left out.
+- **`aidc create` on Kubernetes no longer fails with `metadata.annotations: Too long`.** The Claude
+  state a session starts from was copied with this machine's Claude caches, which had grown past
+  what the cluster accepts. They are left out: a session fetches its own.
+- **A Docker session no longer runs your machine's `aidc sync` hooks.** They were copied in with
+  your settings and failed there (`aidc: not found`) at every prompt and turn. New sessions start
+  without them.
+- **`aidc restart` waits up to 60 seconds for a session on a busy machine**, not 10, after which
+  it reported a restart that had worked as failed.
 - **`aidc sync push-settings` no longer lets one machine's settings silently replace
   another's.** The template sessions start from is the pushing machine's own `settings.json`,
   so a push from the wrong machine gave every new session (and, with `--sessions`, running

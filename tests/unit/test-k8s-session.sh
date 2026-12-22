@@ -754,6 +754,12 @@ out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && K_REPO_ADD_FAIL=1 "$AIDC_R
 assert_has "run inside a working copy whose clone cannot be made (no git container, say): the create goes on" "exit=0" "$out"
 assert_has "...warning why, and how to get the repo later" "WARNING: could not put o/tool on your disk (above); the session starts at this folder's place on the disk instead" "$out"
 assert_eq "...the session at that folder's place on the disk, as before --repo existed" /home/alice/src/tool/sub "$(started_in)"
+CONV_DIR="$HOME/.claude/projects/-home-alice-src-tool-sub"
+mkdir -p "$CONV_DIR"; printf '{"type":"user"}\n' > "$CONV_DIR/c-1.jsonl"
+out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && K_REPO_ADD_FAIL=1 "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes --conversation c-1 2>&1 </dev/null; echo "exit=$?")
+assert_has "...but not with --conversation: a conversation about files that are not there is refused" "--conversation is that repo's; nothing of the session was made" "$out"
+assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
+rm -rf "$CONV_DIR"
 mkdir -p "$WC/we\"ird"
 out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/we\"ird" && K_REPO_ADD_FAIL=1 "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
 assert_has "a fallback start folder with a quote in its name is refused like any other" "may not contain quotes, backslashes or newlines" "$out"

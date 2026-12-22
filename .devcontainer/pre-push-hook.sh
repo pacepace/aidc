@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
-# aidc system pre-push hook (GIT-05): blocks all push attempts inside the
-# dev container. There is no environment toggle to bypass this from inside
+# aidc system pre-push hook (GIT-05): blocks every push inside the dev container but one to a
+# local path (a test's own bare repo, say). There is no environment toggle to bypass this from inside
 # the container. Where the user has a git container (AIDC_GIT_REQUESTS is its request folder),
 # it pushes: gh asks it.
+
+# $2 is the URL git pushes to, after insteadOf and pushInsteadOf, so a local-looking name cannot
+# stand for a network one. Only what git can read no other way than as a path: not a bare name,
+# nor host:path, nor <helper>::<address>.
+case "${2:-}" in
+    /*|./*|../*|file://*) exit 0 ;;
+esac
 echo "aidc: git push is disabled inside the dev container." >&2
 if [ -n "${AIDC_GIT_REQUESTS:-}" ]; then
     echo "aidc: ask the user's git container instead: \`gh pr create\` pushes this branch and opens" >&2

@@ -58,9 +58,10 @@ remove_adhoc_forwards "$NAME" "removing adhoc port-forwards (re-add via 'aidc pr
 info "restarting $DEV"
 docker restart "$DEV" >/dev/null
 
-# Wait briefly for tmux to come back up after entrypoint runs.
+# Wait for tmux to come back up after the entrypoint runs: about 2s, but over 10s on a machine
+# busy with image builds, where giving up reported a failed restart that had worked.
 i=0
-while [ $i -lt 20 ]; do
+while [ $i -lt 120 ]; do
     if docker exec -u vscode "$DEV" tmux has-session -t main 2>/dev/null; then
         info "tmux session 'main' is back; aidc-claude (with --continue) should be running in window 0"
         # `docker restart` keeps the container's earlier logs: read only this start's.
@@ -71,5 +72,5 @@ while [ $i -lt 20 ]; do
     i=$((i + 1))
     sleep 0.5
 done
-err "tmux didn't come back up within 10s; check: docker logs $DEV"
+err "tmux didn't come back up within 60s; check: docker logs $DEV"
 exit 1

@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Unit test for .devcontainer/claude-plugins.sh: the plugins a session's or the repo's settings
+# enable are installed before its Claude starts. Without it a repo's governance plugin was enabled
+# in a cluster session, never installed, and nothing said so (2026-12-22).
+#
+# No network: `claude` is a stub that logs its arguments and writes the registry files as the real
+# one does (measured with 2.1.356). Scratch lives under tests/scratch/ (gitignored).
+set -uo pipefail
+AIDC_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+SCRATCH="$AIDC_ROOT/tests/scratch/claude-plugins-unit-$$"
+PASS=0 FAIL=0
+trap 'chmod -R u+w "$SCRATCH" 2>/dev/null; rm -rf "$SCRATCH"' EXIT
+check() { # <what> <expected> <actual>
+    if [ "$2" = "$3" ]; then echo "  PASS: $1"; PASS=$((PASS + 1))
+    else echo "  FAIL: $1"; echo "        expected: $2"; echo "        actual:   $3"; FAIL=$((FAIL + 1)); fi
+}
+has() { case "$2" in *"$1"*) echo yes ;; *) echo "no: $2" ;; esac; }
+# shellcheck source=../../.devcontainer/claude-plugins.sh
+. "$AIDC_ROOT/.devcontainer/claude-plugins.sh"
+
+CFG="$SCRATCH/cfg" REPO="$SCRATCH/repo" LOG="$SCRATCH/log" STUB="$SCRATCH/claude"
+export CFG LOG
+mkdir -p "$SCRATCH"
+cat > "$STUB" <<'STUBEOF'
+#!/usr/bin/env bash
+echo "$*" >> "$LOG"
+mkdir -p "$CFG/plugins"
+k="$CFG/plugins/known_marketplaces.json" i="$CFG/plugins/installed_plugins.json"
+[ -f "$k" ] || echo '{}' > "$k"; [ -f "$i" ] || echo '{"plugins":{}}' > "$i"
+case "$2 $3" in
+    "marketplace add")
+        [ -z "${STUB_FAIL:-}" ] || { echo "Cloning..."; echo "no such repo"; exit 1; }
+        n="${4%%#*}"; n="${n##*/}"; jq --arg n "$n" '.[$n] = {}' "$k" > "$k.t" && mv "$k.t" "$k" ;;
+    "install "*) jq --arg p "$3" '.plugins[$p] = [{scope: "user"}]' "$i" > "$i.t" && mv "$i.t" "$i" ;;
+esac
+STUBEOF
+chmod +x "$STUB"
+fresh() { rm -rf "$CFG" "$REPO"; mkdir -p "$CFG" "$REPO/.claude"; : > "$LOG"; }
+go() { aidc_install_enabled_plugins "$STUB" "$CFG" "$REPO" 2>&1; }
+MARKET='"extraKnownMarketplaces":{"guard":{"source":{"source":"github","repo":"o/guard","ref":"main"}}}'
+
+echo "=== a plugin the repo enables ==="
+fresh; printf '{"enabledPlugins":{"g@guard":true},%s}' "$MARKET" > "$REPO/.claude/settings.json"
+out=$(go)
+check "its marketplace is added at the ref the settings give, then it is installed" \
+    "plugin marketplace add o/guard#main|plugin install g@guard --scope user|" "$(tr '\n' '|' < "$LOG")"
+check "...and said" yes "$(has 'installed plugin g@guard' "$out")"
+: > "$LOG"; out=$(go)
+check "the next start runs nothing and says nothing" "|" "$(cat "$LOG")|$out"
+
+echo "=== where it is enabled ==="
+fresh; printf '{"enabledPlugins":{"g@guard":true}}' > "$CFG/settings.json"; printf '{%s}' "$MARKET" > "$REPO/.claude/settings.json"
+go >/dev/null
+check "enabled by the session's settings, marketplace declared by the repo's: installed" yes "$(has 'install g@guard' "$(cat "$LOG")")"
+fresh; printf '{"enabledPlugins":{"g@guard":true},%s}' "$MARKET" > "$REPO/.claude/settings.json"
+printf '{"enabledPlugins":{"g@guard":false}}' > "$REPO/.claude/settings.local.json"
+go >/dev/null
+check "turned off by the repo's local settings: not installed" "" "$(cat "$LOG")"
+fresh; printf 'not json' > "$CFG/settings.json"; printf '{"enabledPlugins":{"g@guard":true},%s}' "$MARKET" > "$REPO/.claude/settings.json"
+go >/dev/null
+check "an unreadable settings file does not lose the other's plugins" yes "$(has 'install g@guard' "$(cat "$LOG")")"
+fresh; go >/dev/null
+check "no settings: nothing runs" "" "$(cat "$LOG")"
+
+echo "=== what is refused, and said ==="
+fresh; printf '{"enabledPlugins":{"g@guard":true},"extraKnownMarketplaces":{"guard":{"source":{"source":"directory","path":"/home/x/guard"}}}}' > "$REPO/.claude/settings.json"
+out=$(go)
+check "a marketplace that is a folder of some machine is not added" "" "$(cat "$LOG")"
+check "...and that the plugin is not there is said" yes "$(has 'g@guard is enabled but not installed' "$out")"
+fresh; printf '{"enabledPlugins":{"--help@x":true,"a b@guard":true,"t@builtin":true},%s}' "$MARKET" > "$REPO/.claude/settings.json"
+go >/dev/null
+check "a name that is no plugin id, or is built in, never reaches the command line" "" "$(cat "$LOG")"
+fresh; printf '{"enabledPlugins":{"g@guard":true,"h@guard":true},%s}' "$MARKET" > "$REPO/.claude/settings.json"
+out=$(STUB_FAIL=1 go); rc=$?
+check "a marketplace that cannot be added: tried once, Claude still starts" "0 1" "$rc $(wc -l < "$LOG" | tr -d ' ')"
+check "...with the reason, and that the plugin is not running" yes "$(has 'g@guard is NOT running: no such repo' "$out")"
+if [ "$(id -u)" != 0 ]; then
+    fresh; mkdir "$CFG/plugins"; chmod a-w "$CFG/plugins"
+    printf '{"enabledPlugins":{"g@guard":true},%s}' "$MARKET" > "$REPO/.claude/settings.json"
+    out=$(go)
+    check "the machine's plugins shared read-only: says to install it there" yes "$(has 'run there: claude plugin install g@guard' "$out")"
+    check "...and tries nothing" "" "$(cat "$LOG")"
+fi
+
+echo "Results: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

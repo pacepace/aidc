@@ -49,6 +49,7 @@ PROFILE_OVERRIDE=""
 REPO_ARG=""
 WORKSPACE_ARG=""
 RESUME_OVERRIDE=""   # "", "true", or "false" — empty means defer to config
+CONVERSATION_ARG=""  # --conversation <id|latest>: the conversation the session takes up first
 PORT_FLAGS=()         # repeatable --port N or --port H:C (CLI-13)
 DNS_FLAGS=()          # repeatable --dns <ip>; overrides Quad9 + config dns_servers
 NETWORK_FLAGS=()      # repeatable --network <net>; merges with config networks: (NET-13)
@@ -77,6 +78,8 @@ while [ $# -gt 0 ]; do
         --workspace=*) WORKSPACE_ARG="${1#--workspace=}"; shift ;;
         --resume)    RESUME_OVERRIDE="true";  shift ;;
         --no-resume) RESUME_OVERRIDE="false"; shift ;;
+        --conversation) need_value "$1" "${2:-}"; CONVERSATION_ARG="$2"; shift 2 ;;
+        --conversation=*) CONVERSATION_ARG="${1#--conversation=}"; need_value --conversation "$CONVERSATION_ARG"; shift ;;
         --port)
             [ $# -ge 2 ] || die "--port requires a value"
             PORT_FLAGS+=("$2"); shift 2 ;;
@@ -110,6 +113,7 @@ while [ $# -gt 0 ]; do
         -h|--help)
             cat <<'EOF'
 aidc create <name> [--profile P] [--repo PATH] [--workspace PATH] [--resume|--no-resume] [--port H:C ...]
+                   [--conversation ID|latest]
                    [--cpu N] [--memory Q] [--cpu-limit N] [--memory-limit Q] [--gpu]
 
   --profile     python | node | go | rust | multi  (default: multi)
@@ -120,6 +124,8 @@ aidc create <name> [--profile P] [--repo PATH] [--workspace PATH] [--resume|--no
   --resume      pass --continue to claude on launch (resume prior conversation)
   --no-resume   start claude fresh, ignore any prior conversation
                 (both override `claude_resume` from config.yaml for this session)
+  --conversation  carry on in this conversation of the repo: its id, or `latest` for
+                this machine's newest. Exit Claude there first.
   --port        publish a host port to the dev container. Repeatable.
                 Accepts H:C (host:container) or N (shorthand for N:N).
                 Merges with `ports:` list from .aidc/config.yaml (CLI wins
@@ -322,6 +328,16 @@ fi
 # double-read.
 export AIDC_TRUST_REPO_CONFIG
 load_config "$REPO_PATH" "$WORKSPACE_PATH"
+
+# --conversation, before anything is built or made.
+if [ -n "$CONVERSATION_ARG" ]; then
+    [ "$RESUME_OVERRIDE" != false ] || die "--conversation and --no-resume say opposite things: give one"
+    [ "${AIDC_SHARE_MEMORY:-true}" = true ] \
+        || die "--conversation needs share_memory: true: without it the session does not see this machine's conversations"
+    CONVERSATION_SPEC=$(aidc_conversation_spec \
+        "$(aidc_host_home)/.claude/projects/$(aidc_claude_project_name "$REPO_PATH")" \
+        "$CONVERSATION_ARG" "$AIDC_ROOT/.devcontainer/claude-lease.sh" "$NAME") || exit 1
+fi
 aidc_report_repo_requests
 
 if [ -n "$PROFILE_OVERRIDE" ]; then
@@ -834,6 +850,13 @@ else
     CLAUDE_RESUME="${AIDC_CLAUDE_RESUME:-true}"
 fi
 export CLAUDE_RESUME
+CLAUDE_CONVERSATION=""
+if [ -n "$CONVERSATION_ARG" ]; then
+    CLAUDE_CONVERSATION="$CONVERSATION_SPEC"
+    CLAUDE_RESUME=true
+    info "conversation: ${CLAUDE_CONVERSATION%%:*} (taken up when Claude first starts)"
+fi
+export CLAUDE_CONVERSATION
 
 # Bridge host git identity into the container. Read from the host's
 # user-level git config; missing values yield empty env (the entrypoint

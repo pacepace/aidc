@@ -343,16 +343,29 @@ esac
 # A headless run (--print / -p: session_invoke, session_invoke_async) is a fresh
 # Claude, never a resume: with --continue it would load the resident agent's whole
 # conversation and could act on its work (the orchestrator, 2026-10-22).
-resume="${AIDC_CLAUDE_RESUME:-true}"
+resume="${AIDC_CLAUDE_RESUME:-true}" headless=false
 for arg in "$@"; do
-    case "$arg" in --print|-p) resume=false ;; esac
+    case "$arg" in --print|-p) resume=false headless=true ;; esac
 done
+if [ "$headless" = false ]; then
+    # The plugins the session's and the repo's settings enable, before Claude reads them.
+    . /usr/local/bin/aidc-claude-plugins.sh
+    aidc_install_enabled_plugins "${HOME}/.local/bin/claude" "${CLAUDE_CONFIG_DIR:-${HOME}/.claude}" "$(pwd)"
+fi
 if [ "$resume" = "true" ]; then
     # A transcript holding a message, not just a transcript: see
     # aidc_has_resumable_conversation.
     . /usr/local/bin/aidc-claude-state-install.sh
     proj="${HOME}/.claude/projects/$(aidc_claude_project_name "$(pwd)")"
-    if [ "${AIDC_BACKEND:-}" = kubernetes ]; then
+    named=""
+    if [ -n "${AIDC_CLAUDE_CONVERSATION:-}" ]; then
+        # The conversation `aidc create --conversation` named, on the session's first start.
+        named=$(aidc_take_named_conversation "$proj" "${CLAUDE_CONFIG_DIR:-${HOME}/.claude}" \
+            "$AIDC_CLAUDE_CONVERSATION" /usr/local/bin/aidc-claude-lease)
+    fi
+    if [ -n "$named" ]; then
+        args+=(--resume "$named")
+    elif [ "${AIDC_BACKEND:-}" = kubernetes ]; then
         # The history folder is the user's disk's, shared by their sessions: only this
         # session's own newest conversation is resumed, by id (see
         # aidc_own_resumable_conversation); a new session starts a new one.
@@ -484,6 +497,7 @@ COPY managed-settings.sh  /usr/local/bin/aidc-managed-settings.sh
 COPY claude-usage.sh      /usr/local/bin/aidc-claude-usage
 COPY claude-lease.sh      /usr/local/bin/aidc-claude-lease
 COPY claude-state-install.sh /usr/local/bin/aidc-claude-state-install.sh
+COPY claude-plugins.sh    /usr/local/bin/aidc-claude-plugins.sh
 COPY dockerd-start.sh      /usr/local/bin/aidc-dockerd-start.sh
 COPY gh-standin.sh         /usr/local/bin/gh
 COPY git-remote-aidc.sh    /usr/local/bin/git-remote-aidc
@@ -506,6 +520,7 @@ RUN chmod 0755 /usr/local/bin/gh /usr/local/bin/git-remote-aidc /usr/local/bin/g
                 /usr/local/bin/aidc-user-main.sh \
                 /usr/local/bin/aidc-transcript-mirror.sh \
                 /usr/local/bin/aidc-claude-state-install.sh \
+                /usr/local/bin/aidc-claude-plugins.sh \
                 /usr/local/bin/aidc-hook-event \
                 /usr/local/bin/aidc-managed-settings.sh \
                 /usr/local/bin/aidc-claude-usage \

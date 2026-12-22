@@ -12,7 +12,20 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Added
+- **`aidc create --conversation <id|latest>`: move a conversation into a session.** A new cluster
+  session starts a new conversation, so carrying on one from your machine meant typing `/resume`
+  with its id in the session. Name it at create, or `latest` for this machine's newest of the
+  repo, and the session's Claude starts in it, once all of it has synced. One still open
+  somewhere is refused. Both backends.
+- **A session installs the plugins its settings and its repo's enable.** A repo's
+  `.claude/settings.json` could turn a plugin on, and a cluster session ran without it, saying
+  nothing. Missing ones are now installed before Claude starts, from the marketplaces those
+  settings declare; one that cannot be is named with why. On Docker with your plugins shared, it
+  says to install it on your machine.
 ### Fixed
+- **`aidc repo list` shows every repo on your cluster disk.** It looked six folders down, so one
+  added at a deeper path (the same place as on your machine) was left out.
 - **`aidc sync push-settings` no longer lets one machine's settings silently replace
   another's.** The template sessions start from is the pushing machine's own `settings.json`,
   so a push from the wrong machine gave every new session (and, with `--sessions`, running

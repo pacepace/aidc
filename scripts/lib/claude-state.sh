@@ -113,3 +113,32 @@ aidc_statusline_scripts() {
     done
     return 0
 }
+
+# aidc_conversation_spec <project-dir> <id|latest> <lease-script> <session>
+# What `aidc create --conversation` hands the session: "<id>:<bytes>", the conversation and how
+# long it is on this machine, so the session can tell its synced copy is whole
+# (.devcontainer/claude-state-install.sh, aidc_take_named_conversation). An id this machine does
+# not hold is taken with 0 bytes: another machine's, synced to where the session runs. Fails,
+# saying why on stderr, for a bad id, for `latest` with no conversation here, and for one open
+# somewhere now.
+aidc_conversation_spec() {
+    local dir="$1" id="$2" lease="$3" session="$4" f holder bytes=0
+    if [ "$id" = latest ]; then
+        id=""
+        # shellcheck disable=SC2012  # transcript names are Claude's session ids (no newlines)
+        while IFS= read -r f; do
+            grep -qsE '"type":"(user|assistant)"' "$f" || continue
+            id=$(basename -- "$f" .jsonl); break
+        done < <(ls -t -- "$dir"/*.jsonl 2>/dev/null)
+        [ -n "$id" ] || { echo "[aidc] --conversation latest: this machine has no conversation of this repo (${dir})" >&2; return 1; }
+    fi
+    printf '%s' "$id" | grep -Ex '[A-Za-z0-9-]{1,80}' >/dev/null \
+        || { echo "[aidc] --conversation takes a conversation id (the name of its .jsonl file) or latest: ${id}" >&2; return 1; }
+    # Asked under a name no machine has, so one open on this machine counts as open elsewhere.
+    if ! holder=$(AIDC_LEASE_MACHINE="new/${session}" bash "$lease" free-id "$dir" "$id"); then
+        echo "[aidc] conversation ${id} is open on ${holder}: exit Claude there first" >&2
+        return 1
+    fi
+    [ ! -f "${dir}/${id}.jsonl" ] || bytes=$(wc -c < "${dir}/${id}.jsonl" | tr -d ' ')
+    printf '%s:%s' "$id" "$bytes"
+}

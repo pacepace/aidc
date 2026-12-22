@@ -16,7 +16,7 @@ A disposable, isolated dev container for running Claude Code in `--dangerously-s
 - Per-project memory (`~/.claude/projects/<encoded>/`) — your conversations and memory follow the repo, read-write, the same directory the host uses.
 - Per-project scratchpad (`/tmp/claude-<uid>/<encoded>/`) — the working files that go with those conversations (`scratchpad/` and `tasks/`), read-write at the identical path on both sides, so a session popped out to the host and back still finds them. Only this repo's subdirectory is bridged, never the whole scratchpad root — and it is a live read-write host path by design, since a one-way copy could not carry work back *in*. Skipped when your host uid isn't the container's `vscode` (1000), which currently includes macOS. See [tearing down](#tearing-down) for what stays behind.
 - `settings.json` — theme, model, env vars, plugins, hooks: **copied** into the session when it is created, not shared live. That file can carry hooks your host Claude Code runs, so a session must never be able to write it. A preference you change inside a session stays there; one you change on the host reaches sessions created afterwards. The status-line script `~/.claude/statusline-command.sh`, if your settings name it, is bridged read-only so the same line shows inside, with that session's own context, cost and limits.
-- Plugins (`~/.claude/plugins/`, read-only) — what you have installed resolves and is enabled inside.
+- Plugins (`~/.claude/plugins/`, read-only) — what you have installed resolves and is enabled inside. A plugin a repo's `.claude/settings.json` enables that you have not installed is named when the session's Claude starts. With `share_plugins: false`, and in a cluster session, the plugins your settings and the repo's enable are installed in the session instead, from the marketplaces those settings declare (a GitHub repo or git URL).
 - Onboarding state, seeded once from `~/.claude.json` — theme, output style, and this project's trust and allowed-tools entry, so the first launch goes straight to the login prompt. Your account, API keys, MCP server definitions, and prompt history are never copied.
 
 Claude auth is deliberately **not** bridged. The container owns its Claude config directory and you log in inside it once (or configure a long-lived token). See [Claude auth](#claude-auth--the-container-logs-in-on-its-own).
@@ -922,7 +922,7 @@ why. On a cluster:
   private copies take more than `git.storage_warn` (default 1Gi; `kubernetes.git_storage_warn`
   is still read when that is not set).
 - `aidc create <name> --backend kubernetes [--repo REPO] [--profile P] [--cpu N] [--memory Q] [--cpu-limit N]
-  [--memory-limit Q] [--resume|--no-resume] [--trust-repo-config]`: a session in the cluster, in
+  [--memory-limit Q] [--resume|--no-resume] [--conversation ID|latest] [--trust-repo-config]`: a session in the cluster, in
   your namespace. `--cpu`/`--memory` are what
   it is guaranteed, the limits what it may use when the node has room (defaults below); a request
   above the configured limit raises the limit with it, and `aidc status` shows the size.
@@ -941,6 +941,10 @@ why. On a cluster:
   `/home/<user>/<name>`, or for a local copy at the same path under your home), and the session
   starts in it. Nothing is uploaded from your machine, so push local work first. Every session
   sees your whole disk; one created without a repo starts at the current directory's place on it.
+  To carry on in the cluster with the conversation you were having here, exit Claude, push, and
+  name it: `aidc create app --conversation latest` in the repo's folder (or a conversation's id).
+  It needs `aidc sync`; the session waits until the whole conversation has synced. It works on
+  Docker too. Without it a new cluster session starts a new conversation.
   A session makes its own worktree and branch in the repo
   (`git -C <repo> worktree add -b <branch> <repo>/<folder> origin/HEAD`). Its commits carry your
   git identity (this machine's `git config user.name` and `user.email`), as on Docker. A top-level
@@ -1153,7 +1157,8 @@ a reason:
 - **Things only a cluster has.** `aidc user ...` and `aidc k8s ...` (users, the registry, image
   builds), and `aidc sync` (Docker sessions share this machine's Claude history directly,
   `share_memory`). `share_plugins` and `share_scratchpad` bind folders of this machine, so a
-  cluster session does not use them, and `aidc create` says so.
+  cluster session does not use them, and `aidc create` says so; it installs the plugins your
+  settings and the repo's enable itself.
 - **Names and persistence.** A cluster session's name starts with a letter and may not be `mcp`;
   a cluster's tunnels and network grants survive `restart` and `upgrade`, Docker's ad-hoc
   forwards and networks do not.

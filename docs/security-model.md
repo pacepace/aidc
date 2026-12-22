@@ -189,6 +189,10 @@ softer `taint_response`) is listed by `aidc create` and ignored unless the opera
 `--trust-repo-config`. **Mitigation for the operator:** read that list before passing the
 flag; put settings you want in your own `~/.config/aidc/config.yaml`.
 
+A repo's `.claude/settings.json` can name plugins, and a session installs the ones it enables
+(CTR-15). That widens nothing: the hooks in the same file already run in the session as the same
+user, and the lockdown is outside the container. A marketplace given as a path is not added.
+
 ### The git container: what a session can ask it to do (K8S-04, K8S-24)
 
 With `aidc git setup` (either backend) one trusted container per user holds the GitHub login and

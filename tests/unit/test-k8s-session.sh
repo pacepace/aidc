@@ -705,6 +705,20 @@ out=$(run create demo --backend kubernetes --no-resume)
 assert_eq "--no-resume overrides the default (true)" "false" "$(resume_env)"
 out=$(run create demo --backend kubernetes)
 assert_eq "with neither, the default stays: resume" "true" "$(resume_env)"
+conv_env() { q 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "dev") | .env[] | select(.name == "AIDC_CLAUDE_CONVERSATION") | .value' | tail -1 | tr -d '"'; }
+assert_eq "...and no conversation is named" "" "$(conv_env)"
+: > "$K_APPLIED"
+out=$(run create demo --backend kubernetes --conversation latest)
+assert_has "--conversation latest with none on this machine: refused" "no conversation of this repo" "$out"
+assert_eq "...before anything is made" "" "$(cat "$K_APPLIED")"
+start_path=$(run create demo --backend kubernetes >/dev/null; q 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "dev") | .env[] | select(.name == "AIDC_REPO_PATH") | .value' | tail -1 | tr -d '"')
+CONV_DIR="$HOME/.claude/projects/$(printf '%s' "$start_path" | LC_ALL=C sed 's/[^a-zA-Z0-9]/-/g')"
+mkdir -p "$CONV_DIR"; printf '{"type":"user"}\n' > "$CONV_DIR/c-1.jsonl"
+out=$(run create demo --backend kubernetes --conversation latest)
+assert_eq "--conversation latest: this machine's newest of the repo, with its size" "c-1:16" "$(conv_env)"
+out=$(run create demo --backend kubernetes --conversation latest --no-resume)
+assert_has "--conversation with --no-resume: refused" "say opposite things" "$out"
+rm -rf "$CONV_DIR"
 
 echo "=== create at parity: --repo, or the working copy it is run in, as on Docker ==="
 started_in() { q 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "dev") | .env[] | select(.name == "AIDC_REPO_PATH") | .value' | tr -d '"'; }

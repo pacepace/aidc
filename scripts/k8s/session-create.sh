@@ -33,6 +33,8 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/k8s/broker.sh"
 # shellcheck source=../lib/claude-state.sh
 . "$AIDC_SCRIPTS/lib/claude-state.sh"
+# shellcheck source=../../.devcontainer/claude-state-install.sh
+. "$AIDC_SCRIPTS/../.devcontainer/claude-state-install.sh"
 
 usage() {
     cat <<'USAGE'
@@ -41,7 +43,8 @@ aidc create <name> --backend kubernetes [--profile P] [--cpu N] [--memory Q]
                                          [--port H:C ...] [--expose PORT ... [--login]]
                                          [--egress-tcp HOST:PORT ...] [--dns IP ...]
                                          [--network NAMESPACE ...]
-                                         [--resume|--no-resume] [--trust-repo-config]
+                                         [--resume|--no-resume] [--conversation ID|latest]
+                                         [--trust-repo-config]
 
 Starts a session in the cluster of the `kubernetes:` config, on your disk there
 (`aidc user add` makes it). The session sees your whole disk and starts in the current
@@ -78,6 +81,9 @@ Ways out besides squid:
 Claude and config, as on Docker:
   --resume         start Claude with --continue (resume its conversation); --no-resume
                    starts it fresh. Both override claude_resume: for this session.
+  --conversation C carry on in this conversation of the repo: its id, or latest for this
+                   machine's newest (synced by aidc sync; the session waits for all of it).
+                   Exit Claude there first. Without it a new session starts a new one.
   --trust-repo-config  apply the settings in the repo's .aidc/config.yaml that widen the
                    sandbox (ports, dns_servers, networks, egress_tcp, a softer taint_response,
                    ...). Without it they are listed and ignored: that file is writable from
@@ -90,6 +96,7 @@ USAGE
 
 NAME="" REPO_ARG="" PROFILE_OVERRIDE="" CPU="" MEMORY="" CPU_LIMIT="" MEMORY_LIMIT="" GPU=0 LOGIN=0
 RESUME_OVERRIDE=""            # "", "true" or "false": empty defers to claude_resume:
+CONVERSATION_ARG=""           # --conversation <id|latest>: the conversation the session takes up first
 AIDC_TRUST_REPO_CONFIG=false  # --trust-repo-config: a repo's sandbox-widening settings (SEC-09)
 PORT_FLAGS=() EXPOSE_FLAGS=() EGRESS_TCP_FLAGS=() DNS_FLAGS=() NETWORK_FLAGS=()
 # need_value <flag> <value>: a flag's value, not missing and not the next flag.
@@ -124,6 +131,8 @@ while [ $# -gt 0 ]; do
         --login) LOGIN=1; shift ;;
         --resume) RESUME_OVERRIDE=true; shift ;;
         --no-resume) RESUME_OVERRIDE=false; shift ;;
+        --conversation) need_value "$1" "${2:-}"; CONVERSATION_ARG="$2"; shift 2 ;;
+        --conversation=*) CONVERSATION_ARG="${1#*=}"; need_value --conversation "$CONVERSATION_ARG"; shift ;;
         --trust-repo-config) AIDC_TRUST_REPO_CONFIG=true; shift ;;
         --profile) PROFILE_OVERRIDE="${2:-}"; shift 2 ;;
         --profile=*) PROFILE_OVERRIDE="${1#--profile=}"; shift ;;
@@ -280,6 +289,18 @@ else
 fi
 REPO_DISK_PATH="${_repo#* }"
 unset _repo _top _pre
+# --conversation, before anything is made. History is kept under the path the session's Claude
+# runs in (Linux names on every machine: aidc sync), so it is looked for here by that name.
+AIDC_CLAUDE_CONVERSATION=""
+if [ -n "$CONVERSATION_ARG" ]; then
+    [ "$RESUME_OVERRIDE" != false ] || die "--conversation and --no-resume say opposite things: give one"
+    AIDC_CLAUDE_CONVERSATION=$(aidc_conversation_spec \
+        "$(aidc_host_home)/.claude/projects/$(aidc_claude_project_name "$REPO_PATH")" \
+        "$CONVERSATION_ARG" "$AIDC_SCRIPTS/../.devcontainer/claude-lease.sh" "$NAME") || exit 1
+    AIDC_CLAUDE_RESUME=true
+    info "conversation: ${AIDC_CLAUDE_CONVERSATION%%:*} (taken up when Claude first starts, once all of it is synced)"
+fi
+export AIDC_CLAUDE_CONVERSATION
 
 ns=$(k8s_user_ns "$AIDC_K8S_USER")
 # Each read below tells "not there" (an empty answer) from "the cluster did not answer" (kubectl

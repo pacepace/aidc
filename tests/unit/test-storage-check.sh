@@ -45,7 +45,10 @@ stub diskutil '[ -n "${DISKUTIL:-}" ] || exit 1; printf "%b\n" "$DISKUTIL"'
 stub hdiutil 'printf "%b\n" "${HDIUTIL:-}"'
 stub sysctl 'echo "${ARM:-0}"'
 }
-export PATH="$BIN:$PATH" AIDC_SYSFS="$SYS" AIDC_PROC_SWAPS="$SCRATCH/swaps"
+# shellcheck source=lib/stub-tools.sh
+. "$SCRIPT_DIR/lib/stub-tools.sh"
+stub_tools "$BIN"
+export AIDC_SYSFS="$SYS" AIDC_PROC_SWAPS="$SCRATCH/swaps"
 unset DOCKER_HOST AIDC_SYNCTHING_CONFIG XDG_STATE_HOME XDG_CONFIG_HOME
 for t in findmnt zfs docker uname df diskutil hdiutil sysctl; do
     [ "$(command -v "$t")" = "$BIN/$t" ] || { echo "refusing to run: $t is not the stub"; exit 1; }

@@ -57,7 +57,10 @@ printf '#!/bin/sh\nexit 1\n' > "$SCRATCH/bin/kubectl"
 chmod +x "$SCRATCH/bin/"*
 mkdir -p "$SCRATCH/sys/class/block/xbare" "$SCRATCH/sys/class/block/xcrypt/dm"
 echo CRYPT-LUKS2-x > "$SCRATCH/sys/class/block/xcrypt/dm/uuid"
-export PATH="$SCRATCH/bin:$PATH" HOME="$SCRATCH/home" D_LOG="$SCRATCH/docker.log" D_COMPOSE="$SCRATCH/compose.yml"
+# shellcheck source=lib/stub-tools.sh
+. "$SCRIPT_DIR/lib/stub-tools.sh"
+stub_tools "$SCRATCH/bin"
+export HOME="$SCRATCH/home" D_LOG="$SCRATCH/docker.log" D_COMPOSE="$SCRATCH/compose.yml"
 export AIDC_SYSFS="$SCRATCH/sys" AIDC_PROC_SWAPS=/dev/null
 unset DOCKER_HOST AIDC_HOST_HOME XDG_STATE_HOME XDG_CONFIG_HOME AIDC_SYNCTHING_CONFIG BARE
 for t in docker findmnt kubectl uname; do

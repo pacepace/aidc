@@ -436,6 +436,7 @@ share_memory|scalar|tighten|AIDC_SHARE_MEMORY
 share_plugins|scalar|tighten|AIDC_SHARE_PLUGINS
 share_scratchpad|scalar|tighten|AIDC_SHARE_SCRATCHPAD
 egress|scalar|tighten|AIDC_EGRESS
+require_encryption|own|tighten|
 audit_dir|scalar|operator|AIDC_AUDIT_DIR
 notify_webhook|scalar|operator|AIDC_NOTIFY_WEBHOOK
 state_actor_tlds|list|safe|AIDC_STATE_ACTOR_TLDS
@@ -586,7 +587,8 @@ load_config() {
                         _aidc_repo_request_list "$f" "$key" "$val"
                     fi
                     ;;
-                *) : ;;   # block: a nested mapping, read from the global config by its own loader
+                *) : ;;   # block: a nested mapping, read from the global config by its own loader;
+                          # own: read above (require_encryption)
             esac
         done <<EOF_KEYS
 $(_aidc_config_keys)

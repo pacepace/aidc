@@ -7,6 +7,9 @@
 #
 # Bash 3.2 compatible. AIDC_SYSFS and AIDC_PROC_SWAPS point the tests at made-up ones.
 
+# shellcheck source=config.sh
+declare -F aidc_host_home >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/config.sh"
+
 # aidc_enc_block <device>: a block device. Encrypted when it is a crypt layer, or when everything
 # it is built from is (one bare leg of a RAID or a volume group is a bare copy of the data).
 aidc_enc_block() {
@@ -146,14 +149,17 @@ aidc_enc_swap() {
     done < "${AIDC_PROC_SWAPS:-/proc/swaps}"
 }
 
+_aidc_enc_place() { # <what> <path>
+    AIDC_ENC_PLACES="${AIDC_ENC_PLACES}$1|$2
+"
+}
+
 # aidc_enc_places <repo or ""> <audit dir> [<workspace>]: the places on this machine that hold a repo's content,
 # "<what>|<path>" a line, in AIDC_ENC_PLACES and on stdout. Docker's storage is asked apart.
 aidc_enc_places() {
     local home common d
     home=$(aidc_host_home)
     AIDC_ENC_PLACES=""
-    _aidc_enc_place() { AIDC_ENC_PLACES="${AIDC_ENC_PLACES}$1|$2
-"; }
     if [ -n "$1" ]; then
         _aidc_enc_place "the repo" "$1"
         # A worktree's history is in its main repository, which can be on another disk.

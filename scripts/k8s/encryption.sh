@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # What the cluster can say about whether a user's storage is encrypted
-# (docs/design-14-encrypted-storage.md). Reads only. Sourced after lib.sh and manifests.sh.
+# (docs/design-14-encrypted-storage.md). Reads only.
 #
 # A storage class shows it (EBS's own encryption) or an admin declares it, with the annotation
 # aidc/encrypted: "true" on the class: ZFS volumes inherit it from their dataset, which only the
 # node can see. The nodes' own disk, which holds a session's /tmp and what it installs, is
 # declared the same way on each node. Only an admin can write either.
+
+# shellcheck source=lib.sh
+declare -F k8s_kubectl >/dev/null || . "${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}/k8s/lib.sh"
+# shellcheck source=manifests.sh
+declare -F k8s_node_selector >/dev/null || . "${AIDC_SCRIPTS}/k8s/manifests.sh"
 
 K8S_ENC_ANNOTATION="aidc/encrypted"
 # shellcheck disable=SC2034  # read by the scripts that source this

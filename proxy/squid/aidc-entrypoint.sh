@@ -245,6 +245,14 @@ if [ "${AIDC_SQUID_SELF_RESOLVER:-}" = 1 ]; then
     echo "[aidc-squid] resolving through this container's resolver (${RESOLVER_BIN})" >&2
 fi
 
+# A squid that was killed, or lost with the machine, leaves its PID file in the container, naming
+# the PID the next one gets too (1): squid then says it is already running, at every restart.
+PID_FILE="${AIDC_SQUID_PID:-/run/squid.pid}"
+if [ -e "$PID_FILE" ]; then
+    perl -e 'unlink $ARGV[0] or die "$!\n"' "$PID_FILE" \
+        || { echo "[aidc-squid] FATAL: could not remove ${PID_FILE}, left by an earlier squid" >&2; exit 1; }
+fi
+
 # Chain to the base image's entrypoint, passing the effective config path.
 #
 # NB: the 7.x Rock's own ENTRYPOINT is `pebble enter`, which we deliberately

@@ -21,6 +21,9 @@
 #     its trust / onboarding / allowed-tools state (never its prompt history or
 #     project-scope MCP servers).
 
+# shellcheck source=config.sh
+declare -F aidc_storage_dir >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/config.sh"
+
 # Top-level keys dropped outright, plus a case-insensitive name pattern.
 _AIDC_SEED_DROP_KEYS='["oauthAccount","primaryApiKey","customApiKeyResponses","mcpServers"]'
 _AIDC_SEED_DROP_PATTERN='apikey|token|secret|credential|password|oauth|mcp|cache'
@@ -82,7 +85,7 @@ aidc_claude_state_ready() {
 # transcript, or a symlink planted in its rw-mounted memory dir. The only file ever
 # bridged is the conventional ~/.claude/statusline-command.sh (the file Claude Code's
 # own /statusline setup writes), and only as a regular, non-symlinked file under a
-# non-symlinked ~/.claude (CTR-13). Prints one line per script the command names
+# ~/.claude that is no symlink but the one aidc storage move makes (CTR-13). Prints one line per script the command names
 # under ~/.claude: "bridge statusline-command.sh" for that one, "skip <rel>" for
 # anything else, so the caller can say why the line will stay empty.
 aidc_statusline_scripts() {
@@ -106,7 +109,7 @@ aidc_statusline_scripts() {
         esac
         [ -n "$rel" ] || continue
         if [ "$rel" = "statusline-command.sh" ] \
-                && [ ! -L "${home}/.claude" ] && [ -d "${home}/.claude" ] \
+                && { [ ! -L "${home}/.claude" ] || [ "$(readlink "${home}/.claude")" = "$(aidc_storage_dir)/claude" ]; } && [ -d "${home}/.claude" ] \
                 && [ ! -L "${home}/.claude/${rel}" ] && [ -f "${home}/.claude/${rel}" ]; then
             printf 'bridge %s\n' "$rel"
         else

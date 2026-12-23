@@ -22,7 +22,7 @@ ensure_image squid
 
 for v in $DK_GIT_VOLUMES; do
     docker volume inspect "$v" >/dev/null 2>&1 \
-        || docker volume create --label aidc.git=volume "$v" >/dev/null || die "could not create the volume ${v}"
+        || aidc_volume_create aidc.git=volume "$v" || die "could not create the volume ${v}"
 done
 dk_git_seed || die "could not prepare the git container's volumes"
 

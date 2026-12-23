@@ -12,7 +12,15 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Added
+- **`storage.encrypted_dir`** in your own config names a folder inside an encrypted mount for what
+  aidc and Claude keep on this machine. While it is locked, aidc refuses whatever would write here,
+  and a session or the MCP server does not start instead of writing in the clear. On Linux, new
+  Docker sessions keep their volumes, their own Docker's storage and `/tmp` in it. Without the
+  setting nothing changes.
 ### Fixed
+- A session's proxy that was killed, or lost with the machine, never started again ("Squid is
+  already running").
 - `aidc update` on a beta still removed the version folder the Docker MCP server runs from: the
   clean-up came from the latest release's installer, which has no such check. It is now this
   copy's own. Updating from 2.0.0-beta.28 or older still removes it once: `aidc upgrade mcp`

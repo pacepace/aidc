@@ -40,8 +40,8 @@ esac
 
 NAME="${1:-}"
 validate_session_name "$NAME"
-# shellcheck source=lib/encryption.sh
-. "$AIDC_SCRIPTS/lib/encryption.sh"
+# shellcheck source=docker/storage.sh
+. "$AIDC_SCRIPTS/docker/storage.sh"
 aidc_storage_require || exit 1
 require_docker
 aidc_retire_auth_bridge
@@ -117,6 +117,8 @@ if [ -n "$sovl_vols" ]; then
     info "cleaning up container-only-path overlay volumes"
     printf '%s\n' "$sovl_vols" | xargs docker volume rm >/dev/null 2>&1 || true
 fi
+
+aidc_storage_session_forget "$NAME" || true
 
 # Drop the rendered compose file (it carries the session's secrets), wherever it is.
 aidc_remove_session_compose "$NAME" >/dev/null

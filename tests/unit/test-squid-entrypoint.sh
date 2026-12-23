@@ -69,6 +69,12 @@ assert "exits 0" "[ $RC -eq 0 ]"
 assert "squid started from the baked config" "[ '$CONF_USED' = '$SCRATCH/plain/squid.conf' ]"
 assert "no derived copy written" "[ ! -e '$SCRATCH/plain/derived.conf' ]"
 
+echo "== a PID file left by a squid that was killed"
+mkdir -p "$SCRATCH/pid"; echo 1 > "$SCRATCH/pid/squid.pid"
+run_entry pid AIDC_SQUID_PID="$SCRATCH/pid/squid.pid"
+assert "it is removed, or squid would refuse to start for good" "[ ! -e '$SCRATCH/pid/squid.pid' ]"
+assert "...and squid starts" "[ $RC -eq 0 ] && [ -n '$CONF_USED' ]"
+
 echo "== AIDC_MCP_DENY with a specific address"
 run_entry mcp AIDC_MCP_DENY=10.0.0.16:7878
 D="$SCRATCH/mcp/derived.conf"

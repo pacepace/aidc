@@ -264,20 +264,6 @@ aidc_enc_require() {
 # M-series Mac the empty mount point left by a locked volume is on an encrypted disk too.
 AIDC_STORAGE_MARKER=".aidc-storage"
 
-# aidc_storage_dir: the folder, from the user's own config only (a repo's says nothing about where
-# aidc writes); nothing when it is not set.
-aidc_storage_dir() {
-    local cfg v=""
-    cfg=$(_aidc_global_config_file)
-    [ -n "$cfg" ] || return 0
-    if _aidc_has_yq; then v=$(aidc_yq '.storage.encrypted_dir' "$cfg" 2>/dev/null) || v=""; fi
-    [ "$v" != null ] || v=""
-    [ -n "$v" ] || v=$(_aidc_yaml_nested "$cfg" storage encrypted_dir)
-    [ -n "$v" ] || return 0
-    v=$(_aidc_expand_path "$v")
-    printf '%s' "${v%/}"
-}
-
 _aidc_dev_of() { stat -c %d "$1" 2>/dev/null || stat -f %d "$1" 2>/dev/null; }
 
 # aidc_storage_state: one line, "<state> <why>". off: not set. open: ready to be written to.

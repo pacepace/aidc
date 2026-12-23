@@ -669,3 +669,9 @@ Then, "1 yes", to building three changes in this repo, with the other product's 
 design first: a tool that ends a session, never a tainted one; the caller's own key on a send, so
 a retry does not deliver twice; and a turn id on every reply, with a reply no longer dropped for
 having the same words as an earlier one. The design is shown to the owner before it is posted.
+
+## 2026-12-23: A second orchestrator approves its own git requests; develop needs a review
+Offered a person approving every push, PR and merge from its sessions, the owner chose otherwise:
+"I think [it] approves like any user, but it can make PRs, but we should prevent merged into
+develop without a review." So its token approves its sessions' pushes and PRs as any user's
+orchestrator does (K8S-06), and nothing merges into `develop` without a review.

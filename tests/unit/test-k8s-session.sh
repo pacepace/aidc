@@ -94,6 +94,10 @@ case "$*" in
                printf ']}}]}' ;;
         esac ;;
     *"get ingressclass"*) printf '%s' "${K_IC:-traefik.io/ingress-controller}" ;;
+    *"get storageclass"*) [ "${K_DECLARED:-}" = 1 ] && a='{"aidc/encrypted":"true"}' || a='{}'
+        printf '{"metadata":{"name":"c","creationTimestamp":"2020-01-01T00:00:00Z","annotations":%s},"provisioner":"p"}' "$a" ;;
+    *"get nodes"*) [ "${K_DECLARED:-}" = 1 ] && a='{"aidc/encrypted":"true"}' || a='{}'
+        printf '{"items":[{"metadata":{"name":"n1","annotations":%s}}]}' "$a" ;;
     *"get runtimeclass"*"-o json"*) echo '{"scheduling":{"nodeSelector":{"kubernetes.io/hostname":"n1"}}}' ;;
     # Each apply its own YAML document, as each is its own request to the API server.
     *"apply -f -"*|*"create -f -"*) doc=$(cat)
@@ -797,6 +801,8 @@ assert_eq "...the session starting in it" /home/alice/app "$(started_in)"
 out=$(AIDC_MCP_BACKEND=kubernetes K_ENC=yes K_REPOS="owner/app" K_REPO_STATE="repo https://github.com/owner/app" run create demo --backend kubernetes --repo owner/app)
 assert_has "...one that requires encryption is refused where the cluster does not show it" "owner/app requires encrypted storage" "$out"
 assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
+out=$(AIDC_MCP_BACKEND=kubernetes K_ENC=yes K_DECLARED=1 K_REPOS="owner/app" K_REPO_STATE="repo https://github.com/owner/app" run create demo --backend kubernetes --repo owner/app)
+assert_eq "...and made where an admin declared the storage encrypted" /home/alice/app "$(started_in)"
 git -C "$WC" remote set-url origin https://github.com/o/tool.git
 out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && K_REPO_ADD_FAIL=3 "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
 assert_has "a folder's own repo refused for its encryption: no session at the folder's place instead" "nothing of the session was made" "$out"

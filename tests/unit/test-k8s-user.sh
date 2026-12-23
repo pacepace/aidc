@@ -168,8 +168,8 @@ assert_eq "cluster-wide, each ServiceAccount is bound to its shared ClusterRole 
 assert_eq "the user's ClusterRole: reads aidc needs, and the volume patch audit trim needs" \
     '[{"apiGroups":["node.k8s.io"],"resources":["runtimeclasses"],"verbs":["get"]},{"apiGroups":["storage.k8s.io"],"resources":["storageclasses"],"verbs":["get"]},{"apiGroups":["networking.k8s.io"],"resources":["ingressclasses"],"verbs":["get"]},{"apiGroups":[""],"resources":["nodes"],"verbs":["list"]},{"apiGroups":[""],"resources":["persistentvolumes"],"verbs":["get","list","watch","patch"]}]' \
     "$(k 'select(.kind == "ClusterRole" and .metadata.name == "aidc-user") | .rules')"
-assert_eq "the MCP's ClusterRole reads the runtime class only" \
-    '[{"apiGroups":["node.k8s.io"],"resources":["runtimeclasses"],"verbs":["get"]}]' \
+assert_eq "the MCP's ClusterRole reads the runtime class and what an admin declares encrypted, only" \
+    '[{"apiGroups":["node.k8s.io"],"resources":["runtimeclasses"],"verbs":["get"]},{"apiGroups":["storage.k8s.io"],"resources":["storageclasses"],"verbs":["get"]},{"apiGroups":[""],"resources":["nodes"],"verbs":["list"]}]' \
     "$(k 'select(.kind == "ClusterRole" and .metadata.name == "aidc-mcp") | .rules')"
 vap=$(k 'select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "aidc-user-volumes") | .spec')
 assert_has "the volume patch is narrowed: only a user's own ServiceAccount is matched" \

@@ -158,14 +158,15 @@ case "$fake" in *"PASS: fake/lib/lazy.sh"*) pass "a library that loads it inside
 echo "=== every hook is named in its library's header ==="
 for h in $HOOKS; do
     lib=${h%%:*} fn=${h#*:}
-    if awk '!/^#/ && NR > 1 { exit } { print }' "$AIDC_ROOT/scripts/$lib" | grep -qw -- "$fn"; then pass "${lib} names ${fn}"
+    if grep -qw -- "$fn" <<< "$(awk '!/^#/ && NR > 1 { exit } { print }' "$AIDC_ROOT/scripts/$lib")"; then pass "${lib} names ${fn}"
     else fail "${lib} does not name its hook ${fn} in its header (take it off HOOKS, or document it)"; fi
 done
 
 echo "=== every sourced library under scripts/ loads what it calls ==="
 libs=$(libraries "$AIDC_ROOT/scripts")
 for want in lib/common.sh lib/claude-front.sh k8s/lib.sh k8s/manifests.sh docker/lib.sh; do
-    printf '%s\n' "$libs" | grep -qx "$want" || fail "the library list misses ${want} (got: $(printf '%s' "$libs" | tr '\n' ' '))"
+    # Not piped: grep -q leaves at its match, and pipefail then reports the writer it cut off.
+    grep -qx "$want" <<< "$libs" || fail "the library list misses ${want} (got: $(printf '%s' "$libs" | tr '\n' ' '))"
 done
 check "$AIDC_ROOT/scripts" ""
 

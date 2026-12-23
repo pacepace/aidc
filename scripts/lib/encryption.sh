@@ -119,12 +119,13 @@ aidc_enc_path() {
     esac
 }
 
-# _aidc_enc_docker_vm <docker info>: Docker in a VM of its own keeps everything in a disk file, which
-# Docker Desktop's settings can put on any drive.
+# _aidc_enc_docker_vm <docker info> <docker socket>: Docker in a VM of its own keeps everything in a disk file, which
+# Docker Desktop's settings can put on any drive. A product not known here is not guessed at.
 _aidc_enc_docker_vm() {
     local f d
-    case "$1" in
-        *OrbStack*) set -- "$HOME/Library/Group Containers/HUAQ24HBR6.dev.orbstack" "$HOME/.orbstack" ;;
+    case "$1|$2" in
+        *OrbStack*)   # the disk file itself, not its folder: that stays behind when the disk is moved
+            set -- "$HOME/Library/Group Containers/HUAQ24HBR6.dev.orbstack/data"/data.img* "$HOME/.orbstack/data"/data.img* ;;
         *"Docker Desktop"*)
             for f in "$HOME/Library/Group Containers/group.com.docker/settings-store.json" \
                      "$HOME/Library/Group Containers/group.com.docker/settings.json" \
@@ -134,10 +135,12 @@ _aidc_enc_docker_vm() {
                 [ -z "$d" ] || { aidc_enc_path "$d"; return 0; }
             done
             set -- "$HOME/Library/Containers/com.docker.docker/Data/vms" "$HOME/.docker/desktop/vms" ;;
-        *) set -- "$HOME/.colima" ;;
+        *"/colima/"*|*"/.colima/"*)   # its socket is in <its folder>/<profile>/, its disks beside that
+            d="${2#unix://}"; d="${d%/*}"; set -- "${d%/*}" ;;
+        *) echo "unknown aidc does not know where this Docker VM keeps its disk"; return 0 ;;
     esac
     for d in "$@"; do
-        if [ -d "$d" ]; then aidc_enc_path "$d"; return 0; fi
+        if [ -e "$d" ]; then aidc_enc_path "$d"; return 0; fi
     done
     echo "unknown cannot find the disk file of Docker's VM"
 }
@@ -150,7 +153,7 @@ aidc_enc_docker() {
     root=$(docker info -f '{{.DockerRootDir}}|{{.OperatingSystem}}|{{json .DriverStatus}}' 2>/dev/null) \
         || { echo "unknown Docker does not answer"; return 0; }
     case "$(uname -s)|$root" in
-        Darwin*|*"|Docker Desktop|"*) _aidc_enc_docker_vm "$root"; return 0 ;;
+        Darwin*|*"|Docker Desktop|"*) _aidc_enc_docker_vm "$root" "$host"; return 0 ;;
     esac
     case "$root" in
         *io.containerd.snapshotter*)

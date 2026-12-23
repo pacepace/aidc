@@ -96,7 +96,11 @@ EOT
     [ "$BAD" = "$before" ] || HOWTO="$K8S_ENC_HOWTO"
 fi
 # Conversations are copied to every synced machine, whose disks only they can see.
-PEERS=$(bash "$AIDC_SCRIPTS/k8s/sync.sh" peers 2>/dev/null | awk '{ print $1 }' | paste -sd' ' - || true)
+# Read as written: a machine that is off, or whose name does not resolve now, still has copies.
+# shellcheck source=k8s/lib.sh
+. "$AIDC_SCRIPTS/k8s/lib.sh"
+PEERS=$(_k8s_cfg_json '.sync.peers' '[]' | jq -r 'map(.name // .address // "one with no name") | join(" ")' 2>/dev/null) \
+    || PEERS="(sync.peers in your config is not a list)"
 echo
 [ -z "$PEERS" ] || printf 'Conversations are synced between: %s. Run aidc storage check on each: this cannot see their disks.\n\n' "$PEERS"
 [ -z "$HOWTO" ] || printf 'On the cluster, %s\n\n' "$HOWTO"

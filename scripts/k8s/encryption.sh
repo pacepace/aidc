@@ -25,10 +25,24 @@ _k8s_enc_unread() {
     esac
 }
 
+# _k8s_enc_read <kubectl get arguments>: the answer's JSON; return 1 with kubectl's error instead.
+# Its warnings stay out of the JSON, and an answer that is not JSON is an error, not an empty list.
+_k8s_enc_read() {
+    local out errf rc=0
+    errf=$(mktemp) || { printf 'cannot make a temporary file'; return 1; }
+    out=$(k8s_kubectl get "$@" -o json --request-timeout=10s 2>"$errf" </dev/null) || rc=1
+    if [ "$rc" != 0 ]; then out=$(cat "$errf")
+    elif ! printf '%s' "$out" | jq -e 'type == "object"' >/dev/null 2>&1; then rc=1; out="kubectl's answer is not JSON"
+    fi
+    rm -f "$errf"
+    printf '%s' "$out"
+    return "$rc"
+}
+
 # k8s_enc_class <class> <created, of a claim there or "">: "<state> <why>".
 k8s_enc_class() {
     local j
-    j=$(k8s_kubectl get storageclass "$1" -o json --request-timeout=10s 2>&1) || { echo "unknown $(_k8s_enc_unread "storage class $1" "$j")"; return 0; }
+    j=$(_k8s_enc_read storageclass "$1") || { echo "unknown $(_k8s_enc_unread "storage class $1" "$j")"; return 0; }
     printf '%s' "$j" | jq -r --arg a "$K8S_ENC_ANNOTATION" --arg made "$2" '
         .metadata.name as $n
         | if $made != "" and $made < .metadata.creationTimestamp then
@@ -67,7 +81,7 @@ EOF_CLAIMS
     # The nodes a session can land on, by the configured selector and the runtime class's.
     sel=$(k8s_node_selector 2>/dev/null) || { echo "the nodes' own disk (/tmp)|unknown cannot tell which nodes sessions land on"; return 0; }
     sel=$(printf '%s' "$sel" | jq -r 'to_entries | map("\(.key)=\(.value)") | join(",")')
-    nodes=$(k8s_kubectl get nodes ${sel:+-l "$sel"} -o json --request-timeout=10s 2>&1) \
+    nodes=$(_k8s_enc_read nodes ${sel:+-l "$sel"}) \
         || { echo "the nodes' own disk (/tmp)|unknown $(_k8s_enc_unread "the nodes" "$nodes")"; return 0; }
     printf '%s' "$nodes" | jq -r --arg a "$K8S_ENC_ANNOTATION" '
         [.items[] | select(.metadata.annotations[$a] != "true") | .metadata.name] as $bare

@@ -143,7 +143,7 @@ DECLARED = {
     ("k8s/session-logs.sh", 'logs ${FOLLOW[@]+"${FOLLOW[@]}"} "$target"'): [("pods", "get"), ("pods/log", "get")],
 }
 # The wrappers' own bodies: their callers are read instead.
-WRAPPER_BODIES = [("k8s/lib.sh", 'k8s_kubectl -n "$ns" get "$@"'), ("k8s/session-create.sh", 'k8s_get "$ns" "$@"'),
+WRAPPER_BODIES = [("k8s/lib.sh", 'k8s_kubectl -n "$ns" get "$@"'), ("k8s/encryption.sh", 'k8s_kubectl get "$@"'), ("k8s/session-create.sh", 'k8s_get "$ns" "$@"'),
                   ("k8s/manifests.sh", '"$4" | k8s_kubectl apply -f -')]
 # k8s_ensure_claim <namespace> <claim> <what> <render-function> applies what its last word
 # renders: each call is read as an apply of that function, which must render claims only.
@@ -151,7 +151,7 @@ ENSURE_CLAIM = re.compile(r'\bk8s_ensure_claim\s+("[^"]*"|\S+)\s+("[^"]*"|\S+)\s
 ensure_calls = 0
 # Wrapper -> how many words come before the `kubectl get` arguments (the namespace; k8s_read's
 # description).
-WRAPPERS = {"k8s_get": 1, "k8s_read": 1}
+WRAPPERS = {"k8s_get": 1, "k8s_read": 1, "_k8s_enc_read": 0}
 # Calls into another namespace (the one --network gives a session): need the network grant
 # (K8S_NETWORK_RULES), not the user's Role. Matched by (file, the call's namespace word).
 OTHER_NS = {("k8s/net.sh", "$target")}
@@ -307,7 +307,7 @@ for root, _, files in os.walk(scripts):
                 if renders[fn] != ["PersistentVolumeClaim"]:
                     problems.append(f"k8s_ensure_claim applies {fn}, which renders {renders[fn]}, not one claim: {where}"); continue
                 for v in ("get", "create", "patch"): need(where, "persistentvolumeclaims", v)
-            for m in re.finditer(r"\b(k8s_kubectl|k8s_get|k8s_read)\b", code):
+            for m in re.finditer(r"\b(k8s_kubectl|" + "|".join(WRAPPERS) + r")\b", code):
                 fn, rest = m.group(1), code[m.end():]
                 if rest.startswith("()"): continue        # the definition
                 if fn == "k8s_read" and rel != "k8s/session-create.sh": continue

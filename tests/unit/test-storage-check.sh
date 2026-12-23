@@ -139,6 +139,17 @@ printf '{\n  "DataFolder": "%s"\n}\n' "$SCRATCH/moved" > "$H/.docker/desktop/set
 assert_eq "...moved to a plain drive in its settings" no "$(dd_)"
 rm -r "$H/.docker"; assert_eq "...nowhere to be found" unknown "$(dd_)"
 
+mkdir -p "$H/.colima/default"
+vm_() { local r; r=$(HOME="$H" MNT_FILE="$SCRATCH/map5" _aidc_enc_docker_vm "/var/lib/docker|${2:-Ubuntu}|[]" "$1"); echo "${r%% *}"; }
+assert_eq "Colima, known by its socket: its own folder" yes "$(vm_ "unix://$H/.colima/default/docker.sock")"
+assert_eq "...another VM is not judged by Colima's folder left behind" unknown "$(vm_ "unix://$H/.rd/docker.sock")"
+mkdir -p "$H/.orbstack/data"
+assert_eq "OrbStack's folder without its disk file: cannot tell" unknown "$(vm_ "" OrbStack)"
+: > "$H/.orbstack/data/data.img.raw"; assert_eq "...with it" yes "$(vm_ "" OrbStack)"
+rm "$H/.orbstack/data/data.img.raw"; ln -s "$SCRATCH/moved/data.img" "$H/.orbstack/data/data.img"; : > "$SCRATCH/moved/data.img"
+assert_eq "...linked from a plain drive" no "$(vm_ "" OrbStack)"
+rm -r "$H/.colima" "$H/.orbstack"
+
 echo "=== the command ==="
 git init -q "$SCRATCH/repo"; export HOME="$H"; export GIT_CONFIG_NOSYSTEM=1
 run() { bash "$AIDC_ROOT/scripts/aidc" storage check "$SCRATCH/repo" 2>&1; }
@@ -158,9 +169,9 @@ git -C "$SCRATCH/repo" worktree add -q "$SCRATCH/wt" -b wt
 out=$(MNT='/dev/xdm0 ext4' bash "$AIDC_ROOT/scripts/aidc" storage check "$SCRATCH/wt" 2>&1)
 assert_eq "a worktree's history is looked at too" yes "$(case "$out" in *"its git history ($SCRATCH/repo/.git)"*) echo yes ;; *) echo "$out" ;; esac)"
 mkdir -p "$H/.config/aidc"
-printf 'sync:\n  peers:\n    - {name: laptop, device_id: AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA, address: 192.168.1.2}\n' > "$H/.config/aidc/config.yaml"
+printf 'sync:\n  peers:\n    - {name: laptop, device_id: AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA, address: 192.168.1.2}\n    - {name: away, device_id: x, address: no-such-host.invalid}\n' > "$H/.config/aidc/config.yaml"
 out=$(MNT='/dev/xdm0 ext4' run)
-assert_eq "machines the conversations sync to are named" yes "$(case "$out" in *"synced between: laptop."*) echo yes ;; *) echo "$out" ;; esac)"
+assert_eq "machines the conversations sync to are named" yes "$(case "$out" in *"synced between: laptop away."*) echo yes ;; *) echo "$out" ;; esac)"
 echo "=== the command, with a cluster ==="
 cat > "$BIN/kubectl" <<'STUB_STORAGE_KUBECTL'
 #!/usr/bin/env bash
@@ -169,7 +180,8 @@ case "$*" in
         [ "${K_FORBID:-}" != 1 ] || { echo 'Error from server (Forbidden): storageclasses is forbidden' >&2; exit 1; }
         a='{}'; case "$*" in *"${K_BARE:-none}"*) ;; *) a='{"aidc/encrypted":"true"}' ;; esac
         printf '{"metadata":{"name":"c","creationTimestamp":"2026-01-01T00:00:00Z","annotations":%s},"provisioner":"p"}' "$a" ;;
-    *"get nodes"*) echo '{"items":[{"metadata":{"name":"n1","annotations":{"aidc/encrypted":"true"}}}]}' ;;
+    *"get nodes"*) [ "${K_NODES:-}" != junk ] || { echo 'not json'; exit 0; }
+        echo 'Warning: something is deprecated' >&2; echo '{"items":[{"metadata":{"name":"n1","annotations":{"aidc/encrypted":"true"}}}]}' ;;
     *"get runtimeclass"*) echo '{}' ;;
 esac
 STUB_STORAGE_KUBECTL
@@ -181,6 +193,8 @@ out=$(MNT='/dev/xdm0 ext4' K_BARE=session-disk run); rc=$?
 assert_eq "one class not declared: exit 1, with how to declare it" "1 yes" "$rc $(case "$out" in *"does not say"*"kubectl annotate storageclass"*) echo yes ;; *) echo "$out" ;; esac)"
 out=$(MNT='/dev/xdm0 ext4' K_FORBID=1 run)
 assert_eq "a missing right is said as that" yes "$(case "$out" in *"no right to read storage class user-disk: an admin runs aidc user add alice again"*) echo yes ;; *) echo "$out" ;; esac)"
+out=$(MNT='/dev/xdm0 ext4' K_NODES=junk run); rc=$?
+assert_eq "nodes' answer that cannot be read: not a pass" "1 yes" "$rc $(case "$out" in *"cannot read the nodes"*) echo yes ;; *) echo "$out" ;; esac)"
 out=$(MNT='/dev/xdm0 ext4' K_BARE=session-disk bash "$AIDC_ROOT/scripts/aidc" storage check "$SCRATCH/repo" --backend docker 2>&1); rc=$?
 assert_eq "--backend docker leaves the cluster out" "0 no" "$rc $(case "$out" in *"The cluster:"*) echo yes ;; *) echo no ;; esac)"
 assert_eq "no such command: exit 2" 2 "$(bash "$AIDC_ROOT/scripts/aidc" storage lock >/dev/null 2>&1; echo $?)"

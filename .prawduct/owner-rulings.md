@@ -687,3 +687,13 @@ broker, which already uses several accounts in turn (K8S-17).
 
 Then "1. yes" to an optional hard limit per Claude account, which no session takes it past
 (sessions pause there, say why, and go on when its week resets or another account has room).
+
+## 2026-12-23: Several people on one aidc user, and attach never takes over unasked
+"1. yes, but it should also not take over the session if someone is connected, you should have to
+use a switch to take it over or use share. There should be a way to set which user you want to
+use in addition to having the cli switch to tell it." So:
+
+- `aidc attach` to a session someone is connected to refuses and says so; a switch takes it over
+  (today's behaviour), another joins it, and one only watches. The same on Docker and Kubernetes.
+- Each person gets a login of their own to an aidc user's area, removed without touching others'.
+- The aidc user to act as can be set and kept, and a switch on a command overrides it.

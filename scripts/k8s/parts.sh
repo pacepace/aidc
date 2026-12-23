@@ -84,6 +84,10 @@ parts_versions() {
     done | parts_merge
 }
 
+# parts_blind: 0 when this machine has no record of this version's builds, so that one built again
+# elsewhere shows as current.
+parts_blind() { [ -z "$(k8s_image_digest "aidc/dev-base:${AIDC_VERSION_TAG}")" ]; }
+
 part_taint() {
     local t
     t=$(k8s_session_taint "$(k8s_user_ns "$AIDC_K8S_USER")" "$1")

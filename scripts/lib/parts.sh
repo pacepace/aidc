@@ -36,4 +36,15 @@ parts_backends() {
     ! bash "$AIDC_SCRIPTS/k8s/session-where.sh" --configured || echo kubernetes
 }
 
+# parts_note <backend>: what its list cannot show from here, a line, or nothing.
+parts_note() {
+    [ "$1" = kubernetes ] || return 0
+    (
+        set +e
+        . "$AIDC_SCRIPTS/k8s/parts.sh"; k8s_load_settings
+        parts_blind && printf "this machine has no record of building this version's cluster images: one built again under the same version does not show here (aidc upgrade <name> moves onto it)\n"
+        exit 0
+    )
+}
+
 parts_where() { case "$1" in docker) printf 'this machine' ;; *) printf 'cluster' ;; esac; }

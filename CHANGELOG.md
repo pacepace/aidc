@@ -12,6 +12,11 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+
+## [2.0.0-beta.28] - 2026-12-23
+The twenty-eighth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0
+beta, `aidc update`, then `aidc rebuild`, then `aidc upgrade --all`, which lists what restarts and
+asks. The one rule from here: `update` changes aidc on this machine, `upgrade` what runs.
 ### Added
 - **`aidc upgrade --all`** moves everything of aidc's that runs an older version onto the one
   installed here, on this machine and in your cluster: it lists what restarts and asks, then does
@@ -2565,7 +2570,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.27...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.28...HEAD
+[2.0.0-beta.28]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.27...v2.0.0-beta.28
 [2.0.0-beta.27]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.26...v2.0.0-beta.27
 [2.0.0-beta.26]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.25...v2.0.0-beta.26
 [2.0.0-beta.25]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.24...v2.0.0-beta.25

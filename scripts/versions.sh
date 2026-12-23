@@ -11,7 +11,7 @@ set -uo pipefail
 # shellcheck source=lib/parts.sh
 . "$AIDC_SCRIPTS/lib/parts.sh"
 
-behind=0
+behind=0 note=""
 printf '\nVersions (aidc here: %s)\n' "$AIDC_VERSION_TAG"
 for b in $(parts_backends); do
     w=$(parts_where "$b")
@@ -24,6 +24,8 @@ for b in $(parts_backends); do
         case "$st" in current) st="" ;; behind) behind=$((behind + 1)); st="behind" ;; esac
         printf '  %-20s %-13s %-20s %s\n' "$name" "$w" "$v" "$st" | sed 's/ *$//'
     done <<<"$rows"
+    [ -z "$rows" ] || note="${note}$(parts_note "$b" 2>/dev/null)"
 done
+[ -z "$note" ] || printf '%s\n' "$note"
 [ "$behind" = 0 ] || printf '%s behind: aidc upgrade <name>, or aidc upgrade --all\n' "$behind"
 exit 0

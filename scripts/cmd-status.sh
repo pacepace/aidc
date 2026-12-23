@@ -37,6 +37,7 @@ aidc status [<name>]
 No arg   every session, as `aidc list` shows them (with a `kubernetes:` block configured,
          Docker's and the cluster's in one table), and a count saying how many are on this
          machine and how many in the cluster. --backend docker or --backend kubernetes shows one.
+         Then the version each session and each of aidc's own parts runs, and which are behind.
 <name>   detailed per-session report: component health, taint status, the
          malware feeds (a lost feed or a stale list), declared + adhoc port
          forwards, and the last few dev-container logs.
@@ -55,6 +56,7 @@ if [ -z "$NAME" ]; then
         count=$(docker ps -a --filter 'name=^aidc-.*-dev$' -q 2>/dev/null | wc -l | tr -d ' ')
     fi
     printf '\nTotal sessions: %s (on this machine)\n' "$count"
+    AIDC_BACKEND_FLAG=docker bash "$AIDC_SCRIPTS/versions.sh"
     exit 0
 fi
 

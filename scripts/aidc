@@ -133,10 +133,14 @@ verb_help() {
 if [ "$SUBCOMMAND" = upgrade ]; then
     # shellcheck source=lib/git-common.sh
     . "$AIDC_SCRIPTS/lib/git-common.sh"
-    part="" help=0
+    part="" help=0 all=0
     for a in "$@"; do
-        case "$a" in -h|--help) help=1 ;; -*) ;; *) part="${part:-$a}" ;; esac
+        case "$a" in -h|--help) help=1 ;; --all) all=1 ;; -*) ;; *) part="${part:-$a}" ;; esac
     done
+    if [ "$all" = 1 ]; then
+        AIDC_BACKEND_FLAG="$BACKEND"; export AIDC_BACKEND_FLAG
+        exec bash "$AIDC_SCRIPTS/upgrade-all.sh" "$@"
+    fi
     if aidc_is_part "$part"; then
         AIDC_BACKEND_FLAG="$BACKEND"; export AIDC_BACKEND_FLAG
         if [ "$help" = 1 ] || ! aidc_part_name_taken "$part"; then
@@ -230,6 +234,7 @@ if [ "${LIST_BOTH:-0}" = 1 ] || [ "${STATUS_BOTH:-0}" = 1 ]; then
     # not the git agent (the reserved name git, shown in the table all the same).
     there=$(printf '%s\n' "$out" | grep ' cluster$' | grep -vc '^git ' || true)
     printf '\nTotal sessions: %s (%s on this machine, %s in the cluster)\n' "$((here + there))" "$here" "$there"
+    AIDC_BACKEND_FLAG="" bash "$AIDC_SCRIPTS/versions.sh"
     exit 0
 fi
 # The commands that serve both backends themselves (lib/git-common.sh, aidc_default_backend;

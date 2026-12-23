@@ -37,6 +37,7 @@ common.sh:remove_session_networks
 common.sh:wait_for_dev_ready
 config.sh:aidc_mcp_deny_target
 encryption.sh:aidc_enc_docker
+parts.sh:parts_backends
 audit.sh:_aidc_audit_docker_mounts
 audit.sh:aidc_audit_docker_remove
 "

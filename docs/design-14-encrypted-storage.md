@@ -116,12 +116,33 @@ The owner's team can create keys and storage itself.
 
 | Second layer | For | Against |
 |---|---|---|
-| **ZFS on the EBS disks, as above** | one design and one set of tools for both clusters; tested on ours | the nodes need an image with ZFS; storage is tied to its node's zone |
-| A LUKS storage driver over EBS | ordinary nodes | another project's young driver, in the path of all data; a second design to keep |
+| **ZFS on the EBS disks, as above** | one design and one set of tools for both clusters; tested on ours | the nodes must run Ubuntu (below); storage is tied to its node |
+| A LUKS storage driver over EBS | Amazon Linux nodes too | no driver found that is tested on EBS: the one that wraps other drivers has no release; a second design to keep |
 | Encrypting files inside the session | no node changes | slow for git; needs extra privileges in the sandbox |
 
-*Proposed:* ZFS on EBS, so a user's storage works the same on both. *To test* on a real EKS cluster
-before it is promised: nodes with ZFS, the driver there, and a node being replaced.
+**Can the nodes load ZFS?** The owner's main concern (2026-12-23). It depends on the node's system.
+From the packages and kernel settings themselves, 2026-12-23:
+
+| Node system | ZFS | LUKS (dm-crypt) |
+|---|---|---|
+| Ubuntu 24.04, kernels for AWS, Google and Azure | **in the stock kernel package**; the tools are one ordinary package | yes |
+| Amazon Linux 2023 | no: it would be built for each kernel, and again at each update | yes |
+| Bottlerocket | not among its packages | not in the settings read |
+| EKS Auto Mode | no: AWS picks the image (Bottlerocket) and nothing can be installed | the same |
+
+- *Proposed:* the nodes that hold encrypted storage run Ubuntu, in a node group of their own; the
+  cluster's other nodes stay as they are. aidc never builds a kernel module: `check` says a node
+  cannot do this, and why.
+- Canonical publishes Ubuntu images for EKS (Kubernetes 1.31 to 1.37 seen). AWS's guide for them
+  describes nodes the team manages itself; whether AWS's managed node groups take them is not known.
+- ZFS versions differ: Ubuntu 24.04's tools are 2.2, the self-run cluster's 2.4.1. A pool made on the
+  newer may not open on the older.
+- **Fallback,** if the team cannot run Ubuntu nodes: Amazon's encryption with one KMS key per user.
+  That is "aidc holds the key" only; "the user unlocks" would need the LUKS row.
+
+*Proposed:* ZFS on EBS, on Ubuntu nodes. *To test* on a real EKS cluster before it is promised: the
+module loads on Canonical's EKS image, the storage driver works there, and a user's disk and key
+survive their node being replaced.
 
 ## Commands (names proposed)
 

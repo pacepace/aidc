@@ -36,6 +36,18 @@
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-23: A repo cannot add to what `aidc create` makes (v1.9.11)
+
+<!-- prawduct: scope=config-value-check | release=v1.9.11 -->
+
+**Why:** two files a session can write, the repo's `.aidc/config.yaml` and its `.git/config`, were
+copied unchecked into the next session's compose file, where a quote and lines of their own could
+add a service.
+
+**What:** `load_config` refuses a value that does not have the form its key takes (SEC-11); the git
+name and email are escaped, and dropped with a control character in them. The `certifi` cooldown
+exception, past its date, is gone. The 2.0 line has both (v2.0.0-beta.30).
+
 ## 2026-10-25: Batch on free, stable prompt ids, cancel by id
 
 <!-- prawduct: scope=batch-on-free-cancel-by-id | release=v1.9.10 -->

@@ -20,6 +20,10 @@ rulings 2026-12-22 and 2026-12-23, "Encrypted storage").
   VM's disk file, nor when Docker's storage is encrypted already); `aidc kill` removes their files.
   Run for real 2026-12-23 with a throwaway session: locked, none of its containers started and
   nothing was written; unlocked, all did, files intact.
+- Chunk 03 (`scripts/lib/storage-move.sh`): `aidc storage setup` and `aidc storage move` (CLI-30). Run
+  for real 2026-12-23 in a scratch home, from a plain disk to a LUKS one, a Docker volume included;
+  the owner's own folders were not moved. `check` and `require_encryption` count Docker's storage as
+  encrypted when every volume that holds a repo's content is in the folder.
 - Found by that run: squid's PID file, left when it is killed, stopped it from ever starting again.
 
 ## Consumer note

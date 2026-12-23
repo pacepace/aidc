@@ -78,3 +78,95 @@ aidc_storage_session_forget() {
         "aidc/audit:${AIDC_VERSION_TAG:-latest}" -rf -- "/volumes/$1" >/dev/null 2>&1 || true
     [ ! -d "$AIDC_LOCAL_PATH" ] || { printf '[aidc] warning: could not remove %s\n' "${base}/docker/$1" >&2; return 1; }
 }
+
+# The volumes that hold what sessions wrote and outlive them: the git agent's home and copies, and
+# each session's Claude folder. (The accounts' logins and the Python versions are no repo's.)
+AIDC_STORAGE_SHARED="aidc-git-home aidc-git-cred aidc-git-run aidc-git-requests aidc-claude-config"
+
+# _aidc_volume_in_folder <name>: is that volume a folder in the encrypted folder?
+_aidc_volume_in_folder() {
+    case "$(docker volume inspect -f '{{.Options.device}}' "$1" 2>/dev/null)" in "$(aidc_storage_dir)"/*) return 0 ;; esac
+    return 1
+}
+
+# aidc_storage_volumes_todo: the shared volumes to move, one a line.
+aidc_storage_volumes_todo() {
+    local v
+    command -v docker >/dev/null 2>&1 && _aidc_storage_takes_volumes || return 0
+    docker volume ls -q >/dev/null 2>&1 || { err "Docker does not answer: start it, so that its volumes can be moved too"; return 1; }
+    for v in $AIDC_STORAGE_SHARED; do
+        docker volume inspect "$v" >/dev/null 2>&1 || continue
+        _aidc_volume_in_folder "$v" || printf '%s\n' "$v"
+    done
+}
+
+# aidc_storage_volumes_busy <volumes>: the containers that keep them, or a folder that is moved, in
+# use, and how to stop each. A stopped service of aidc's own is no obstacle: its start makes it again.
+aidc_storage_volumes_busy() {
+    local v c
+    command -v docker >/dev/null 2>&1 || return 0
+    {
+        docker ps --filter label=aidc.session --format '{{.Label "aidc.session"}}' 2>/dev/null
+        docker ps --format '{{.Names}}' --filter name='^aidc-mcp$' --filter name='^aidc-claude-broker$' --filter name='^aidc-git-' 2>/dev/null
+        for v in $1; do docker ps -a --filter "volume=$v" --format '{{.Names}} {{.Label "aidc.session"}}' 2>/dev/null; done \
+            | while read -r c v; do case "$c" in aidc-git-*|aidc-claude-broker) ;; *) echo "${v:-$c}/uses" ;; esac; done
+    } | sort -u | while IFS= read -r c; do
+        case "$c" in
+            aidc-mcp) echo "the MCP server: aidc mcp stop --backend docker" ;;
+            aidc-claude-broker) echo "the Claude account broker: aidc claude broker stop --backend docker" ;;
+            git|git/uses) ;;
+            aidc-git-*) echo "the git container: aidc git stop --backend docker" ;;
+            */uses) echo "session ${c%/uses} keeps a volume that is moved: aidc kill ${c%/uses} (its own volumes cannot be moved)" ;;
+            *) echo "session ${c} is running: aidc kill ${c}, or docker stop its containers" ;;
+        esac
+    done | sort -u
+}
+
+# Copies /from to /to and compares them, as lib/storage-move.sh does on the machine.
+# shellcheck disable=SC2016  # run by the step's shell
+AIDC_VOLUME_COPY='set -eu
+list() { cd "$1"; find . -type f -print0 | sort -z | xargs -0 -r cksum; find . \( -type d -o -type l \) -exec stat -c "%n %u:%g %a %N" {} + | sort; }
+cp -a /from/. /to/
+list /from > /tmp/a; list /to > /tmp/b
+cmp -s /tmp/a /tmp/b'
+
+# aidc_storage_volumes_move <volumes>: each copied and compared, then made again as a folder.
+aidc_storage_volumes_move() {
+    local v dir label c
+    for v in $1; do
+        info "moving Docker's volume ${v}"
+        dir="$(aidc_storage_dir)/docker/_shared/${v}"
+        # A copy that was interrupted; the volume itself is still Docker's, or it would not be here.
+        if [ -d "$dir" ]; then
+            docker run --rm --network none --entrypoint find --mount "type=bind,src=${dir},dst=/to" "aidc/audit:${AIDC_VERSION_TAG}" /to -mindepth 1 -delete >/dev/null \
+                || { err "could not clear an interrupted copy in ${dir}"; return 1; }
+        fi
+        mkdir -p "$dir" || return 1
+        docker run --rm --network none -v "${v}:/from:ro" --mount "type=bind,src=${dir},dst=/to" --entrypoint sh \
+            "aidc/audit:${AIDC_VERSION_TAG}" -c "$AIDC_VOLUME_COPY" || { err "${v} and its copy differ, or it could not be copied; ${v} is as it was"; return 1; }
+        case "$v" in aidc-claude-*) label=aidc.claude=volume ;; *) label=aidc.git=volume ;; esac
+        for c in $(docker ps -aq --filter "volume=$v"); do docker rm "$c" >/dev/null || return 1; done
+        docker volume rm "$v" >/dev/null || { err "Docker would not let go of ${v}; it is as it was"; return 1; }
+        docker volume create --label "$label" --driver local -o type=none -o o=bind -o "device=${dir}" "$v" >/dev/null \
+            || { err "${v}'s files are in ${dir}, but the volume could not be made again: aidc git start and aidc claude broker start make it from them"; return 1; }
+    done
+}
+# shellcheck disable=SC2034  # read by lib/storage-move.sh and lib/encryption.sh
+AIDC_STORAGE_VOLUMES_TODO=aidc_storage_volumes_todo AIDC_STORAGE_VOLUMES_BUSY=aidc_storage_volumes_busy \
+    AIDC_STORAGE_VOLUMES_MOVE=aidc_storage_volumes_move AIDC_ENC_DOCKER_ASK=aidc_storage_docker
+
+# aidc_storage_docker: aidc_enc_docker's answer, counting volumes that are in the folder. What a
+# session writes outside its home, /tmp and its own Docker (a package it installs) is still in
+# Docker's storage: aidc storage check says so.
+aidc_storage_docker() {
+    local r v out=""
+    r=$(aidc_enc_docker)
+    case "$r" in yes*) echo "$r"; return 0 ;; esac
+    if ! _aidc_storage_takes_volumes; then echo "$r"; return 0; fi
+    case "$(aidc_storage_state)" in open*) ;; *) echo "$r"; return 0 ;; esac
+    for v in $(docker volume ls -q 2>/dev/null | grep -E "^(aidc-.*-(dev-home|state|aidc-log|squid-log|inner-docker|tmp|var-tmp)|aidc-sovl-.*|$(printf '%s' "$AIDC_STORAGE_SHARED" | tr ' ' '|'))$"); do
+        _aidc_volume_in_folder "$v" || out="${out:+${out} }${v}"
+    done
+    if [ -n "$out" ]; then echo "no volumes not in your encrypted folder: ${out} (aidc storage move; a session's own go with aidc kill)"
+    else echo "yes sessions' volumes are in your encrypted folder"; fi
+}

@@ -651,3 +651,6 @@ The same on Docker and Kubernetes. The old spellings keep working.
 
 ## 2026-12-23 An older version stays only while the Docker MCP server runs from it
 Asked whether `aidc update` may keep an old aidc version on disk while the Docker MCP server still runs from it (removed by `aidc upgrade mcp` once the server has moved; all older versions kept when Docker does not answer, until the next update or MCP upgrade), the owner: "1 yes, but update ehwn it is ready". Read as: kept only until the server can be moved, then gone. A bounded exception to 2026-12-01 "no old versions kept", which stands for everything else.
+
+## 2026-12-23 Encrypted storage: the second piece starts
+Owner: "1. yes", to "Should I start building the second part of encryption now?", told that aidc would keep what it stores on this machine inside the user's encrypted folder, configurable, that building it moves nothing, and that the builder would show exactly what would move and ask before touching the owner's real files. Landed as CLI-30 and `.prawduct/artifacts/build-plan-encrypted-folder.md`.

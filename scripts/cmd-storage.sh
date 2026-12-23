@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# desc: Show whether what aidc stores is on encrypted disks (check).
+# desc: Keep what aidc stores on encrypted disks: check, setup, move.
 #
-# Usage: aidc storage check [<repo path>]
+# Usage: aidc storage check [<repo path>] | setup [<folder>] | move [--yes]
 
 set -euo pipefail
 
@@ -10,14 +10,28 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/lib/common.sh"
 # shellcheck source=lib/config.sh
 . "$AIDC_SCRIPTS/lib/config.sh"
-# shellcheck source=lib/encryption.sh
-. "$AIDC_SCRIPTS/lib/encryption.sh"
+# shellcheck source=docker/storage.sh
+. "$AIDC_SCRIPTS/docker/storage.sh"
+# shellcheck source=lib/storage-move.sh
+. "$AIDC_SCRIPTS/lib/storage-move.sh"
 
 usage() {
     cat <<'EOT'
 aidc storage check [<repo path>]
+aidc storage setup [<folder>]
+aidc storage move [--yes]
 
-Says, for each place on this machine and, when you have one, your cluster that holds a repo's content, whether its disk is encrypted:
+setup: make a folder inside your encrypted disk ready (~/crypt/aidc, say) and name it in your
+config (storage.encrypted_dir). From then on aidc refuses to run while it is locked, and new
+Docker sessions keep their volumes in it. Moves nothing.
+
+move: put what aidc and Claude already keep on this machine into it, with a link where each was:
+Claude's folder and settings, the audit records, the MCP server's state, the sync database, and on
+Linux Docker's shared volumes. It shows the list and asks, compares every copy with its original,
+and asks again before removing the originals. Everything that writes there has to be stopped first;
+it names what is. --yes answers the first question only.
+
+check: says, for each place on this machine and, when you have one, your cluster that holds a repo's content, whether its disk is encrypted:
 the repo (the one you are in, unless you name another), Claude's folder, the audit records,
 Docker's storage, /tmp, and the sync database when there is one; on the cluster your disks and
 the nodes' own. --backend docker leaves the cluster out. Changes nothing.
@@ -37,6 +51,17 @@ EOT
 case "${1:-}" in
     -h|--help) usage; exit 0 ;;
     check) shift ;;
+    setup)
+        shift
+        case "${1:-}" in -h|--help) usage; exit 0 ;; -*) die "aidc storage setup: unknown option $1" ;; esac
+        [ $# -le 1 ] || die "one folder (got: $*)"
+        aidc_storage_setup "${1:-}"; exit $? ;;
+    move)
+        shift; yes=0
+        case "${1:-}" in -h|--help) usage; exit 0 ;; --yes) yes=1; shift ;; esac
+        [ $# = 0 ] || die "aidc storage move: unknown argument $1"
+        load_config
+        aidc_storage_move "$yes"; exit $? ;;
     "") usage >&2; exit 2 ;;
     *) err "aidc storage: unknown command $1"; usage >&2; exit 2 ;;
 esac
@@ -84,7 +109,9 @@ while IFS='|' read -r what path; do
 done <<EOT
 $AIDC_ENC_PLACES
 EOT
-say "Docker's storage" "" "$(aidc_enc_docker)"
+say "Docker's storage" "" "$(aidc_storage_docker)"
+[ "$(aidc_storage_docker)" != "yes sessions' volumes are in your encrypted folder" ] \
+    || printf '%-15s %s\n' "note:" "what a session writes outside its home, /tmp and its own Docker (a package it installs) is still in Docker's storage"
 aidc_enc_swap | while read -r state why; do
     [ "$state" = yes ] || printf '%-15s %s\n' "note:" "swap is not shown to be encrypted (${why}): memory can be written there"
 done

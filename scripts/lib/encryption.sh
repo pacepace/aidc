@@ -204,6 +204,10 @@ aidc_enc_places() {
     _aidc_enc_place "audit records" "$2"
     # Every session copies its conversation here for the MCP server, whether one runs or not.
     _aidc_enc_place "the MCP server's copies of conversations" "$(aidc_mcp_state_dir)"
+    # Originals aidc storage move left until their owner says to remove them.
+    for d in "${home}/.claude" "${home}/.claude.json" "${2%/}" "$(aidc_mcp_state_dir)" "${XDG_STATE_HOME:-${home}/.local/state}/syncthing"; do
+        [ ! -e "${d}.before-aidc-storage" ] || _aidc_enc_place "the original aidc storage move left" "${d}.before-aidc-storage"
+    done
     # A session's scratch files are in this machine's /tmp only while share_scratchpad is on.
     [ "${AIDC_SHARE_SCRATCHPAD:-true}" = false ] || _aidc_enc_place "temporary files" /tmp
     for d in "${XDG_STATE_HOME:-${home}/.local/state}/syncthing" "${XDG_CONFIG_HOME:-${home}/.config}/syncthing" \
@@ -238,7 +242,8 @@ aidc_enc_refusals() {
     done <<EOF_PLACES
 $AIDC_ENC_PLACES
 EOF_PLACES
-    r=$(aidc_enc_docker)
+    # Docker's own answer (docker/storage.sh, when loaded) counts volumes in the encrypted folder.
+    r=$("${AIDC_ENC_DOCKER_ASK:-aidc_enc_docker}")
     case "$r" in yes*) ;; *) printf "  Docker's storage: %s\n" "${r#* }" ;; esac
 }
 

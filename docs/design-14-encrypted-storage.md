@@ -1,6 +1,6 @@
 # Design 14: encrypted storage
 
-Status: **agreed 2026-12-23; the first step (see Order) is being built, the rest is not.** Owner rulings: `.prawduct/owner-rulings.md`, 2026-12-22
+Status: **agreed 2026-12-23; the first two steps (see Order) are built, the rest is not.** Owner rulings: `.prawduct/owner-rulings.md`, 2026-12-22
 "Encrypted storage" and 2026-12-23. Each point below is marked *ruled*, *proposed* or *to test*.
 
 ## What it is for
@@ -71,15 +71,21 @@ storage:
   encrypted_dir: ~/crypt/aidc
 ```
 
-- With it, new sessions' volumes and the audit records live there, and `aidc storage move` moves
-  `~/.claude` and the sync database there and leaves links.
-- aidc, and the sync, refuse to run while that folder is not the encrypted mount, so nothing is
+- *Built* (CLI-30): with it, new sessions' volumes live there, and `aidc storage move` moves
+  `~/.claude`, `~/.claude.json`, the audit records, the MCP server's state, the sync database and
+  Docker's shared volumes there and leaves links.
+- The folder is one inside the mount, not the mount point: Claude writes through a link into an
+  empty mount point, and through one a level deeper it cannot (measured). A marker file in it says
+  it is the real one.
+- *Built:* aidc, and the sync, refuse to run while that folder is not the encrypted mount, so nothing is
   written in the clear under an empty mount point.
 - **Mac** (*ruled*): an M-series Mac is accepted; FileVault is optional, and `check` says whether it
   is on.
-- *To test,* on throwaway folders: that Syncthing stops, and deletes nothing elsewhere, when the
-  linked folder is missing.
-- aidc's status-line bridge refuses a linked `~/.claude` today and must learn this case.
+- *Measured* on throwaway folders: with the linked folder missing Syncthing stops, deletes nothing
+  elsewhere, writes nothing, and catches up once it is back; with its own database missing it does
+  not start.
+- Docker's short mount form makes a missing folder, in the clear, when a container starts: with the
+  setting aidc uses the form that fails.
 - Swap is the machine's own to encrypt. `check` reports it.
 
 ## A self-run cluster (ZFS)

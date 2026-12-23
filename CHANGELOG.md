@@ -18,6 +18,10 @@ Each release also has full notes on the [GitHub releases page](https://github.co
   and a session or the MCP server does not start instead of writing in the clear. On Linux, new
   Docker sessions keep their volumes, their own Docker's storage and `/tmp` in it. Without the
   setting nothing changes.
+- **`aidc storage setup <folder>`** makes that folder and names it in your config, and **`aidc
+  storage move`** moves what is already here into it: Claude's folder and settings, the audit
+  records, the MCP server's state, the sync database and Docker's shared volumes. It asks first,
+  compares every copy, leaves links, and asks again before removing the originals.
 ### Fixed
 - A session's proxy that was killed, or lost with the machine, never started again ("Squid is
   already running").

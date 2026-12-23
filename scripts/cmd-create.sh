@@ -337,6 +337,7 @@ load_config "$REPO_PATH" "$WORKSPACE_PATH"
 # require_encryption (SEC-10), before anything of the repo is written anywhere.
 # shellcheck source=lib/encryption.sh
 . "$AIDC_SCRIPTS/lib/encryption.sh"
+aidc_storage_require || die "nothing was made"
 aidc_enc_require "$REPO_PATH" "$WORKSPACE_PATH" || die "nothing was made"
 
 # --conversation, before anything is built or made.

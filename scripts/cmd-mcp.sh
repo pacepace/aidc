@@ -88,6 +88,9 @@ mcp_start() {
         info "removing stopped container"
         docker rm "$CONTAINER" >/dev/null
     fi
+    # shellcheck source=lib/encryption.sh
+    . "$AIDC_SCRIPTS/lib/encryption.sh"
+    aidc_storage_require || exit 1
     mcp_load_settings
     # The faces before anything is made: a mesh face it cannot start is refused here, saying why
     mcp_state_l3_check || die "cannot keep the state on Postgres: mcp.state_l3_url_file (see above)"

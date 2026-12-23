@@ -257,3 +257,58 @@ aidc_enc_require() {
     printf '[aidc] put each on an encrypted disk (share_scratchpad: false takes /tmp off the list); aidc storage check shows them again\n' >&2
     return 1
 }
+
+# ---- the machine's encrypted folder (storage.encrypted_dir) ------------------
+
+# The file that says a folder is the real one. Whether the path is encrypted cannot say it: on an
+# M-series Mac the empty mount point left by a locked volume is on an encrypted disk too.
+AIDC_STORAGE_MARKER=".aidc-storage"
+
+# aidc_storage_dir: the folder, from the user's own config only (a repo's says nothing about where
+# aidc writes); nothing when it is not set.
+aidc_storage_dir() {
+    local cfg v=""
+    cfg=$(_aidc_global_config_file)
+    [ -n "$cfg" ] || return 0
+    if _aidc_has_yq; then v=$(aidc_yq '.storage.encrypted_dir' "$cfg" 2>/dev/null) || v=""; fi
+    [ "$v" != null ] || v=""
+    [ -n "$v" ] || v=$(_aidc_yaml_nested "$cfg" storage encrypted_dir)
+    [ -n "$v" ] || return 0
+    v=$(_aidc_expand_path "$v")
+    printf '%s' "${v%/}"
+}
+
+_aidc_dev_of() { stat -c %d "$1" 2>/dev/null || stat -f %d "$1" 2>/dev/null; }
+
+# aidc_storage_state: one line, "<state> <why>". off: not set. open: ready to be written to.
+# locked: not there, which is what a locked volume looks like. bad: there, and not fit for use.
+aidc_storage_state() {
+    local dir r
+    dir=$(aidc_storage_dir)
+    [ -n "$dir" ] || { echo "off"; return 0; }
+    case "$dir" in /*) ;; *) echo "bad storage.encrypted_dir is not a full path: ${dir}"; return 0 ;; esac
+    # What a locked volume leaves is its mount point. Links into that would be written through, in
+    # the clear; into a folder below it they lead nowhere, and nothing is written.
+    if [ -d "$dir" ] && [ "$(_aidc_dev_of "$dir")" != "$(_aidc_dev_of "$(dirname "$dir")")" ]; then
+        echo "bad ${dir} is where the encrypted disk is mounted: name a folder inside it (${dir}/aidc)"; return 0
+    fi
+    [ -f "${dir}/${AIDC_STORAGE_MARKER}" ] || { echo "locked ${dir}"; return 0; }
+    r=$(aidc_enc_path "$dir")
+    case "$r" in yes*) echo "open ${dir}" ;; *) echo "bad ${dir} is not shown to be encrypted: ${r#* }" ;; esac
+}
+
+# aidc_storage_require: return 1, having said why, when the folder is set and cannot be written to
+# now. For every command that writes on this machine, before it does.
+aidc_storage_require() {
+    local r
+    # In the aidc-mcp container the machine's disks cannot be seen. It does not start while the
+    # folder is locked, and running it keeps the folder's disk from being closed.
+    if [ -n "${AIDC_HOST_HOME:-}" ] && [ "$AIDC_HOST_HOME" != "$HOME" ]; then return 0; fi
+    r=$(aidc_storage_state)
+    case "$r" in
+        off|open*) return 0 ;;
+        locked*) printf '[aidc] error: your encrypted folder is not there: %s (storage.encrypted_dir). Unlock its disk and run this again; if you have not made it yet: aidc storage setup\n' "${r#* }" >&2 ;;
+        *) printf '[aidc] error: %s (storage.encrypted_dir)\n' "${r#* }" >&2 ;;
+    esac
+    return 1
+}

@@ -40,6 +40,9 @@ esac
 
 NAME="${1:-}"
 validate_session_name "$NAME"
+# shellcheck source=lib/encryption.sh
+. "$AIDC_SCRIPTS/lib/encryption.sh"
+aidc_storage_require || exit 1
 require_docker
 aidc_retire_auth_bridge
 if ! session_exists "$NAME"; then

@@ -25,6 +25,9 @@ the nodes' own. --backend docker leaves the cluster out. Changes nothing.
 "cannot tell" means just that: aidc found nothing that says either way. Swap is shown for you to
 judge and does not count.
 
+storage.encrypted_dir in your config names a folder inside an encrypted mount for what aidc and
+Claude keep on this machine. While it is locked aidc refuses what would write here.
+
 The machines your conversations sync to are named, not checked: run it on each.
 
 Exits 0 when every place seen from here is encrypted, 1 when one is not or cannot be told.
@@ -66,6 +69,14 @@ say() { # <what> <path> <"state why">
 }
 
 echo "This machine:"
+# The encrypted folder first: locked, the places linked into it have nothing to be judged by.
+STATE=$(aidc_storage_state)
+case "$STATE" in
+    off) ;;
+    open*) printf '%-15s %s\n' "your folder:" "${STATE#* }, open (storage.encrypted_dir)" ;;
+    locked*) printf '%-15s %s\n' "your folder:" "${STATE#* } is not there: locked, or not made yet (storage.encrypted_dir)" ;;
+    *) printf '%-15s %s\n' "your folder:" "${STATE#* } (storage.encrypted_dir)" ;;
+esac
 aidc_enc_places "$REPO" "$AIDC_AUDIT_DIR" > /dev/null   # sets AIDC_ENC_PLACES
 while IFS='|' read -r what path; do
     [ -n "$what" ] || continue

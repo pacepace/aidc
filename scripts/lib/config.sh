@@ -78,6 +78,9 @@ audit_dir: ~/aidc-audit
 require_encryption: false   # true: refuse any repo whose content would be on a disk not shown to
                             # be encrypted (aidc storage check). A repo can ask for itself, in its
                             # own .aidc/config.yaml; neither file turns off what the other asks for.
+storage:
+  encrypted_dir: ""         # a folder inside an encrypted mount, for what aidc and Claude keep on
+                            # this machine (~/crypt/aidc). aidc refuses to run while it is locked.
 
 claude_mode: yolo           # yolo (--dangerously-skip-permissions) | safe (=default) |
                             # default|acceptEdits|auto|bypassPermissions|dontAsk|plan (--permission-mode).
@@ -449,6 +452,7 @@ networks|list|operator|AIDC_NETWORKS
 egress_tcp|list|operator|AIDC_EGRESS_TCP
 mcp|block|global|
 orchestrator|block|global|
+storage|block|global|
 ROWS
 }
 

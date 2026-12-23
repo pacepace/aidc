@@ -675,3 +675,7 @@ Offered a person approving every push, PR and merge from its sessions, the owner
 "I think [it] approves like any user, but it can make PRs, but we should prevent merged into
 develop without a review." So its token approves its sessions' pushes and PRs as any user's
 orchestrator does (K8S-06), and nothing merges into `develop` without a review.
+
+Asked whether to require one approving review on this repo's `develop` on GitHub, with only the
+owner able to override: "1. no". The setting stays as it is. Only the owner has write access
+here, so nobody else can merge; ask again before anyone else, person or product, is given it.

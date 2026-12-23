@@ -664,3 +664,8 @@ and callback address. One server still serves one orchestrator.
 
 Not decided here: who approves git requests for that user's sessions, whose Claude account they
 use, who writes the changes to aidc, and which changes are made.
+
+Then, "1 yes", to building three changes in this repo, with the other product's owner agreeing the
+design first: a tool that ends a session, never a tainted one; the caller's own key on a send, so
+a retry does not deliver twice; and a turn id on every reply, with a reply no longer dropped for
+having the same words as an earlier one. The design is shown to the owner before it is posted.

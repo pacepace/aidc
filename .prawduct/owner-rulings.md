@@ -701,3 +701,10 @@ use in addition to having the cli switch to tell it." So:
 ## 2026-12-23: A shared aidc user's settings live on the cluster
 Asked whether the settings of an aidc user that two people share should live on the cluster with
 that user, rather than on each person's machine: "1. yes".
+
+## 2026-12-23: An orchestrator's git approvals can be turned off, and people approve instead
+The other product's owner asked that its token be refused git approvals. The owner, amending "approves
+like any user" above: "as long as [the other owner] and I can do it and there is an [easy] setting to
+allow [it] to do it I'm good". So: one setting, per aidc user, says whether an orchestrator may
+approve that user's git requests; unset, it may, as today (K8S-06). It is off for the second
+orchestrator, and each person who shares that aidc user can approve with their own login.

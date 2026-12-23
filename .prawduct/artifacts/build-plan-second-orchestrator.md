@@ -1,7 +1,7 @@
 ---
 scope: second-orchestrator
 branch: feat/second-orchestrator
-partition: serial; chunk 05 waits for the design's answer
+partition: serial
 ---
 # Build plan: a second orchestrator, and the people who share its aidc user
 
@@ -26,6 +26,9 @@ Owner rulings of 2026-12-23 ("A second orchestrator drives aidc directly" and th
 - **The refusal says how long ago the other terminal was last used**, since a laptop that went to
   sleep leaves one behind and only the person can tell it from a colleague.
 
+- **A shared user's settings live with that user on the cluster** (owner, 2026-12-23), since a config
+  sent from whoever ran a command last would replace the other's callback address, accounts and token.
+
 ## Chunks
 
 ### Chunk 01: attach never takes over unasked (CLI-31)
@@ -45,6 +48,19 @@ fails, the other still works.
 Done when: broker tests cover every account at its limit, the week's reset, room on another account,
 and one session on an account of its own, on both backends.
 
-### Chunk 05: end a session, a key on a send, a turn id on every reply
-Waits for the other product's owner to agree the design.
+### Chunk 05: whether an orchestrator may approve git requests (K8S-31)
+Done when: with it off, an approval by the MCP server is refused on both backends and a person's
+`aidc git approve` still works; the setting is one line, and `aidc git status` shows it.
+
+### Chunk 06: a turn id on every reply, and same words delivered (MCP-50)
+A re-read turn is told by its opening prompt and its words, not by the words alone.
+Done when: the old replay cases (rewind, rotation, coalescing, restart, an upgrade from a ledger of
+the old form) still deliver once, and same-words replies to two prompts both arrive.
+
+### Chunk 07: a key on a send, and its fate (MCP-49)
+
+### Chunk 08: end a session, and read its branches after (MCP-48)
+Design agreed with the other product's owner on 2026-12-23. Reads after the end go through the git
+container, which never trusts a repo's own git settings.
+Done when: run for real on both backends with a throwaway session.
 Critic mode: cumulative

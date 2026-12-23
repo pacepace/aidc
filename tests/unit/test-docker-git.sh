@@ -295,6 +295,11 @@ assert_has "an SSH origin is refused, with how to keep pushing over SSH" "remote
 mkdir -p "$SCRATCH/elsewhere"; git -C "$SCRATCH/elsewhere" init -q
 out=$(run repo add "$SCRATCH/elsewhere")
 assert_has "a working copy outside the user's home is refused" "below your home" "$out"
+mkdir -p "$WC/.aidc"; echo 'require_encryption: true' > "$WC/.aidc/config.yaml"; : > "$D_LOG"
+out=$(run repo add "$WC")
+assert_has "one that requires encryption is refused where Docker's storage is not shown to be encrypted" "Docker's storage:" "$out"
+assert_not_has "...before the git container is touched" "gitctl adopt" "$(calls)"
+rm -r "$WC/.aidc"
 out=$(run repo add "$WC")
 assert_eq "a GitHub working copy under the home is added" 0 "$(run repo add "$WC" >/dev/null; echo $?)"
 assert_eq "it is recorded once" 1 "$(grep -cxF "$WC" "$HOME/.config/aidc/git-repos")"

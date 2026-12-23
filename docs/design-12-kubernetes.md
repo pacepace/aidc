@@ -777,7 +777,8 @@ NetworkPolicies, ConfigMaps, claims, pods (get, list, watch, delete: restart), e
 and, so that its `aidc kill` removes a page the user made, list, watch and delete Ingresses and
 delete Secrets and Middlewares (by name). No bare pods, no repo list, no tokens, no volumes, no
 tunnels (a port-forward ends on the machine that runs it), no pages of its own; its ClusterRole
-reads runtime classes only. A test fails if it ever grants what the user's Role does not.
+reads runtime classes, and storage classes and nodes for what an admin declares encrypted
+(`require_encryption`), only. A test fails if it ever grants what the user's Role does not.
 
 **Pod Security "baseline"** on every user namespace (enforce, audit, warn; version latest) is
 what bounds any pod a user or their MCP makes: no privileged containers, host namespaces,

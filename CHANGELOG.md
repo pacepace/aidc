@@ -13,6 +13,23 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.27] - 2026-12-23
+The twenty-seventh 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0
+beta, `aidc update`, then `aidc rebuild`. On a cluster, then `aidc git setup`, and an admin runs
+`aidc user add <user>` again for each user. Running sessions need no upgrade for it.
+### Added
+- **`aidc storage check`** says whether each place that holds a repo's content is on an encrypted
+  disk, on your machine and on your cluster. It changes nothing.
+- **`require_encryption: true`** in a repo's `.aidc/config.yaml`, or in yours for every repo:
+  `aidc create` and `aidc repo add` refuse it while any of those places is not shown to be
+  encrypted. On a cluster an admin declares encrypted storage classes and nodes with the annotation
+  `aidc/encrypted=true`.
+### Changed
+- On a cluster, `aidc create --repo` and `aidc repo add` ask your git container whether the repo
+  requires encryption, which an older one cannot answer: run `aidc git setup` after updating.
+- A cluster user's MCP server may read storage classes and nodes, to see what is declared encrypted
+  (`aidc user add <user>` again, by an admin; without it only repos that require encryption are refused).
+
 ## [2.0.0-beta.26] - 2026-12-23
 The twenty-sixth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0
 beta, `aidc update`; then `aidc rebuild`, and `aidc upgrade <session>` for each running session
@@ -2535,7 +2552,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.26...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.27...HEAD
+[2.0.0-beta.27]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.26...v2.0.0-beta.27
 [2.0.0-beta.26]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.25...v2.0.0-beta.26
 [2.0.0-beta.25]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.24...v2.0.0-beta.25
 [2.0.0-beta.24]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.23...v2.0.0-beta.24

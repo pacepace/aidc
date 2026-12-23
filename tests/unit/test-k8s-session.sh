@@ -94,6 +94,10 @@ case "$*" in
                printf ']}}]}' ;;
         esac ;;
     *"get ingressclass"*) printf '%s' "${K_IC:-traefik.io/ingress-controller}" ;;
+    *"get storageclass"*) [ "${K_DECLARED:-}" = 1 ] && a='{"aidc/encrypted":"true"}' || a='{}'
+        printf '{"metadata":{"name":"c","creationTimestamp":"2020-01-01T00:00:00Z","annotations":%s},"provisioner":"p"}' "$a" ;;
+    *"get nodes"*) [ "${K_DECLARED:-}" = 1 ] && a='{"aidc/encrypted":"true"}' || a='{}'
+        printf '{"items":[{"metadata":{"name":"n1","annotations":%s}}]}' "$a" ;;
     *"get runtimeclass"*"-o json"*) echo '{"scheduling":{"nodeSelector":{"kubernetes.io/hostname":"n1"}}}' ;;
     # Each apply its own YAML document, as each is its own request to the API server.
     *"apply -f -"*|*"create -f -"*) doc=$(cat)
@@ -119,6 +123,7 @@ case "$*" in
         [ "${K_RELAYS_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }; echo '{"items":[]}' ;;
     *"get pod -l app=git"*) echo '{"items":[{"metadata":{"name":"git-7d9f-abc"}}]}' ;;
     # What the git container finds at a path (lib.sh, k8s_repo_state): $K_REPO_STATE.
+    *"exec git-7d9f-abc -c git -- gitctl requires-encryption"*) echo "${K_ENC:-no}" ;;
     *"exec git-7d9f-abc -c git -- sh -c"*) echo "state=${K_REPO_STATE:-empty}" ;;
     *"AIDC_TAINT_RESPONSE"*) printf '%s' "${K_RESPONSE:-freeze}" ;;
     # The user's MCP server's Service: K_NO_MCP_SVC=1 until something applies it (then it has
@@ -212,11 +217,12 @@ export HOME="$SCRATCH/home" AIDC_SCRIPTS="$AIDC_ROOT/scripts" K_LOG="$SCRATCH/ku
 # local working copy of a GitHub repo starts in that repo).
 export GIT_CEILING_DIRECTORIES="$AIDC_ROOT"
 # repo-add stands in for scripts/k8s/repo-add.sh (its own tests: test-k8s-repo.sh): its argv to
-# $SCRATCH/repo-add.log; it fails when $K_REPO_ADD_FAIL is set.
+# $SCRATCH/repo-add.log; it fails when $K_REPO_ADD_FAIL is set
+# (with that exit code: 3 is a repo refused for its encryption).
 cat > "$SCRATCH/repo-add" <<'STUB_REPO_ADD_x183'
 #!/bin/sh
 printf '%s\n' "$*" >> "$REPO_ADD_LOG"
-[ -z "${K_REPO_ADD_FAIL:-}" ] || { echo "[aidc] error: no running git container" >&2; exit 1; }
+[ -z "${K_REPO_ADD_FAIL:-}" ] || { echo "[aidc] error: no running git container" >&2; exit "$K_REPO_ADD_FAIL"; }
 exit 0
 STUB_REPO_ADD_x183
 # Not executable on purpose: aidc runs its scripts with bash, as it must run repo-add.sh (the
@@ -792,6 +798,20 @@ assert_eq "...never clones first" "" "$(cat "$REPO_ADD_LOG")"
 out=$(AIDC_MCP_BACKEND=kubernetes K_REPOS="owner/app" K_REPO_STATE="repo https://github.com/owner/app" run create demo --backend kubernetes --repo owner/app)
 assert_eq "made by the MCP server (no rights to clone): a repo on the disk is used as it is" "" "$(cat "$REPO_ADD_LOG")"
 assert_eq "...the session starting in it" /home/alice/app "$(started_in)"
+out=$(AIDC_MCP_BACKEND=kubernetes K_ENC=yes K_REPOS="owner/app" K_REPO_STATE="repo https://github.com/owner/app" run create demo --backend kubernetes --repo owner/app)
+assert_has "...one that requires encryption is refused where the cluster does not show it" "owner/app requires encrypted storage" "$out"
+assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
+out=$(AIDC_MCP_BACKEND=kubernetes K_ENC=yes K_DECLARED=1 K_REPOS="owner/app" K_REPO_STATE="repo https://github.com/owner/app" run create demo --backend kubernetes --repo owner/app)
+assert_eq "...and made where an admin declared the storage encrypted" /home/alice/app "$(started_in)"
+git -C "$WC" remote set-url origin https://github.com/o/tool.git
+out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && K_REPO_ADD_FAIL=3 "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
+assert_has "a folder's own repo refused for its encryption: no session at the folder's place instead" "nothing of the session was made" "$out"
+assert_eq "...none made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
+cp "$HOME/.config/aidc/config.yaml" "$SCRATCH/cfg.enc"; echo 'require_encryption: true' >> "$HOME/.config/aidc/config.yaml"
+out=$(run create demo --backend kubernetes)
+assert_has "the user's config asks for every session" "requires encrypted storage" "$out"
+assert_eq "...none made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
+mv "$SCRATCH/cfg.enc" "$HOME/.config/aidc/config.yaml"
 out=$(AIDC_MCP_BACKEND=kubernetes K_REPOS="other/repo" run create demo --backend kubernetes --repo owner/app)
 assert_has "...one not on the disk is refused, saying how to add it" "owner/app is not at /home/alice/app on your disk: add it once from your machine" "$out"
 out=$(AIDC_MCP_BACKEND=kubernetes K_REPOS="owner/app" K_REPO_STATE="empty" run create demo --backend kubernetes --repo owner/app)

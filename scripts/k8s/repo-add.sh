@@ -20,6 +20,10 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/k8s/lib.sh"
 # shellcheck source=manifests.sh
 . "$AIDC_SCRIPTS/k8s/manifests.sh"
+# shellcheck source=encryption.sh
+. "$AIDC_SCRIPTS/k8s/encryption.sh"
+# shellcheck source=../lib/config.sh
+. "$AIDC_SCRIPTS/lib/config.sh"
 
 SRC="" PATH_ARG=""
 while [ $# -gt 0 ]; do
@@ -76,11 +80,22 @@ unlist_repo() {
 }
 
 state=$(k8s_repo_state "$ns" "$pod" "$path")
+# require_encryption (SEC-10), asked once the repo is listed (gitctl reads no other repo) and
+# before anything of it is fetched. Exit 3: aidc create must not go on without the repo after it.
+load_config "" ""
+check_encryption() {
+    local who=""
+    [ "$AIDC_REQUIRE_ENCRYPTION" != true ] || who="your aidc config"
+    k8s_enc_check "$who" "$ns" "$pod" "$slug" && return 0
+    unlist_repo
+    exit 3
+}
 case "$state" in
     "repo $(printf 'https://github.com/%s' "$slug")"|"repo $(printf 'https://github.com/%s.git' "$slug")")
         # Already there (added earlier, or before the list existed): make sure it is listed and
         # gitrun holds its copy (gitctl adopt reads the working copy's origin, changes nothing).
         list_repo
+        check_encryption
         k8s_kubectl -n "$ns" exec "$pod" -c git -- gitctl adopt "$path" </dev/null >&2 \
             || die "${path} is a working copy of ${slug}, but the git container could not take it (a private repo needs its GitHub login: aidc git attach, then gitctl login)"
         info "${path} is already a working copy of ${slug} (aidc repo list)"; exit 0 ;;
@@ -90,6 +105,7 @@ case "$state" in
     *) die "cannot tell what is at ${path}: ${state#unknown }" ;;
 esac
 list_repo
+check_encryption
 
 # The folder, given to the git container's agent while it clones, then to the session user.
 sel=$(k8s_node_selector) || exit 1

@@ -580,6 +580,7 @@ agent_side() {
             r=$(as_run log </dev/null) || exit 1
             c=$(as_cred log </dev/null) || exit 1
             printf '%s\n%s\n' "$r" "$c" | grep -v '^$' | LC_ALL=C sort -s -k1,1 | tail -n "$n" ;;
+        requires-encryption) nargs $# 1; no_options "$@"; switch_to cred "$verb" "$1" ;;
         pr-list|protection|protect) nargs $# 1; agent_slug "$1"; switch_to cred "$verb" "$SLUG" ;;
         pr-merge)
             nargs $# 2; agent_slug "$1"

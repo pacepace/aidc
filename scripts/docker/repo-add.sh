@@ -25,6 +25,13 @@ dk_git_path_ok "$p" \
 { [ -d "$p/.git" ] && [ ! -L "$p/.git" ]; } || die "${p} is not a working copy (no .git folder; add the main working copy, not a worktree)"
 url=$(dk_git_origin "$p") || die "${p} has no origin remote"
 slug=$(dk_git_slug "$url") || die "${p}'s origin is ${url}: the git container works only with https://github.com/<owner>/<name>. To keep pushing over SSH yourself: git -C ${p} remote set-url origin https://github.com/<owner>/<name> && git -C ${p} remote set-url --push origin <your ssh url>"
+# require_encryption (SEC-10): the git container keeps a copy of its own, in Docker's storage.
+# shellcheck source=../lib/config.sh
+. "$AIDC_SCRIPTS/lib/config.sh"
+# shellcheck source=../lib/encryption.sh
+. "$AIDC_SCRIPTS/lib/encryption.sh"
+load_config "$p" "$p"
+aidc_enc_require "$p" "$p" || die "${slug} was not added"
 dk_git_target
 
 # The repo goes on the list before the adopt (a list the container reads at once: its folder is

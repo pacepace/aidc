@@ -182,7 +182,8 @@ caller's choice, and the session's egress policy still decides whether the sessi
 
 A `.aidc/config.yaml` in the repo or the workspace is writable from inside the session,
 so an agent can edit it and the next `aidc create` would read it. From those files aidc
-applies only settings that cannot widen the sandbox, and anything that only tightens it.
+applies only settings that cannot widen the sandbox, and anything that only tightens it
+(`require_encryption: true` among them, SEC-10; its `false` turns nothing off).
 The rest (`egress: direct`, `networks`, `ports`, `egress_tcp`, `dns_servers`, `audit_dir`
 — which the policy sidecar mounts read-write — `notify_webhook`, `share_*: true`, a
 softer `taint_response`) is listed by `aidc create` and ignored unless the operator passes

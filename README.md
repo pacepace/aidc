@@ -606,6 +606,39 @@ runs only during cluster commands and reads a total cached for a day
 (`~/.cache/aidc/audit-k8s-size`), from the sizes `aidc kill` records on each kept claim; a
 running session's trail, or one killed before aidc recorded sizes, counts as unknown.
 
+### Encrypted storage
+
+`aidc storage check` says, for every place that holds a repo's content, whether its disk is
+encrypted: the repo, Claude's folder (conversations), the audit records, Docker's storage, `/tmp`,
+the sync database, the MCP server's copies of conversations, and on a cluster your disks and the nodes' own. It changes nothing. It knows
+LUKS, ZFS, FileVault and an M-series Mac's own disk; what it cannot tell it says it cannot tell.
+
+A repo that must not reach a plain disk says so in its `.aidc/config.yaml`:
+
+```yaml
+require_encryption: true
+```
+
+`aidc create` and `aidc repo add` then refuse it, before anything of it is written, until every one
+of those places is encrypted, and name the ones that are not. In your own config the setting covers
+every repo. A session made before the setting is not checked again, and other
+machines your conversations sync to (`aidc sync`) are not checked from here: run the check on each. aidc does not encrypt anything
+itself yet: put the folders on an encrypted disk. With `share_scratchpad: false`, `/tmp` is not used.
+
+On a cluster, a storage class shows EBS's own encryption. For any other encrypted storage, and for the
+nodes' own disks, an admin declares it, and aidc takes their word:
+
+```bash
+kubectl annotate storageclass <class> aidc/encrypted=true
+kubectl annotate node <node> aidc/encrypted=true
+```
+
+`aidc repo add` asks GitHub for the setting through your git container before it fetches anything, so
+the container must be this version's: `aidc git setup`. A session your orchestrator creates on a
+cluster is held to the same: an admin runs `aidc user add <user>` again once, for the MCP server's
+right to read what is declared, and your own config's setting reaches it at the next `aidc mcp
+start`. On Docker the MCP server cannot see the machine's disks and refuses such a repo.
+
 ### Picking up a new dev image
 
 `aidc restart <name>` restarts the dev container **in place from the existing image** (fast — ~10s — preserves the dev-home volume and Claude's conversation state). It does NOT pull a fresh image, even if the underlying `aidc/dev-base` was rebuilt at a newer version.
@@ -876,6 +909,7 @@ with `aidc git approve|deny`.
 | `aidc user {add\|creds\|remove} <name>` | Kubernetes backend: make a user's namespace, disk and own credentials (a kubeconfig), renew or revoke the kubeconfig, remove the user and everything made for them (see "Admins and users"). |
 | `aidc git {setup\|login\|logout\|attach\|status\|push\|pr\|merge\|tidy\|protect\|requests\|approve\|deny\|mode}` | Your git container (Docker or Kubernetes), which holds your GitHub login and pushes, opens and merges PRs for you and your sessions (see "The git container"). |
 | `aidc repo {add\|list\|remove}` | The repos your git container works on: your own working copies on Docker, clones on your disk in a cluster. |
+| `aidc storage check [<repo>]` | Whether each place that holds a repo's content is on an encrypted disk, here and on your cluster (see "Encrypted storage" above). Changes nothing. |
 
 ### Profiles
 
@@ -1264,7 +1298,7 @@ writable from inside the session they configure, so an agent could otherwise edi
 a wider sandbox on the next `aidc create`. From a workspace or repo config, aidc applies
 `profile`, `claude_mode`, `claude_resume`, additions to `state_actor_tlds`,
 `blocklist_additions` and `container_only_paths`, and anything that only tightens
-(`egress: proxied`, `share_*: false`, `tld_taints: true`, a stricter `taint_response`).
+(`require_encryption: true`, `egress: proxied`, `share_*: false`, `tld_taints: true`, a stricter `taint_response`).
 Anything that widens it (`egress: direct`, `networks`, `ports`, `egress_tcp`, `dns_servers`,
 `audit_dir`, `notify_webhook`, `share_*: true`, a softer `taint_response`) is listed by
 `aidc create` and ignored. Put those settings in your own `~/.config/aidc/config.yaml` or pass
@@ -1278,6 +1312,8 @@ taint_response: freeze                # log | notify | freeze. freeze is the def
                                       # pauses the dev container on a malware-blocklist hit.
 tld_taints: false                     # also taint on state-actor TLD hits
 audit_dir: ~/aidc-audit               # where audit data lands
+require_encryption: false             # true: refuse a repo whose content would be on a plain disk
+                                      # (Encrypted storage, above)
 claude_mode: yolo                     # yolo (--dangerously-skip-permissions) | safe (= default) |
                                       # default | acceptEdits | auto | bypassPermissions | dontAsk | plan
                                       # (--permission-mode). Non-yolo modes surface approve prompts

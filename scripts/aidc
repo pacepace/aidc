@@ -218,7 +218,7 @@ fi
 # both backends' sessions get; `aidc config` shows a session's snapshot wherever it lives;
 # `aidc rebuild` builds the Docker images or the cluster's; `aidc update` names the builder.
 case "$SUBCOMMAND" in
-    git|repo|audit|mcp|claude|sync|images|config|claude-token|rebuild|update)
+    git|repo|audit|mcp|claude|sync|images|config|claude-token|rebuild|update|storage)
         AIDC_BACKEND_FLAG="$BACKEND"; export AIDC_BACKEND_FLAG
         exec bash "$AIDC_SCRIPTS/cmd-${SUBCOMMAND}.sh" "$@" ;;
     # Users and the cluster's own pieces exist on the kubernetes backend only: --backend

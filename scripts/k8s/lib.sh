@@ -455,14 +455,14 @@ k8s_get() {
 # The user's own one-replica Deployments (the MCP server, the Claude account broker, Syncthing)
 # share these: their state, stop and logs.
 
-# k8s_deployment_state <namespace> <name>: RUNNING, STARTING or NOT RUNNING, from the Deployment;
-# returns 2, saying why on stdout, when the cluster did not answer.
+# k8s_deployment_state <namespace> <name>: RUNNING, STARTING or NOT RUNNING (none, or scaled to
+# nothing), from the Deployment; returns 2, saying why on stdout, when the cluster did not answer.
 k8s_deployment_state() {
     local out
-    out=$(k8s_get "$1" deployment "$2" -o 'jsonpath={.metadata.name}|{.status.readyReplicas}') \
+    out=$(k8s_get "$1" deployment "$2" -o 'jsonpath={.metadata.name}|{.spec.replicas}|{.status.readyReplicas}') \
         || { printf 'unknown (the cluster did not answer: %s)' "$out"; return 2; }
     case "$out" in
-        "") printf 'NOT RUNNING' ;;
+        ""|*"|0|"*) printf 'NOT RUNNING' ;;
         *"|"|*"|0") printf 'STARTING' ;;
         *) printf 'RUNNING' ;;
     esac

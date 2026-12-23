@@ -552,7 +552,7 @@ mcp_start() {
     if [ -z "$digest" ]; then
         # A cluster user's machine never builds (that is the admin's), so it never has a record:
         # there is nothing for it to do about the image, and it is told only what runs.
-        if [ "$state" = "NOT RUNNING" ]; then
+        if [ "$state" = "NOT RUNNING" ] || [ "${AIDC_MCP_RECREATE:-}" = 1 ]; then
             :
         elif k8s_is_cluster_user; then
             info "image: ${image}, as your running MCP server has it (its builds are the cluster admin's)"
@@ -629,8 +629,21 @@ mcp_start() {
     # Last before the apply, which replaces the callback policy the guard widens for its question.
     [ "$state" = "NOT RUNNING" ] || mcp_callback_guard
     info "starting your MCP server in ${ns}"
+    # AIDC_MCP_RECREATE=1 (aidc upgrade mcp): a pod the apply does not replace is restarted, so it
+    # pulls an image built again under its tag, whether or not this machine has a record of it.
+    local was="" now=""
+    if [ "${AIDC_MCP_RECREATE:-}" = 1 ] && [ "$state" != "NOT RUNNING" ]; then
+        was=$(k8s_get "$ns" deployment "$K8S_MCP_NAME" -o 'jsonpath={.metadata.generation}') \
+            || die "cannot read your MCP server: the cluster did not answer (${was}; nothing was changed)"
+    fi
     # shellcheck disable=SC2086  # one endpoint per word
     k8s_render_mcp "$sel" $eps | k8s_kubectl apply -f - >&2 || die "could not apply the MCP server"
+    if [ -n "$was" ]; then
+        now=$(k8s_get "$ns" deployment "$K8S_MCP_NAME" -o 'jsonpath={.metadata.generation}') || now="$was"
+        if [ "$now" = "$was" ]; then
+            k8s_kubectl -n "$ns" rollout restart "deployment/${K8S_MCP_NAME}" >&2 || die "could not restart the MCP server"
+        fi
+    fi
     k8s_kubectl -n "$ns" rollout status "deployment/${K8S_MCP_NAME}" --timeout=300s >&2 \
         || die "the MCP server did not become ready; see: kubectl -n ${ns} describe pod -l app=${K8S_MCP_NAME}"
     if [ "$state" = "NOT RUNNING" ]; then

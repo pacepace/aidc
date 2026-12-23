@@ -30,29 +30,40 @@ part_state() {
 part_roll() {
     case "$1" in
         git) bash "$AIDC_SCRIPTS/k8s/git-setup.sh" ;;
-        mcp) AIDC_BACKEND_FLAG=kubernetes bash "$AIDC_SCRIPTS/cmd-mcp.sh" start ;;
+        mcp) AIDC_BACKEND_FLAG=kubernetes AIDC_MCP_RECREATE=1 bash "$AIDC_SCRIPTS/cmd-mcp.sh" start ;;
         broker) AIDC_BACKEND_FLAG=kubernetes bash "$AIDC_SCRIPTS/cmd-claude.sh" broker start ;;
         sync) AIDC_BACKEND_FLAG=kubernetes bash "$AIDC_SCRIPTS/cmd-sync.sh" start ;;
     esac
 }
 
 # parts_versions: as docker/parts.sh's, for the user's namespace. A pod's version is its workload's
-# image tag (Syncthing's is its own); an image built again under the same tag is not seen here.
+# image tag (Syncthing's is its own). One this version built again since is behind too, where this
+# machine built it: what its pods run is compared with the record aidc k8s build keeps here
+# (k8s_image_digest); a machine with no record cannot tell. A part scaled to nothing is off.
 parts_versions() {
-    local out
-    out=$(k8s_get "$(k8s_user_ns "$AIDC_K8S_USER")" deployment,statefulset -o json) \
+    local out rows a b c d want
+    out=$(k8s_get "$(k8s_user_ns "$AIDC_K8S_USER")" deployment,statefulset,pod -o json) \
         || { printf 'the cluster did not answer: %s' "$out"; return 2; }
     [ -n "$out" ] || return 0
-    printf '%s' "$out" | jq -r --arg tag "$AIDC_VERSION_TAG" --arg mcp "$K8S_MCP_NAME" \
+    rows=$(printf '%s' "$out" | jq -r --arg tag "$AIDC_VERSION_TAG" --arg mcp "$K8S_MCP_NAME" \
         --arg broker "$K8S_BROKER_NAME" --arg sync "$K8S_SYNC_NAME" --arg syncimage "$K8S_SYNC_IMAGE" '
         def row($kind; $who; $v; $st): "\($kind)|\($who)|\($v)|\($st)";
-        .items[] | .metadata as $m | .metadata.labels as $l
+        def session($l): ($l["aidc/session"] // "") != "" and ($l.app == "dev" or $l.app == "proxy");
+        (.items[] | select(.kind == "Pod" and .metadata.deletionTimestamp == null) | .metadata.labels as $l
+        | (if session($l) then "session|\($l["aidc/session"])"
+           elif $l.app == "git" then "part|git" elif $l.app == $mcp then "part|mcp"
+           elif $l.app == $broker then "part|broker" else empty end) as $who
+        | ((.status.initContainerStatuses // []) + (.status.containerStatuses // []))[]
+        | select((.image | endswith(":" + $tag)) and (.image | test("/aidc/[^/]+:")) and (.imageID | test("@sha256:")))
+        | "\($who)|\(.image | sub("^.*/aidc/"; "aidc/"))|run \(.imageID | split("@") | last)"),
+        (.items[] | select(.kind != "Pod") | .metadata as $m | .metadata.labels as $l
+        | select(session($l) or .spec.replicas != 0)
         | ([.spec.template.spec | (.initContainers // [])[], .containers[] | .image]) as $images
         | (if $m.name == "git" then ["part", "git"]
            elif $m.name == $mcp then ["part", "mcp"]
            elif $m.name == $broker then ["part", "broker"]
            elif $m.name == $sync then ["part", "sync"]
-           elif ($l["aidc/session"] // "") != "" and ($l.app == "dev" or $l.app == "proxy") then ["session", $l["aidc/session"]]
+           elif session($l) then ["session", $l["aidc/session"]]
            else empty end) as $w
         | if $w[1] == "sync" and $w[0] == "part" then
               ([$images[] | select(test("syncthing"))] | first // $images[0]) as $i | row("part"; "sync"; ($i | split(":") | last); (if $i == $syncimage then "current" else "behind" end))
@@ -61,7 +72,16 @@ parts_versions() {
               | if ($tags | length) == 0 then row($w[0]; $w[1]; "?"; "unknown it runs \($images[0])")
                 else ([$tags[] | select(. != $tag)] | first) as $old
                 | if $old == null then row($w[0]; $w[1]; $tag; "current") else row($w[0]; $w[1]; $old; "behind") end end
-          end' 2>/dev/null | parts_merge
+          end)') || { printf 'its answer could not be read'; return 2; }
+    [ -n "$rows" ] || return 0
+    printf '%s\n' "$rows" | sort -u | while IFS='|' read -r a b c d; do
+        case "$d" in
+            "run "*)
+                want=$(k8s_image_digest "$c")
+                [ -z "$want" ] || [ "$want" = "${d#run }" ] || printf '%s|%s|%s, built again since|behind\n' "$a" "$b" "$AIDC_VERSION_TAG" ;;
+            *) printf '%s|%s|%s|%s\n' "$a" "$b" "$c" "$d" ;;
+        esac
+    done | parts_merge
 }
 
 part_taint() {

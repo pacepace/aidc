@@ -645,14 +645,7 @@ which also gives it your own config's setting. On Docker the MCP server cannot s
 
 `aidc restart <name>` restarts the dev container **in place from the existing image** (fast — ~10s — preserves the dev-home volume and Claude's conversation state). It does NOT pull a fresh image, even if the underlying `aidc/dev-base` was rebuilt at a newer version.
 
-If you rebuilt the image (e.g., after `git pull` here), you need:
-
-```bash
-aidc kill eng-ai-bot
-aidc create eng-ai-bot --workspace ~/code/myorg --port 3000 ...   # same flags as before
-```
-
-`aidc create` rebuilds any missing local images and rolls the session from scratch. The audit dir, your repo on host, and the shared cross-session pyenv volume all survive. `aidc-claude --continue` will pick up the previous conversation if `claude_resume: true` (the default).
+After `aidc rebuild`, `aidc upgrade <name>` moves the session onto the new image, and `aidc upgrade --all` everything that runs. The session's home, its conversation, your repo and the audit dir survive; what is running in it stops.
 
 ### Driving from another machine
 
@@ -830,7 +823,7 @@ days.
 **Admin merge.** The git container acts as you, so a pull request it opens is yours, and GitHub
 never counts its author's own review: where a base branch requires an approving review, nothing
 it opens can be merged. A repo listed in `git.admin_merge` (owner/name, applied by `aidc git
-setup`) is in admin merge mode: a merge there always waits for you, in every git mode, and runs
+start`) is in admin merge mode: a merge there always waits for you, in every git mode, and runs
 with GitHub's administrator override, past the branch's protection, when you approve it with
 `aidc git approve <id>`. Only that approves it: an orchestrator's answer through aidc's MCP
 server is refused, and the request keeps waiting. Your GitHub login needs admin rights on the

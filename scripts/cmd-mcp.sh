@@ -153,6 +153,15 @@ mcp_start() {
         ${FACE_ARGS[@]+"${FACE_ARGS[@]}"} \
         "$IMAGE" >/dev/null
     sleep 1
+    # An upgrade took a working server away: it is done only once the new one answers.
+    if [ "${AIDC_MCP_RECREATE:-}" = 1 ]; then
+        local i=0
+        until docker exec "$CONTAINER" sh -c "$MCP_STATUS_SCRIPT" sh "$(mcp_status_jq)" >/dev/null 2>&1; do
+            i=$((i + 1))
+            [ "$i" -lt "${AIDC_MCP_READY_TRIES:-30}" ] || die "the new aidc-mcp does not answer; see: aidc mcp logs --backend docker"
+            sleep 1
+        done
+    fi
     mcp_status
 }
 

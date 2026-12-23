@@ -510,12 +510,13 @@ backend by the one rule every command uses (`scripts/lib/git-common.sh`,
 `kubernetes:` block alone changes nothing. Each `aidc git` verb is one script for both backends
 (`scripts/git/`), reaching the git container through a small interface each backend's library
 defines (the `gb_*` functions of `scripts/docker/lib.sh` and `scripts/k8s/lib.sh`); only `aidc
-git setup` and `aidc repo` are per backend. What differs is only what Docker is:
+git start` and `aidc repo` are per backend. What differs is only what Docker is:
 
 - The container is `aidc-git-dev`, labelled as the dev container of the session named `git`, so
   `aidc list|attach|logs|status` and the MCP server find it like any session (the MCP runs a
   session-user command there as its `git` user; it has no policy sidecar, so it is never
-  tainted). `aidc kill|restart|upgrade|... git` and `aidc create git` are refused.
+  tainted). `aidc kill|restart|... git` and `aidc create git` are refused; `aidc upgrade git` moves it onto
+  the installed version.
 - Its homes are volumes (`aidc-git-home`, `aidc-git-cred`, `aidc-git-run`), seeded by a one-shot
   root container with only CHOWN, FOWNER and DAC_OVERRIDE and no network, as the pod's init steps
   do; the Claude refresh runs as the git user. The request folder is the `aidc-git-requests`
@@ -1254,7 +1255,7 @@ own refresh window (below, "Crediting usage, limit events and renewal"). A
 session's own login (a `.credentials.json` the broker did not write) is replaced only while the
 broker has an active account; with none, it is left as it is.
 `aidc claude broker start` restarts a broker whose Deployment applied unchanged, as `aidc git
-setup` does the git container: the image tag is aidc's version, so an image rebuilt under it
+start` does the git container: the image tag is aidc's version, so an image rebuilt under it
 (`aidc k8s build --force`) is pulled only by a new pod. The accounts are on their claim and
 survive it.
 

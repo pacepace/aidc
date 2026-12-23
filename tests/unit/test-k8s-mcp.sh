@@ -83,6 +83,9 @@ case "$*" in
     *"get deployment aidc-mcp"*"AIDC_MCP_SESSION_CREATE"*)
         [ "${K_SC_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
         printf '%s' "${K_HELD_SC:-}" ;;
+    # the Deployment's generation: an apply that changes its template raises it (K_GEN_MOVES=1)
+    *"get deployment aidc-mcp"*"metadata.generation"*)
+        if [ "${K_GEN_MOVES:-}" = 1 ] && grep -q 'aidc/image-digest' "$K_APPLIED"; then printf 8; else printf 7; fi ;;
     *"get deployment aidc-mcp"*"image-digest"*)
         [ "${K_DIGEST_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
         printf '%s' "${K_RUNNING_DIGEST:-}" ;;
@@ -840,6 +843,11 @@ out=$(K_RUNNING_DIGEST="$D2" running)
 assert_eq "no record here: the running server's digest is kept on its template, so the apply changes nothing" "\"$D2\"" \
     "$(pod_meta '.annotations["aidc/image-digest"]')"
 assert_not_has "...and it is not restarted" "rollout restart" "$(cat "$K_LOG")"
+out=$(AIDC_MCP_RECREATE=1 K_RUNNING_DIGEST="$D2" running)
+assert_has "aidc upgrade mcp, no record here: it is restarted all the same" "rollout restart deployment/aidc-mcp" "$(cat "$K_LOG")"
+assert_not_has "...and not told it keeps its image" "keeps the image it runs" "$out"
+out=$(AIDC_MCP_RECREATE=1 K_GEN_MOVES=1 K_RUNNING_DIGEST="$D2" running)
+assert_not_has "...but not twice, when the apply replaced its pod" "rollout restart" "$(cat "$K_LOG")"
 out=$(K_CP_NODES='198.51.100.1 198.51.100.2' run start)
 assert_eq "a kubeconfig address that is no control-plane node's (a load balancer, a tunnel): that address only" \
     '["192.0.2.10/32","10.43.0.1/32"]' "$(pols | tail -1)"

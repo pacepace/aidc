@@ -88,10 +88,13 @@ if [ -z "$TODO" ]; then
     exit 0
 fi
 TODO=$(printf '%s' "$TODO" | sort)   # "part" sorts before "session"
-# A cluster that cannot pull the images is said now, before anything restarts.
-k8s=()
-while IFS='|' read -r kind b name _; do [ "$b" != kubernetes ] || k8s+=("${kind}:${name}"); done <<<"$TODO"
-[ "${#k8s[@]}" = 0 ] || in_backend kubernetes parts_images_ready "${k8s[@]}" || die "nothing was changed: build the images first (aidc rebuild --backend kubernetes)"
+# Missing images are said now, before anything restarts.
+for on in docker kubernetes; do
+    these=()
+    while IFS='|' read -r kind b name _; do [ "$b" != "$on" ] || these+=("${kind}:${name}"); done <<<"$TODO"
+    [ "${#these[@]}" = 0 ] || in_backend "$on" parts_images_ready "${these[@]}" \
+        || die "nothing was changed: build the images first (aidc rebuild --backend ${on})"
+done
 
 printf 'Onto aidc %s:\n' "$AIDC_VERSION_TAG" >&2
 while IFS='|' read -r kind b name v; do printf '  %-20s %-13s %s\n' "$name" "$(parts_where "$b")" "$v" >&2; done <<<"$TODO"
@@ -109,7 +112,6 @@ while IFS='|' read -r kind b name _; do
     if [ "$kind" = part ]; then in_backend "$b" part_roll "$name" || BAD="${BAD} ${name} (${w}),"
     else in_backend "$b" session_roll "$name" || BAD="${BAD} ${name} (${w}),"; fi
 done <<<"$TODO"
-left
 [ -z "$BAD" ] || die "not upgraded:${BAD%,} (see above); the others are on aidc ${AIDC_VERSION_TAG}"
 info "done: what was behind is on aidc ${AIDC_VERSION_TAG}"
 [ "$FAILED" = 0 ] || exit 1

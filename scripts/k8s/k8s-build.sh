@@ -71,7 +71,7 @@ cleanup() {
     k8s_kubectl -n "$ns" delete pod "$BUILDER" --wait=false >/dev/null 2>&1 || true
     [ -z "${AIDC_BUILD_STAGE:-}" ] || rm -rf "$AIDC_BUILD_STAGE"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 
 # bexec <args...>: run in the builder's docker container, with no stdin. `kubectl exec -i`
 # reads all of its stdin whatever the command does with it, so inside the loop over images

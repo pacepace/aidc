@@ -180,7 +180,7 @@ assert_not_has "...never saying it rebuilds what it cannot" "rebuilding the clus
 out=$(K_CAN_BUILD=no K_IMG_SLOW=1 AIDC_K8S_IMAGE_CHECK_WAIT=2 "$AIDC_ROOT/scripts/aidc" k8s build 2>&1); rc=$?
 assert_eq "no answer in time: still not an error (nothing a user can build)" 0 "$rc"
 assert_has "...saying it is not known yet, never that the images are there" "is not known yet" "$out"
-assert_not_has "...no upgrade advice as if confirmed" "aidc upgrade <session> moves" "$out"
+assert_not_has "...no upgrade advice as if confirmed" "aidc upgrade --all moves" "$out"
 assert_has "every image of the build's inventory is checked, dev-base last" \
     "squid refresher policy audit forwarder mcp gitctl broker dev-base" \
     "$(bash -c '. "$1/scripts/lib/common.sh"; . "$1/scripts/k8s/manifests.sh"; AIDC_ROOT="$1" AIDC_VERSION_TAG=v0 k8s_all_image_roles' _ "$AIDC_ROOT" 2>/dev/null)"

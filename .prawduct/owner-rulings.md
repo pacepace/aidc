@@ -648,3 +648,6 @@ server, the broker and Syncthing. Agreed for the release after 2.0.0-beta.27:
 - `aidc status` shows what runs an older version, and the command that mends it.
 
 The same on Docker and Kubernetes. The old spellings keep working.
+
+## 2026-12-23 An older version stays only while the Docker MCP server runs from it
+Asked whether `aidc update` may keep an old aidc version on disk while the Docker MCP server still runs from it (removed by `aidc upgrade mcp` once the server has moved; all older versions kept when Docker does not answer, until the next update or MCP upgrade), the owner: "1 yes, but update ehwn it is ready". Read as: kept only until the server can be moved, then gone. A bounded exception to 2026-12-01 "no old versions kept", which stands for everything else.

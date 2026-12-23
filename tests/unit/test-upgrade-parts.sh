@@ -31,7 +31,7 @@ n="${*: -1}"
 case "$*" in
     "ps --filter name=^/?aidc- "*) for c in ${D_RUN:-}; do echo "${c%%=*}"; done; exit 0 ;;
     "inspect -f {{.Name}}|"*) for c in ${D_RUN:-}; do i="${c#*=}"; echo "/${c%%=*}|${i%=*}|${i##*=}"; done; exit 0 ;;
-    "image inspect -f {{.Id}} "*) echo id; exit 0 ;;
+    "image inspect "*) for m in ${D_MISSING:-}; do case "$n" in "aidc/$m:"*) exit 1 ;; esac; done; echo id; exit 0 ;;
     "exec aidc-"*"-policy test -f /var/state/tainted")
         for t in ${D_TAINT:-}; do case "$*" in *"aidc-$t-policy"*) exit 0 ;; esac; done
         for t in ${D_TAINT_UNKNOWN:-}; do case "$*" in *"aidc-$t-policy"*) echo "No such container" >&2 ;; esac; done; exit 1 ;;
@@ -51,8 +51,9 @@ printf 'kubectl %s\n' "$*" >> "$LOG"
 [ "${K_DOWN:-}" != 1 ] || { echo "Unable to connect to the server: timeout" >&2; exit 1; }
 case "$*" in
     *"aidc/session="*) for s in ${K_SESSIONS:-}; do case "$*" in *"aidc/session=$s,"*) echo "statefulset.apps/$s-dev" ;; esac; done ;;
-    *"get deployment,statefulset -o json"*) cat "$K_JSON" 2>/dev/null ;;
-    *"get deployment "*) for d in ${K_UP:-}; do case "$*" in *"get deployment $d "*) printf '%s|1' "$d" ;; esac; done ;;
+    *"get deployment,statefulset,pod -o json"*) cat "$K_JSON" 2>/dev/null ;;
+    *"get deployment "*) for d in ${K_UP:-}; do case "$*" in *"get deployment $d "*) printf '%s|1|1' "$d" ;; esac; done
+        for d in ${K_ZERO:-}; do case "$*" in *"get deployment $d "*) printf '%s|0|' "$d" ;; esac; done ;;
 esac
 exit 0
 STUB_PARTS_KUBECTL
@@ -72,6 +73,7 @@ exit "\${START_RC:-0}"
 STUB_PARTS_START
 done
 cat >> "$R/scripts/k8s/lib.sh" <<'STUB_PARTS_LIB'
+k8s_image_digest() { case "$1" in "aidc/gitctl:"*|"aidc/dev-base:"*) echo "${K_BUILT:-}" ;; esac; }
 k8s_images_check() { echo "CHECK $4" >> "$LOG"; return "${IMG_RC:-0}"; }
 k8s_session_taint() { case " ${K_TAINT:-} " in *" $2 "*) echo "yes {}" ;; *) echo no ;; esac; }
 STUB_PARTS_LIB
@@ -88,7 +90,7 @@ D_UP=aidc-mcp aidc upgrade mcp --yes; assert_eq "Docker: mcp, a running one repl
 D_UP=aidc-claude-broker aidc upgrade broker --yes; assert_eq "Docker: broker" "0 RAN cmd-claude.sh broker start flag=docker recreate=" "$rc $ran"
 config kubernetes
 K_UP=git aidc upgrade git --yes; assert_eq "cluster: git" 0 "$rc"; assert_has "...by its setup" "RAN k8s/git-setup.sh" "$ran"
-K_UP=aidc-mcp aidc upgrade mcp --yes; assert_eq "cluster: mcp" "0 RAN cmd-mcp.sh start flag=kubernetes recreate=" "$rc $ran"
+K_UP=aidc-mcp aidc upgrade mcp --yes; assert_eq "cluster: mcp" "0 RAN cmd-mcp.sh start flag=kubernetes recreate=1" "$rc $ran"
 K_UP=claude-broker aidc upgrade broker --yes; assert_eq "cluster: broker" "0 RAN cmd-claude.sh broker start flag=kubernetes recreate=" "$rc $ran"
 K_UP=syncthing aidc upgrade sync --yes; assert_eq "cluster: sync" "0 RAN cmd-sync.sh start flag=kubernetes recreate=" "$rc $ran"
 D_UP=aidc-mcp aidc upgrade mcp --yes --backend docker; assert_eq "--backend names the other one" "0 RAN cmd-mcp.sh start flag=docker recreate=1" "$rc $ran"
@@ -132,6 +134,13 @@ for b in docker kubernetes; do for n in git mcp broker sync; do
     aidc create "$n" --backend "$b"; [ "$rc" != 0 ] && case "$out" in *reserved*|*"your git agent"*) pass "$b: no new session is named $n"; continue ;; esac; fail "$b: a session named $n was not refused ($out)"
 done; done
 
+# aidc update keeps the version folder the MCP server runs from; its upgrade removes it.
+I="$HOME/.local/share/aidc/aidc-9"; mkdir -p "$I"; printf 'echo "PRUNE $*" >> "$LOG"\n' > "$I/install.sh"
+roll() { : > "$LOG"; AIDC_ROOT="$1" AIDC_SCRIPTS="$R/scripts" AIDC_VERSION_TAG=v9 bash -c '. "$AIDC_SCRIPTS/docker/parts.sh"; part_roll mcp' >/dev/null 2>&1; grep -c '^PRUNE --prune$' "$LOG"; }
+assert_eq "installed aidc: the MCP server moved, the older folders go" 1 "$(roll "$I")"
+assert_eq "...not when it did not move" 0 "$(START_RC=1 roll "$I")"
+assert_eq "...a checkout has none to remove" 0 "$(roll "$R")"
+
 echo "=== what runs, and on which version (aidc status) ==="
 V=$(cat "$REAL_ROOT/VERSION"); export K_JSON="$SCRATCH/k.json"
 versions() { out=$(AIDC_BACKEND_FLAG="$1" AIDC_ROOT="$R" AIDC_SCRIPTS="$R/scripts" AIDC_VERSION_TAG="$V" bash "$R/scripts/versions.sh" 2>&1); }
@@ -144,6 +153,12 @@ assert_eq "this version is not" "this machine $V" "$(row git)"
 assert_eq "this version, built again since: behind" "this machine $V, built again since behind" "$(row broker)"
 assert_eq "one old sidecar puts a session behind" "this machine v1 behind" "$(row s1)"
 assert_eq "a session on this version" "this machine $V" "$(row s2)"
+D_RUN="aidc-s3-dev=aidc/dev-base:$V=id aidc-s3-audit=aidc/audit:v1=id" versions docker
+assert_eq "an old tag on this version's very image is current, as the session's upgrade has it" "this machine $V" "$(row s3)"
+D_RUN="aidc-git-squid=aidc/squid:v1=old" versions docker
+assert_eq "the git container's proxy alone is not a git container" "" "$(row git)"
+D_RUN="aidc-mcp=other/mcp:v1=x" versions docker; assert_has "what aidc cannot read is unknown" "unknown it runs other/mcp:v1" "$(row mcp)"
+versions docker
 assert_has "...and what mends it" "3 behind: aidc upgrade <name>, or aidc upgrade --all" "$out"
 wl() { # <kind> <name> <app> <session> <image>
     printf '{"kind":"%s","metadata":{"name":"%s","labels":{"app":"%s"%s}},"spec":{"template":{"spec":{"initContainers":[{"image":"docker.io/alpine:3"}],"containers":[{"image":"%s"}]}}}}' \
@@ -156,6 +171,19 @@ assert_eq "cluster: behind" "cluster v1 behind" "$(row mcp)"
 assert_eq "...current" "cluster $V" "$(row git)"
 assert_eq "...Syncthing against aidc's own pin" "cluster 1.0 behind" "$(row sync)"
 assert_eq "...a session whose proxy is old" "cluster v1 behind" "$(row k1)"
+cp "$K_JSON" "$K_JSON.keep"
+pod() { printf '{"kind":"Pod","metadata":{"name":"p","labels":{"app":"%s"%s}},"status":{"containerStatuses":[{"image":"r:5000/aidc/%s:%s","imageID":"r:5000/aidc/x@%s"}]}}' "$1" "${2:+,\"aidc/session\":\"$2\"}" "$3" "$V" "$4"; }
+printf '{"items":[%s,%s,%s,%s]}' "$(wl Deployment git git git "r:5000/aidc/gitctl:$V")" "$(pod git git gitctl sha256:a)" \
+    "$(wl StatefulSet k3-dev dev k3 "r:5000/aidc/dev-base:$V")" "$(pod dev k3 dev-base sha256:a)" > "$K_JSON"
+K_BUILT=sha256:b versions kubernetes
+assert_eq "...this version built again since: behind" "cluster $V, built again since behind" "$(row git)"
+assert_eq "...a session too" "cluster $V, built again since behind" "$(row k3)"
+K_BUILT=sha256:a versions kubernetes; assert_eq "...the build it runs: current" "cluster $V" "$(row k3)"
+K_BUILT="" versions kubernetes; assert_eq "...no record of builds here: by its tag" "cluster $V" "$(row git)"
+printf '{"items":[%s]}' "$(wl Deployment git git git r:5000/aidc/gitctl:v1 | sed 's/"spec":{/"spec":{"replicas":0,/')" > "$K_JSON"
+versions kubernetes; assert_eq "...a part scaled to nothing is off, so not listed" "" "$(row git)"
+printf 'no json' > "$K_JSON"; versions kubernetes; assert_has "...an answer it cannot read is unknown" "unknown (its answer could not be read" "$out"
+mv "$K_JSON.keep" "$K_JSON"
 K_DOWN=1 versions kubernetes; assert_has "a cluster that does not answer is unknown, never current" "unknown (the cluster did not answer" "$out"
 D_DOWN=1 versions docker; assert_has "...docker too" "unknown (docker did not answer" "$out"
 
@@ -168,6 +196,10 @@ assert_eq "...the sessions after every part" "" "$(printf '%s\n' "$ran" | sed '1
 assert_eq "...exit 0" 0 "$rc"
 assert_eq "the cluster's images are asked for once, before anything restarts" "CHECK mcp forwarder squid refresher policy audit dev-base" "$(grep -E '^(CHECK|RAN)' "$LOG" | head -1)"
 aidc upgrade --all --yes --backend docker; assert_eq "--backend docker: that one only" "" "$(printf '%s\n' "$ran" | grep k8s)"
+D_MISSING=policy aidc upgrade --all --yes --backend docker
+assert_eq "Docker: an image a session needs is missing: nothing restarted" "1 " "$rc $ran"
+assert_has "...which, and what builds it" "aidc/policy:$V" "$out"; assert_has "...(the command)" "aidc rebuild --backend docker" "$out"
+config kubernetes; K_ZERO=git aidc upgrade git --yes; assert_eq "a git container scaled to nothing is off: not turned on" "1 " "$rc $ran"
 IMG_RC=1 aidc upgrade --all --yes; assert_eq "images missing: nothing restarted" "1 " "$rc $ran"
 : > "$LOG"; out=$(echo n | bash "$R/scripts/aidc" upgrade --all 2>&1); assert_eq "no: nothing restarted" "" "$(grep '^RAN' "$LOG")"
 assert_has "...having listed them" "k2                   cluster       v1" "$out"

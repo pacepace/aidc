@@ -38,15 +38,24 @@ part_state() {
 part_roll() {
     case "$1" in
         git) bash "$AIDC_SCRIPTS/docker/git-setup.sh" ;;
-        mcp) AIDC_BACKEND_FLAG=docker AIDC_MCP_RECREATE=1 bash "$AIDC_SCRIPTS/cmd-mcp.sh" start ;;
+        mcp)
+            AIDC_BACKEND_FLAG=docker AIDC_MCP_RECREATE=1 bash "$AIDC_SCRIPTS/cmd-mcp.sh" start || return 1
+            # aidc update left the folder of the version it ran from (install.sh, do_prune): it
+            # runs from this one's now, so the old one goes.
+            case "$AIDC_ROOT" in
+                "$HOME"/.local/share/aidc/aidc-*) bash "$AIDC_ROOT/install.sh" --prune \
+                    || info "could not remove the older versions (install.sh --prune)" ;;
+            esac ;;
         broker) AIDC_BACKEND_FLAG=docker bash "$AIDC_SCRIPTS/cmd-claude.sh" broker start ;;
     esac
 }
 
 # parts_versions: everything of aidc's that runs here, "part|<name>|<version>|<state>" or
-# "session|<name>|<version>|<state>" a line. <state> is current, behind (another version, or this
-# version built again since), or "unknown <why>". Returns 2, saying why on stdout, when docker did
-# not answer. A session is its dev container and its proxy's four; one behind makes it behind.
+# "session|<name>|<version>|<state>" a line. <state> is current, behind (its image is not the one
+# this version has, whatever the tag: what cmd-upgrade.sh goes by too, as a release can leave an
+# image the same under a new tag), or "unknown <why>". Returns 2, saying why on stdout, when docker
+# did not answer. A session is its dev container and its proxy's four; one behind makes it behind.
+# The git container's proxy left running alone is not the git container: that one is off.
 parts_versions() {
     local names out ids="" n image id kind who v st want
     names=$(docker ps --filter 'name=^/?aidc-' --format '{{.Names}}' 2>&1) \
@@ -58,7 +67,8 @@ parts_versions() {
     while IFS='|' read -r n image id; do
         n="${n#/}"
         case "$n" in
-            "$DK_GIT_CT"|"$DK_GIT_PROXY") kind=part who=git ;;
+            "$DK_GIT_PROXY") printf '%s\n' "$names" | grep -x "$DK_GIT_CT" >/dev/null || continue; kind=part who=git ;;
+            "$DK_GIT_CT") kind=part who=git ;;
             aidc-mcp) kind=part who=mcp ;;
             "$DK_BROKER_CT") kind=part who=broker ;;
             aidc-*-dev|aidc-*-squid|aidc-*-refresher|aidc-*-policy|aidc-*-audit)
@@ -69,20 +79,32 @@ parts_versions() {
             aidc/*:*) v="${image##*:}" ;;
             *) printf '%s|%s|?|unknown it runs %s\n' "$kind" "$who" "$image"; continue ;;
         esac
+        # This version's image of that kind, each asked once.
+        image="${image%:*}:${AIDC_VERSION_TAG}"
+        case "$ids" in
+            *"|${image}="*) want="${ids#*"|${image}="}"; want="${want%%|*}" ;;
+            *) want=$(docker image inspect -f '{{.Id}}' "$image" 2>/dev/null || true); ids="${ids}|${image}=${want}|" ;;
+        esac
         st=behind
-        if [ "$v" = "$AIDC_VERSION_TAG" ]; then
-            # Each image asked once.
-            case "$ids" in
-                *"|${image}="*) want="${ids#*"|${image}="}"; want="${want%%|*}" ;;
-                *) want=$(docker image inspect -f '{{.Id}}' "$image" 2>/dev/null || true); ids="${ids}|${image}=${want}|" ;;
-            esac
-            if [ -z "$want" ] || [ "$want" = "$id" ]; then st=current; else v="${v}, built again since"; fi
+        if [ "$want" = "$id" ]; then st=current v="$AIDC_VERSION_TAG"
+        elif [ "$v" = "$AIDC_VERSION_TAG" ]; then
+            # With no such image here (removed since), it still runs this version.
+            if [ -z "$want" ]; then st=current; else v="${v}, built again since"; fi
         fi
         printf '%s|%s|%s|%s\n' "$kind" "$who" "$v" "$st"
     done <<<"$out" | parts_merge
 }
 
 part_taint() { aidc_session_taint "$1"; }
-# parts_images_ready <part or session...>: each is built when it is missing, as its start does.
-parts_images_ready() { :; }
+# parts_images_ready <part or session...>: whether what these move onto is here, asked before
+# anything is restarted; says which image is missing when not. Only a session's: a part's start
+# builds its own when it is missing, a session's upgrade does not.
+parts_images_ready() {
+    local role missing=""
+    case " $* " in *" session:"*) ;; *) return 0 ;; esac
+    for role in dev-base $AIDC_PROXY_ROLES; do
+        docker image inspect "aidc/${role}:${AIDC_VERSION_TAG}" >/dev/null 2>&1 || missing="${missing} aidc/${role}:${AIDC_VERSION_TAG}"
+    done
+    [ -z "$missing" ] || { err "not built on this machine:${missing}"; return 1; }
+}
 session_roll() { bash "$AIDC_SCRIPTS/cmd-upgrade.sh" "$1" --yes; }

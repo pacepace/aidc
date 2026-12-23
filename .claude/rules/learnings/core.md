@@ -9,4 +9,5 @@
 
 ## Tests and the real host
 - Before a test runs the aidc CLI or a script that can reach docker or kubectl, put stubs first on PATH and refuse to run unless `command -v` finds the stubs, because a real docker on PATH once started a broker on the owner's host (2026-11-28).
-- When a test cleans up on a signal, make INT and TERM exit (`trap ... EXIT; trap 'exit 143' TERM`), and never run a suite under `timeout` or with an admin KUBECONFIG set, because a suite stopped by `timeout` deleted its stubs, ran on against the real docker, and logged the owner's git container out of GitHub (2026-12-23).
+- When a script traps INT or TERM to clean up, make the trap exit, because a test stopped by `timeout` deleted its stubs, ran on against the real docker and logged the owner's git container out (2026-12-23).
+- Never run a test suite under `timeout` or with an admin KUBECONFIG set, because what a stopped or unstubbed test reaches is then the live system (2026-12-23).

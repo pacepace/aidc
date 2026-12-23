@@ -28,7 +28,7 @@ cleanup() {
     for p in "${BG_PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" >/dev/null 2>&1; done
     rm -rf "$SCRATCH" 2>/dev/null || true
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$CFG"
 # docker and kubectl first on PATH are stubs, or the test refuses to run (tests/unit/lib/stub-tools.sh).
 # shellcheck source=lib/stub-tools.sh

@@ -37,7 +37,7 @@ cleanup() {
     [ -n "$watcher_pid" ] && kill "$watcher_pid" >/dev/null 2>&1
     rm -rf "$SCRATCH" 2>/dev/null || true
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 
 mkdir -p "$SRC" "$DEST"
 

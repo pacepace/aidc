@@ -12,7 +12,7 @@ AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SCRATCH="$AIDC_ROOT/tests/scratch/storage-check-$$"
 PASS=0
 FAIL=0
-trap 'rm -rf "$SCRATCH"' EXIT INT TERM
+trap 'rm -rf "$SCRATCH"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 BIN="$SCRATCH/bin" SYS="$SCRATCH/sys" H="$SCRATCH/home"
 mkdir -p "$BIN" "$SYS/class/block" "$SYS/fs/btrfs" "$H/.claude" "$SCRATCH/repo"
 : > "$SCRATCH/swaps"

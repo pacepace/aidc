@@ -40,7 +40,7 @@ ROLE_DEV = "dev"
 ROLE_POLICY = "policy"
 ROLE_AUDIT = "audit"
 
-#: The git agent's session name (`aidc git setup`; reserved on both backends). Its container
+#: The git agent's session name (`aidc git start`; reserved on both backends). Its container
 #: is the user's git container: trusted, with no sandbox proxy, policy or audit sidecar, and
 #: its Claude runs as the image's git user rather than vscode.
 GIT_SESSION = "git"

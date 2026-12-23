@@ -65,7 +65,7 @@ events on every pod start, so the MCP never reads a Claude's state from the one 
 session's hook writer keeps only the newest 200 events, and the MCP, whose mount is read-only,
 removes nothing (MCP-46). The
 claim is on the session class (a copy of what each home holds), made by the first `aidc create`
-or `aidc git setup` that needs it and never applied over (`kubernetes.transcripts_size`, default
+or `aidc git start` that needs it and never applied over (`kubernetes.transcripts_size`, default
 10Gi); it carries no session label, so `aidc kill` keeps a session's folder, as Docker keeps its.
 
 Sessions live in their user's namespace, named `<session>-*`, not one namespace each: every
@@ -108,7 +108,7 @@ verbs, which build their own git and gh command lines and refuse force pushes, p
 branches, non-merge merges and attribution (below). Wrapping `git` and `gh` behind option checks
 was built first and dropped: they accept too many spellings of too many options to fence.
 
-As built so far: `aidc git setup` runs it as a one-replica Deployment `git` in the user's
+As built so far: `aidc git start` runs it as a one-replica Deployment `git` in the user's
 namespace, from the `aidc/gitctl` image (git, a pinned and checksum-checked `gh`, Claude Code,
 tmux; no ssh client: pushes are HTTPS only), built in the cluster with the others. It runs as
 uid 2000 (its own group 2000; supplementary group 1000, the sessions', so it can work in their
@@ -117,7 +117,7 @@ service-account token, no service links. It
 mounts the user's disk at `/home/<user>` and its own home claim `git-home` (on the retained
 `storage_class`: it holds the user's secrets) at `/home/git`, seeded once from the image as a
 session's home is. It is 4Gi (`K8S_GIT_HOME_DEFAULT`), as its Claude Code updates itself there
-and keeps its last few versions at about 400 MB each; `aidc git setup` grows a smaller one where
+and keeps its last few versions at about 400 MB each; `aidc git start` grows a smaller one where
 the storage class allows it and never shrinks one. Its NetworkPolicy `git-egress` allows no ingress and egress to Quad9 DNS and
 public addresses only, the proxy's rule, and it resolves through Quad9 only. The user logs it
 in to GitHub with `aidc git login` (one `gh` login over HTTPS; no SSH key) and its Claude through
@@ -170,7 +170,7 @@ either. "Added" is not "gitrun holds a copy": the agent can ask gitrun for a cop
 `add-copy`, its own `gitctl clone`, `gitctl adopt` on an origin it set). It is the list of added
 repos, one owner/name a line, which only the user's machine writes: on Kubernetes the
 `git-repos` ConfigMap in the user's namespace (written by `aidc repo add|remove` and created
-empty by `aidc git setup` with the user's kubectl), mounted read-only at `/etc/aidc/git-repos`
+empty by `aidc git start` with the user's kubectl), mounted read-only at `/etc/aidc/git-repos`
 in the git container, whose pod, like every pod aidc makes, has no service account token; on
 Docker `~/.config/aidc/git-added/repos`, its folder bind-mounted `:ro` at the same path. gitrun
 refuses every verb that makes or uses a copy (`add-copy`, so `clone` and `adopt`, `fetch`,
@@ -247,7 +247,7 @@ hooks and fsmonitor off.
 Session requests (owner rulings 2026-11-24): a session's `gh` is a stand-in
 (`.devcontainer/gh-standin.sh`) that writes `pr create` (push included), `pr merge`, `pr view`,
 `pr list`, `aidc push` and `aidc fetch` as request files into `/home/<user>/.aidc/git-requests/requests/`
-(the git container's folder, made by `aidc git setup`; sessions may add files there but not
+(the git container's folder, made by `aidc git start`; sessions may add files there but not
 list it, and read results by id from `results/`), waits up to a minute and prints the result as
 gh would, "requested; waiting for approval" with the id when the request waits for the user,
 or that the git container has not taken it (exit 1) when it still sits in `requests/`. The
@@ -416,7 +416,7 @@ approve|deny|mode|push|pr|merge|protect` (Docker: `docker exec -u gitreq`; Kuber
 exec` into the git pod's own `gitreq` container, since kubectl exec cannot choose a user), or by
 the MCP server carrying out an orchestrator's answer the same way. The holder's settings (the
 request folder, the disk, the user's mode) come from a file mounted read-only
-(`/etc/aidc/git-settings/settings`: on Docker written by `aidc git setup` under
+(`/etc/aidc/git-settings/settings`: on Docker written by `aidc git start` under
 `~/.config/aidc/git-settings`, on Kubernetes the `git-settings` ConfigMap), since sudo drops the
 environment and nothing in the container may change a mode. On Docker the container's main
 process starts the watcher through its sudo rule (`AIDC_GIT_WATCH_HERE=1`); on Kubernetes the
@@ -490,7 +490,7 @@ container; sessions reach no API server, no other pod and no other container, so
 read it), which its gh stand-in sends with each request. Every mode decision is keyed on that
 token. The git container keeps, per session, the token's SHA-256 and the session's own mode
 (`default`, `rules` or `ask`): `aidc create` registers a new session (`git-requests register`,
-the token on stdin), `aidc git setup` registers every session there is and prunes the records of
+the token on stdin), `aidc git start` registers every session there is and prunes the records of
 sessions that are gone (`sync`), `aidc kill` forgets the session (`forget`), and `aidc git mode
 <session> <rules|ask|default>` (from the user's machine, which reads the token from the
 StatefulSet or the container) sets its own. A request carrying its session's recorded token runs
@@ -671,7 +671,7 @@ call needs a verb the Role lacks, or the Role grants one no call uses and no rea
 
 | Resource | Verbs | Used by |
 |---|---|---|
-| pods | get list watch create patch delete | status, taint, restart (delete), the repo folder pods (`aidc repo`, `aidc git setup`: apply, delete) |
+| pods | get list watch create patch delete | status, taint, restart (delete), the repo folder pods (`aidc repo`, `aidc git start`: apply, delete) |
 | pods/exec | create get | attach, kill, refresh, status, upgrade, the git container (exec is a websocket GET that API servers authorize as get or create) |
 | pods/log | get | logs, create and restart (the ready marker) |
 | pods/portforward | create | the tunnels (`aidc create --port`, `aidc proxy`) |
@@ -1501,7 +1501,7 @@ asked, the kill of what it left does.
 **Docker Engine 26 or later** mounts a volume subpath; on an older engine a session, and the git
 agent, keep today's way and `aidc create` says why.
 
-**The git agent** (`dk_git_start`, at `aidc git setup`): when the broker runs, or the git container
+**The git agent** (`dk_git_start`, at `aidc git start`): when the broker runs, or the git container
 it replaces already had it (once moved it stays, so its history follows), its Claude config dir is
 the folder `git` of `aidc-claude-config`, made as root (owner 2000, group 1000, 0770: the broker
 writes the credentials as group 1000, of which the git user is a member) and filled once, as the

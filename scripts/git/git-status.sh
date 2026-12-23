@@ -49,7 +49,7 @@ if [ "$GB_UP" = 1 ]; then
     case "$n" in
         0) waiting="none" ;;
         [1-9]*) waiting="${n} waiting for your approval (aidc git requests)" ;;
-        *) [ -z "$why" ] || waiting="NOT TAKEN: the request watcher cannot use its request folder: ${why#git-requests: } (aidc git setup makes it again)" ;;
+        *) [ -z "$why" ] || waiting="NOT TAKEN: the request watcher cannot use its request folder: ${why#git-requests: } (aidc git start makes it again)" ;;
     esac
 fi
 copies=$(printf '%s\n' "$out" | sed -n 's/^storage-copies //p')

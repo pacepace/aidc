@@ -887,7 +887,7 @@ if [ -n "$GIT_USER_NAME" ] && [ -n "$GIT_USER_EMAIL" ]; then
 else
     info "git identity: NOT bridged (set host's git config --global user.name and user.email)"
 fi
-# The git container (aidc git setup, scripts/docker/lib.sh). Every session gets its own random
+# The git container (aidc git start, scripts/docker/lib.sh). Every session gets its own random
 # token: its gh stand-in sends it with each request, so a git mode the user gives this session
 # (aidc git mode) applies to its requests alone. Only its dev container holds it. When the git
 # container is set up, the session also gets its request folder (the aidc-git-requests volume,
@@ -903,7 +903,7 @@ if docker volume inspect aidc-git-requests >/dev/null 2>&1; then
     external: true"
     info "git container: requests go to ${GIT_REQUESTS_PATH} (gh pr create asks it)"
 else
-    info "git container: none set up (aidc git setup); this session cannot ask for pushes"
+    info "git container: none set up (aidc git start); this session cannot ask for pushes"
 fi
 export GIT_TOKEN GIT_REQUESTS_PATH GIT_REQUESTS_MOUNT GIT_REQUESTS_VOLUME_DECL
 export TAINT_RESPONSE="$AIDC_TAINT_RESPONSE"
@@ -1307,13 +1307,13 @@ aidc_fix_host_owner "$AUDIT_DIR"
 # The git container keys this session's git mode on its token (git-requests register: the
 # user's mode until `aidc git mode` gives it its own; a session made again under an old name
 # starts afresh). Without it, the session's requests wait for the user's approval in every mode,
-# until aidc git setup registers it.
+# until aidc git start registers it.
 if [ -n "$GIT_REQUESTS_PATH" ]; then
     if [ "$(docker inspect -f '{{.State.Running}}' "$DK_GIT_CT" 2>/dev/null)" = true ] \
             && printf '%s\n' "$GIT_TOKEN" | docker exec -i -u gitreq -e HOME=/var/lib/gitctl/gitreq "$DK_GIT_CT" git-requests register "$NAME" >/dev/null 2>&1; then
         info "git container: session ${NAME} registered (your git mode applies to it)"
     else
-        info "git container: not running, so ${NAME} is not registered yet: its requests wait for your approval until aidc git setup"
+        info "git container: not running, so ${NAME} is not registered yet: its requests wait for your approval until aidc git start"
     fi
 fi
 

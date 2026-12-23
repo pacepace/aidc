@@ -267,7 +267,7 @@ fi
 
 case "${BACKEND:-docker}" in
     docker)
-        # The git agent is a session named git on Docker too, managed by `aidc git setup`:
+        # The git agent is a session named git on Docker too, managed by `aidc git start`:
         # attach and status go to its own scripts, and nothing may stop or rebuild it as a
         # session (logs work as for any session).
         if aidc_is_git_session "${1:-}"; then

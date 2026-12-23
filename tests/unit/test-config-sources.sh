@@ -39,7 +39,7 @@ AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SCRATCH="$AIDC_ROOT/tests/scratch/config-sources-$$"
 PASS=0
 FAIL=0
-trap 'rm -rf "$SCRATCH"' EXIT INT TERM
+trap 'rm -rf "$SCRATCH"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH/host/.config/aidc" "$SCRATCH/mount" "$SCRATCH/empty" "$SCRATCH/container" \
          "$SCRATCH/bin"
 # docker and kubectl first on PATH are stubs, or the test refuses to run; the inner shells' bare

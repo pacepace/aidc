@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # desc: Your git container (holds your GitHub login; pushes and opens PRs for sessions).
 #
-# Usage: aidc git <setup|login|logout|attach|status|log|push|pr|merge|tidy|protect|requests|approve|deny|mode>
+# Usage: aidc git <start|stop|login|logout|attach|status|log|push|pr|merge|tidy|protect|requests|approve|deny|mode>
 #
 # Sessions cannot push; one git container per user does, on either backend, with one design
 # (docs/design-12-kubernetes.md, "Git"). Each subcommand is one script, scripts/git/git-<name>.sh,
 # for both backends: it reaches the git container through its backend's small interface (the
-# gb_* functions of scripts/docker/lib.sh and scripts/k8s/lib.sh). Only setup, which makes the
+# gb_* functions of scripts/docker/lib.sh and scripts/k8s/lib.sh). Only start, which makes the
 # container, is per backend (scripts/<backend>/git-setup.sh). The backend is the one every
 # command defaults to (lib/git-common.sh, aidc_default_backend: --backend, the config's
 # top-level backend:, else Docker).
@@ -19,12 +19,14 @@ usage() {
     cat <<'USAGE'
 aidc git <subcommand>
 
-  setup    Start your git container: in a cluster, in your namespace of the `kubernetes:`
+  start    Start your git container (`setup`, its older name, still works): in a cluster, in your namespace of the `kubernetes:`
            config (after `aidc user add`); on Docker, beside your sessions (container
            aidc-git-dev, behind its own proxy that reaches public addresses only). Also its
            request folder, which sessions hand requests to. It is the only thing that
            pushes, and it keeps your GitHub login where its agent cannot read it. Safe to run
-           again; it restarts the container so it runs the current image.
+           again: it restarts the container. aidc upgrade git moves a running one to a new
+           aidc version.
+  stop     Turn it off. Its GitHub login, repos and waiting requests are kept.
   login    Log it in to GitHub as you: a one-time code you approve in your browser. Its
            commits then show as you (your GitHub name; your public email, else GitHub's
            noreply address for your account). logout removes both.

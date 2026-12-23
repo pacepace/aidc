@@ -56,7 +56,7 @@ git -C "$P" switch -q -c feat && git -C "$P" -c user.name=T -c user.email=t@exam
 
 # The home seeded from the image, its Claude set up as a user's would be (first-run screens
 # done, this folder trusted, the test key accepted), and the transcript mirror the agent's, as
-# aidc git setup makes them.
+# aidc git start makes them.
 KEY=sk-ant-api03-test-only-000000000000000000000000
 docker run --rm --network none -u 0:0 -v "${N}-home:/home/git" -v "${N}-tr:/t" --entrypoint /bin/sh "$IMG" -c \
     "chown 2000:2000 /t && chmod 0750 /t && printf '%s' '{\"hasCompletedOnboarding\":true,\"customApiKeyResponses\":{\"approved\":[\"${KEY: -20}\"],\"rejected\":[]},\"projects\":{\"/home/git/work\":{\"hasTrustDialogAccepted\":true}}}' > /home/git/.claude.json && chown 2000:2000 /home/git/.claude.json" \

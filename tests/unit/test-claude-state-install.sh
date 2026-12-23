@@ -20,7 +20,7 @@ CFG="$HOMEDIR/.claude"
 PASS=0
 FAIL=0
 cleanup() { rm -rf "$SCRATCH" 2>/dev/null || true; }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$CFG"
 
 assert() {

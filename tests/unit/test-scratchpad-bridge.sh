@@ -40,7 +40,7 @@ PASS=0
 FAIL=0
 
 cleanup() { rm -rf "$SCRATCH" 2>/dev/null || true; }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 
 mkdir -p "$SCRATCH"
 # docker and kubectl first on PATH are stubs, or the test refuses to run (tests/unit/lib/stub-tools.sh).

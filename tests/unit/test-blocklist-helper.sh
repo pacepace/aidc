@@ -20,7 +20,7 @@ HELPER="$AIDC_ROOT/proxy/squid/aidc-blocklist-helper.pl"
 SCRATCH="$AIDC_ROOT/tests/scratch/blocklist-helper-$$"
 PASS=0
 FAIL=0
-trap 'rm -rf "$SCRATCH"' EXIT INT TERM
+trap 'rm -rf "$SCRATCH"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH"
 
 eq() {

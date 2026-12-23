@@ -84,7 +84,7 @@ left() { [ -z "$LEFT" ] || printf 'Left as they are:\n%s' "$LEFT" >&2; }
 if [ -z "$TODO" ]; then
     left
     [ "$FAILED" = 0 ] || exit 1
-    info "everything else that runs is on aidc ${AIDC_VERSION_TAG}"
+    info "everything${LEFT:+ else} that runs is on aidc ${AIDC_VERSION_TAG}"
     exit 0
 fi
 TODO=$(printf '%s' "$TODO" | sort)   # "part" sorts before "session"

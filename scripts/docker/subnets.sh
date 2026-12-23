@@ -14,7 +14,7 @@
 # daemon may be another machine's, or Docker Desktop's VM, and this shell's own routes say nothing
 # about it.
 #
-# Sourced by scripts/docker/broker.sh (and through it by aidc create and aidc git setup) and by
+# Sourced by scripts/docker/broker.sh (and through it by aidc create and aidc git start) and by
 # aidc upgrade. Sources the shared libraries itself; its functions report their own failures (on
 # stderr) and return non-zero, never die.
 

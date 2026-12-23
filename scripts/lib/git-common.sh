@@ -97,7 +97,7 @@ aidc_rebuild_advice() {
     else
         printf '%s\n' "aidc rebuild                 # the cluster's images at the new version (a cluster user: whether they are there)"
     fi
-    printf '%s\n' "aidc upgrade <session>       # per running session"
+    printf '%s\n' "aidc upgrade --all           # then everything that runs onto it (it lists them and asks)"
 }
 
 # aidc_printable: stdin to stdout without control characters other than tab and newline (an

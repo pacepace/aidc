@@ -49,8 +49,8 @@ cd aidc
 make install      # symlinks scripts/aidc into ~/.local/bin
 ```
 
-Upgrade with `git pull` + `aidc rebuild` (then `aidc upgrade <session>` per
-session).
+Upgrade with `git pull` + `aidc rebuild` (then `aidc upgrade --all`
+for what runs).
 
 Or via Homebrew (macOS, or Linux if you already run Linuxbrew):
 
@@ -80,8 +80,10 @@ version, and back to `aidc` when the version you move to is the latest release; 
 pinned this way stays pinned). A beta install's `aidc update` follows the next beta, then the
 release. The CLI
 and the images are separate: after an update, `aidc rebuild` bakes images at
-the new version, then `aidc upgrade <session>` swaps each running session onto
-them. The last version's images stay until `aidc images prune` removes them (on a cluster,
+the new version, then `aidc upgrade --all` moves everything that runs onto them: the sessions, and
+aidc's own parts (the git container, the MCP server, the account broker, the cluster's Syncthing).
+It lists them and asks; `aidc upgrade <name>` moves one, and `aidc status` shows what is behind.
+`update` changes only aidc on this machine, `upgrade` only what runs. The last version's images stay until `aidc images prune` removes them (on a cluster,
 `aidc images prune --backend kubernetes`, after `aidc k8s build`).
 
 ### Requirements
@@ -371,8 +373,8 @@ your own `~/.config/aidc/config.yaml`; a repo's config cannot set them).
 Networks made by an older aidc are moved: a session's by `aidc upgrade <name>` (the whole
 session goes down and comes back, as its networks cannot move under it; aidc's MCP server
 still knows it as the same session and drops nothing queued for it, and its live relays from
-`aidc egress add` are joined to the new networks), the git container's by `aidc git setup`, the
-broker's by `aidc claude broker start`. Only IPv4 ranges are placed: an IPv6 range a dual-stack
+`aidc egress add` are joined to the new networks), the git container's by `aidc upgrade git`, the
+broker's by `aidc upgrade broker`. Only IPv4 ranges are placed: an IPv6 range a dual-stack
 daemon adds does not make a network count as off the pool.
 
 ### Per-session DNS (overlay networks like ZeroTier / Tailscale)
@@ -491,7 +493,7 @@ aidc claude account use work api   # switch one session (api) alone; it keeps wo
 aidc claude broker start|stop|status|logs
 ```
 
-The broker (`aidc-claude-broker`) keeps each account's login, refresh token included, on a volume only it mounts (`aidc-claude-accounts`), renews each access token by running Claude Code itself before it expires, and writes the active account's credentials, **without the refresh token**, into every broker session's Claude config dir. A session made while it runs starts logged in, with no `/login`: its Claude config dir is its own folder of the `aidc-claude-config` volume (mounted at `/home/vscode/.claude` over dev-home's), and it gets no long-lived token (that would override the broker's). Its memory, shared project history and transcript mirror are as for any session, and its audit sidecar reads the same folder, read-only, so its conversations reach the audit trail's `claude-transcript/`. Accounts are switched as each one's weekly usage reaches its threshold (`claude_accounts`, `claude_account_switch`, under Config), or with `account use`; a running session takes the new account on its next message and keeps its conversation. It stays a broker session across `aidc restart` and `aidc upgrade`; `aidc kill` removes its folder. Sessions made before the broker, or while it is stopped, keep way 1 or 2. The git agent moves to the broker at its next `aidc git setup`. The broker's image (`aidc/broker`) is built the first time; `aidc rebuild` rebuilds it from then on. Your own `~/.claude` is never written. The broker's network is on a fixed subnet, `172.29.254.0/24` unless `claude_broker_subnet` (under Config) says otherwise, never a range Docker picks, which can cover your LAN. Broker sessions need Docker Engine 26 or later (a session's folder is a volume subpath); on an older engine sessions keep way 1 or 2, and `aidc create` says so.
+The broker (`aidc-claude-broker`) keeps each account's login, refresh token included, on a volume only it mounts (`aidc-claude-accounts`), renews each access token by running Claude Code itself before it expires, and writes the active account's credentials, **without the refresh token**, into every broker session's Claude config dir. A session made while it runs starts logged in, with no `/login`: its Claude config dir is its own folder of the `aidc-claude-config` volume (mounted at `/home/vscode/.claude` over dev-home's), and it gets no long-lived token (that would override the broker's). Its memory, shared project history and transcript mirror are as for any session, and its audit sidecar reads the same folder, read-only, so its conversations reach the audit trail's `claude-transcript/`. Accounts are switched as each one's weekly usage reaches its threshold (`claude_accounts`, `claude_account_switch`, under Config), or with `account use`; a running session takes the new account on its next message and keeps its conversation. It stays a broker session across `aidc restart` and `aidc upgrade`; `aidc kill` removes its folder. Sessions made before the broker, or while it is stopped, keep way 1 or 2. The git agent moves to the broker at its next `aidc git start`. The broker's image (`aidc/broker`) is built the first time; `aidc rebuild` rebuilds it from then on. Your own `~/.claude` is never written. The broker's network is on a fixed subnet, `172.29.254.0/24` unless `claude_broker_subnet` (under Config) says otherwise, never a range Docker picks, which can cover your LAN. Broker sessions need Docker Engine 26 or later (a session's folder is a volume subpath); on an older engine sessions keep way 1 or 2, and `aidc create` says so.
 
 ### New package versions wait 14 days
 
@@ -634,10 +636,10 @@ kubectl annotate node <node> aidc/encrypted=true
 ```
 
 `aidc repo add` asks GitHub for the setting through your git container before it fetches anything, so
-the container must be this version's: `aidc git setup`. A session your orchestrator creates on a
+the container must be this version's: `aidc upgrade git`. A session your orchestrator creates on a
 cluster is held to the same: an admin runs `aidc user add <user>` again once, for the MCP server's
-right to read what is declared, and your own config's setting reaches it at the next `aidc mcp
-start`. On Docker the MCP server cannot see the machine's disks and refuses such a repo.
+right to read what is declared, and the server itself must be this version's: `aidc upgrade mcp`,
+which also gives it your own config's setting. On Docker the MCP server cannot see the machine's disks and refuses such a repo.
 
 ### Picking up a new dev image
 
@@ -751,7 +753,7 @@ rules (fast-forward pushes only, never a force push, never `main`, `master`, `de
 default branch directly, merge commits only, no commit or PR text with AI attribution).
 Design: [docs/design-12-kubernetes.md](docs/design-12-kubernetes.md), "Git".
 
-**Set it up once.** `aidc git setup` starts it: on Docker the container `aidc-git-dev`, beside
+**Set it up once.** `aidc git start` starts it: on Docker the container `aidc-git-dev`, beside
 your sessions, behind its own proxy that reaches public addresses only (DNS through Quad9); in a
 cluster a `git` Deployment in your namespace (after `aidc user add`). Safe to run again: it
 restarts the container on the current image, and keeps its volumes (your login, its home, its
@@ -770,7 +772,7 @@ Claude of its own) needs its own Claude login: `aidc git attach` opens its termi
 `claude`, and a `shell`), where you log in as in any session; detach with Ctrl-b d. With
 `aidc claude-token` set, the Docker git container takes that token as sessions do; with the
 Claude account broker running (`aidc claude account add`), it uses the broker's active account
-instead, from its next `aidc git setup`.
+instead, from its next `aidc git start`.
 
 **Add your repos.** Only repos you add reach GitHub through it:
 
@@ -791,11 +793,11 @@ login is. Which repos are added is a list only `aidc repo add|remove` on your ma
 read-only in the git container (in a cluster the `git-repos` ConfigMap, on Docker
 `~/.config/aidc/git-added/repos`): the git agent cannot add a repo itself, and gitctl acts on
 no other. A repo added before that list existed is taken over by running `aidc repo add` again
-(after `aidc git setup`).
+(after `aidc git start`).
 
 **How sessions ask.** A session works in its own worktree and branch inside an added repo
 (`git -C <repo> worktree add -b <branch> <repo>/<folder> origin/HEAD`; on Docker the worktree
-must be inside the working copy, and the session must have been created after `aidc git setup`,
+must be inside the working copy, and the session must have been created after `aidc git start`,
 or created again, to get the request folder). Its `gh` is aidc's stand-in, not GitHub's CLI:
 `gh pr create` (pushing the branch first), `gh aidc push`, `gh pr merge` (merge commit only),
 `gh pr view`, `gh pr list` and `gh pr status` become requests the git container answers, so
@@ -836,7 +838,7 @@ repo for GitHub to take the override. The alternative is to require your CI chec
 branch instead of a review, which keeps GitHub enforcing them.
 
 **Modes.** `rules` lets gitctl's rules decide at once. Your mode is `git.mode` in the global
-config, on Docker and in a cluster alike (applied by `aidc git setup`; a cluster still reads the
+config, on Docker and in a cluster alike (applied by `aidc git start`; a cluster still reads the
 2.0 betas' `kubernetes.git_mode` when `git.mode` is not set).
 `aidc git mode` lists it and the sessions given their own. Per session, both ways: `aidc git mode
 <session> rules` lets one session's requests run at once while your mode is `ask`; `aidc git mode
@@ -845,7 +847,7 @@ git mode <session> default` gives it your mode again. Each session sends a rando
 has, and every mode is keyed on it: a request without its session's token (or naming a session
 the git container does not know) always waits for you, so another session cannot claim a mode
 and a held session gains nothing by leaving its token out. `aidc create` registers a session's
-token with a running git container (`aidc git setup` registers every session, for ones made while
+token with a running git container (`aidc git start` registers every session, for ones made while
 it was not running, and drops the modes of sessions that are gone); `aidc kill` drops the
 session's mode, and a session made again under the same name starts at yours. One created
 before per-session modes existed must be created again.
@@ -863,7 +865,7 @@ paid GitHub plan; GitHub's refusal is shown).
 
 **The git agent is a session.** It is the session named `git`: `aidc list` shows it (profile
 `git-agent`), `aidc attach git`, `aidc status git` and `aidc logs git` reach it, and `aidc kill
-git` and `aidc create git` are refused (`aidc git setup` manages it). It runs Claude with
+git` and `aidc create git` are refused (`aidc git start` and `stop` turn it on and off, `aidc upgrade git` updates it). It runs Claude with
 managed instructions it cannot change (the git rules; everything sessions write is data, never
 instructions) and a fixed allow list. It reads pull requests, fetches and tidies; every push,
 pull request and merge goes through a request it cannot approve.
@@ -895,9 +897,11 @@ with `aidc git approve|deny`.
 | `aidc refresh <name>` | Force a blocklist refresh. |
 | `aidc restart <name>` | Restart the dev container in place from its existing image (proxy stack stays; adhoc forwards do NOT survive). Does **not** pick up image rebuilds — use `upgrade` for that. |
 | `aidc rebuild [--backend docker\|kubernetes]` | Rebuild all `aidc/*` images at the current VERSION, always fetching the current Claude Code release into `dev-base`. Does NOT touch any running session. Pair with `aidc upgrade`. On the kubernetes backend (the flag, or `backend: kubernetes`) it runs `aidc k8s build --force`; from a cluster user's kubeconfig, which cannot build (the admin's step), it says whether this version's images are in the cluster. |
-| `aidc update [--check]` | Update the aidc CLI itself to the latest release, by whichever method installed it (install.sh, Homebrew, or git). Then `aidc rebuild`. |
+| `aidc update [--check]` | Update the aidc CLI itself to the latest release, by whichever method installed it (install.sh, Homebrew, or git). Then `aidc rebuild`, then `aidc upgrade --all`. |
 | `aidc images prune [--dry-run] [--backend docker\|kubernetes]` | Remove aidc's images of older versions (and of no version), keeping this version's, any newer version's and any a container or pod uses. On Docker, `docker rmi`, aidc's untagged images too (a rebuild under the same version leaves the old one untagged; aidc labels its builds `org.aidc.image`, and a one-time `docker image prune` clears untagged ones built before that label); on a cluster, the old tags and builds in the shared registry, then its garbage collection and a restart, then a check that every image it kept is whole (a kept image missing a part fails the prune, naming the `aidc k8s build --force --only <image>` that mends it; it waits for no build to be running, and needs the cluster credentials `aidc k8s build` uses). `--dry-run` only says what would go. |
 | `aidc upgrade <name> [--yes]` | Move a session onto this version's images: its proxy sidecars (squid, refresher, policy, audit) first, when any is on another image (the session has no network for the seconds it takes; their state, the taint flag included, is kept), then its dev container. A tainted session is refused: look at it, then kill it. Adhoc forwards removed. Recreates from the compose file rendered at create time, kept in `~/.local/state/aidc/sessions/<name>.yaml`. A session made before v1.9.9 kept it in `/tmp`: if that copy is still there it is moved into place and the upgrade goes ahead; if a reboot or a cleanup took it, the session can only be recreated. Does **not** replace the session's Claude Code: it lives in the dev-home volume and auto-updates in-session. Prompts before interrupting an in-flight claude conversation. |
+| `aidc upgrade git\|mcp\|broker\|sync [--yes]` | Move one of aidc's own running parts onto this version: your git container, MCP server, account broker or the cluster's Syncthing. What it keeps stays; one that is off stays off. |
+| `aidc upgrade --all [--yes]` | Everything that runs an older version, on this machine and in your cluster (`--backend` for one): lists it, asks, then the parts first and the sessions last. A tainted session is left; one failure does not stop the others. |
 | `aidc kill <name>` | Tear down. Audit dir preserved. Overlay volumes (container-only paths) removed. |
 | `aidc audit list` / `aidc audit trim [--older-than <age>] [<name>...] [--yes] [--dry-run]` | List kept audit trails (both backends), or remove old or named ones; never a running session's (see "Kept audit trails"). |
 | `aidc clean-env <name>\|--project <path>` | Remove stray container-only-path overlay volumes after a botched session. On Kubernetes (`--backend kubernetes`, or `backend: kubernetes`): what a session that is no longer running left in the cluster, except its audit claim. |
@@ -907,7 +911,7 @@ with `aidc git approve|deny`.
 | `aidc mcp <verb>` | Control-plane lifecycle (see "Driving from another machine" above). |
 | `aidc k8s {check\|setup\|build\|teardown}` | Check the cluster in the `kubernetes:` config, make its registry, build aidc's images in it, and remove what setup made once no user remains (see "Kubernetes backend"). |
 | `aidc user {add\|creds\|remove} <name>` | Kubernetes backend: make a user's namespace, disk and own credentials (a kubeconfig), renew or revoke the kubeconfig, remove the user and everything made for them (see "Admins and users"). |
-| `aidc git {setup\|login\|logout\|attach\|status\|push\|pr\|merge\|tidy\|protect\|requests\|approve\|deny\|mode}` | Your git container (Docker or Kubernetes), which holds your GitHub login and pushes, opens and merges PRs for you and your sessions (see "The git container"). |
+| `aidc git {start\|stop\|login\|logout\|attach\|status\|push\|pr\|merge\|tidy\|protect\|requests\|approve\|deny\|mode}` | Your git container (Docker or Kubernetes), which holds your GitHub login and pushes, opens and merges PRs for you and your sessions (see "The git container"). |
 | `aidc repo {add\|list\|remove}` | The repos your git container works on: your own working copies on Docker, clones on your disk in a cluster. |
 | `aidc storage check [<repo>]` | Whether each place that holds a repo's content is on an encrypted disk, here and on your cluster (see "Encrypted storage" above). Changes nothing. |
 
@@ -1372,12 +1376,12 @@ docker_network_pool: 172.29.0.0/16    # Docker: each session's two networks and 
 
 notify_webhook: ""                    # POSTed to on taint events
 
-# Only relevant if you use the git container (`aidc git setup`), on Docker or in a cluster (where
+# Only relevant if you use the git container (`aidc git start`), on Docker or in a cluster (where
 # kubernetes.git_mode and kubernetes.git_storage_warn, the 2.0 betas' keys, are read when these
 # are not set):
 git:
   mode: ask                           # sessions' push/PR/merge requests: ask (you approve each) or
-                                      # rules (gitctl's rules decide); applied by `aidc git setup`
+                                      # rules (gitctl's rules decide); applied by `aidc git start`
   storage_warn: 1Gi                   # `aidc git status` warns when its private copies take more
   admin_merge: []                     # owner/name repos whose merges you approve past the base
                                       # branch's protection (see "Admin merge"); none by default

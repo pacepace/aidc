@@ -41,7 +41,7 @@ done
 [ -n "$NAME" ] || { usage >&2; exit 2; }
 validate_session_name "$NAME"
 k8s_require || exit 1
-k8s_is_git_session "$NAME" && die "git is your git agent (the git container); aidc git setup manages it"
+k8s_is_git_session "$NAME" && die "git is your git agent (the git container); it has no overlay volumes"
 ns=$(k8s_user_ns "$AIDC_K8S_USER")
 sel="aidc/session=${NAME}"
 rc=0

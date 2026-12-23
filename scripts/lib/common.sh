@@ -288,7 +288,7 @@ require_cmd() {
 # the slowest. broker (the user's Claude account broker) is built by `aidc k8s build` for a
 # cluster, and on Docker by `aidc claude account add|broker start` when missing; `aidc rebuild`
 # builds it only where the broker is set up here (its accounts' volume exists). gitctl (the git container) is built by `aidc k8s build` for a
-# cluster, and on Docker by `aidc git setup` when missing; `aidc rebuild` builds it
+# cluster, and on Docker by `aidc git start` when missing; `aidc rebuild` builds it
 # only where a Docker git container is set up. Used by:
 #   - cmd-rebuild.sh (iterates every Docker row; force rebuild of each)
 #   - k8s/k8s-build.sh (builds every row in the cluster)

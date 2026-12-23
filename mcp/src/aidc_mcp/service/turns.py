@@ -410,8 +410,8 @@ def outdated_remedy(name: str) -> str:
     """What makes an outdated session report hook events: a session is created again; the
     git agent, which `aidc kill` refuses, runs a rebuilt image (its hooks are in it)."""
     if backend.is_git_session(name):
-        return ("It is the git agent: rebuild its image and set it up again "
-                "(aidc rebuild, then aidc git setup).")
+        return ("It is the git agent: rebuild its image and move it onto it "
+                "(aidc rebuild, then aidc upgrade git).")
     return "Kill it and create it again (aidc kill, then aidc create)."
 
 

@@ -85,4 +85,4 @@ info "${USER_NAME} is set up in ${ns}. They add their own GitHub login (aidc git
 
 bash "$AIDC_SCRIPTS/k8s/user-creds.sh" "$USER_NAME" ${CREDS_ARGS[@]+"${CREDS_ARGS[@]}"}
 # Optional: a user who never pushes from the cluster needs no git container.
-info "next, for pushes and PRs: ${USER_NAME} runs \`aidc git setup\` (with kubernetes.user: ${USER_NAME}), then \`aidc git attach\` to log in"
+info "next, for pushes and PRs: ${USER_NAME} runs \`aidc git start\` (with kubernetes.user: ${USER_NAME}), then \`aidc git attach\` to log in"

@@ -21,7 +21,7 @@ cleanup() {
     pkill -f "tunnel-supervisor.sh aidc-u-alice" 2>/dev/null || true
     rm -rf "$SCRATCH"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH/bin" "$SCRATCH/home/.config/aidc" "$SCRATCH/state"
 
 for t in yq jq; do

@@ -19,7 +19,7 @@ AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SCRATCH="$AIDC_ROOT/tests/scratch/docker-broker-$$"
 PASS=0
 FAIL=0
-trap 'rm -rf "$SCRATCH"' EXIT INT TERM
+trap 'rm -rf "$SCRATCH"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH/bin" "$SCRATCH/home/.config/aidc"
 
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not installed"; exit 0; }
@@ -453,7 +453,7 @@ assert_has "...filled once as the agent, with no capabilities, from its home's C
 assert_has "...its history included, once" ".aidc-seeded" "$(calls)"
 # Run the fill for real (GNU tar, as the gitctl image's) on scratch folders: the 0770 the root
 # step gave the folder survives, or the broker (group 1000) cannot write the agent's credentials
-# ("mktemp: Permission denied") until the next aidc git setup; a home's .claude is 0755.
+# ("mktemp: Permission denied") until the next aidc git start; a home's .claude is 0755.
 sd="$SCRATCH/seedrun"; mkdir -p "$sd/seed/.claude" "$sd/own"; chmod 0755 "$sd/seed/.claude"; chmod 0770 "$sd/own"
 : > "$sd/seed/.claude/history.jsonl"
 ( AIDC_SCRIPTS="$AIDC_ROOT/scripts"

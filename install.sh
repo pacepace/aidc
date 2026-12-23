@@ -155,6 +155,17 @@ do_install() { # tag
     check_runtime_deps
 }
 
+# folders_in_use: what containers here mount, one path a line, stopped ones too (they start again
+# with the machine). aidc's MCP server on Docker runs the CLI from its version's folder: removed
+# under it, it can create no session. Returns 1 when Docker is here and does not answer.
+folders_in_use() {
+    command -v docker >/dev/null 2>&1 || return 0
+    ids="$(docker ps -aq 2>/dev/null)" || return 1
+    [ -n "$ids" ] || return 0
+    # shellcheck disable=SC2086  # one id each
+    docker inspect --format '{{range .Mounts}}{{println .Source}}{{end}}' $ids 2>/dev/null
+}
+
 do_prune() {
     current=""
     if [ -L "${BIN_DIR}/aidc" ]; then
@@ -162,8 +173,16 @@ do_prune() {
         current="$(readlink "${BIN_DIR}/aidc")"
     fi
     [ -d "$SHARE_DIR" ] || { info "nothing installed under ${SHARE_DIR}."; return 0; }
+    in_use="$(folders_in_use)" || {
+        info "keeping the older versions: Docker did not say whether a container runs from one"
+        return 0
+    }
     for dir in "${SHARE_DIR}"/aidc-*; do
         [ -d "$dir" ] || continue
+        if printf '%s\n' "$in_use" | grep -Fx "$dir" >/dev/null; then
+            info "keeping  $dir (a running part uses it, until aidc upgrade --all; the next update removes it)"
+            continue
+        fi
         case "$current" in
             "$dir"/*) info "keeping  $dir (current)" ;;
             *) rm -rf "$dir"; info "removed  $dir" ;;

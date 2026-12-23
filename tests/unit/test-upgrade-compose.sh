@@ -23,7 +23,7 @@ SCRATCH="$AIDC_ROOT/tests/scratch/upgrade-compose-unit-$$"
 PASS=0
 FAIL=0
 cleanup() { rm -rf "$SCRATCH" "$SCRATCH-bin" 2>/dev/null || true; }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH"
 # docker and kubectl are stubs first on PATH, or the test refuses to run. Their folder is beside
 # $SCRATCH, not in it: the cases count what $SCRATCH holds.

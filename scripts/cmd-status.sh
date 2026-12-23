@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# desc: Show overall or per-session status.
+# desc: Show every session and what runs an older version, or one session in detail.
 #
 # Usage: aidc status [<name>]
 #

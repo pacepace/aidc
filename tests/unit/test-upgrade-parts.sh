@@ -14,7 +14,7 @@ REAL_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SCRATCH="$REAL_ROOT/tests/scratch/upgrade-parts-$$"
 PASS=0
 FAIL=0
-trap 'rm -rf "$SCRATCH"' EXIT INT TERM
+trap 'rm -rf "$SCRATCH"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH/bin" "$SCRATCH/home/.config/aidc" "$SCRATCH/root"
 pass() { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 fail() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
@@ -198,6 +198,10 @@ config kubernetes
 aidc git stop; assert_eq "cluster: its Deployment goes" 0 "$rc"
 assert_has "...with its policies" "delete deployment,networkpolicy -l app=git" "$(cat "$LOG")"
 assert_eq "...and no claim or secret" "" "$(grep 'delete' "$LOG" | grep -E 'pvc|persistentvolume|secret')"
+
+echo "=== one name for it in every message ==="
+old=$(cd "$REAL_ROOT" && grep -rnE 'aidc git setup' scripts gitctl .devcontainer proxy mcp/src)
+assert_eq "no message sends anyone to the older name" "" "$old"
 
 echo
 echo "upgrade-parts: $PASS passed, $FAIL failed"

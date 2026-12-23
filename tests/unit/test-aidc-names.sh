@@ -19,7 +19,7 @@ cleanup() {
     for f in "$SCRATCH"/pids/*; do [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null; done
     rm -rf "$SCRATCH"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH/bin" "$SCRATCH/names/relay" "$SCRATCH/tmp" "$SCRATCH/pids" "$SCRATCH/runs"
 # docker and kubectl first on PATH are stubs (this test runs neither), or it refuses to run.
 # shellcheck source=lib/stub-tools.sh

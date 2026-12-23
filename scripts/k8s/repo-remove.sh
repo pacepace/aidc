@@ -38,7 +38,7 @@ rc=0
 pod=$(k8s_git_pod "$ns") || rc=$?
 case "$rc" in
     0) ;;
-    1) die "no running git container in ${ns}: run \`aidc git setup\` first" ;;
+    1) die "no running git container in ${ns}: run \`aidc git start\` first" ;;
     *) die "cannot reach the git container: the cluster did not answer: ${pod#unknown }" ;;
 esac
 

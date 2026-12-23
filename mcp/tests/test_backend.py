@@ -153,7 +153,7 @@ def test_a_missing_container_is_told_from_a_failure_inside_it(stderr, missing):
 
 
 def test_the_git_agents_session_user_is_its_git_user():
-    """The git agent (`aidc git setup`) is a session named git whose tmux and Claude run as the
+    """The git agent (`aidc git start`) is a session named git whose tmux and Claude run as the
     git container's git user: the session tools, which ask for vscode, reach it as any
     session's. Any other user, and every other session, is left as asked."""
     git = backend.target(backend.GIT_SESSION)

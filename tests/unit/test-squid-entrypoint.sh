@@ -20,7 +20,7 @@ ENTRY="$AIDC_ROOT/proxy/squid/aidc-entrypoint.sh"
 SCRATCH="$AIDC_ROOT/tests/scratch/squid-entry-$$"
 PASS=0
 FAIL=0
-trap 'rm -rf "$SCRATCH"' EXIT INT TERM
+trap 'rm -rf "$SCRATCH"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH"
 
 assert() {

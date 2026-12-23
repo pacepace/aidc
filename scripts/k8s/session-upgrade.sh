@@ -29,6 +29,8 @@ set -euo pipefail
 usage() {
     cat <<'USAGE'
 aidc upgrade <name> [--yes]
+aidc upgrade --all [--yes]            everything that is behind (aidc status shows what)
+aidc upgrade git|mcp|broker|sync      one of aidc's own parts
 
 Moves the session onto this aidc version's images: its proxy pod first (its state, taint flag
 included, is kept), then its dev pod (run `aidc k8s build` first for a new version; `--force`

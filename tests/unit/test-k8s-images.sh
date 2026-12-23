@@ -17,7 +17,7 @@ AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SCRATCH="$AIDC_ROOT/tests/scratch/k8s-images-$$"
 PASS=0
 FAIL=0
-trap 'rm -rf "$SCRATCH"' EXIT INT TERM
+trap 'rm -rf "$SCRATCH"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH/bin" "$SCRATCH/home/.config/aidc"
 
 if ! command -v yq >/dev/null 2>&1; then
@@ -166,7 +166,7 @@ out=$(K_CAN_BUILD=no K_REGISTRY_READY="" AIDC_K8S_IMAGE_CHECK_WAIT=6 "$AIDC_ROOT
 assert_eq "a cluster user's build succeeds when this version's images are in the cluster" 0 "$rc"
 assert_has "...saying building is the admin's" "your kubeconfig is a cluster user's: building the cluster's images is its admin's" "$out"
 assert_has "...and that they are there" "images: aidc v" "$out"
-assert_has "...and what moves a session onto them" "aidc upgrade <session> moves a running session onto this version's images" "$out"
+assert_has "...and what moves a session onto them" "aidc upgrade --all moves what runs onto this version's images" "$out"
 assert_not_has "...never the registry it cannot see" "no ready registry" "$out"
 assert_has "...asked in the user's own namespace" "-n aidc-u-" "$(grep 'image-check' "$K_LOG")"
 assert_not_has "...and no builder pod in the system namespace" "builder-" "$(cat "$K_LOG")"

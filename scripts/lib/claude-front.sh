@@ -65,7 +65,7 @@ Settings (~/.config/aidc/config.yaml):
 Sessions made while no broker runs keep their own way: a /login inside the session (aidc
 attach <name>), or the long-lived token (aidc claude-token setup). Sessions made while it runs
 use it, and keep using it across restart and upgrade. The git agent moves to it at its next
-start (aidc git setup).
+start (aidc git start).
 USAGE
 }
 
@@ -124,7 +124,7 @@ claude_front_broker() {
     case "$verb" in
         start)
             cf_start || exit 1
-            info "sessions made from now on use it; the git agent moves to it at its next start (aidc git setup)"
+            info "sessions made from now on use it; the git agent moves to it at its next start (aidc git start)"
             claude_front_broker status ;;
         stop)
             info "stopping your Claude account broker ${CF_WHERE} (accounts and sessions' Claude dirs are kept)"

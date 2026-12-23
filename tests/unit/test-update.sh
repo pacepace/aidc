@@ -184,6 +184,25 @@ run_update "$TMP/share/aidc/aidc-1.3.0" v1.3.0 v1.3.1 --version v1.3.1
 eq "--version is passed through" "install.sh --version v1.3.1;install.sh --prune;" "$(calls)"
 
 echo
+echo "-- install.sh --prune keeps what a container runs from --"
+PR="$TMP/prune" PS="$TMP/prune/.local/share/aidc"; mkdir -p "$PR/.local/bin" "$PR/dk"
+cat > "$PR/dk/docker" <<'STUB_PRUNE_DOCKER'
+#!/bin/sh
+[ -z "$DK_DOWN" ] || exit 1
+case "$*" in ps*) echo c1; echo c2 ;; *aidc-mcp) echo "$DK_MOUNT" ;; inspect*) printf '/other\n%s\n\n' "$DK_MOUNT" ;; esac
+STUB_PRUNE_DOCKER
+chmod +x "$PR/dk/docker"
+prune() { # leaves the versions kept in $KEPT
+    rm -rf "$PS"; mkdir -p "$PS/aidc-1/scripts" "$PS/aidc-2/scripts" "$PS/aidc-3/scripts"
+    ln -sfn "$PS/aidc-3/scripts/aidc" "$PR/.local/bin/aidc"
+    PATH="$PR/dk:$PATH" HOME="$PR" bash "$AIDC_SCRIPTS/../install.sh" --prune > "$TMP/out.log" 2>&1
+    KEPT=$(cd "$PS" && echo *)
+}
+DK_MOUNT="" DK_DOWN="" prune; eq "no container uses one: only the current is kept" "aidc-3" "$KEPT"
+DK_MOUNT="$PS/aidc-2" DK_DOWN="" prune; eq "one a container runs from is kept" "aidc-2 aidc-3" "$KEPT"
+DK_MOUNT="" DK_DOWN=1 prune; eq "Docker does not answer: none is removed" "aidc-1 aidc-2 aidc-3" "$KEPT"
+
+echo
 echo "-- dispatch: brew --"
 run_update "$TMP/Cellar/aidc/1.3.0/libexec" v1.3.0 v1.3.1
 eq "exit 0" 0 "$RC"
@@ -204,6 +223,11 @@ PATH="$TMP/bin:$PATH" LATEST_TAG=v1.3.1 HOME="$TMP/home" BREW_REMOVES="$KEG" \
 eq "the old keg removed during the upgrade: the update still ends cleanly" 0 "$RC"
 eq "...with no missing-file error" 0 "$(said 'No such file')"
 eq "...and gives its advice" 1 "$(said 'CLI updated')"
+mkdir -p "$KEG"
+PATH="$PR/dk:$PATH" DK_MOUNT="$TMP/Cellar/gone" DK_DOWN="" run_update "$KEG" v1.3.0 v1.3.1
+eq "the MCP server ran from the removed keg: says what mends it" 1 "$(said 'until aidc upgrade mcp')"
+PATH="$PR/dk:$PATH" DK_MOUNT="$KEG" DK_DOWN="" run_update "$KEG" v1.3.0 v1.3.1
+eq "...and not when its folder is there" 0 "$(said 'until aidc upgrade mcp')"
 run_update "$TMP/Cellar/aidc@1.3/1.3.0/libexec" v1.3.0 v1.3.1
 eq "versioned keg upgrades its own formula" "brew upgrade aidc@1.3;" "$(calls)"
 run_update "$TMP/Cellar/aidc/1.9.10/libexec" v1.9.10 v1.9.10 --version v2.0.0-beta.2
@@ -304,7 +328,7 @@ mkdir -p "$TMP/home/.config/aidc"
 run_update "$TMP/share/aidc/aidc-1.3.0" v1.3.0 v1.3.1
 eq "no config (Docker): aidc rebuild" 1 "$(said 'aidc rebuild                 # bake the Docker images')"
 eq "...and not the cluster's builder" 0 "$(said 'aidc k8s build')"
-eq "...then aidc upgrade per session" 1 "$(said 'aidc upgrade <session>')"
+eq "...then aidc upgrade --all" 1 "$(said 'aidc upgrade --all')"
 printf 'kubernetes:\n  storage_class: s\n' > "$TMP/home/.config/aidc/config.yaml"
 run_update "$TMP/share/aidc/aidc-1.3.0" v1.3.0 v1.3.1
 eq "Docker the default with a kubernetes: block: aidc rebuild" 1 "$(said 'aidc rebuild                 # bake the Docker images')"
@@ -314,7 +338,7 @@ run_update "$TMP/share/aidc/aidc-1.3.0" v1.3.0 v1.3.1
 eq "kubernetes the default: aidc rebuild, for the cluster's images" 1 "$(said "aidc rebuild                 # the cluster's images at the new version")"
 eq "...and not the Docker rebuild" 0 "$(said 'bake the Docker images')"
 eq "...and never an admin-only step a cluster user cannot run" 0 "$(said 'aidc k8s build')"
-eq "...then aidc upgrade per session" 1 "$(said 'aidc upgrade <session>')"
+eq "...then aidc upgrade --all" 1 "$(said 'aidc upgrade --all')"
 printf 'backend: podman\n' > "$TMP/home/.config/aidc/config.yaml"
 run_update "$TMP/share/aidc/aidc-1.3.0" v1.3.0 v1.3.1
 eq "a backend aidc does not know: says so" 1 "$(said 'unknown backend: podman')"

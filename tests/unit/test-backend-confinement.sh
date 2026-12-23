@@ -82,7 +82,7 @@ leaks() {
     while IFS= read -r hit; do
         [ -n "$hit" ] || continue
         fn="${hit#*:}"
-        if printf '%s\n' "$DOCKER_FUNCS" | grep -qx "${base}:${fn}"; then continue; fi
+        if grep -qx "${base}:${fn}" <<<"$DOCKER_FUNCS"; then continue; fi
         printf '%s:%s\n' "scripts/$rel" "$hit"
     done < <(docker_calls "$AIDC_ROOT/scripts/$rel")
 }

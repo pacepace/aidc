@@ -24,7 +24,7 @@ AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SCRATCH="$AIDC_ROOT/tests/scratch/dev-ready-$$"
 PASS=0
 FAIL=0
-trap 'chmod -R u+w "$SCRATCH" 2>/dev/null; rm -rf "$SCRATCH"' EXIT INT TERM
+trap 'chmod -R u+w "$SCRATCH" 2>/dev/null; rm -rf "$SCRATCH"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH/bin"
 # docker and kubectl first on PATH are stubs, or the test refuses to run. A folder of their own:
 # $SCRATCH/bin's chown and stat stubs go first only where a case puts them.

@@ -215,8 +215,8 @@ dk_git_target() {
     require_docker
     case "$(dk_git_state)" in
         running) ;;
-        absent) die "no git container on this machine: run \`aidc git setup\`" ;;
-        stopped) die "the git container is not running: run \`aidc git setup\`" ;;
+        absent) die "no git container on this machine: run \`aidc git start\`" ;;
+        stopped) die "the git container is not running: run \`aidc git start\`" ;;
         *) die "cannot reach the git container: docker did not answer" ;;
     esac
 }
@@ -342,7 +342,7 @@ dk_git_check_mounts() {
 }
 
 # dk_git_start: (re)create the git container with the current settings and the added working
-# copies mounted, and wait for it. The volumes, networks and proxy must exist (aidc git setup).
+# copies mounted, and wait for it. The volumes, networks and proxy must exist (aidc git start).
 # Its Claude: when the user's account broker runs (or the git container it replaces had it), the
 # agent's Claude config dir is its folder of aidc-claude-config, which the broker writes the
 # active account's credentials into, and no long-lived token is handed on (it would override
@@ -399,7 +399,7 @@ dk_git_start() {
         "aidc/gitctl:${AIDC_VERSION_TAG}" >/dev/null || die "could not start the git container"
     if ! bad=$(dk_git_check_mounts ${mounted[@]+"${mounted[@]}"}); then
         docker rm -f "$DK_GIT_CT" >/dev/null 2>&1 || true
-        die "${bad} changed while the git container started (the folder it mounted is not the one there now): the git container is removed; check ${bad}, then aidc git setup"
+        die "${bad} changed while the git container started (the folder it mounted is not the one there now): the git container is removed; check ${bad}, then aidc git start"
     fi
     dk_git_wait_ready || die "the git container did not become ready; see: docker logs ${DK_GIT_CT}"
 }
@@ -478,8 +478,8 @@ gb_status_head() {
     state=$(dk_git_state); GB_UP=0; GB_STATE="$state"
     case "$state" in
         running) printf 'container: running\n'; GB_UP=1 ;;
-        stopped) printf 'container: not running (aidc git setup; docker logs %s)\n' "$DK_GIT_CT" ;;
-        absent) printf 'container: not set up (run: aidc git setup)\n' ;;
+        stopped) printf 'container: not running (aidc git start; docker logs %s)\n' "$DK_GIT_CT" ;;
+        absent) printf 'container: not set up (run: aidc git start)\n' ;;
         *) printf 'container: unknown (docker did not answer)\n' ;;
     esac
 }

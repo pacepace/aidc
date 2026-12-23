@@ -28,12 +28,11 @@ if [ $# -gt 0 ]; then
 aidc rebuild [--backend docker|kubernetes]
 
 Rebuilds every aidc/* image at the current VERSION (squid, refresher,
-policy, audit, forwarder, mcp, dev-base; gitctl where `aidc git setup`
+policy, audit, forwarder, mcp, dev-base; gitctl where `aidc git start`
 made a git container here; broker where `aidc claude account add` set up the
 Claude account broker here), fetching the current Claude Code into dev-base.
-Does not touch any running session. To swap a session onto a freshly-rebuilt
-image afterward, use `aidc upgrade <session>`; the git container, `aidc git
-setup`; the broker, `aidc claude broker start`.
+Does not touch anything that runs. Afterwards `aidc upgrade --all` moves what
+runs onto the new images, or `aidc upgrade <name>` one session or part.
 
 On the kubernetes backend (--backend kubernetes, or `backend: kubernetes` in
 the config) it runs `aidc k8s build --force`: every image built again in the
@@ -61,7 +60,7 @@ count=0
 while IFS='|' read -r tag context dockerfile; do
     [ -z "$tag" ] && continue
     # The git container's image only where a Docker git container is set up (its home volume
-    # exists; aidc git setup then runs the new image): building it for every Docker user would
+    # exists; aidc git start then runs the new image): building it for every Docker user would
     # cost minutes for an image nothing runs. A cluster's is built by aidc k8s build.
     case "$tag" in aidc/gitctl:*) docker volume inspect aidc-git-home >/dev/null 2>&1 || continue ;; esac
     # The Claude account broker's likewise: only where it was set up here (aidc claude account add
@@ -89,4 +88,4 @@ done <<EOF
 $(aidc_image_inventory)
 EOF
 
-info "rebuilt ${count} images at ${AIDC_VERSION_TAG}; next: aidc upgrade <session> for each running session"
+info "rebuilt ${count} images at ${AIDC_VERSION_TAG}; next: aidc upgrade --all moves what runs onto them (it lists them and asks)"

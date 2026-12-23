@@ -31,7 +31,7 @@ start_tmux() {
 }
 # The git agent's transcript is copied where aidc's MCP server reads every session's
 # (/var/aidc/transcript-out: on Docker a folder of the MCP's state dir, on Kubernetes the agent's
-# folder of the user's mirror claim, each mounted by aidc git setup), so an orchestrator sees its questions as
+# folder of the user's mirror claim, each mounted by aidc git start), so an orchestrator sees its questions as
 # it sees any session's. The same copy-forward as a session's: the dev image's
 # transcript-mirror.sh, which the image's staged build context carries (aidc_build_context).
 if [ -d "$OUT" ]; then

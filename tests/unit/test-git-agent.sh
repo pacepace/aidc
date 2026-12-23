@@ -24,7 +24,7 @@ S="$AIDC_ROOT/tests/scratch/git-agent-$$"
 G="$AIDC_ROOT/gitctl"
 PASS=0
 FAIL=0
-trap 'rm -rf "$S"' EXIT INT TERM
+trap 'rm -rf "$S"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$S/bin"
 # shellcheck source=lib/stub-tools.sh
 . "$SCRIPT_DIR/lib/stub-tools.sh"

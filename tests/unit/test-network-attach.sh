@@ -32,7 +32,7 @@ AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 # docker and kubectl first on PATH are stubs, or the test refuses to run (tests/unit/lib/stub-tools.sh).
 SCRATCH="$AIDC_ROOT/tests/scratch/network-attach-$$"
-trap 'rm -rf "$SCRATCH"' EXIT INT TERM
+trap 'rm -rf "$SCRATCH"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 # shellcheck source=lib/stub-tools.sh
 . "$SCRIPT_DIR/lib/stub-tools.sh"
 stub_tools "$SCRATCH/bin"

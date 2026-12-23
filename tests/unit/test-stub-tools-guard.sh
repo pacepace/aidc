@@ -17,7 +17,7 @@ AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SCRATCH="$AIDC_ROOT/tests/scratch/stub-tools-guard-$$"
 PASS=0
 FAIL=0
-trap 'rm -rf "$SCRATCH"' EXIT INT TERM
+trap 'rm -rf "$SCRATCH"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH"
 
 pass() { echo "  PASS: $1"; PASS=$((PASS + 1)); }
@@ -89,6 +89,27 @@ done
 for p in $PENDING; do
     [ -f "$SCRIPT_DIR/$p" ] && in_scope "$SCRIPT_DIR/$p" || fail "pending ${p} no longer needs the helper (or is gone): take it off the list"
 done
+
+echo "=== a test that is stopped stops ==="
+# A trap that cleans up on INT or TERM and does not exit lets the test run on with its stubs
+# deleted, so the next docker or kubectl is the real one: a suite stopped by `timeout` remade the
+# owner's git container and logged it out (2026-12-23). Cleanup goes on EXIT; INT and TERM exit.
+runs_on() { grep -nE "^[^#]*trap .*[[:space:]](INT|TERM|HUP)" "$1" | grep -vE "trap 'exit [0-9]+' INT; trap 'exit [0-9]+' TERM$|trap - |trap '' "; }
+mk trap-old.sh "trap 'rm -rf x' EXIT INT TERM"
+mk trap-new.sh "trap 'rm -rf x' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM"
+[ -n "$(runs_on "$SCRATCH/trap-old.sh")" ] && pass "a trap that cleans up and runs on is caught" || fail "a trap that cleans up and runs on is not caught"
+[ -z "$(runs_on "$SCRATCH/trap-new.sh")" ] && pass "one that exits is not" || fail "one that exits is caught"
+for f in "$SCRIPT_DIR"/*.sh "$AIDC_ROOT"/tests/smoke/*.sh; do
+    [ "$f" = "$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")" ] && continue
+    bad=$(runs_on "$f"); [ -z "$bad" ] || fail "$(basename "$f") runs on after it is stopped: ${bad}"
+done
+printf '#!/usr/bin/env bash\n%s\n' "D=\"$SCRATCH/stopped\"; mkdir -p \"\$D\"
+trap 'rm -rf \"\$D\"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
+kill -TERM \$\$
+echo ran-on" > "$SCRATCH/stopped.sh"
+out=$(bash "$SCRATCH/stopped.sh" 2>&1); rc=$?
+if [ "$rc|$out" = "143|" ] && [ ! -e "$SCRATCH/stopped" ]; then pass "stopped: cleans up, runs nothing more"
+else fail "stopped: cleans up, runs nothing more (rc=$rc: $out)"; fi
 
 echo "=== the helper refuses a docker or kubectl that is not its stub ==="
 # shellcheck source=lib/stub-tools.sh

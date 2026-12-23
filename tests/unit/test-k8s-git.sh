@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Unit tests for the git container (k8s_render_git, `aidc git setup|attach|status`).
+# Unit tests for the git container (k8s_render_git, `aidc git start|attach|status`).
 #
 # The git container holds the user's GitHub login, so its manifest is a security
 # boundary: a privileged pod, an API token, cluster DNS or a route to private addresses would
@@ -15,7 +15,7 @@ AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SCRATCH="$AIDC_ROOT/tests/scratch/k8s-git-$$"
 PASS=0
 FAIL=0
-trap 'rm -rf "$SCRATCH"' EXIT INT TERM
+trap 'rm -rf "$SCRATCH"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH/bin" "$SCRATCH/home/.config/aidc"
 
 if ! command -v yq >/dev/null 2>&1; then
@@ -179,7 +179,7 @@ run() { : > "$K_APPLIED"; : > "$K_LOG"; : > "$K_CMS"; "$AIDC_ROOT/scripts/aidc" 
 q() { yq -N ea "$1" -o=json -I=0 "$K_APPLIED"; }
 VERSION_TAG=$(head -n1 "$AIDC_ROOT/VERSION" | tr '+' '_')
 
-echo "=== aidc git setup: the manifest ==="
+echo "=== aidc git start: the manifest ==="
 gh_size() { q 'select(.kind == "PersistentVolumeClaim" and .metadata.name == "git-home") | .spec.resources.requests.storage' | tail -1 | tr -d '"'; }
 out=$(run git setup)
 assert_eq "a first setup: git-home at the default, room for Claude Code's kept versions" "4Gi" "$(gh_size)"
@@ -384,7 +384,7 @@ assert_eq "it reads the image's own home and writes the home claim only" \
     '["/opt/aidc/lib/gitctl/claude-refresh.sh","/home/git","/seed"] [{"name":"home","mountPath":"/seed"}]' \
     "$(pod '.initContainers[] | select(.name == "refresh-claude") | .command') $(pod '.initContainers[] | select(.name == "refresh-claude") | .volumeMounts')"
 
-echo "=== aidc git setup: run again ==="
+echo "=== aidc git start: run again ==="
 nopod() { yq -N e 'select(.kind != "Pod")' "$K_APPLIED"; }
 first=$(nopod)
 out=$(run git setup)
@@ -395,7 +395,7 @@ assert_not_has "and deletes nothing but its own one-shot folder pod (the home cl
 
 out=$(K_CM_EXISTS=1 run git setup)
 assert_eq "run again with the list there, setup leaves it as it is" "" "$(cat "$K_CMS")$(grep -E 'create -f -|replace -f -' "$K_LOG")"
-echo "=== aidc git setup: the transcript mirror claim made when missing ==="
+echo "=== aidc git start: the transcript mirror claim made when missing ==="
 out=$(K_NO_TRANSCRIPTS=1 run git setup)
 assert_has "exit 0" "exit=0" "$out"
 assert_eq "the user's mirror claim is made first, on the session class, labelled for the user only" \
@@ -408,7 +408,7 @@ assert_has "a cluster that does not say whether the mirror claim is there stops 
 assert_eq "...before the git container is applied" "" \
     "$(yq -N e 'select(.kind == "Deployment") | .metadata.name' "$K_APPLIED")"
 
-echo "=== aidc git setup: failures ==="
+echo "=== aidc git start: failures ==="
 out=$(K_NO_DISK=1 run git setup)
 assert_has "no disk: says to add the user first" "run \`aidc user add alice\` first" "$out"
 assert_has "and exits 1" "exit=1" "$out"
@@ -433,7 +433,7 @@ assert_has "attach opens the running pod's tmux as the container's own user, wit
     "--context lab -n aidc-u-alice exec -it git-7d9f-abc -c git -- env TERM=xterm-test tmux attach -d -t main" "$(cat "$K_LOG")"
 assert_not_has "it never attaches to a pod that is being replaced" "git-old" "$(grep ' exec ' "$K_LOG")"
 out=$(K_NO_POD=1 run git attach)
-assert_has "no running container: says to set it up" "run \`aidc git setup\`" "$out"
+assert_has "no running container: says to set it up" "run \`aidc git start\`" "$out"
 assert_has "and exits 1" "exit=1" "$out"
 out=$(K_DOWN=1 run git attach)
 assert_has "a cluster that does not answer is said so" "the cluster did not answer" "$out"
@@ -512,7 +512,7 @@ assert_not_has "never 'not set up'" "not set up" "$out"
 out=$(K_NO_POD=1 run git status)
 assert_has "a Deployment with no running pod says not running" "pod:      not running" "$out"
 out=$(K_NO_POD=1 K_NO_DEP=1 run git status)
-assert_has "no Deployment says not set up, with the command" "pod:      not set up (run: aidc git setup)" "$out"
+assert_has "no Deployment says not set up, with the command" "pod:      not set up (run: aidc git start)" "$out"
 out=$(run git status)
 assert_has "storage: what the private copies and bundles take" "storage:  1.0 MiB (private copies 1.0 MiB, bundles 0 B)" "$out"
 assert_not_has "under the threshold, no warning" "WARNING" "$out"
@@ -600,11 +600,11 @@ assert_has "login runs gitctl login interactively in the git container" "exec -i
 out=$(run git logout); assert_has "logout runs as the request holder (the agent cannot log the container out)" "exec git-7d9f-abc -c gitreq -- gitctl logout" "$(xl)"
 out=$(run git log 5); assert_has "log reads gitctl's action log" "exec git-7d9f-abc -c git -- gitctl log 5" "$(xl)"
 out=$(K_NO_POD=1 run git push "$HOME/r" feat)
-assert_has "with no git container: says to set it up" "run \`aidc git setup\`" "$out"
+assert_has "with no git container: says to set it up" "run \`aidc git start\`" "$out"
 
 echo "=== aidc user add offers it ==="
 out=$(run user add bob)
-assert_has "user add ends with the git setup hint" "runs \`aidc git setup\`" "$out"
+assert_has "user add ends with the git setup hint" "runs \`aidc git start\`" "$out"
 
 echo "=== the image ==="
 inv=$(AIDC_ROOT="$AIDC_ROOT" AIDC_VERSION_TAG=vtest bash -c '. "$AIDC_ROOT/scripts/lib/common.sh"; aidc_image_inventory')

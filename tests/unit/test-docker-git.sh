@@ -16,7 +16,7 @@ AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SCRATCH="$AIDC_ROOT/tests/scratch/docker-git-$$"
 PASS=0
 FAIL=0
-trap 'rm -rf "$SCRATCH"' EXIT INT TERM
+trap 'rm -rf "$SCRATCH"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH/bin" "$SCRATCH/home/.config/aidc"
 
 pass() { echo "  PASS: $1"; PASS=$((PASS + 1)); }
@@ -179,7 +179,7 @@ cr=$(cat "$AIDC_ROOT/scripts/aidc")
 assert_has "aidc create takes the same rule (one place: aidc_default_backend)" 'BACKEND=$(AIDC_BACKEND_FLAG="" aidc_default_backend)' "$cr"
 : > "$HOME/.config/aidc/config.yaml"
 
-echo "=== aidc git setup ==="
+echo "=== aidc git start ==="
 out=$(D_NET=0 run git setup)
 assert_eq "setup succeeds" 0 "$(D_NET=0 run git setup >/dev/null; echo $?)"
 for v in aidc-git-home aidc-git-cred aidc-git-run aidc-git-requests; do
@@ -482,12 +482,12 @@ out=$(D_REQERR="git-requests: /var/aidc/git-requests is writable by others" run 
 assert_has "a request folder the watcher refuses: status gives the watcher's own reason, not 'cannot be asked'" \
     "requests:  NOT TAKEN: the request watcher cannot use its request folder: /var/aidc/git-requests is writable by others" "$out"
 out=$(D_STATE=absent run git status)
-assert_has "no container: not set up, with the command" "container: not set up (run: aidc git setup)" "$out"
+assert_has "no container: not set up, with the command" "container: not set up (run: aidc git start)" "$out"
 assert_has "and the login is unknown, never no" "github:    unknown" "$out"
 out=$(D_STATE=unknown run git status)
 assert_has "docker not answering is unknown" "container: unknown (docker did not answer)" "$out"
 out=$(D_STATE=absent run git push "$WC" feat)
-assert_has "a verb with no container says to set it up" "run \`aidc git setup\`" "$out"
+assert_has "a verb with no container says to set it up" "run \`aidc git start\`" "$out"
 
 echo "=== the git agent is the session named git ==="
 out=$(run attach git)

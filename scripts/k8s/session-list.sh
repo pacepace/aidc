@@ -39,7 +39,7 @@ printf '%s\n' "$rows" | while IFS="$(printf '\t')" read -r s ready profile start
     printf '%-20s %-15s %-10s %-25s %-9s %s\n' "$s" "$st" "${profile:-?}" "$started" \
         "$(k8s_session_taint "$ns" "$s" | cut -d' ' -f1)" "cluster"
 done
-# The git agent: trusted (no proxy, no sandbox, so no taint to read), managed by aidc git setup.
+# The git agent: trusted (no proxy, no sandbox, so no taint to read), managed by aidc git start.
 if [ -n "$git" ]; then
     IFS="$(printf '\t')" read -r ready started <<<"$git"
     case "${ready:-0}" in 0|'') st="starting" ;; *) st="running" ;; esac

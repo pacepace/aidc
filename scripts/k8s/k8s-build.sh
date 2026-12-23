@@ -54,7 +54,7 @@ if k8s_is_cluster_user; then
     sel=$(k8s_node_selector) || exit 1
     k8s_images_check "$(k8s_user_ns "$AIDC_K8S_USER")" aidc-build "$sel" "$(k8s_all_image_roles)" || exit 1
     if [ "${K8S_IMAGES_CHECK_RESULT:-}" = ok ]; then
-        info "nothing to build from here: aidc upgrade <session> moves a running session onto this version's images"
+        info "nothing to build from here: aidc upgrade --all moves what runs onto this version's images"
     else
         info "nothing to build from here; whether every image of ${AIDC_VERSION_TAG} is in the cluster is not known yet (aidc rebuild again asks again)"
     fi

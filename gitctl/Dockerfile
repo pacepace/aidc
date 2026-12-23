@@ -145,7 +145,7 @@ COPY gitctl-main.sh /usr/local/bin/gitctl-main.sh
 # Dockerfile in the staged build context, so there is one writer. Run as the agent (in tmux
 # window main:claude, the window it writes events for), it writes
 # each event into the mirror aidc's MCP server reads for the session git
-# (/var/aidc/transcript-out/hook-events, which aidc git setup mounts on Docker); with no mirror
+# (/var/aidc/transcript-out/hook-events, which aidc git start mounts on Docker); with no mirror
 # mounted (Kubernetes, until the per-user server reads the git pod's transcripts) it writes
 # nothing and never holds Claude up.
 COPY hook-event.sh /usr/local/bin/aidc-hook-event

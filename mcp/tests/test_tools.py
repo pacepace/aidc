@@ -969,7 +969,7 @@ async def test_session_instance_gone_when_the_network_is_not_found(monkeypatch):
 
 
 async def test_session_instance_not_gone_while_aidc_moves_its_network(monkeypatch, tmp_path):
-    """aidc upgrade / aidc git setup remake a Docker session's network on a new range and mark
+    """aidc upgrade / aidc git start remake a Docker session's network on a new range and mark
     it first (scripts/lib/common.sh, aidc_mcp_moving_mark): the moment the network is missing
     then is not a kill, so nothing queued for the session is dropped. A stale mark (a move that
     failed) lapses, and missing means gone again."""

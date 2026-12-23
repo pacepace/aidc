@@ -13,7 +13,7 @@ AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 S="$AIDC_ROOT/tests/scratch/feeds-status-$$"
 PASS=0
 FAIL=0
-trap 'rm -rf "$S"' EXIT INT TERM
+trap 'rm -rf "$S"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$S/bin" "$S/home/.config/aidc"
 # shellcheck source=lib/stub-tools.sh
 . "$SCRIPT_DIR/lib/stub-tools.sh"

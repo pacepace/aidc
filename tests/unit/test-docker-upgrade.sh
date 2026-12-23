@@ -14,7 +14,7 @@ SCRATCH="$AIDC_ROOT/tests/scratch/docker-upgrade-$$"
 PASS=0
 FAIL=0
 cleanup() { rm -rf "$SCRATCH"; }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH/bin" "$SCRATCH/home/.local/state/aidc/sessions" "$SCRATCH/state"
 VER=$(head -n1 "$AIDC_ROOT/VERSION" | tr '+' '_')
 

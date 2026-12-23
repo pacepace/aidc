@@ -28,7 +28,7 @@ cleanup() {
     rm -rf "$SCRATCH" 2>/dev/null || true
     rm -f "/tmp/aidc-${N1}.yaml" "/tmp/aidc-${N2}.yaml" "/tmp/aidc-${N3}.yaml"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH/home"
 # docker and kubectl are stubs first on PATH, or the test refuses to run (the cases below write
 # their own docker stub into the same folder).

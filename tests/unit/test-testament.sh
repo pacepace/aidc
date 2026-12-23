@@ -17,7 +17,7 @@ AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 S="$AIDC_ROOT/tests/scratch/testament-$$"
 PASS=0
 FAIL=0
-trap 'rm -rf "$S"' EXIT INT TERM
+trap 'rm -rf "$S"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$S/bin" "$S/home/.config/aidc" "$S/forge/team"
 
 pass() { echo "  PASS: $1"; PASS=$((PASS + 1)); }

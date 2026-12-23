@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# aidc git setup: the configured user's git container (its home claim, egress policy and
+# aidc git start: the configured user's git container (its home claim, egress policy and
 # Deployment) in their namespace. Idempotent: `kubectl apply` leaves what is already right
 # alone, and the home claim, which holds the user's secrets, is never recreated.
 
@@ -16,7 +16,7 @@ set -euo pipefail
 case "${1:-}" in
     -h|--help) exec bash "$AIDC_SCRIPTS/cmd-git.sh" --help ;;
 esac
-[ $# -eq 0 ] || die "aidc git setup takes no arguments (got: $*); the user is kubernetes.user"
+[ $# -eq 0 ] || die "aidc git start takes no arguments (got: $*); the user is kubernetes.user"
 k8s_require || exit 1
 # The git user's home is /home/git; a user named git would have their disk mounted over it.
 [ "$AIDC_K8S_USER" != "git" ] || die "kubernetes.user 'git' clashes with the git container's own home (/home/git)"
@@ -78,7 +78,7 @@ fi
 # one-shot root pod, as the repo folders are, and given to the git container.
 req=$(k8s_git_requests_path)
 k8s_repo_dir_step "$ns" "$req" requests "$sel" >/dev/null \
-    || die "the git container runs, but its request folder ${req} could not be made; run aidc git setup again"
+    || die "the git container runs, but its request folder ${req} could not be made; run aidc git start again"
 # Every session's token, so the git container keys their git modes on them, and the records of
 # sessions that are gone are pruned. Only from a list the cluster gave.
 k8s_git_target

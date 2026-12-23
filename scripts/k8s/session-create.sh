@@ -597,7 +597,7 @@ if gpod=$(k8s_git_pod "$ns" 2>/dev/null) \
         && printf '%s\n' "$AIDC_K8S_GIT_TOKEN" | k8s_kubectl -n "$ns" exec -i "$gpod" -c gitreq -- git-requests register "$NAME" >/dev/null 2>&1; then
     info "git container: session ${NAME} registered (your git mode applies to it)"
 else
-    info "git container: not running, so ${NAME} is not registered yet: its requests wait for your approval until aidc git setup"
+    info "git container: not running, so ${NAME} is not registered yet: its requests wait for your approval until aidc git start"
 fi
 # aidc attach finds a session where it lives (the cluster is asked first when one is configured),
 # so the name is all it needs.

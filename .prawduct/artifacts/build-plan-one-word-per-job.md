@@ -51,4 +51,8 @@ and missing images; `aidc status` run for real on both backends.
 Every message, help text and document that names an old spelling; `aidc update` and `aidc rebuild` end
 by naming the next command; requirements, CHANGELOG.
 Done when: a test finds no old spelling outside its alias and history.
+As built: that test reads what ships and runs (scripts, images, the MCP server); the documents were
+searched once by hand, since CI does not run for a change to documents alone. Added, found by the real
+upgrade on Docker: `aidc update` keeps a version's folder a container still runs from (CLI-26), and a
+test suite that is stopped exits (it ran on without its stubs and remade a real git container).
 Critic mode: cumulative

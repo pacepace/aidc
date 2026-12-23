@@ -10,7 +10,7 @@
 # Usage: bash tests/smoke/k8s.sh            (uses ~/.config/aidc/config.yaml)
 #        AIDC_SMOKE_HOME=<dir> bash tests/smoke/k8s.sh   (a HOME holding another config)
 #
-# It also runs the git container's part (tests/smoke/git.sh): `aidc git setup`, a public repo
+# It also runs the git container's part (tests/smoke/git.sh): `aidc git start`, a public repo
 # added and removed again (AIDC_SMOKE_PUBLIC_REPO, default octocat/Hello-World: only fetched),
 # the session's requests. With the git container logged in to GitHub and
 # AIDC_SMOKE_GIT_REPO=<owner/name> naming a scratch repo you own, a real push, PR, merge and
@@ -98,7 +98,7 @@ remove_repos() {
         "$AIDC" repo remove "$wc" --delete-working-copy --even-unpushed --backend kubernetes </dev/null >/dev/null 2>&1 || true
     done
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 
 echo "[1/7] the cluster"
 assert "aidc k8s check passes" "'$AIDC' k8s check </dev/null"

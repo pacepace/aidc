@@ -499,6 +499,10 @@ out=$(run attach git --take-over)
 assert_has "a switch reaches it through aidc attach git" "aidc-attach take aidc git attach" "$(calls)"
 out=$(run git attach --watch)
 assert_has "...and through aidc git attach" "aidc-attach watch aidc git attach" "$(calls)"
+out=$(run git attach --backend docker)
+assert_has "a backend given is in the commands it offers, so they reach the same git agent" "aidc-attach ask aidc git attach --backend docker" "$(calls)"
+out=$(run attach git --backend docker)
+assert_has "...through aidc attach git too" "aidc-attach ask aidc git attach --backend docker" "$(calls)"
 out=$(run git login)
 assert_has "login runs gitctl login in its terminal" "aidc-git-dev gitctl login" "$(calls)"
 for v in kill restart proxy network egress refresh; do   # upgrade git: test-upgrade-parts.sh

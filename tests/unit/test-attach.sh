@@ -22,7 +22,7 @@ inner() { env -u TMUX TMUX_TMPDIR="$T/in" tmux "$@"; }
 outer() { env -u TMUX TMUX_TMPDIR="$T/out" tmux "$@"; }
 cleanup() { outer kill-server 2>/dev/null; inner kill-server 2>/dev/null; rm -rf "$T"; }
 trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
-mkdir -p "$T/in" "$T/out" "$T/bin"
+mkdir -p "$T/in" "$T/out" "$T/bin" "$T/fake"
 
 ok() { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL: $1 ($2)"; FAIL=$((FAIL + 1)); }
@@ -108,11 +108,11 @@ has "an unknown one is refused" "error: unknown option: --shared" "$(args demo -
 has "two sessions are refused" "error: aidc attach takes one session" "$(args demo other)"
 
 echo "=== how long ago the other terminal was used ==="
-printf '#!/bin/sh\n[ "$1" = list-clients ] && echo "$CLIENT_LINES"\nexit 0\n' > "$T/bin/tmux"; chmod +x "$T/bin/tmux"
+printf '#!/bin/sh\n[ "$1" = list-clients ] && echo "$CLIENT_LINES"\nexit 0\n' > "$T/fake/tmux"; chmod +x "$T/fake/tmux"   # its own folder: cleanup needs the real one
 ago() { # <seconds>...: the refusal with terminals last used that long ago
     local now lines="" s; now=$(date +%s)
     for s in "$@"; do lines="${lines}0:$((now - s)) "; done
-    CLIENT_LINES="$lines" PATH="$T/bin:$PATH" bash -c '. "$AIDC_SCRIPTS/lib/attach.sh"; "${AIDC_ATTACH_CMD[@]}" ask "aidc attach demo"' 2>&1
+    CLIENT_LINES="$lines" PATH="$T/fake:$PATH" bash -c '. "$AIDC_SCRIPTS/lib/attach.sh"; "${AIDC_ATTACH_CMD[@]}" ask "aidc attach demo"' 2>&1
 }
 has "minutes" "last used 25 min ago" "$(ago 1510)"
 has "hours, for the laptop that went to sleep" "last used 9 hours ago" "$(ago 33000)"
@@ -127,6 +127,8 @@ mkdir -p "$T/home"
 HOME="$T/home" bash "$AIDC_SCRIPTS/cmd-attach.sh" demo --take-over >/dev/null 2>&1
 has "it runs as the session's user in its dev container" "exec -it -u vscode aidc-demo-dev sh -c" "$(cat "$T/docker.log")"
 has "...with the switch" "aidc-attach take aidc attach demo" "$(cat "$T/docker.log")"
+HOME="$T/home" AIDC_ATTACH_BACKEND=" --backend docker" bash "$AIDC_SCRIPTS/cmd-attach.sh" demo >/dev/null 2>&1
+has "...and offers commands that name the backend given" "aidc-attach ask aidc attach demo --backend docker" "$(cat "$T/docker.log")"
 
 echo
 echo "attach: ${PASS} passed, ${FAIL} failed"

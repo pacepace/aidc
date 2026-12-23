@@ -13,4 +13,4 @@ aidc_attach_args "$@"
 [ -z "$ATTACH_NAME" ] || die "aidc git attach takes no session name (got: ${ATTACH_NAME})"
 gb_require
 gb_target
-gb_exec_tty "${AIDC_ATTACH_CMD[@]}" "$ATTACH_MODE" "aidc git attach"
+gb_exec_tty "${AIDC_ATTACH_CMD[@]}" "$ATTACH_MODE" "aidc git attach${AIDC_ATTACH_BACKEND:-${AIDC_BACKEND_FLAG:+ --backend ${AIDC_BACKEND_FLAG}}}"

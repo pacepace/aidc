@@ -101,7 +101,7 @@ case "$*" in
     *"get runtimeclass"*"-o json"*) echo '{"scheduling":{"nodeSelector":{"kubernetes.io/hostname":"n1"}}}' ;;
     # Each apply its own YAML document, as each is its own request to the API server.
     *"apply -f -"*|*"create -f -"*) doc=$(cat)
-        if [ "${K_TRANSCRIPTS_APPLY_FAIL:-}" = 1 ] && printf '%s\n' "$doc" | grep -qx '  name: transcripts'; then
+        if [ "${K_TRANSCRIPTS_APPLY_FAIL:-}" = 1 ] && printf '%s\n' "$doc" | grep -x '  name: transcripts' >/dev/null; then
             echo 'Error from server (Forbidden): persistentvolumeclaims is forbidden' >&2; exit 1
         fi
         printf -- '---\n%s\n' "$doc" >> "$K_APPLIED" ;;
@@ -1257,7 +1257,7 @@ assert_eq "and nothing is applied" "" "$(cat "$K_APPLIED")"
 out=$(run create demo --backend kubernetes)
 tok=$(yq -N ea 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "dev") | .env[] | select(.name == "AIDC_GIT_TOKEN") | .value' "$K_APPLIED" | sort -u)
 assert_eq "each session gets one token of its own (64 hex), the same in both renders" yes \
-    "$(printf '%s' "$tok" | grep -Eqx '[0-9a-f]{64}' && echo yes || echo no)"
+    "$(printf '%s' "$tok" | grep -Ex '[0-9a-f]{64}' >/dev/null && echo yes || echo no)"
 out=$(run create demo --backend kubernetes)
 tok2=$(yq -N ea 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "dev") | .env[] | select(.name == "AIDC_GIT_TOKEN") | .value' "$K_APPLIED" | sort -u)
 assert_eq "and a new session a new one" yes "$([ -n "$tok2" ] && [ "$tok" != "$tok2" ] && echo yes || echo no)"

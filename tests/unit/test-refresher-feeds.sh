@@ -103,7 +103,7 @@ HAGEZI_MAX=$(printf '%s\n' "$HAGEZI_CALL" | sed -n 's/.*--max-time \([0-9]*\).*/
 ok "HaGeZi TIF gets at least 300 s to download (~40 MB; 60 s ran out under load)" \
     [ "${HAGEZI_MAX:-0}" -ge 300 ]
 ok "HaGeZi TIF still gives up early on a dead connection" \
-    bash -c "printf '%s' '$HAGEZI_CALL' | grep -q -- '--connect-timeout'"
+    bash -c "printf '%s' '$HAGEZI_CALL' | grep -- '--connect-timeout' >/dev/null"
 
 STATE="$SCRATCH/squid/aidc-feeds.state"
 st() { sed -n "s/^$1=//p" "$STATE"; }

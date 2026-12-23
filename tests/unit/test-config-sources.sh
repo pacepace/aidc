@@ -406,7 +406,7 @@ eq "a workspace config is held to the same rule" \
 unclassified=$(env -i PATH="$TEST_PATH" AIDC_NO_YQ="$AIDC_NO_YQ" AIDC_ROOT="$AIDC_ROOT" bash -c '
     . "$AIDC_ROOT/scripts/lib/config.sh"
     default_config_yaml | awk -F: "/^[a-z_]+:/ { print \$1 }" | while read -r k; do
-        _aidc_config_keys | cut -d"|" -f1 | grep -qx "$k" || printf "%s " "$k"
+        _aidc_config_keys | cut -d"|" -f1 | grep -x "$k" >/dev/null || printf "%s " "$k"
     done')
 eq "every key in the config template has a trust class" "" "$unclassified"
 # And the table covers what load_config exports: no AIDC_* setting set from config

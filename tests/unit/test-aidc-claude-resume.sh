@@ -113,7 +113,7 @@ rm -f "$CFG/.aidc-conversation-taken"
 # shellcheck disable=SC2086
 out=$(run env $N AIDC_CLAUDE_CONVERSATION="other:$((size + 1))" 2>&1)
 assert "a copy still shorter than the one named is not resumed" "! grep -qx other '$SEEN'"
-assert "...and how to take it up later is said" "printf '%s' \"\$out\" | grep -q '/resume other'"
+assert "...and how to take it up later is said" "printf '%s' \"\$out\" | grep '/resume other' >/dev/null"
 rm -f "$CFG/.aidc-conversation-taken"
 ( sleep 3; printf '{"type":"user"}\n' >> "$CONV/other.jsonl" ) &
 run env AIDC_BACKEND=kubernetes AIDC_TRANSCRIPT_OUT="$OUT" CLAUDE_CONFIG_DIR="$CFG" AIDC_CONVERSATION_WAIT=20 \
@@ -125,7 +125,7 @@ printf '{"machine":"mac","until_s":%s}' "$(( $(date +%s) + 600 ))" > "$CONV/othe
 # shellcheck disable=SC2086,SC2034  # one assignment per word; out is read in the assert below
 out=$(run env $N AIDC_LEASE_MACHINE=cluster/s AIDC_CLAUDE_CONVERSATION="other:1" 2>&1)
 assert "one open on another machine is not resumed, and where is said" \
-    "! grep -qx other '$SEEN' && printf '%s' \"\$out\" | grep -q 'open on mac'"
+    "! grep -qx other '$SEEN' && printf '%s' \"\$out\" | grep 'open on mac' >/dev/null"
 rm -f "$CFG/.aidc-conversation-taken"
 # shellcheck disable=SC2086  # one assignment per word
 run env $N AIDC_BACKEND=docker AIDC_CLAUDE_CONVERSATION="other:1" 2>/dev/null

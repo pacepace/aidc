@@ -129,14 +129,14 @@ D="$SCRATCH/public/derived.conf"
 assert "exits 0" "[ $RC -eq 0 ]"
 assert "squid started from the derived config" "[ '$CONF_USED' = '$D' ]"
 for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 127.0.0.0/8 169.254.0.0/16 100.64.0.0/10 ::1 fc00::/7 fe80::/10 64:ff9b::/96 64:ff9b:1::/48 2002::/16; do
-    assert "refuses $net" "grep '^acl aidc_not_public dst' '$D' | grep -qF ' $net'"
+    assert "refuses $net" "grep '^acl aidc_not_public dst' '$D' | grep -F ' $net' >/dev/null"
 done
 assert "deny comes before allow localnet" \
     "[ \$(line_of '$D' '^http_access deny aidc_not_public') -lt \$(line_of '$D' '^http_access allow localnet') ]"
 assert "baked config left untouched" "! grep -q aidc_not_public '$SCRATCH/public/squid.conf'"
 # squid holds IPv4 addresses as ::ffff:a.b.c.d, so the IPv4 ranges already refuse mapped private
 # addresses, and a ::ffff:0:0/96 range would refuse every IPv4 destination (seen live).
-assert "no ::ffff:0:0/96 range (it would match every IPv4 address)" "! grep '^acl aidc_not_public dst' '$D' | grep -qi '::ffff'"
+assert "no ::ffff:0:0/96 range (it would match every IPv4 address)" "! grep '^acl aidc_not_public dst' '$D' | grep -i '::ffff' >/dev/null"
 assert "resolves through Quad9 (the baked dns_nameservers kept)" "grep -qx 'dns_nameservers 9.9.9.9 149.112.112.112' '$D'"
 run_entry public-dns AIDC_PUBLIC_ONLY=1 AIDC_DNS_SERVERS=192.0.2.53
 assert "a DNS override is refused for the public-only proxy" "[ $RC -ne 0 ] && [ ! -e '$SCRATCH/public-dns/used' ]"
@@ -146,7 +146,7 @@ run_entry public-userdns AIDC_PUBLIC_ONLY=1 AIDC_DNS_SERVERS=192.0.2.53 AIDC_DNS
 D="$SCRATCH/public-userdns/derived.conf"
 assert "the user's resolvers are taken when the session's user chose them" "[ $RC -eq 0 ] && [ '$CONF_USED' = '$D' ]"
 assert "  squid resolves through the pod's resolv.conf (the Quad9 line dropped)" "! grep -q '^dns_nameservers' '$D'"
-assert "  and still refuses private destinations" "grep '^acl aidc_not_public dst' '$D' | grep -qF ' 10.0.0.0/8'"
+assert "  and still refuses private destinations" "grep '^acl aidc_not_public dst' '$D' | grep -F ' 10.0.0.0/8' >/dev/null"
 run_entry public-userdns-0 AIDC_PUBLIC_ONLY=1 AIDC_DNS_SERVERS=192.0.2.53 AIDC_DNS_USER_CHOSEN=0
 assert "the exception needs exactly 1" "[ $RC -ne 0 ] && [ ! -e '$SCRATCH/public-userdns-0/used' ]"
 mkdir -p "$SCRATCH/public-nodns"

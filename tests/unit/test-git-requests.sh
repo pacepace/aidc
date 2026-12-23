@@ -737,7 +737,7 @@ assert_eq "the image rewrites GitHub push URLs (https, git@, ssh://) to the aidc
 OUT=$(cd "$P" && PATH="$S/bin:$PATH" GIT_CONFIG_SYSTEM="$S/sysgit" GIT_TERMINAL_PROMPT=0 \
     timeout 20 git push origin feat 2>&1); rc=$?
 assert_eq "git push to GitHub in a session fails at once, without contacting GitHub" "failed no" \
-    "$([ "$rc" != 0 ] && echo failed || echo ok) $(printf '%s' "$OUT" | grep -qi 'could not\|username\|resolve' && echo yes || echo no)"
+    "$([ "$rc" != 0 ] && echo failed || echo ok) $(printf '%s' "$OUT" | grep -i 'could not\|username\|resolve' >/dev/null && echo yes || echo no)"
 assert_has "and explains the request flow on Kubernetes" "gh pr create" "$OUT"
 OUT=$(cd "$P" && env -u AIDC_GIT_REQUESTS PATH="$S/bin:$PATH" GIT_CONFIG_SYSTEM="$S/sysgit" timeout 20 git push origin feat 2>&1)
 assert_has "or, on Docker, to push from the host" "push from the host machine" "$OUT"

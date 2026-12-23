@@ -111,6 +111,20 @@ out=$(bash "$SCRATCH/stopped.sh" 2>&1); rc=$?
 if [ "$rc|$out" = "143|" ] && [ ! -e "$SCRATCH/stopped" ]; then pass "stopped: cleans up, runs nothing more"
 else fail "stopped: cleans up, runs nothing more (rc=$rc: $out)"; fi
 
+echo "=== no pipe into grep -q ==="
+# grep -q stops at its first match; what feeds it is then writing to a closed pipe, and under
+# pipefail a match counts as a failure now and then (test-dev-image-browser-deps.sh, 2026-12-23).
+# `grep ... >/dev/null` reads all of its input.
+piped_q() { grep -vE '^[[:space:]]*#' "$1" | grep -E '[^|]\| *grep +(-[A-Za-z]+ +)*-[A-Za-z]*q'; }
+mk pipe-q.sh 'printf "%s" "$x" | grep -qx y'
+mk pipe-ok.sh 'printf "%s" "$x" | grep -x y >/dev/null || grep -q y "$f"'
+[ -n "$(piped_q "$SCRATCH/pipe-q.sh")" ] && pass "a pipe into grep -q is caught" || fail "a pipe into grep -q is not caught"
+[ -z "$(piped_q "$SCRATCH/pipe-ok.sh")" ] && pass "one that reads all, and grep -q of a file, are not" || fail "a harmless grep is caught"
+for f in "$SCRIPT_DIR"/*.sh; do
+    [ "$f" = "$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")" ] && continue
+    bad=$(piped_q "$f"); [ -z "$bad" ] || fail "$(basename "$f") pipes into grep -q: ${bad}"
+done
+
 echo "=== the helper refuses a docker or kubectl that is not its stub ==="
 # shellcheck source=lib/stub-tools.sh
 out=$(PATH="/usr/bin:/bin" bash -c '. "$1/lib/stub-tools.sh"; stub_tools "$2/ok"; command -v docker; command -v kubectl; docker ps; echo "rc=$?"' _ "$SCRIPT_DIR" "$SCRATCH" 2>&1)

@@ -46,9 +46,9 @@ assert_eq "a failed refresh and a list older than two intervals: a problem" 1 "$
 assert_has "the failed refresh is said" "the last refresh (1m ago) failed; the previous list still serves" "$out"
 assert_has "and the stale list" "STALE: no list published for more than twice the refresh interval" "$out"
 out=$(aidc_feeds_describe "$(state ok 1300 5 5 600)" "$NOW"); rc=$?
-assert_eq "stale is measured against the interval the refresher runs at" "1 yes" "$rc $(printf '%s' "$out" | grep -q STALE && echo yes)"
+assert_eq "stale is measured against the interval the refresher runs at" "1 yes" "$rc $(printf '%s' "$out" | grep STALE >/dev/null && echo yes)"
 out=$(aidc_feeds_describe "$(state ok 43000 5 5)" "$NOW"); rc=$?
-assert_eq "just under two intervals is not stale" "0 no" "$rc $(printf '%s' "$out" | grep -q STALE && echo yes || echo no)"
+assert_eq "just under two intervals is not stale" "0 no" "$rc $(printf '%s' "$out" | grep STALE >/dev/null && echo yes || echo no)"
 out=$(aidc_feeds_describe "" "$NOW"); rc=$?
 assert_eq "no state yet: unknown, never fine" 2 "$rc"
 assert_has "and says why" "unknown: no refresh recorded yet" "$out"

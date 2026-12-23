@@ -70,7 +70,7 @@ check "mcp/uv.lock was resolved with the same cooldown (got: P${span:-none}D)" \
 # The dev image sets the same rule for every package manager, as a system default.
 DF="$AIDC_ROOT/.devcontainer/Dockerfile"
 check "dev image: uv waits 14 days (/etc/uv/uv.toml)" \
-    "$(grep -F "exclude-newer = \"14 days\"" "$DF" | grep -qF "> /etc/uv/uv.toml" && echo yes || echo no)"
+    "$(grep -F "exclude-newer = \"14 days\"" "$DF" | grep -F "> /etc/uv/uv.toml" >/dev/null && echo yes || echo no)"
 check "dev image: pip waits 14 days (/etc/pip.conf)" \
     "$(grep -q "uploaded-prior-to = P14D" "$DF" && grep -q "> /etc/pip.conf" "$DF" && echo yes || echo no)"
 check "dev image: npm waits 14 days (/etc/npmrc, pinned as npm's global config)" \

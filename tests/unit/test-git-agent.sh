@@ -311,12 +311,12 @@ assert_eq "the hook runs before every tool, the first of its PreToolUse hooks" '
 assert_eq "bypass mode is off (no --dangerously-skip-permissions)" '"disable"' "$(jq -c '.disableBypassPermissionsMode' "$ms")"
 allow=$(jq -r '.permissions.allow[]' "$ms")
 for a in 'Bash(gitctl *)' 'Bash(git-requests *)' 'Bash(gh *)' 'AskUserQuestion' 'Read'; do
-    assert_eq "allowed: $a" yes "$(printf '%s\n' "$allow" | grep -qxF "$a" && echo yes || echo no)"
+    assert_eq "allowed: $a" yes "$(printf '%s\n' "$allow" | grep -xF "$a" >/dev/null && echo yes || echo no)"
 done
 # The hook denies every cd (Claude asks before a cd followed by git), so the list names none.
 assert_eq "the list names no cd, pushd or popd (the hook denies them)" no \
-    "$(printf '%s\n' "$allow" | grep -qE '^Bash\((cd|pushd|popd)( \*)?\)$' && echo yes || echo no)"
-assert_eq "no blanket Bash, no sudo" no "$(printf '%s\n' "$allow" | grep -qE '^Bash(\(\*\))?$|sudo' && echo yes || echo no)"
+    "$(printf '%s\n' "$allow" | grep -E '^Bash\((cd|pushd|popd)( \*)?\)$' >/dev/null && echo yes || echo no)"
+assert_eq "no blanket Bash, no sudo" no "$(printf '%s\n' "$allow" | grep -E '^Bash(\(\*\))?$|sudo' >/dev/null && echo yes || echo no)"
 # An Edit rule: Claude matches Write, Edit, NotebookEdit and MultiEdit against Edit(path) rules,
 # and a Write(path) rule against nothing (code.claude.com/docs, permissions).
 assert_eq "writes only under /tmp (the PR texts), not its own settings" 'Edit(//tmp/**)' \

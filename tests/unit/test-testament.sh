@@ -102,7 +102,7 @@ assert_eq "built once" "0.10.0" "$(cat "$UV_LOG")"
 # REL-09: the build backend resolves under the 14-day cooldown, as a flag and in the environment.
 read -r EXCL EXCL_ENV < "$UV_ARGS"
 assert_eq "uv build is given --exclude-newer, and UV_EXCLUDE_NEWER the same" "$EXCL" "$EXCL_ENV"
-assert_eq "an RFC 3339 UTC time" yes "$(printf '%s' "$EXCL" | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' && echo yes)"
+assert_eq "an RFC 3339 UTC time" yes "$(printf '%s' "$EXCL" | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' >/dev/null && echo yes)"
 AGE=$(( ($(date -u +%s) - $(date -u -d "$EXCL" +%s)) / 3600 ))
 assert_eq "14 days back (336 hours, give or take one)" yes "$([ "$AGE" -ge 335 ] && [ "$AGE" -le 337 ] && echo yes)"
 wheel

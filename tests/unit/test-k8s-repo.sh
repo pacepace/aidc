@@ -179,7 +179,7 @@ for src in https://github.com/octo/hello https://github.com/octo/hello.git https
 done
 for src in http://github.com/o/r https://gitlab.com/o/r git@gitlab.com:o/r "o/r/x" "-x" "o/.." "o" "ext::sh -c x" "o/r;x"; do
     out=$(run repo add "$src")
-    if [ -z "$(cat "$K_APPLIED")" ] && ! grep -q "gitctl clone" "$K_LOG" && printf '%s' "$out" | grep -q "exit=[12]"; then
+    if [ -z "$(cat "$K_APPLIED")" ] && ! grep -q "gitctl clone" "$K_LOG" && printf '%s' "$out" | grep "exit=[12]" >/dev/null; then
         pass "'$src' is refused before anything is made"
     else fail "'$src' was not refused cleanly ($out)"; fi
 done
@@ -190,7 +190,7 @@ out=$(run repo add octo/hello --path=/home/alice/work/h)
 assert_has "--path=/home/<user>/... is taken as it is" "gitctl clone octo/hello /home/alice/work/h" "$(execs)"
 for p in /etc/x "/home/alice/a b" "/home/alice/a/../b" /home/alice /home/bob/x '/home/alice/x"y'; do
     out=$(run repo add octo/hello --path "$p")
-    if [ -z "$(cat "$K_APPLIED")" ] && printf '%s' "$out" | grep -q "exit=1"; then pass "--path '$p' is refused"
+    if [ -z "$(cat "$K_APPLIED")" ] && printf '%s' "$out" | grep "exit=1" >/dev/null; then pass "--path '$p' is refused"
     else fail "--path '$p' was not refused ($out)"; fi
 done
 

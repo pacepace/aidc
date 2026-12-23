@@ -42,7 +42,7 @@ OUT=$(aidc_clear_mount_placeholders "$CFG" "$HOMEDIR")
 assert "both empty placeholders are removed" \
     "[ ! -e '$CFG/.credentials.json' ] && [ ! -e '$HOMEDIR/.claude.json' ]"
 assert "each removal is reported by path" \
-    "printf '%s' \"\$OUT\" | grep -q '.credentials.json' && printf '%s' \"\$OUT\" | grep -q '/.claude.json'"
+    "printf '%s' \"\$OUT\" | grep '.credentials.json' >/dev/null && printf '%s' \"\$OUT\" | grep '/.claude.json' >/dev/null"
 printf '{"claudeAiOauth":{"accessToken":"x"}}' > "$CFG/.credentials.json"
 printf '{"hasCompletedOnboarding":true}' > "$HOMEDIR/.claude.json"
 assert "files with content are never touched" \
@@ -117,13 +117,13 @@ assert "a dir the host user owns is never re-owned" \
 assert "never recursive: what lives inside a bridged dir is the host's" \
     "! grep -q -- 'sub-root-made' '$CHOWNS' && ! grep -q -- '-R' '$CHOWNS'"
 assert "each claim is reported by path" \
-    "printf '%s' \"\$OUT\" | grep -qx 'claimed $CLAIM/tmp/-repo-root-made'"
+    "printf '%s' \"\$OUT\" | grep -x 'claimed $CLAIM/tmp/-repo-root-made' >/dev/null"
 assert "a parent that does not exist is skipped quietly" \
     "claim '$CLAIM/absent' && [ ! -s '$CHOWNS' ]"
 # shellcheck disable=SC2034  # read inside the eval'd assert string below
 OUT=$(CHOWN_FAIL=1 claim "$CLAIM/tmp"; echo "rc=$?")
 assert "a chown that fails is reported and returns non-zero, so the caller can warn" \
-    "printf '%s' \"\$OUT\" | grep -qx 'transcript-unwritable: could not claim $CLAIM/tmp/-repo-root-made' && printf '%s' \"\$OUT\" | grep -qx 'rc=1'"
+    "printf '%s' \"\$OUT\" | grep -x 'transcript-unwritable: could not claim $CLAIM/tmp/-repo-root-made' >/dev/null && printf '%s' \"\$OUT\" | grep -x 'rc=1' >/dev/null"
 mkdir -p "$CLAIM/scratch/-repo-root-made"; chmod 0755 "$CLAIM/scratch/-repo-root-made"
 : > "$CHOWNS"
 PATH="$STUBS:$PATH" aidc_claim_docker_made_dirs vscode:vscode 0700 "$CLAIM/scratch" >/dev/null
@@ -145,7 +145,7 @@ mkdir -p "$CLAIM/scratch2/-repo-root-made"
 # shellcheck disable=SC2034  # read inside the eval'd assert string below
 OUT=$(set -e; PATH="$STUBS/failproj:$PATH" aidc_claim_session_mounts vscode:vscode "$CLAIM/projects-root-made" "$CLAIM/scratch2"; echo "rc=$?")
 assert "a failed memory-side claim still lets the scratchpad side be claimed, and is reported" \
-    "grep -qx 'vscode:vscode $CLAIM/scratch2/-repo-root-made' '$CHOWNS' && printf '%s' \"\$OUT\" | grep -q 'could not claim $CLAIM/projects-root-made'"
+    "grep -qx 'vscode:vscode $CLAIM/scratch2/-repo-root-made' '$CHOWNS' && printf '%s' \"\$OUT\" | grep 'could not claim $CLAIM/projects-root-made' >/dev/null"
 assert "and the pass returns non-zero" \
     "! (PATH='$STUBS/failproj':\$PATH aidc_claim_session_mounts vscode:vscode '$CLAIM/projects-root-made' '$CLAIM/scratch2' >/dev/null)"
 echo
@@ -205,7 +205,7 @@ if [ -w "$WARNDIR" ]; then
     echo "  SKIP: running as root, a 0555 dir is still writable"
 else
     assert "an unwritable one gets one line, starting with the tag, naming the dir" \
-        "aidc_transcript_dir_warning '$WARNDIR' | grep -qx '$AIDC_TRANSCRIPT_UNWRITABLE_TAG $WARNDIR is not writable by .*'"
+        "aidc_transcript_dir_warning '$WARNDIR' | grep -x '$AIDC_TRANSCRIPT_UNWRITABLE_TAG $WARNDIR is not writable by .*' >/dev/null"
 fi
 chmod 0755 "$WARNDIR"
 assert "the tag is the one the CLI matches on" \

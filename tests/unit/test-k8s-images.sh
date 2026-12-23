@@ -143,7 +143,7 @@ assert_eq "the registry lands where session pods land: runtime class selector me
 assert_eq "the registry carries the configured tolerations" \
     '[{"key":"role","operator":"Equal","value":"dev","effect":"NoSchedule"}]' "$(dep '.spec.template.spec.tolerations')"
 assert_eq "the registry image is pinned, not a moving tag" "true" \
-    "$(dep '.spec.template.spec.containers[0].image' | grep -Eq ':[0-9]+\.[0-9]+\.[0-9]+"$' && echo true)"
+    "$(dep '.spec.template.spec.containers[0].image' | grep -E ':[0-9]+\.[0-9]+\.[0-9]+"$' >/dev/null && echo true)"
 assert_eq "the registry volume uses the configured class and size" '["fast","7Gi"]' \
     "$(yq -N ea 'select(.kind == "PersistentVolumeClaim") | [.spec.storageClassName, .spec.resources.requests.storage]' -o=json -I=0 "$K_APPLIED")"
 assert_eq "the Service exposes the configured port in-cluster" "5050" \

@@ -436,7 +436,7 @@ chmod 0755 "$STORE"; ctl fetch "$W"; refused "a store others can enter is refuse
 chmod 0700 "$STORE"
 ctl storage
 assert_eq "storage says what the private copies and the bundles hold" yes \
-    "$(printf '%s\n' "$OUT" | grep -Eq '^copies [0-9]+$' && printf '%s\n' "$OUT" | grep -Eq '^bundles [0-9]+$' && echo yes || echo "no: $OUT")"
+    "$(printf '%s\n' "$OUT" | grep -E '^copies [0-9]+$' >/dev/null && printf '%s\n' "$OUT" | grep -E '^bundles [0-9]+$' >/dev/null && echo yes || echo "no: $OUT")"
 ctl remove-copy o/r
 assert_eq "remove-copy deletes gitrun's private copy" "0 no" "$RC $([ -e "$STORE/o/r.git" ] && echo yes || echo no)"
 ctl fetch "$W"; refused "after it, the repo is no longer the user's: a fetch is refused"
@@ -700,13 +700,13 @@ assert_eq "it names the unpushed branch, the detached commit, the uncommitted wo
     "0|branch 1 feat2|uncommitted $C|worktree $C/s1|uncommitted $C/s1|worktree $C/s2|detached 1 $C/s2|stash 1|end" \
     "$RC|$(printf '%s' "$OUT" | paste -sd'|' -)"
 assert_eq "a branch whose commits are all on origin (local-only, at main) is not unpushed" no \
-    "$(printf '%s\n' "$OUT" | grep -q 'local-only' && echo yes || echo no)"
+    "$(printf '%s\n' "$OUT" | grep 'local-only' >/dev/null && echo yes || echo no)"
 ctl unpushed "$C/s1"
 assert_eq "asked from a worktree, it reports the same repo" "$(printf 'branch 1 feat2')" "$(printf '%s\n' "$OUT" | head -1)"
 git -C "$C" push -q "$R" feat2 2>/dev/null
 ctl unpushed "$C"
 assert_eq "once origin has the branch, it is no longer unpushed (the fetch is what tells)" no \
-    "$(printf '%s\n' "$OUT" | grep -q '^branch ' && echo yes || echo no)"
+    "$(printf '%s\n' "$OUT" | grep '^branch ' >/dev/null && echo yes || echo no)"
 mv "$C/s2" "$S/s2-moved"
 ctl unpushed "$C"
 assert_has "a worktree whose folder is gone is named but holds nothing to read" "worktree $C/s2" "$OUT"
@@ -717,14 +717,14 @@ chmod 000 "$F/o/r.git"
 ctl unpushed "$C"
 chmod 755 "$F/o/r.git"
 assert_eq "a fetch that fails ends with an error and no end line, never an empty report" "1 no" \
-    "$RC $(printf '%s\n' "$OUT" | grep -qx end && echo yes || echo no)"
+    "$RC $(printf '%s\n' "$OUT" | grep -x end >/dev/null && echo yes || echo no)"
 # A repo whose private copy is gone (aidc repo remove's first run took it, then stopped): no
 # fetch (gitctl reaches GitHub only for added repos), a report from what the copy last fetched.
 G -C "$C/s1" commit -q --allow-empty -m "More session work"
 git -C "$C" config remote.origin.url "$F/o/nothere.git"
 ctl unpushed "$C"
 assert_eq "a repo with no private copy is still reported, marked not fetched, with its end line" "0 not-fetched yes" \
-    "$RC $(printf '%s\n' "$OUT" | head -n1) $(printf '%s\n' "$OUT" | grep -qx end && echo yes || echo no)"
+    "$RC $(printf '%s\n' "$OUT" | head -n1) $(printf '%s\n' "$OUT" | grep -x end >/dev/null && echo yes || echo no)"
 assert_has "and its unpushed work is still named" "branch 1 feat2" "$OUT"
 assert_eq "and gitrun made no copy of it" no "$([ -e "$STORE/o/nothere.git" ] && echo yes || echo no)"
 ctl unpushed "$C" --expect-repo o/other
@@ -817,7 +817,7 @@ chmod 0555 "$T/wt-ro/ro"
 mkdir -p "$T/wt-orphan"; printf 'gitdir: %s/.git/worktrees/wt-orphan\n' "$T" > "$T/wt-orphan/.git"
 ctl tidy "$T"
 chmod 0755 "$T/wt-ro/ro"
-row() { printf '%s\n' "$OUT" | grep -qxF "$1" && echo yes || echo "no"; }
+row() { printf '%s\n' "$OUT" | grep -xF "$1" >/dev/null && echo yes || echo "no"; }
 assert_eq "the report ends with end" end "$(printf '%s\n' "$OUT" | tail -n1)"
 assert_eq "a merged branch is deleted on GitHub" "yes none" "$(row 'deleted-remote t-merged') $(remote_sha t-merged)"
 assert_eq "its clean worktree is removed, admin folder and all" "yes no no" \

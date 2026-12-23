@@ -278,7 +278,7 @@ assert_has "exit 0" "exit=0" "$out"
 assert_eq "every object goes in the user's namespace" "aidc-u-alice" "$(q '.metadata.namespace' | sort -u | tr -d '"')"
 secret_tok=$(q 'select(.kind == "Secret") | .stringData.token' | tr -d '"')
 assert_eq "a token is made, as the Docker server's (32 random bytes, base64url)" yes \
-    "$(printf '%s' "$secret_tok" | grep -Eq '^[A-Za-z0-9_-]{43}$' && echo yes || echo no)"
+    "$(printf '%s' "$secret_tok" | grep -E '^[A-Za-z0-9_-]{43}$' >/dev/null && echo yes || echo no)"
 assert_eq "it is a Secret (MCP-05), labelled for the user's server" \
     '{"name":"aidc-mcp-token","namespace":"aidc-u-alice","labels":{"app.kubernetes.io/managed-by":"aidc","aidc/user":"alice","app":"aidc-mcp"}}' \
     "$(q 'select(.kind == "Secret") | .metadata')"
@@ -535,7 +535,7 @@ assert_eq "on the pages' class and wildcard certificate" \
 assert_eq "labelled as the server's (stop removes it), in the user's namespace" \
     '["aidc-u-alice","aidc-mcp"]' "$(ing | jq -c '[.metadata.namespace, .metadata.labels.app]')"
 assert_eq "a name the user's admission policy lets them serve (<x>-<user>.<domain>)" yes \
-    "$(printf '%s' "$(ing | jq -r '.spec.rules[0].host')" | grep -Eq '^[a-z0-9-]+-alice[.]pages[.]example[.]org$' && echo yes || echo no)"
+    "$(printf '%s' "$(ing | jq -r '.spec.rules[0].host')" | grep -E '^[a-z0-9-]+-alice[.]pages[.]example[.]org$' >/dev/null && echo yes || echo no)"
 yq -i '.kubernetes.ingress = {"domain": "pages.example.org", "class": "web", "cluster_issuer": "letsencrypt"}' "$CFG"
 out=$(run start)
 assert_eq "with a cert-manager issuer instead: its annotation and a certificate of its own" \
@@ -1003,7 +1003,7 @@ out=$(K_DOCKER_OK=1 run token rotate --backend docker)
 d_new=$(cat "$DOCKER_TOKEN_FILE")
 assert_has "Docker's rotate: exit 0" "exit=0" "$out"
 assert_eq "...the Docker server's file has a new token" yes \
-    "$([ "$d_new" != "$shared" ] && printf '%s' "$d_new" | grep -Eq '^[A-Za-z0-9_-]{43}$' && echo yes || echo no)"
+    "$([ "$d_new" != "$shared" ] && printf '%s' "$d_new" | grep -E '^[A-Za-z0-9_-]{43}$' >/dev/null && echo yes || echo no)"
 assert_eq "...the cluster server's file is untouched" "$before" "$(cksum < "$TOKEN_FILE")"
 assert_not_has "...nothing in the cluster is touched" "secret" "$(cat "$K_LOG")"
 assert_has "...and it says where the new token goes" "put it in the orchestrator's entry for this server" "$out"

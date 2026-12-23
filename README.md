@@ -1328,6 +1328,9 @@ Anything that widens it (`egress: direct`, `networks`, `ports`, `egress_tcp`, `d
 them as flags. If you wrote the repo's file yourself and want it applied as written, use
 `aidc create … --trust-repo-config`. `aidc config` shows what was set aside.
 
+In every config file, a value that does not have the form its key takes (text with a quote, a line
+break, a backslash, a backtick or a dollar sign) stops the command, which names the file and the key.
+
 ```yaml
 # example config.yaml
 profile: multi                        # python | node | go | rust | multi

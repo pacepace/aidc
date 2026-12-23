@@ -13,6 +13,20 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.30] - 2026-12-23
+The thirtieth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10), a security fix alone.
+`aidc update` is enough for the sessions you create yourself. If you let the MCP server create
+sessions (`mcp.session_create`), also run `aidc rebuild` and `aidc upgrade mcp`.
+### Security
+- **A config value can no longer add to what `aidc create` makes.** A repo's own
+  `.aidc/config.yaml`, which a session can write, could hold a `claude_mode`, `claude_resume` or
+  `profile` with a quote and lines of its own, and those lines went into the compose file (Docker)
+  or the objects applied to the cluster (Kubernetes) of the next session created from that repo. On
+  Kubernetes that was with the login of whoever ran the command. Every value in every config file
+  now has to have the form its key takes: one that does not stops the command, naming the file and
+  the key, before anything is made. `aidc create --profile` on Kubernetes also refuses a name that
+  is no profile, as on Docker.
+
 ## [2.0.0-beta.29] - 2026-12-23
 The twenty-ninth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
 `aidc update`, then `aidc rebuild`, then `aidc upgrade --all`. If the MCP server runs on Docker,
@@ -2592,7 +2606,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.29...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.30...HEAD
+[2.0.0-beta.30]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.29...v2.0.0-beta.30
 [2.0.0-beta.29]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.28...v2.0.0-beta.29
 [2.0.0-beta.28]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.27...v2.0.0-beta.28
 [2.0.0-beta.27]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.26...v2.0.0-beta.27

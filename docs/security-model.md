@@ -2,7 +2,7 @@
 
 **What this covers.** The end-to-end threat model: what aidc protects against, how each defense works, and the **taint mechanism** that turns "the proxy saw something bad" into "this container is dead, throw it away." This doc is the place to look when asking "is X safe?" or "what happens when Y goes wrong?"
 
-**Requirements implemented:** SEC-01 through SEC-09, and the deliberate holes of NET-13 and NET-15. Cross-references most other design docs.
+**Requirements implemented:** SEC-01 through SEC-09, SEC-11, and the deliberate holes of NET-13 and NET-15. Cross-references most other design docs.
 
 ---
 
@@ -178,6 +178,13 @@ The rest (`egress: direct`, `networks`, `ports`, `egress_tcp`, `dns_servers`, `a
 softer `taint_response`) is listed by `aidc create` and ignored unless the operator passes
 `--trust-repo-config`. **Mitigation for the operator:** read that list before passing the
 flag; put settings you want in your own `~/.config/aidc/config.yaml`.
+
+Which keys apply is half of it; the other half is what their values may hold (SEC-11). They are
+written into the session's compose file, so a value with a quote or a line of its own could add a
+service or a mount there. `load_config` refuses one that does not have the form its key takes, and
+nothing is made. A new key needs its form in `_aidc_config_value_ok` when the general one (no
+quote, line break, backslash, backtick or dollar sign) is too wide for it. The git name and email
+come from the repo's `.git/config` too: they are escaped, and dropped with a control character in them.
 
 ### Host network position attacks
 

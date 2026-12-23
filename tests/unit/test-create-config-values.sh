@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# A repo's own .aidc/config.yaml cannot add to the compose file `aidc create` makes (SEC-11).
+# Neither a repo's own .aidc/config.yaml nor its .git/config can add to the compose file
+# `aidc create` makes (SEC-11).
 #
 # Runs the whole create through the CLI: docker is a PATH stub that answers as a host with the
 # images built and a session coming up healthy, and keeps the compose file `compose up` was given.
@@ -27,13 +28,12 @@ assert_has() {
 }
 
 # docker stub: logs each call to $D_LOG; `compose ... -f <file> up` copies <file> to $D_COMPOSE.
-# `info --format {{.NCPU}}` answers $D_NCPU (32 unless a test says). No session exists, every image and volume does, squid is healthy and the dev container ready.
+# No session exists, every image and volume does, squid is healthy and the dev container ready.
 cat > "$SCRATCH/bin/docker" <<'STUB_C01_DOCKER'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$D_LOG"
 a="$*"
 case "$a" in
-    "info --format {{.NCPU}}") echo "${D_NCPU:-32}"; exit 0 ;;
     info*) exit 0 ;;
     "ps "*) exit 0 ;;
     "inspect aidc-"*"-dev"|"network inspect "*) exit 1 ;;
@@ -73,6 +73,25 @@ done
 printf 'claude_mode: plan\n' > "$HOME/code/proj/.aidc/config.yaml"
 out=$(run); assert_eq "an ordinary value still applies" '"plan"' "$(dev '.environment.AIDC_CLAUDE_MODE')"
 rm -rf "$HOME/code/proj/.aidc"
+
+echo "=== nor can the name in its .git/config ==="
+git -C "$HOME/code/proj" init -q
+who() { git -C "$HOME/code/proj" config user.name "$1"; git -C "$HOME/code/proj" config user.email a@example.com; run >/dev/null; }
+services() { yq '.services | keys | join(",")' "$D_COMPOSE"; }
+plain=$(services)
+who $'x"\n  extra:\n    image: evil\n    environment:\n      A: "b'
+assert_eq "a name with lines of its own adds no service" "$plain" "$(services)"
+assert_eq "...and is not used" '""' "$(dev '.environment.AIDC_GIT_USER_NAME')"
+who 'x", evil: "y'
+assert_eq "a name with a quote stays a name" '"x\", evil: \"y"' "$(dev '.environment.AIDC_GIT_USER_NAME')"
+# shellcheck disable=SC2016  # the dollar sign is the name's
+who 'A $HOME \ B'
+assert_eq "a dollar sign is kept from compose, a backslash as written" '"A $$HOME \\ B"' "$(dev '.environment.AIDC_GIT_USER_NAME')"
+# macOS's wc pads its count with spaces: a check that compares it as text would drop every name.
+printf '#!/bin/sh\nprintf "%%8s\\n" "$(%s "$@")"\n' "$(command -v wc)" > "$SCRATCH/bin/wc"; chmod +x "$SCRATCH/bin/wc"
+who "Zoë O'Neil"
+assert_eq "an ordinary name arrives as written, on macOS too" "\"Zoë O'Neil\"" "$(dev '.environment.AIDC_GIT_USER_NAME')"
+rm -f "$SCRATCH/bin/wc"
 
 echo
 echo "create config values: ${PASS} passed, ${FAIL} failed"

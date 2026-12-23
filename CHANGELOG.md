@@ -20,15 +20,24 @@ A security fix alone.
 ### Upgrading
 - **`aidc update` is enough for the sessions you create yourself.** If the MCP server creates
   sessions (`mcp.session_create`), also run `aidc rebuild`, then `aidc mcp stop` and
-  `aidc mcp start`. Sessions need no kill or create.
+  `aidc mcp start`. Existing sessions keep the compose file they were created with; make a session
+  again (`aidc kill`, `aidc create`) if you do not trust the repo config it was created from.
+- **Run `aidc config` after the update.** It names a value in your own config that is now refused,
+  such as an `audit_dir` with an apostrophe or a dollar sign in it.
 
 ### Security
-- **A config value can no longer add to what `aidc create` makes.** A repo's own
-  `.aidc/config.yaml`, which a session can write, could hold a `claude_mode`, `claude_resume` or
-  `profile` with a quote and lines of its own, and those lines went into the compose file of the
-  next session created from that repo. Every setting a repo's config is read for now has to have
-  the form its key takes, there and in your own config: a value that does not stops the command,
-  naming the file and the key, before anything is made. The same fix is in 2.0.0-beta.30.
+- **A repo can no longer add to what `aidc create` makes.** Two files a session can write were
+  copied unchecked into the compose file of the next session created from that repo, where a quote
+  and lines of their own could add a service: `claude_mode` and `claude_resume` in the repo's
+  `.aidc/config.yaml`, and `user.name` and `user.email` in its `.git/config`. Every setting a
+  repo's config is read for now has to have the form its key takes, there and in your own config:
+  a value that does not stops the command, naming the file and the key, before anything is made.
+  The git name and email are escaped, and not used at all with a line break in them. 2.0.0-beta.30
+  has the same protection.
+
+### Changed
+- The MCP server's dated exception for `certifi` is gone: the release it let in early is past the
+  14-day wait. The installed versions are the same.
 
 ## [1.9.10] - 2026-10-25
 

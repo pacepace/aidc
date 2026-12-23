@@ -36,7 +36,7 @@ stub zfs '[ "${ZFS:-}" != fail ] || exit 1; echo "${ZFS:-off}"'
 stub docker '
 case "$1" in
     context) echo "${CTX:-unix:///var/run/docker.sock}" ;;
-    info) [ "${DOCKER_DOWN:-}" != 1 ] || exit 1; echo "/var/lib/docker|${DOCKER_OS:-Ubuntu}|${DOCKER_ST:-[]}" ;;
+    info) [ "${DOCKER_DOWN:-}" != 1 ] || exit 1; echo "${DOCKER_ROOT-/var/lib/docker}|${DOCKER_OS:-Ubuntu}|${DOCKER_ST:-[]}" ;;
     *) exit 1 ;;
 esac'
 stub uname 'case "${1:-}" in -r) echo "${UNAME_R:-6.8.0-generic}" ;; *) echo "${UNAME_S:-Linux}" ;; esac'
@@ -116,6 +116,7 @@ assert_eq "...on a plain one" no "$(d '/dev/xsda1 ext4')"
 assert_eq "Docker on another machine" unknown "$(DOCKER_HOST=ssh://elsewhere d)"
 assert_eq "...by its context" unknown "$(CTX=tcp://10.0.0.1:2376 d)"
 assert_eq "Docker that does not answer" unknown "$(DOCKER_DOWN=1 d)"
+assert_eq "Docker that does not name its folder" unknown "$(DOCKER_ROOT='' d)"
 printf '%s\n' "/var/lib/containerd /dev/xsda1 ext4" "/ /dev/xdm0 ext4" > "$SCRATCH/map3"
 mkdir -p "$SCRATCH/none"
 if [ -d /var/lib/containerd ]; then

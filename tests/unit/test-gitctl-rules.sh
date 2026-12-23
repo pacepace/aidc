@@ -63,7 +63,7 @@ esac
 # file for it, api.default when there is one (gh runs with a cleared environment).
 if [ "$1" = api ]; then
     shift
-    while [ $# -gt 0 ]; do case "$1" in --method|-F|--input) shift 2 ;; -*) shift ;; *) break ;; esac; done
+    while [ $# -gt 0 ]; do case "$1" in --method|-F|--input|-H) shift 2 ;; -*) shift ;; *) break ;; esac; done
     f="$d/api/$(printf '%s' "$1" | tr / _)"
     [ -e "$f" ] && { cat "$f"; exit 0; }
     [ ! -e "$f.err" ] && [ -e "$d/api.default" ] && { cat "$d/api.default"; exit 0; }
@@ -620,6 +620,19 @@ assert_has "nothing is signed" "gpgSign = false" "$gc"
 case "$gc" in *"[credential"*|*helper*) fail "the agent's git config names no credential helper" ;; *) pass "the agent's git config names no credential helper" ;; esac
 
 echo ""
+echo "=== requires-encryption: asked of GitHub before anything is fetched ==="
+A="$S/bin/api"; mkdir -p "$A"; CFG="$A/repos_o_r_contents_.aidc_config.yaml"
+enc() { ctl requires-encryption o/r; printf '%s %s' "$RC" "$(printf '%s' "$OUT" | tail -n1)"; }
+rm -f "$A/repos_o_r" "$CFG"; r=$(enc); assert_eq "a repo GitHub does not show is no answer, never no" "1" "${r%% *}"
+echo '{}' > "$A/repos_o_r"
+assert_eq "no config: no" "0 no" "$(enc)"
+echo 'profile: go' > "$CFG"; assert_eq "a config that does not say: no" "0 no" "$(enc)"
+for v in true yes treu '"true"' ''; do echo "require_encryption: $v" > "$CFG"; assert_eq "'$v': yes" "0 yes" "$(enc)"; done
+echo 'require_encryption: False # not here' > "$CFG"; assert_eq "false: no" "0 no" "$(enc)"
+echo '# require_encryption: true' > "$CFG"; assert_eq "a comment: no" "0 no" "$(enc)"
+rm -f "$CFG"; echo 'gh: Server Error (HTTP 502)' > "$CFG.err"; r=$(enc); assert_eq "GitHub failing is no answer" "1" "${r%% *}"; rm -f "$CFG.err" "$A/repos_o_r"
+ctl requires-encryption o/unlisted; refused "a repo the user did not add is not asked about"
+
 echo "=== clone: a new working copy from gitrun's bundle ==="
 printf 'hello\n' > "$O/README"; G -C "$O" add README; G -C "$O" commit -q -m "Add a file"; G -C "$O" push -q origin main 2>/dev/null
 C="$S/disk/proj"; mkdir -p "$C"

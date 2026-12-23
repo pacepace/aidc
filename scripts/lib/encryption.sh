@@ -129,6 +129,7 @@ aidc_enc_docker() {
             one=$(aidc_enc_path /var/lib/containerd)
             case "$one" in yes*) ;; *) echo "$one"; return 0 ;; esac ;;
     esac
+    case "$root" in /*) ;; *) echo "unknown Docker does not say where it keeps things"; return 0 ;; esac
     aidc_enc_path "${root%%|*}"
 }
 
@@ -202,4 +203,20 @@ $AIDC_ENC_PLACES
 EOF_PLACES
     r=$(aidc_enc_docker)
     case "$r" in yes*) ;; *) printf "  Docker's storage: %s\n" "${r#* }" ;; esac
+}
+
+# aidc_enc_require <repo> <workspace>: return 1, having said why, when encrypted storage is asked
+# for (after load_config) and a place on this machine is not shown to be encrypted.
+aidc_enc_require() {
+    local who bare
+    who=$(aidc_enc_required "$1" "$2") || return 0
+    if [ -n "${AIDC_HOST_HOME:-}" ] && [ "$AIDC_HOST_HOME" != "$HOME" ]; then
+        printf '[aidc] error: %s requires encrypted storage, and this machine'"'"'s disks cannot be examined from the aidc-mcp container: run aidc create on the machine itself\n' "$who" >&2
+        return 1
+    fi
+    bare=$(aidc_enc_refusals "$1" "$AIDC_AUDIT_DIR" "$2")
+    if [ -z "$bare" ]; then printf '[aidc] storage: encrypted, as %s requires\n' "$who" >&2; return 0; fi
+    printf '[aidc] error: %s requires encrypted storage (require_encryption), and these are not shown to be encrypted:\n%s\n' "$who" "$bare" >&2
+    printf '[aidc] put each on an encrypted disk (share_scratchpad: false takes /tmp off the list); aidc storage check shows them again\n' >&2
+    return 1
 }

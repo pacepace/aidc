@@ -160,6 +160,35 @@ cred_api() {
     exit "$rc"
 }
 
+# cred_get <path>: one read of GitHub's API, raw: with the login, or without one as anybody (a
+# public repo needs none, and gh makes no call at all when logged out). 0 with the answer, 1 for
+# "not there" (404), 2 for anything else.
+cred_get() {
+    local out code
+    if gh_ auth token --hostname github.com >/dev/null 2>&1; then
+        if out=$(gh_ api -H 'Accept: application/vnd.github.raw+json' "$1" 2>&1); then printf '%s' "$out"; return 0; fi
+        case "$out" in *"HTTP 404"*) return 1 ;; *) return 2 ;; esac
+    fi
+    out=$(cd / && env -i HOME="$CRED_HOME" PATH=/usr/bin:/bin ${GITCTL_PROXY:+"HTTPS_PROXY=$GITCTL_PROXY"} \
+        "$REAL_CURL" -q -sS --max-time 20 -w '\n%{http_code}' -H 'Accept: application/vnd.github.raw+json' \
+        "https://api.github.com/$1" 2>/dev/null) || return 2
+    code="${out##*$'\n'}"
+    case "$code" in 200) printf '%s' "${out%$'\n'*}" ;; 404) return 1 ;; *) return 2 ;; esac
+}
+
+# requires_encryption OWNER/NAME: yes unless the config says a plain false or says nothing (as
+# aidc's own reader has it: scripts/lib/config.sh, _aidc_requires_encryption). A repo that cannot
+# be seen is no answer, never "no".
+requires_encryption() {
+    local cfg rc=0 v
+    cred_get "repos/${1}" >/dev/null || die "cannot read ${1} on GitHub (a private repo needs the login: gitctl status)"
+    cfg=$(cred_get "repos/${1}/contents/.aidc/config.yaml") || rc=$?
+    case "$rc" in 0) ;; 1) echo no; return 0 ;; *) die "cannot read ${1}'s .aidc/config.yaml on GitHub" ;; esac
+    v=$(printf '%s\n' "$cfg" | grep -m1 -E "^[[:space:]]*[\"']?require_encryption[\"']?[[:space:]]*:") || { echo no; return 0; }
+    v=$(printf '%s' "${v#*:}" | sed 's/#.*//' | tr -d "[:space:]\"'" | tr '[:upper:]' '[:lower:]')
+    if [ "$v" = false ]; then echo no; else echo yes; fi
+}
+
 run_cred() {
     # Every verb that names a repo reaches GitHub only for one the user added, checked here as
     # gitcred, whoever called.
@@ -173,6 +202,7 @@ run_cred() {
     case "$verb" in
         api) cred_api "$@" ;;
         log) nargs $# 0; print_actions ;;
+        requires-encryption) nargs $# 1; requires_encryption "$1" ;;
         status)
             nargs $# 0
             local out

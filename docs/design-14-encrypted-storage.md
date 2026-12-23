@@ -21,8 +21,8 @@ require_encryption: true
 ```
 
 - *Ruled:* the repo says it for itself; that someone can edit the file is accepted.
-- *Proposed:* either file can turn it on and neither can turn off what the other asks for.
-- *Proposed:* `aidc create` and `aidc repo add` refuse, before anything is written, naming each place
+- *Built:* either file can turn it on and neither can turn off what the other asks for.
+- *Built* (SEC-10, CLI-28): `aidc create` and `aidc repo add` refuse, before anything is written, naming each place
   that is not encrypted and what fixes it. On a cluster the setting is read from GitHub before the
   repo is cloned.
 

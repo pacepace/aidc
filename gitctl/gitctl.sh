@@ -38,6 +38,8 @@
 #   gitctl protect <repo>                                turn missing protections on (never off)
 #   gitctl status | login | logout                       the GitHub login (gitcred's)
 #   gitctl storage                                       bytes in gitrun's copies and the bundles
+#   gitctl requires-encryption <owner/name>              yes or no: does the repo's own config on GitHub
+#                                                        ask for encrypted storage (nothing is cloned)
 #   gitctl remove-copy <owner/name>                      delete gitrun's private copy of a repo
 #   gitctl has-copy <owner/name>                         yes when the repo is one the user added
 #                                                        (on the user's list, and gitrun has its copy)
@@ -87,7 +89,7 @@ PROTECTED_BRANCHES="main master develop"
 # shellcheck disable=SC2034  # read by the sourced sides
 if [ "$GITCTL_LIB" = /opt/aidc/lib/gitctl ]; then
     INSTALLED=1
-    REAL_GIT=/usr/bin/git REAL_GH=/usr/local/bin/gh
+    REAL_GIT=/usr/bin/git REAL_GH=/usr/local/bin/gh REAL_CURL=/usr/bin/curl
     RUN_HOME=/home/gitrun CRED_HOME=/var/lib/gitctl/gitcred RUN_STORE=/var/lib/gitctl/gitrun
     # The repos the user added (aidc repo add), one owner/name a line, written only from the
     # user's laptop and mounted read-only here: on Kubernetes the git-repos ConfigMap (the pod
@@ -119,6 +121,7 @@ else
     # a folder of bare repos (<forge>/<owner>/<name>.git) may stand in for GitHub.
     INSTALLED=0
     REAL_GIT="${AIDC_GITCTL_REAL_GIT:-$(command -v git)}" REAL_GH="${AIDC_GITCTL_REAL_GH:-$(command -v gh || echo gh)}"
+    REAL_CURL="${AIDC_GITCTL_REAL_CURL:-false}"
     RUN_HOME="${HOME:-/}" CRED_HOME="${AIDC_GITCTL_CRED_HOME:-${HOME:-/}}"
     RUN_STORE="${AIDC_GITCTL_RUN_STORE:-}"
     # Unset, no repo is listed (nothing is added), as an installed container without the list.
@@ -154,7 +157,7 @@ verb="${1:-}"
 [ $# -gt 0 ] && shift
 case "$verb" in
     clone|fetch|push|unpushed|tidy|delete-branch|storage|remove-copy|has-copy|add-copy|adopt|log) VERB_ROLE=run ;;
-    pr-create|pr-comment|pr-merge|pr-view|pr-list|pr-view-json|pr-list-json|status|login|logout|protection|protect|api) VERB_ROLE=cred ;;
+    pr-create|pr-comment|pr-merge|pr-view|pr-list|pr-view-json|pr-list-json|status|login|logout|protection|protect|api|requires-encryption) VERB_ROLE=cred ;;
     ""|-h|--help|help) usage; exit 0 ;;
     *) die "${verb}: not a gitctl verb (gitctl --help)" ;;
 esac

@@ -166,6 +166,8 @@ k8s_require || exit 1
 export AIDC_TRUST_REPO_CONFIG
 load_config "$PWD" "$PWD"
 aidc_report_repo_requests
+# shellcheck source=encryption.sh
+. "$AIDC_SCRIPTS/k8s/encryption.sh"
 PROFILE="${PROFILE_OVERRIDE:-${AIDC_PROFILE:-multi}}"
 # --resume / --no-resume over claude_resume: (the dev pod's AIDC_CLAUDE_RESUME, manifests.sh).
 if [ -n "$RESUME_OVERRIDE" ]; then
@@ -346,6 +348,12 @@ for _p in $EXPOSE_PORTS; do
     fi
 done
 
+# require_encryption (SEC-10): this folder's config or the user's. The repo's own word, on GitHub,
+# is asked where the repo is put on the disk, below.
+if [ "$AIDC_REQUIRE_ENCRYPTION" = true ]; then
+    k8s_enc_check "your aidc config or this folder's" "$ns" "" "" || die "nothing of the session was made"
+fi
+
 sel=$(k8s_node_selector) || exit 1
 # This version's images, before anything is applied: without them the session's pods wait on
 # pulls that never succeed, and the create fails minutes later saying only "not ready"
@@ -370,8 +378,10 @@ if [ -n "$REPO_SLUG" ]; then
             unknown*) die "could not ask the git container what is at ${REPO_DISK_PATH} (aidc git status says whether it runs); nothing of the session was made" ;;
             *) die "$_not_there" ;;
         esac
+        k8s_enc_check "" "$ns" "$_gpod" "$REPO_SLUG" || die "nothing of the session was made"
         unset _not_there _gpod
-    elif ! bash "${AIDC_K8S_REPO_ADD:-$AIDC_SCRIPTS/k8s/repo-add.sh}" "$REPO_SLUG" --path "$REPO_DISK_PATH" </dev/null; then
+    elif _rc=0; bash "${AIDC_K8S_REPO_ADD:-$AIDC_SCRIPTS/k8s/repo-add.sh}" "$REPO_SLUG" --path "$REPO_DISK_PATH" </dev/null || _rc=$?; [ "$_rc" != 0 ]; then
+        [ "$_rc" != 3 ] || die "nothing of the session was made"   # refused for its encryption: no going on without it
         # Asked for with --repo: no session without it. Picked up from the folder it was run in:
         # the session starts at that folder's place on the disk, as before, saying why.
         [ -z "${REPO_ARG:-}" ] || die "could not put ${REPO_SLUG} on your disk (above); nothing of the session was made"

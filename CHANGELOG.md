@@ -12,6 +12,16 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Added
+- **`aidc storage check`** says whether each place that holds a repo's content is on an encrypted
+  disk, on your machine and on your cluster. It changes nothing.
+- **`require_encryption: true`** in a repo's `.aidc/config.yaml`, or in yours for every repo:
+  `aidc create` and `aidc repo add` refuse it while any of those places is not shown to be
+  encrypted. On a cluster an admin declares encrypted storage classes and nodes with the annotation
+  `aidc/encrypted=true`.
+### Changed
+- On a cluster, `aidc create --repo` and `aidc repo add` ask your git container whether the repo
+  requires encryption, which an older one cannot answer: run `aidc git setup` after updating.
 
 ## [2.0.0-beta.26] - 2026-12-23
 The twenty-sixth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0

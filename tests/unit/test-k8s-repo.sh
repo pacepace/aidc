@@ -43,6 +43,8 @@ assert_not_has() {
 #   K_STATE=empty|repo|other|folder   what is at a path (default empty; repo: octo/hello's)
 #   K_EXEC_FAIL=1     exec into the git pod fails
 #   K_FAIL_STEP=make|own|delete   that folder step's pod fails (K_DIR_LOG its log)
+#   K_ENC=yes|no|old|fail  whether the repo requires encryption (default no; old: a git container
+#                     without the verb); K_SC / K_NODES the storage class and nodes as JSON
 #   K_CLONE_FAIL=1 / K_RM_FAIL=1  gitctl clone / remove-copy fail
 #   K_LIST="rows"     repo list rows (tab-separated), K_LIST_CUT=1 drops the end marker
 #   K_LIST_REAL=dir   repo list runs its real scan script over dir (with host git)
@@ -90,6 +92,15 @@ case "$*" in
             other) echo "state=repo https://github.com/someone/else" ;;
             *) echo "state=${K_STATE:-empty}" ;;
         esac ;;
+    *"exec git-7d9f-abc -c git -- gitctl requires-encryption"*)
+        case "${K_ENC:-no}" in
+            old) echo 'gitctl: refused: requires-encryption: not a gitctl verb (gitctl --help)' >&2; exit 1 ;;
+            fail) echo 'gitctl: refused: cannot read octo/hello on GitHub' >&2; exit 1 ;;
+            *) echo "${K_ENC:-no}" ;;
+        esac ;;
+    *"get storageclass"*"-o json"*) [ -n "${K_SC:-}" ] && printf '%s' "$K_SC" || exit 1 ;;
+    *"get nodes"*"-o json"*) printf '%s' "${K_NODES:-{\"items\":[]\}}" ;;
+    *"get pvc -o json"*) printf '%s' "${K_PVCS:-}" ;;
     *"exec git-7d9f-abc -c git -- gitctl clone"*)
         [ "${K_CLONE_FAIL:-}" = 1 ] && { echo 'gitctl: refused: cannot fetch https://github.com/o/r' >&2; exit 1; }
         echo "cloned" ;;
@@ -470,6 +481,43 @@ assert_has "with why" "is a symlink" "$ROUT"
 ln -s "$SCRATCH/elsewhere/proj" "$D/leaf"
 rd "$D/leaf" delete
 assert_eq "a symlink as the repo folder is refused" "3 " "$RRC $OWN"
+
+echo "=== require_encryption: a repo that asks for encrypted storage ==="
+reset_enc() { export K_STATE=empty; rm -f "$K_CM"; }
+listed() { jq -r '.data.repos' "$K_CM" 2>/dev/null | grep -c octo/hello; }
+OLD='"creationTimestamp":"2026-01-01T00:00:00Z"'
+SC_NONE="{\"metadata\":{\"name\":\"shared-disk\",${OLD}},\"provisioner\":\"zfs.csi.openebs.io\"}"
+SC_DECL="{\"metadata\":{\"name\":\"shared-disk\",${OLD},\"annotations\":{\"aidc/encrypted\":\"true\"}},\"provisioner\":\"zfs.csi.openebs.io\"}"
+SC_EBS="{\"metadata\":{\"name\":\"shared-disk\",${OLD}},\"provisioner\":\"ebs.csi.aws.com\",\"parameters\":{\"Encrypted\":\"true\"}}"
+N_DECL='{"items":[{"metadata":{"name":"n1","annotations":{"aidc/encrypted":"true"}}}]}'
+N_MIX='{"items":[{"metadata":{"name":"n1","annotations":{"aidc/encrypted":"true"}}},{"metadata":{"name":"n2"}}]}'
+reset_enc; out=$(K_ENC=yes K_SC="$SC_NONE" K_NODES="$N_DECL" run repo add octo/hello)
+assert_has "refused on a cluster that does not show it" "octo/hello requires encrypted storage" "$out"
+assert_has "...naming the place" "your disk (repos, conversations): storage class shared-disk does not say" "$out"
+assert_not_has "...not the one that is declared" "the nodes' own disk" "$out"
+assert_has "...with the exit code aidc create stops on" "exit=3" "$out"
+assert_eq "...nothing fetched or made, and off the list again" "0  0" "$(execs | grep -cE 'gitctl (clone|adopt)') $(cat "$K_APPLIED") $(listed)"
+reset_enc; out=$(K_ENC=yes K_SC="$SC_DECL" K_NODES="$N_DECL" run repo add octo/hello)
+assert_has "declared by the admin, disks and nodes: added" "added octo/hello at" "$out"
+assert_eq "...and with nothing to refuse the repo is not asked" 0 "$(execs | grep -c requires-encryption)"
+reset_enc; out=$(K_ENC=yes K_SC="$SC_EBS" K_NODES="$N_DECL" run repo add octo/hello)
+assert_has "EBS's own encryption needs no declaring" "added octo/hello at" "$out"
+reset_enc; out=$(K_ENC=yes K_SC="$SC_DECL" K_NODES="$N_MIX" run repo add octo/hello)
+assert_has "one node not declared: refused, naming it" "/tmp): n2: not declared" "$out"
+reset_enc; out=$(K_ENC=yes K_SC="$SC_DECL" K_NODES="$N_DECL" K_PVCS='{"items":[{"metadata":{"name":"disk","creationTimestamp":"2025-01-01T00:00:00Z"},"spec":{"storageClassName":"shared-disk"}}]}' run repo add octo/hello)
+assert_has "a disk older than the class: the class does not speak for it" "made before storage class shared-disk" "$out"
+reset_enc; out=$(K_ENC=no K_SC="$SC_NONE" run repo add octo/hello)
+assert_has "a repo that does not ask is added as ever" "added octo/hello at" "$out"
+reset_enc; out=$(K_ENC=old K_SC="$SC_NONE" run repo add octo/hello)
+assert_has "a git container that cannot say: refused, with what to do" "run aidc git setup" "$out"
+reset_enc; out=$(K_ENC=fail K_SC="$SC_NONE" run repo add octo/hello)
+assert_has "GitHub not answering is no 'no'" "cannot tell whether octo/hello requires encrypted storage" "$out"
+export K_STATE=repo; rm -f "$K_CM"; out=$(K_ENC=yes K_SC="$SC_NONE" K_NODES="$N_DECL" run repo add octo/hello)
+assert_has "one already on the disk is refused too" "exit=3" "$out"
+cp "$HOME/.config/aidc/config.yaml" "$SCRATCH/cfg.bak"; echo 'require_encryption: true' >> "$HOME/.config/aidc/config.yaml"
+reset_enc; out=$(K_ENC=no K_SC="$SC_NONE" run repo add octo/hello)
+assert_has "the user's own config asks for every repo" "your aidc config requires encrypted storage" "$out"
+cp "$SCRATCH/cfg.bak" "$HOME/.config/aidc/config.yaml"; unset K_STATE
 
 echo
 echo "passed: $PASS  failed: $FAIL"

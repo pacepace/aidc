@@ -17,9 +17,10 @@ usage() {
     cat <<'EOT'
 aidc storage check [<repo path>]
 
-Says, for each place on this machine that holds a repo's content, whether its disk is encrypted:
+Says, for each place on this machine and, when you have one, your cluster that holds a repo's content, whether its disk is encrypted:
 the repo (the one you are in, unless you name another), Claude's folder, the audit records,
-Docker's storage, /tmp, and the sync database when there is one. Changes nothing.
+Docker's storage, /tmp, and the sync database when there is one; on the cluster your disks and
+the nodes' own. --backend docker leaves the cluster out. Changes nothing.
 
 "cannot tell" means just that: aidc found nothing that says either way. Swap is shown for you to
 judge and does not count.
@@ -74,7 +75,26 @@ say "Docker's storage" "" "$(aidc_enc_docker)"
 aidc_enc_swap | while read -r state why; do
     [ "$state" = yes ] || printf '%-15s %s\n' "note:" "swap is not shown to be encrypted (${why}): memory can be written there"
 done
+# The cluster too, when there is one: a repo is worked on in both, and its conversations synced.
+HOWTO=""
+if [ "${AIDC_BACKEND_FLAG:-}" != docker ] && bash "$AIDC_SCRIPTS/k8s/session-where.sh" --configured; then
+    # shellcheck source=k8s/lib.sh
+    . "$AIDC_SCRIPTS/k8s/lib.sh"
+    # shellcheck source=k8s/manifests.sh
+    . "$AIDC_SCRIPTS/k8s/manifests.sh"
+    # shellcheck source=k8s/encryption.sh
+    . "$AIDC_SCRIPTS/k8s/encryption.sh"
+    k8s_require || exit 1
+    echo; echo "The cluster:"
+    before=$BAD
+    places=$(k8s_enc_places "$(k8s_user_ns "$AIDC_K8S_USER")")
+    while IFS='|' read -r what answer; do say "$what" "" "$answer"; done <<EOT
+$places
+EOT
+    [ "$BAD" = "$before" ] || HOWTO="$K8S_ENC_HOWTO"
+fi
 echo
+[ -z "$HOWTO" ] || printf 'On the cluster, %s\n\n' "$HOWTO"
 if [ "$BAD" = 0 ]; then echo "All ${ALL} places are encrypted."; exit 0; fi
 echo "${BAD} of ${ALL} places are not shown to be encrypted."
 exit 1

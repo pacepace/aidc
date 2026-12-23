@@ -697,3 +697,7 @@ use in addition to having the cli switch to tell it." So:
   (today's behaviour), another joins it, and one only watches. The same on Docker and Kubernetes.
 - Each person gets a login of their own to an aidc user's area, removed without touching others'.
 - The aidc user to act as can be set and kept, and a switch on a command overrides it.
+
+## 2026-12-23: A shared aidc user's settings live on the cluster
+Asked whether the settings of an aidc user that two people share should live on the cluster with
+that user, rather than on each person's machine: "1. yes".

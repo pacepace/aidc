@@ -1,7 +1,7 @@
 # Design 14: encrypted storage
 
 Status: **proposed, nothing built.** Owner rulings: `.prawduct/owner-rulings.md`, 2026-12-22
-"Encrypted storage". Each point below is marked *ruled*, *proposed* or *to test*.
+"Encrypted storage" and 2026-12-23. Each point below is marked *ruled*, *proposed* or *to test*.
 
 ## What it is for
 
@@ -55,7 +55,8 @@ it can ask, and names those it cannot.
 - *Proposed:* a listed machine **sends** the key when it sees the storage locked; the server does not
   fetch it. So no machine opens a port, and the server holds nothing that could fetch the key.
 - *Proposed:* the real key is random. The server keeps one copy of it, encrypted with the user's
-  passphrase, so a passphrase can be changed without re-encrypting. A key aidc holds is kept off the
+  passphrase, so a passphrase can be changed without re-encrypting (on AWS this copy stays with the
+  user, and the secret goes to KMS). A key aidc holds is kept off the
   server it opens: on the cluster's control-plane nodes, or in the cloud's secret store.
 - A user who loses the passphrase and every other copy of the key loses the data. Setup says so and
   prints a recovery key once.
@@ -107,42 +108,44 @@ Measured 2026-12-22 on ZFS 2.4.1 with the OpenEBS ZFS driver 2.11.2, on a throwa
 
 ## A cloud cluster (AWS)
 
-The owner's team can create keys and storage itself.
+The owner's team can create keys and storage itself. *Ruled* 2026-12-23: it must not need Ubuntu
+nodes, which rules ZFS out there: Amazon Linux 2023 and Bottlerocket do not ship it.
 
-- **Every disk is encrypted by the cloud's key service** (EBS with a KMS key, `encrypted` and
-  `kmsKeyId` in the storage class). That alone gives A, and starts by itself.
-- **It cannot give "the user unlocks".** Whoever runs the account can use the key, and the disk opens
-  with no passphrase. That needs a second layer whose key the user holds.
+*Proposed:* Amazon's own disk encryption (EBS), with **one KMS key per user** and a storage class for
+each user naming that key (`encrypted`, `kmsKeyId`). It needs nothing installed on the nodes, so it
+does not depend on their system. aidc already takes its storage classes from settings.
 
-| Second layer | For | Against |
+| | The user's KMS key | After its disks are detached |
 |---|---|---|
-| **ZFS on the EBS disks, as above** | one design and one set of tools for both clusters; tested on ours | the nodes must run Ubuntu (below); storage is tied to its node |
-| A LUKS storage driver over EBS | Amazon Linux nodes too | no driver found that is tested on EBS: the one that wraps other drivers has no release; a second design to keep |
-| Encrypting files inside the session | no node changes | slow for git; needs extra privileges in the sandbox |
+| aidc holds the key | an ordinary one, always usable | they attach by themselves |
+| The user unlocks | one whose secret the user supplies ("imported key material") | they cannot attach until the user supplies it again |
 
-**Can the nodes load ZFS?** The owner's main concern (2026-12-23). It depends on the node's system.
-From the packages and kernel settings themselves, 2026-12-23:
+How the user's unlock works, from AWS's documentation:
 
-| Node system | ZFS | LUKS (dm-crypt) |
-|---|---|---|
-| Ubuntu 24.04, kernels for AWS, Google and Azure | **in the stock kernel package**; the tools are one ordinary package | yes |
-| Amazon Linux 2023 | no: it would be built for each kernel, and again at each update | yes |
-| Bottlerocket | not among its packages | not in the settings read |
-| EKS Auto Mode | no: AWS picks the image (Bottlerocket) and nothing can be installed | the same |
+- `unlock` hands the secret to KMS with an expiry a few minutes ahead, long enough for the disks to
+  attach. AWS then deletes it. A disk already attached keeps working.
+- With the secret gone the key is unusable, attaching a disk fails, and the pod waits. The same
+  secret, supplied again, makes the key usable. AWS says it cannot recover a deleted one.
+- `lock` stops the user's sessions so that their disks detach, and deletes the secret if it is there.
+- Who may supply or delete the secret is set in the key's own policy.
+- KMS costs $1 a month for each key.
 
-- *Proposed:* the nodes that hold encrypted storage run Ubuntu, in a node group of their own; the
-  cluster's other nodes stay as they are. aidc never builds a kernel module: `check` says a node
-  cannot do this, and why.
-- Canonical publishes Ubuntu images for EKS (Kubernetes 1.31 to 1.37 seen). AWS's guide for them
-  describes nodes the team manages itself; whether AWS's managed node groups take them is not known.
-- ZFS versions differ: Ubuntu 24.04's tools are 2.2, the self-run cluster's 2.4.1. A pool made on the
-  newer may not open on the older.
-- **Fallback,** if the team cannot run Ubuntu nodes: Amazon's encryption with one KMS key per user.
-  That is "aidc holds the key" only; "the user unlocks" would need the LUKS row.
+What it does not do:
 
-*Proposed:* ZFS on EBS, on Ubuntu nodes. *To test* on a real EKS cluster before it is promised: the
-module loads on Canonical's EKS image, the storage driver works there, and a user's disk and key
-survive their node being replaced.
+- **A lock takes effect when the disks detach.** Until then they are open. A node that restarts
+  without its disks detaching probably comes back by itself (*to test*); one that is replaced waits.
+- An account admin can copy the data while it is unlocked, as on any cluster.
+- The nodes' own disks (`/tmp`, container layers) need encryption turned on too, in the node group's
+  settings; one key for all users there.
+
+*To test* on a real EKS cluster before it is promised, since AWS's pages do not say it outright: that
+EBS takes a key with a supplied secret; that old disks open once it is supplied again; what a node's
+restart, stop and replacement each do; that a waiting pod starts by itself after the unlock.
+
+Looked at and not proposed: ZFS on EBS (Ubuntu nodes: one command on a cluster made with eksctl,
+otherwise the team keeps the image and its start-up script itself; not possible in EKS Auto Mode);
+a LUKS storage driver (none found that is tested on EBS); encrypting files inside the session (slow for
+git, and needs extra privileges in the sandbox).
 
 ## Commands (names proposed)
 

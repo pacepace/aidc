@@ -51,7 +51,7 @@ done
 validate_session_name "$NAME"
 k8s_require || exit 1
 k8s_is_git_session "$NAME" \
-    && die "git is your git agent (the git container), not a session aidc upgrade manages: aidc git setup starts or updates it"
+    && die "git is your git agent (the git container), not a session: aidc upgrade git is scripts/part-upgrade.sh"
 ns=$(k8s_user_ns "$AIDC_K8S_USER")
 k8s_require_session "$ns" "$NAME"
 # A tainted session gets nothing new (SEC-06): it is looked at, then killed. Not knowing is never

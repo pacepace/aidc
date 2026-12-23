@@ -1129,7 +1129,7 @@ out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$HOME/code/proj" && printf 'n\n' | K_E
 assert_has "without --yes it asks, and n aborts" "aborted" "$out"
 assert_not_has "changing nothing" "patch statefulset" "$(cat "$K_LOG")"
 out=$(K_GIT=1 run upgrade git --yes --backend kubernetes)
-assert_has "the git agent is not upgraded as a session" "not a session aidc upgrade manages" "$out"
+assert_not_has "the git agent is upgraded as aidc's own part, never as a session" "patch statefulset" "$(cat "$K_LOG")"
 
 out=$(K_EXISTS=1 run refresh demo)
 assert_has "refresh runs the refresher's one-shot refresh in the proxy pod" "exec pod/demo-proxy-abc -c refresher -- /usr/local/bin/refresh.sh" "$(cat "$K_LOG")"

@@ -497,9 +497,9 @@ out=$(run git attach)
 assert_has "aidc git attach is the same" "aidc-git-dev tmux attach -d -t main" "$(calls)"
 out=$(run git login)
 assert_has "login runs gitctl login in its terminal" "aidc-git-dev gitctl login" "$(calls)"
-for v in kill restart upgrade proxy network egress refresh; do
+for v in kill restart proxy network egress refresh; do   # upgrade git: test-upgrade-parts.sh
     out=$(run "$v" git)
-    assert_has "aidc ${v} git is refused: aidc git setup manages it" "not a session aidc ${v} manages" "$out"
+    assert_has "aidc ${v} git is refused: it is not a session" "not a session aidc ${v} manages" "$out"
 done
 assert_eq "with an error" 2 "$(run kill git >/dev/null; echo $?)"
 assert_eq "and no docker call" "" "$(D_LOG="$SCRATCH/kill.log"; : > "$D_LOG"; "$AIDC_ROOT/scripts/aidc" kill git >/dev/null 2>&1; cat "$D_LOG")"

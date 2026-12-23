@@ -128,6 +128,25 @@ verb_help() {
     else bash "$AIDC_SCRIPTS/cmd-${SUBCOMMAND}.sh" --help; fi
 }
 
+# `aidc upgrade git|mcp|broker|sync` is one of aidc's own running parts (scripts/part-upgrade.sh),
+# unless a session has the name.
+if [ "$SUBCOMMAND" = upgrade ]; then
+    # shellcheck source=lib/git-common.sh
+    . "$AIDC_SCRIPTS/lib/git-common.sh"
+    part="" help=0
+    for a in "$@"; do
+        case "$a" in -h|--help) help=1 ;; -*) ;; *) part="${part:-$a}" ;; esac
+    done
+    if aidc_is_part "$part"; then
+        AIDC_BACKEND_FLAG="$BACKEND"; export AIDC_BACKEND_FLAG
+        if [ "$help" = 1 ] || ! aidc_part_name_taken "$part"; then
+            exec bash "$AIDC_SCRIPTS/part-upgrade.sh" "$@"
+        fi
+        printf "[aidc] '%s' is a session of yours, so this upgrades the session, not aidc's own %s (rename it by making it again: the name is kept for aidc now)\n" "$part" "$part" >&2
+        unset AIDC_BACKEND_FLAG
+    fi
+fi
+
 # A verb that names a session, with -h or --help anywhere on its line, prints its help and
 # nothing else: no session is looked up, no backend asked, and nothing named runs (`aidc kill
 # demo --help` must not kill demo). With --backend it is that backend's help; without, the
@@ -250,8 +269,8 @@ case "${BACKEND:-docker}" in
             case "$SUBCOMMAND" in
                 attach) shift; AIDC_GIT_BACKEND=docker exec bash "$AIDC_SCRIPTS/git/git-attach.sh" "$@" ;;
                 status) shift; AIDC_GIT_BACKEND=docker exec bash "$AIDC_SCRIPTS/git/git-status.sh" "$@" ;;
-                kill|restart|upgrade|proxy|network|egress|refresh)
-                    err "git is your git agent (the git container), not a session aidc ${SUBCOMMAND} manages: aidc git setup starts or updates it"
+                kill|restart|proxy|network|egress|refresh)
+                    err "git is your git agent (the git container), not a session aidc ${SUBCOMMAND} manages: aidc git start and stop turn it on and off, aidc upgrade git moves it to this version"
                     exit 2 ;;
             esac
         fi

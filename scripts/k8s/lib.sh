@@ -962,6 +962,7 @@ k8s_git_exec() { k8s_kubectl -n "$GIT_NS" exec "$GIT_POD" -c git -- "$@" </dev/n
 # script for both backends.
 
 gb_require() { k8s_require || exit 1; }
+gb_stop() { k8s_deployment_stop "$(k8s_user_ns "$AIDC_K8S_USER")" git; }
 gb_target() { k8s_git_target; }
 gb_exec() { k8s_git_exec "$@"; }
 gb_exec_in() { k8s_kubectl -n "$GIT_NS" exec -i "$GIT_POD" -c git -- "$@"; }

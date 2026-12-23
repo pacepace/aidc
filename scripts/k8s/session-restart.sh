@@ -29,7 +29,7 @@ NAME="${1:-}"
 validate_session_name "$NAME"
 k8s_require || exit 1
 k8s_is_git_session "$NAME" \
-    && die "git is your git agent (the git container), not a session aidc restart manages: aidc git setup starts or updates it"
+    && die "git is your git agent (the git container), not a session aidc restart manages: aidc git start and stop turn it on and off, aidc upgrade git moves it to this version"
 ns=$(k8s_user_ns "$AIDC_K8S_USER")
 k8s_require_session "$ns" "$NAME"
 # The old pod's uid tells the new pod from it (the old one keeps its name and its ready line

@@ -204,8 +204,10 @@ EOF
 done
 
 validate_session_name "$NAME"
-# The git agent's name, on both backends (aidc git setup makes it; its container would collide).
-! aidc_is_git_session "$NAME" || die "'${AIDC_GIT_SESSION}' is the name of your git agent (aidc git setup); choose another session name"
+# The names of aidc's own parts, on both backends: the git agent's container would collide, and
+# `aidc upgrade <name>` means the part.
+! aidc_is_git_session "$NAME" || die "'${AIDC_GIT_SESSION}' is the name of your git agent (aidc git start); choose another session name"
+! aidc_is_part "$NAME" || die "'${NAME}' is reserved: aidc upgrade ${NAME} means aidc's own ${NAME}; choose another session name"
 
 # ---- size and GPU ------------------------------------------------------------
 #

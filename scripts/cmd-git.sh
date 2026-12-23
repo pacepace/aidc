@@ -91,7 +91,7 @@ case "$AIDC_GIT_BACKEND" in
 esac
 export AIDC_GIT_BACKEND
 case "$SUB" in
-    setup) SCRIPT="$AIDC_SCRIPTS/${BACKEND_DIR}/git-setup.sh" ;;
+    start|setup) SCRIPT="$AIDC_SCRIPTS/${BACKEND_DIR}/git-setup.sh" ;;
     *[!a-z]*|"") SCRIPT="" ;;
     *) SCRIPT="$AIDC_SCRIPTS/git/git-${SUB}.sh" ;;
 esac

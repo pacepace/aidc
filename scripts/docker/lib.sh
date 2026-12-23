@@ -410,6 +410,14 @@ dk_git_start() {
 
 # gb_require: what every verb needs here before anything is asked.
 gb_require() { require_docker; }
+# gb_stop: the git container and its proxy off, everything they keep kept.
+gb_stop() {
+    local c out
+    for c in "$DK_GIT_CT" "$DK_GIT_PROXY"; do
+        out=$(docker stop "$c" 2>&1) && continue
+        case "$out" in *"No such"*|*"no such"*) ;; *) err "docker could not stop ${c}: ${out}"; return 1 ;; esac
+    done
+}
 # gb_target: dies unless the git container runs.
 gb_target() { dk_git_target; }
 # gb_exec ARGS / gb_exec_in ARGS / gb_exec_tty ARGS: run in the git container as the agent:

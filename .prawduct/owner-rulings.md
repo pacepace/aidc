@@ -679,3 +679,8 @@ orchestrator does (K8S-06), and nothing merges into `develop` without a review.
 Asked whether to require one approving review on this repo's `develop` on GitHub, with only the
 owner able to override: "1. no". The setting stays as it is. Only the owner has write access
 here, so nobody else can merge; ask again before anyone else, person or product, is given it.
+
+## 2026-12-23: The second orchestrator's sessions use Claude accounts from both owners
+Asked whose Claude account they run on, the owner: "I think we're both going to want to give
+tokens to this effort." Read as: each signs an account of their own into that aidc user's account
+broker, which already uses several accounts in turn (K8S-17).

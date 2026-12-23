@@ -880,6 +880,14 @@ assert_not_has "a running MCP server: no warning" "WARNING: taint_response is fr
 out=$(K_MCP_READ_FAIL=1 run create demo --backend kubernetes)
 assert_has "a cluster that does not say: the warning says so, never 'not running'" \
     "whether your MCP server runs is unknown (the cluster did not answer" "$out"
+# SEC-11: a config value cannot add an object to what is applied.
+printf 'claude_mode: "plan\\"}\\n---\\nkind: ClusterRoleBinding\\n#"\n' > "$REPO_CFG"
+: > "$K_APPLIED"; out=$(run create demo --backend kubernetes)
+assert_has "a repo's claude_mode with lines of its own: refused" "claude_mode holds a value it cannot have" "$out"
+assert_eq "...and nothing is applied" "" "$(cat "$K_APPLIED")"
+rm -f "$REPO_CFG"
+out=$(run create demo --backend kubernetes --profile $'go"}\n---\nkind: X')
+assert_has "a --profile that is none is refused, as on Docker" "invalid profile" "$out"
 printf 'taint_response: log\n' > "$REPO_CFG"
 out=$(run create demo --backend kubernetes --trust-repo-config)
 assert_not_has "taint_response log: no warning" "WARNING: taint_response" "$out"

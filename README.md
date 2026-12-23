@@ -1328,6 +1328,10 @@ Anything that widens it (`egress: direct`, `networks`, `ports`, `egress_tcp`, `d
 them as flags. If you wrote the repo's file yourself and want it applied as written, use
 `aidc create … --trust-repo-config`. `aidc config` shows what was set aside.
 
+A value of one of these keys that does not have the form its key takes (text with a quote, a line
+break, a backslash, a backtick or a dollar sign; a `notify_webhook` that is no http(s) URL) stops the
+command, which names the file and the key. That goes for your own config too.
+
 ```yaml
 # example config.yaml
 profile: multi                        # python | node | go | rust | multi

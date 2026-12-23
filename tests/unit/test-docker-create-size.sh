@@ -94,6 +94,18 @@ assert_eq "the template's size line renders to nothing without the flags" \
     "$(grep -v 'DEV_RESOURCES_BLOCK' "$AIDC_ROOT/proxy/compose.yaml.template" | render)" \
     "$(render < "$AIDC_ROOT/proxy/compose.yaml.template")"
 
+echo "=== a repo's config cannot add to the compose file (SEC-11) ==="
+mkdir -p "$HOME/code/proj/.aidc"
+for key in claude_mode claude_resume profile; do
+    printf '%s: "multi\\"\\n    volumes: [\\"/:/host\\"]\\n    x-y: \\"z"\n' "$key" > "$HOME/code/proj/.aidc/config.yaml"
+    out=$(run)
+    assert_has "${key} with lines of its own: refused, naming it" "${key} holds a value it cannot have" "$out"
+    assert_eq "...and nothing is made" "no" "$([ -e "$D_COMPOSE" ] && echo yes || echo no)"
+done
+printf 'claude_mode: plan\n' > "$HOME/code/proj/.aidc/config.yaml"
+out=$(run); assert_eq "an ordinary value still applies" '"plan"' "$(dev '.environment.AIDC_CLAUDE_MODE')"
+rm -rf "$HOME/code/proj/.aidc"
+
 echo "=== --conversation: the conversation the session takes up first ==="
 out=$(run)
 assert_eq "without it none is named" "" "$(dev '.environment.AIDC_CLAUDE_CONVERSATION' | tr -d '"')"

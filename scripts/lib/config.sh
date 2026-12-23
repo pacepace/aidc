@@ -418,6 +418,24 @@ _aidc_taint_rank() {
     esac
 }
 
+# _aidc_config_value_ok <file> <key> <value>: whether the value has the form its key takes (SEC-11).
+# Values are written into the compose file and the cluster's manifests, so one that carries a
+# quote or a line of its own could add a mount or an object there; a session can write its repo's
+# config file. Returns 1, saying which, and nothing is made. Which words a key knows is each
+# create's to say.
+_aidc_config_value_ok() {
+    local re
+    case "$2" in
+        profile|claude_mode|claude_resume|taint_response|tld_taints|share_*|egress) re='^[A-Za-z]+$' ;;
+        notify_webhook) re='^https?://[^[:space:][:cntrl:]"'"'"'\\`$<>]+$' ;;
+        *) re='^[^[:cntrl:]"'"'"'\\`$]*$' ;;
+    esac
+    [[ "$3" =~ $re ]] && return 0
+    printf '[aidc] error: %s: %s holds a value it cannot have (%s): correct it first\n' "$1" "$2" \
+        "$(printf '%s' "$3" | LC_ALL=C tr '\000-\037\177' ' ' | cut -c1-80)" >&2
+    return 1
+}
+
 # Every config key load_config reads, one row each: key|kind|class|variable.
 #   kind   scalar | list | block (a nested mapping with its own loader) | own (load_config reads
 #          it apart from the table)
@@ -572,6 +590,7 @@ load_config() {
                 scalar)
                     val=$(_aidc_yaml_scalar "$f" "$key")
                     [ -n "$val" ] || continue
+                    _aidc_config_value_ok "$f" "$key" "$val" || return 1
                     cur="${!var}"
                     if [ "$trusted" = true ] || [ "$class" = safe ] || \
                        { [ "$class" = tighten ] && _aidc_repo_tightens "$key" "$val" "$cur"; }; then
@@ -585,6 +604,7 @@ load_config() {
                 list)
                     val=$(_aidc_yaml_list "$f" "$key" || true)
                     [ -n "$val" ] || continue
+                    while IFS= read -r cur; do _aidc_config_value_ok "$f" "$key" "$cur" || return 1; done <<<"$val"
                     if [ "$trusted" = true ] || [ "$class" = safe ]; then
                         cur="${!var}"
                         printf -v "$var" '%s' "$(printf '%s\n%s' "$cur" "$val" | _aidc_dedupe_lines)"

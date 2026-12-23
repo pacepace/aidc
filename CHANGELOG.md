@@ -13,6 +13,23 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [1.9.11] - 2026-12-23
+
+A security fix alone.
+
+### Upgrading
+- **`aidc update` is enough for the sessions you create yourself.** If the MCP server creates
+  sessions (`mcp.session_create`), also run `aidc rebuild`, then `aidc mcp stop` and
+  `aidc mcp start`. Sessions need no kill or create.
+
+### Security
+- **A config value can no longer add to what `aidc create` makes.** A repo's own
+  `.aidc/config.yaml`, which a session can write, could hold a `claude_mode`, `claude_resume` or
+  `profile` with a quote and lines of its own, and those lines went into the compose file of the
+  next session created from that repo. Every setting a repo's config is read for now has to have
+  the form its key takes, there and in your own config: a value that does not stops the command,
+  naming the file and the key, before anything is made. The same fix is in 2.0.0-beta.30.
+
 ## [1.9.10] - 2026-10-25
 
 ### Upgrading
@@ -1443,7 +1460,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v1.9.10...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v1.9.11...HEAD
+[1.9.11]: https://github.com/pacepace/aidc/compare/v1.9.10...v1.9.11
 [1.9.10]: https://github.com/pacepace/aidc/compare/v1.9.9...v1.9.10
 [1.9.9]: https://github.com/pacepace/aidc/compare/v1.9.8...v1.9.9
 [1.9.8]: https://github.com/pacepace/aidc/compare/v1.9.7...v1.9.8

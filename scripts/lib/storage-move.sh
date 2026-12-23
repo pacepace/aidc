@@ -62,25 +62,6 @@ aidc_storage_setup() {
     info "${want} is ready. What is here already stays where it is until: aidc storage move"
 }
 
-# aidc_storage_items: "<what>|<where it is>|<name in the folder>|<dir or file>" a line.
-aidc_storage_items() {
-    local home
-    home=$(aidc_host_home)
-    printf '%s\n' "Claude's folder|${home}/.claude|claude|dir" \
-        "Claude's settings and prompts|${home}/.claude.json|claude.json|file" \
-        "audit records|${AIDC_AUDIT_DIR%/}|audit|dir" \
-        "the MCP server's copies of conversations|$(aidc_mcp_state_dir)|aidc-mcp|dir"
-    local d
-    for d in "${XDG_STATE_HOME:-${home}/.local/state}/syncthing" "${XDG_CONFIG_HOME:-${home}/.config}/syncthing" \
-             "${home}/Library/Application Support/Syncthing"; do
-        # Its lock and database are one folder; only the one in use is there.
-        if [ -d "$d" ] || [ -d "${d}${AIDC_STORAGE_LEFT}" ]; then printf 'sync database|%s|syncthing|dir\n' "$d"; break; fi
-    done
-}
-
-# What an original is renamed to when the link takes its place.
-AIDC_STORAGE_LEFT=".before-aidc-storage"
-
 # _aidc_storage_list <folder or file>: every file with its checksum, every folder, every link and
 # where it leads: two copies are the same when their lists are.
 _aidc_storage_list() {
@@ -124,6 +105,23 @@ aidc_storage_state_of() {
     else echo none; fi
 }
 
+# _aidc_storage_foreign <folder>: does it hold files of another user (aidc's containers write as
+# root and as their own users), which this user may be unable to read, copy as they are, or remove?
+_aidc_storage_foreign() { [ -d "$1" ] && [ -n "$(find "$1" ! -user "$(id -u)" 2>/dev/null | head -1)" ]; }
+
+# _aidc_storage_same <a> <b>: the same content in both.
+_aidc_storage_same() {
+    local a
+    if _aidc_storage_foreign "$1" || _aidc_storage_foreign "$2"; then "$AIDC_STORAGE_AS_ROOT" compare "$1" "$2"; return; fi
+    a=$(_aidc_storage_list "$1") && [ "$a" = "$(_aidc_storage_list "$2")" ]
+}
+
+# _aidc_storage_remove <file or folder>: gone, whoever's the files in it are.
+_aidc_storage_remove() {
+    ! _aidc_storage_foreign "$1" || "$AIDC_STORAGE_AS_ROOT" empty "$1" || return 1
+    rm -rf -- "$1"
+}
+
 # _aidc_storage_swap <src> <dst>: the original renamed aside and the link in its place.
 _aidc_storage_swap() {
     [ ! -e "${1}${AIDC_STORAGE_LEFT}" ] || { err "${1}${AIDC_STORAGE_LEFT} is there from an earlier move: remove it first"; return 1; }
@@ -139,7 +137,7 @@ aidc_storage_move_one() {
         done) return 0 ;;
         link) err "${src} is a link of your own (to $(readlink "$src")): left as it is"; return 1 ;;
         both)   # an earlier run stopped before it moved the original aside, if they are the same
-            bad=$(_aidc_storage_list "$src") && [ "$bad" = "$(_aidc_storage_list "$dst")" ] \
+            _aidc_storage_same "$src" "$dst" \
                 || { err "${src} and ${dst} are both there and differ: aidc cannot tell which is right. Move one away, then run this again"; return 1; }
             _aidc_storage_swap "$src" "$dst"; return ;;
         lost) err "${src} was moved aside (${src}${AIDC_STORAGE_LEFT}) but its copy is not in the folder: rename it back, then run this again"; return 1 ;;
@@ -152,12 +150,15 @@ aidc_storage_move_one() {
         bad=$(_aidc_storage_escaping "$src")
         [ -z "$bad" ] || { err "these links lead out of ${src} and would break; make them full paths or remove them:"; printf '%s\n' "$bad" | sed 's/^/  /' >&2; return 1; }
     fi
+    # An interrupted copy of our own, before the room is measured: it takes what the copy needs.
+    [ ! -e "$part" ] || _aidc_storage_remove "$part" || { err "could not remove an interrupted copy (${part})"; return 1; }
     need=$(du -sk "$src" | awk '{print $1}'); free=$(df -Pk "$(dirname "$dst")" | awk 'NR == 2 {print $4}')
     [ "${free:-0}" -gt "$((need + need / 20 + 1024))" ] \
         || { err "not enough room for ${src}: it takes $((need / 1024)) MiB and $((free / 1024)) MiB are free in $(dirname "$dst")"; return 1; }
-    [ ! -e "$part" ] || rm -rf -- "$part"      # an interrupted copy of our own
-    cp -a "$src" "$part" || { err "could not copy ${src}; nothing was changed"; return 1; }
-    bad=$(_aidc_storage_list "$src") && [ "$bad" = "$(_aidc_storage_list "$part")" ] \
+    if _aidc_storage_foreign "$src"; then
+        ( umask 0077; mkdir "$part" ) && "$AIDC_STORAGE_AS_ROOT" copy "$src" "$part"
+    else cp -a "$src" "$part"; fi || { err "could not copy ${src}; nothing was changed"; return 1; }
+    _aidc_storage_same "$src" "$part" \
         || { err "${src} and its copy differ: something is writing there. Nothing was changed; stop it and run this again"; return 1; }
     mv "$part" "$dst" || { err "could not move ${src}"; return 1; }
     _aidc_storage_swap "$src" "$dst"
@@ -201,8 +202,9 @@ _aidc_storage_size() { du -sh "$1" 2>/dev/null | awk '{print $1}'; }
 # aidc_storage_move <yes 0|1>: everything aidc_storage_items names, and what the hooks add for
 # Docker, then the question about the originals. AIDC_STORAGE_VOLUMES_TODO, _BUSY and _MOVE name
 # the caller's functions for Docker's shared volumes (docker/storage.sh); unset, there are none.
+# AIDC_STORAGE_AS_ROOT names the one that works on files this user does not own.
 aidc_storage_move() {
-    local yes="$1" dir todo busy vols="" what src name kind left r
+    local yes="$1" dir todo busy foreign vols="" what src name kind left r
     dir=$(aidc_storage_dir)
     [ -n "$dir" ] || { err "no encrypted folder is set: aidc storage setup <a folder inside your encrypted disk>"; return 1; }
     aidc_storage_require || return 1
@@ -215,6 +217,13 @@ aidc_storage_move() {
             else printf '  %-8s %s (%s)\n' "-" "$src" "$what"; fi
         done
         [ -z "$vols" ] || printf '%s\n' "$vols" | sed "s/^/  -        Docker's volume /"
+        foreign=$(printf '%s\n' "$todo" | while IFS='|' read -r what src name kind; do
+            if [ -n "$src" ] && _aidc_storage_foreign "$src"; then printf '%s\n' "$src"; fi; done)
+        if [ -n "$foreign" ] && ! { [ -n "${AIDC_STORAGE_AS_ROOT:-}" ] && "$AIDC_STORAGE_AS_ROOT" ready; }; then
+            err "files of aidc's containers are in these, which only a container can move: start Docker (and aidc rebuild, if this version's images are not built), then run this again:"
+            printf '%s\n' "$foreign" | sed 's/^/  /' >&2
+            return 1
+        fi
         busy=$(aidc_storage_in_use; [ -z "${AIDC_STORAGE_VOLUMES_BUSY:-}" ] || "$AIDC_STORAGE_VOLUMES_BUSY" "$vols")
         if [ -n "$busy" ]; then
             err "not while something writes there:"
@@ -250,7 +259,7 @@ EOF_TODO
         *) info "kept; aidc storage move asks again"; return 0 ;;
     esac
     printf '%s\n' "$left" | while IFS= read -r src; do
-        case "$src" in /*"$AIDC_STORAGE_LEFT") rm -rf -- "$src" || exit 1 ;; esac
+        case "$src" in /*"$AIDC_STORAGE_LEFT") _aidc_storage_remove "$src" || exit 1 ;; esac
     done || { err "could not remove all of them"; return 1; }
     info "removed"
 }

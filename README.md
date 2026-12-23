@@ -640,7 +640,7 @@ The folder must be *inside* the mounted disk, not the mount point. `move` leaves
 thing was (`~/.claude`, `~/.claude.json`, `~/aidc-audit`, the MCP server's state, the sync database),
 compares every copy with its original, and asks again before it removes the originals. Claude,
 Syncthing and aidc's own Docker services have to be stopped for it; it names what still runs.
-Stopped halfway, run it again. What was once on a plain disk can be read from it until it is overwritten.
+Some of the files belong to aidc's containers' users, so Docker itself has to run. Stopped halfway, run it again. What was once on a plain disk can be read from it until it is overwritten.
 
 While the disk is locked, aidc commands that write here refuse, sessions, the MCP server and
 Syncthing do not start, and nothing is written in the clear. After a restart of the machine: unlock
@@ -648,7 +648,8 @@ it, start Syncthing, and `docker start` the containers or restart Docker.
 
 On Linux new Docker sessions keep their volumes, their own Docker's storage and `/tmp` in it too.
 Sessions made before keep theirs where they are until you kill them. What a session writes elsewhere
-in its container (a package it installs) stays in Docker's storage. On a Mac, and with Docker
+in its container (a package it installs) and its containers' logs stay in Docker's storage, so
+`require_encryption` still refuses there until Docker's own storage is on an encrypted disk. On a Mac, and with Docker
 Desktop, volumes are in the VM's disk file: put that on an encrypted disk.
 
 On a cluster, a storage class shows EBS's own encryption. For any other encrypted storage, and for the

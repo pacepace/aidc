@@ -110,8 +110,6 @@ done <<EOT
 $AIDC_ENC_PLACES
 EOT
 say "Docker's storage" "" "$(aidc_storage_docker)"
-[ "$(aidc_storage_docker)" != "yes sessions' volumes are in your encrypted folder" ] \
-    || printf '%-15s %s\n' "note:" "what a session writes outside its home, /tmp and its own Docker (a package it installs) is still in Docker's storage"
 aidc_enc_swap | while read -r state why; do
     [ "$state" = yes ] || printf '%-15s %s\n' "note:" "swap is not shown to be encrypted (${why}): memory can be written there"
 done

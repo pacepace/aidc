@@ -112,7 +112,10 @@ for c in "D_ENC=yes_LUKS" "D_OS=Docker_Desktop" "D_OS=OrbStack" "UNAME_S=Darwin"
 done
 assert_eq "in the aidc-mcp container, what the start found" yes "$(AIDC_STORAGE_VOLUMES=yes D_ENC='yes x' yes_no _aidc_storage_takes_volumes)"
 : > "$D_LOG"; aidc_storage_session_forget s1 2>/dev/null
-assert_eq "a killed session's files are removed, and only its own" 1 "$(grep -c -- "--mount type=bind,src=$E/docker,dst=/volumes .* -rf -- /volumes/s1$" "$D_LOG")"
+assert_eq "a killed session's files are removed, and only its own" 1 "$(grep -c -- "--mount type=bind,src=$E/docker/s1,dst=/to " "$D_LOG")"
+assert_eq "...none of them left behind unsaid (the stub removes nothing)" yes "$(case "$(aidc_storage_session_forget s1 2>&1)" in *"could not remove"*) echo yes ;; esac)"
+compose; assert_eq "a new session never inherits what could not be removed" 1 "$(aidc_storage_session_volumes "$F" s1 >/dev/null 2>&1; echo $?)"
+rm -rf "$E/docker/s1"; mkdir -p "$E/docker/s1"; aidc_storage_session_forget s1; assert_eq "an emptied one goes" no "$(yes_no test -d "$E/docker/s1")"
 : > "$D_LOG"; aidc_storage_session_forget ""; aidc_storage_session_forget never
 assert_eq "no name, or none there: nothing is run" "" "$(cat "$D_LOG")"
 rm "$E/.aidc-storage"; : > "$D_LOG"

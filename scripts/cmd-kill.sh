@@ -49,6 +49,7 @@ if ! session_exists "$NAME"; then
     # No containers, but its compose file (which carries its secrets and outlives a
     # reboot) or a network may be left over.
     LEFT_FILES=$(aidc_remove_session_compose "$NAME")
+    aidc_storage_session_forget "$NAME" || true
     [ -n "$LEFT_FILES" ] && info "removed the leftover compose file: ${LEFT_FILES}"
     # A network may be left over (from a kill that could not remove
     # it). aidc-mcp still counts the session as alive while it exists, so remove it.

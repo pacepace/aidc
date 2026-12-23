@@ -116,6 +116,31 @@ case "$BACKEND" in
     *) err "unknown backend: ${BACKEND}; the backends are docker and kubernetes"; exit 2 ;;
 esac
 
+# storage_gate <backend> <command> [args]: with storage.encrypted_dir set, nothing that writes on
+# this machine runs while that folder is not open (CLI-30). A command is refused unless it is named
+# here as one that does not write there, so a new one is refused until someone has decided. On the
+# cluster nothing is written here but by create and sync, which ask for themselves.
+storage_gate() {
+    local backend="$1" a; shift
+    for a in "$@"; do case "$a" in -h|--help) return 0 ;; esac; done
+    case "$1" in
+        help|list|status|logs|attach|storage|update|rebuild|images|config|claude-token|user|k8s|sync) return 0 ;;
+        git|repo|mcp|claude|audit|egress|network|proxy)
+            case "${2:-}" in ""|status|stop|list|ls|logs|attach|requests|token) return 0 ;; esac
+            case "$1 ${2:-} ${3:-}" in "claude account list"|"claude account "|"claude broker "|"claude broker status"|"claude broker stop") return 0 ;; esac
+            case "$1" in git|repo|mcp|claude) backend=$(AIDC_BACKEND_FLAG="$backend" aidc_default_backend) || return 1 ;; esac ;;
+        *) [ -f "$AIDC_SCRIPTS/cmd-$1.sh" ] || return 0 ;;   # no such command: said below
+    esac
+    [ "$backend" != kubernetes ] || return 0
+    (
+        # shellcheck source=lib/config.sh
+        . "$AIDC_SCRIPTS/lib/config.sh"
+        # shellcheck source=lib/encryption.sh
+        . "$AIDC_SCRIPTS/lib/encryption.sh"
+        aidc_storage_require
+    )
+}
+
 # The verbs whose first argument names a session. The --help interception and the routing to
 # where the session lives (below) both read this one list, so a verb added to one is in both
 # (tests/unit/test-k8s-session.sh runs --help on each).
@@ -137,6 +162,11 @@ if [ "$SUBCOMMAND" = upgrade ]; then
     for a in "$@"; do
         case "$a" in -h|--help) help=1 ;; --all) all=1 ;; -*) ;; *) part="${part:-$a}" ;; esac
     done
+    if [ "$all" = 1 ] || aidc_is_part "$part"; then
+        gate="$BACKEND"
+        [ -n "$gate" ] || [ "$all" = 1 ] || gate=$(AIDC_BACKEND_FLAG="" aidc_default_backend) || exit 2
+        storage_gate "$gate" upgrade "$@" || exit 1
+    fi
     if [ "$all" = 1 ]; then
         AIDC_BACKEND_FLAG="$BACKEND"; export AIDC_BACKEND_FLAG
         exec bash "$AIDC_SCRIPTS/upgrade-all.sh" "$@"
@@ -198,6 +228,8 @@ if [ -z "$BACKEND" ]; then
         esac
     fi
 fi
+
+storage_gate "$BACKEND" "$SUBCOMMAND" "$@" || exit 1
 
 # Every command warns when the kept audit trails total more than 100 MB (K8S-26), without
 # slowing it: on Docker one du of the audit dir; on Kubernetes only during a cluster command,

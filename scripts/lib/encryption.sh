@@ -205,17 +205,48 @@ aidc_enc_places() {
     # Every session copies its conversation here for the MCP server, whether one runs or not.
     _aidc_enc_place "the MCP server's copies of conversations" "$(aidc_mcp_state_dir)"
     # Originals aidc storage move left until their owner says to remove them.
-    for d in "${home}/.claude" "${home}/.claude.json" "${2%/}" "$(aidc_mcp_state_dir)" "${XDG_STATE_HOME:-${home}/.local/state}/syncthing"; do
-        [ ! -e "${d}.before-aidc-storage" ] || _aidc_enc_place "the original aidc storage move left" "${d}.before-aidc-storage"
-    done
+    while IFS='|' read -r _ d _ _; do
+        [ ! -e "${d}${AIDC_STORAGE_LEFT}" ] || _aidc_enc_place "the original aidc storage move left" "${d}${AIDC_STORAGE_LEFT}"
+    done <<EOF_LEFT
+$(AIDC_AUDIT_DIR="$2" aidc_storage_items)
+EOF_LEFT
     # A session's scratch files are in this machine's /tmp only while share_scratchpad is on.
     [ "${AIDC_SHARE_SCRATCHPAD:-true}" = false ] || _aidc_enc_place "temporary files" /tmp
-    for d in "${XDG_STATE_HOME:-${home}/.local/state}/syncthing" "${XDG_CONFIG_HOME:-${home}/.config}/syncthing" \
-             "${home}/Library/Application Support/Syncthing" \
-             "${AIDC_SYNCTHING_CONFIG:+$(dirname "${AIDC_SYNCTHING_CONFIG:-}")}"; do
-        if [ -n "$d" ] && [ -d "$d" ]; then _aidc_enc_place "sync database" "$d"; fi
-    done
+    while IFS='|' read -r _ d; do
+        if [ -d "$d" ]; then _aidc_enc_place "sync database" "$d"; fi
+    done <<EOF_SYNC
+$(aidc_sync_db_dirs)
+EOF_SYNC
     printf '%s' "$AIDC_ENC_PLACES"
+}
+
+# What aidc storage move renames an original to when the link takes its place.
+AIDC_STORAGE_LEFT=".before-aidc-storage"
+
+# aidc_sync_db_dirs: "<name in the encrypted folder>|<folder>" a line, each place Syncthing keeps
+# its database and keys, there or not.
+aidc_sync_db_dirs() {
+    local home
+    home=$(aidc_host_home)
+    printf '%s\n' "syncthing|${XDG_STATE_HOME:-${home}/.local/state}/syncthing" \
+        "syncthing-config|${XDG_CONFIG_HOME:-${home}/.config}/syncthing" \
+        "syncthing-app|${home}/Library/Application Support/Syncthing"
+    [ -z "${AIDC_SYNCTHING_CONFIG:-}" ] || printf 'syncthing-own|%s\n' "$(dirname "$AIDC_SYNCTHING_CONFIG")"
+}
+
+# aidc_storage_items: "<what>|<where it is>|<name in the folder>|<dir or file>" a line: what is kept
+# on this machine for as long as it is used. aidc storage move moves these, and
+# aidc_enc_places looks for what a move of them left.
+aidc_storage_items() {
+    local home name d
+    home=$(aidc_host_home)
+    printf '%s\n' "Claude's folder|${home}/.claude|claude|dir" \
+        "Claude's settings and prompts|${home}/.claude.json|claude.json|file" \
+        "audit records|${AIDC_AUDIT_DIR%/}|audit|dir" \
+        "the MCP server's copies of conversations|$(aidc_mcp_state_dir)|aidc-mcp|dir"
+    aidc_sync_db_dirs | awk -F'|' '!seen[$2]++' | while IFS='|' read -r name d; do
+        if [ -d "$d" ] || [ -e "${d}${AIDC_STORAGE_LEFT}" ]; then printf 'sync database|%s|%s|dir\n' "$d" "$name"; fi
+    done
 }
 
 # aidc_enc_required <repo> <workspace or "">: does the repo (from any folder inside it), or one

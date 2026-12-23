@@ -27,11 +27,11 @@ cat > "$BIN/docker" <<'STUB'
 printf '%s\n' "$*" >> "$D_LOG"
 case "$1 $2" in
     "info "*) echo Ubuntu ;;
-    "volume ls") printf '%s\n' ${D_VOLS:-} ;;
+    "volume ls") [ -z "${D_DOWN:-}" ] || exit 1; printf '%s\n' ${D_VOLS:-} ;;
     "volume inspect") v="${!#}"; case " ${D_VOLS:-} " in *" $v "*) ;; *) exit 1 ;; esac
         case " ${D_IN:-} " in *" $v "*) echo "$HOME/crypt/aidc/docker/_shared/$v" ;; *) echo "<no value>" ;; esac ;;
     "ps "*) printf '%b' "${D_PS:-}" ;;
-    "run "*) case "$*" in *"cp -a"*) exit "${D_COPY:-0}" ;; esac ;;
+    "run "*) case "$*" in *" sh compare") exit "${D_COPY:-0}" ;; esac ;;
 esac
 STUB
 # shellcheck disable=SC2016  # the stub's own variables
@@ -118,16 +118,54 @@ home; mv "$HOME/.claude" "$HOME/.claude.before-aidc-storage"; move n 1; has "the
 assert_eq "...no link to nothing" no "$([ -L "$HOME/.claude" ] && echo yes || echo no)"
 home; cp -a "$HOME/.claude" "$E/claude"; move n 1; ok "between the copy and moving the original aside"
 
+echo "=== files of aidc's containers' users ==="
+# Another user's files cannot be made here: every file is one, and the container's work is logged.
+real=$AIDC_STORAGE_AS_ROOT
+as_root() {
+    echo "$*" >> "$SCRATCH/root.log"
+    case "$1" in
+        ready) [ -z "${NO_IMAGE:-}" ] ;;
+        copy) cp -a "$2/." "$3/" ;;
+        compare) [ "$(_aidc_storage_list "$2")" = "$(_aidc_storage_list "$3")" ] ;;
+        empty) find "$2" -mindepth 1 -delete ;;
+    esac
+}
+AIDC_STORAGE_AS_ROOT=as_root
+id() { echo 99999; }
+home; : > "$SCRATCH/root.log"; NO_IMAGE=1 move n 1
+has "no container to do it: refused, the folders named" "$HOME/aidc-audit" "$OUT"; assert_eq "...before anything is moved" "1 no" "$RC $([ -L "$HOME/.claude" ] && echo yes || echo no)"
+home; mkdir "$E/audit.partial"; echo x > "$E/audit.partial/x"; : > "$SCRATCH/root.log"; move y 1
+assert_eq "they are moved, all of them" "0 $E/audit t" "$RC $(readlink "$HOME/aidc-audit") $(cat "$HOME/aidc-audit/s/log")"
+assert_eq "...an interrupted copy emptied, then copied, compared, and the original emptied, by the container" "empty copy compare empty" \
+    "$(grep "audit" "$SCRATCH/root.log" | awk '{print $1}' | paste -sd' ' -)"
+assert_eq "...and nothing of the originals left" 0 "$(find "$HOME" -name '*.before-aidc-storage' | wc -l | tr -d ' ')"
+unset -f id; AIDC_STORAGE_AS_ROOT=$real
+
+echo "=== one list of places ==="
+for p in .config/syncthing "Library/Application Support/Syncthing"; do
+    home; mkdir -p "$HOME/$p"; echo k > "$HOME/$p/key"; move n 1
+    has "check counts what is left of ${p}" "$HOME/$p.before-aidc-storage" "$(aidc_enc_places "" "$HOME/aidc-audit")"
+    assert_eq "...which moved beside the other sync folder" "0 k d" "$RC $(cat "$HOME/$p/key") $(cat "$HOME/.local/state/syncthing/config.xml")"
+done
+home; mkdir "$E/claude.partial"; echo x > "$E/claude.partial/x"
+r=$(df() { if [ -e "$E/claude.partial" ]; then printf 'x\nx 1 1 10 1 x\n'; else command df "$@"; fi; }; move n 1; echo "$RC")
+assert_eq "an interrupted copy does not take the room it needs itself" 0 "$r"
+
 echo "=== Docker's shared volumes ==="
 export D_VOLS="aidc-git-home aidc-claude-config other" D_IN="" D_PS=""
 home; : > "$D_LOG"; move n 1
 assert_eq "copied and compared, replaced by a folder" "0 1" "$RC $(grep -c "volume create .*device=$E/docker/_shared/aidc-git-home aidc-git-home$" "$D_LOG")"
-assert_eq "...removed only after the copy" "cp volume" "$(grep -E 'cp -a|^volume rm aidc-git-home' "$D_LOG" | head -2 | awk '{print $1}' | paste -sd' ' -)"
+assert_eq "...removed only after the copy" "copy compare volume" "$(grep -oE 'sh (copy|compare)$|^volume rm aidc-git-home' "$D_LOG" | head -3 | sed 's/^sh //;s/ rm.*//' | paste -sd' ' -)"
 assert_eq "a volume that is not aidc's is not touched" 0 "$(grep -c 'volume rm other' "$D_LOG")"
 home; : > "$D_LOG"; D_COPY=1 move n 1; assert_eq "a copy that differs: refused, no volume removed" "1 0" "$RC $(grep -c 'volume rm' "$D_LOG")"
 home; D_PS='s1\n' move n 1; has "a session that runs: refused, named" "session s1" "$OUT"
 D_IN="aidc-git-home aidc-claude-config"; : > "$D_LOG"; home; move n 1; assert_eq "already in the folder: left" "0 0" "$RC $(grep -c 'volume rm' "$D_LOG")"
-assert_eq "Docker's storage then counts as encrypted" "yes sessions' volumes are in your encrypted folder" "$(aidc_storage_docker)"
+has "Docker's storage: what is in the folder is said, and what is not keeps it from counting as encrypted" "no a plain disk; sessions' homes" "$(aidc_storage_docker)"
+assert_eq "Docker does not list its volumes: cannot tell, never a yes" unknown "$(D_DOWN=1 aidc_storage_docker | cut -d' ' -f1)"
+assert_eq "Docker's disk cannot be told: said as it is" "unknown Docker does not answer" "$(aidc_enc_docker() { echo "unknown Docker does not answer"; }; aidc_storage_docker)"
+D_PS='aidc-git-fix-dev git-fix\n'; has "a session whose name starts like the git container's is a session" "session git-fix" "$(aidc_storage_volumes_busy aidc-git-requests)"
+D_VOLS=aidc-git-requests D_IN=""; : > "$D_LOG"; aidc_storage_volumes_move aidc-git-requests >/dev/null 2>&1
+assert_eq "...and its container is never removed" 0 "$(grep -c '^rm ' "$D_LOG")"; D_PS=""; D_IN="aidc-git-home aidc-claude-config"; D_VOLS="$D_IN"
 D_VOLS="$D_VOLS aidc-old-dev-home"; has "...but not with an old session's volume outside" "no volumes not in your encrypted folder: aidc-old-dev-home" "$(aidc_storage_docker)"
 
 echo

@@ -121,8 +121,9 @@ has "of several, the one used last" "2 other terminals are connected (last used 
 echo "=== a Docker session's command ==="
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/docker.log"\n[ "$1" = ps ] && echo aidc-demo-dev\nexit 0\n' "$T" > "$T/bin/docker"
 chmod +x "$T/bin/docker"
-export PATH="$T/bin:$PATH"
-[ "$(command -v docker)" = "$T/bin/docker" ] || { echo "FATAL: the stand-in docker is not first on PATH"; exit 1; }
+# shellcheck source=lib/stub-tools.sh
+. "$SCRIPT_DIR/lib/stub-tools.sh"
+stub_tools "$T/bin"
 mkdir -p "$T/home"
 HOME="$T/home" bash "$AIDC_SCRIPTS/cmd-attach.sh" demo --take-over >/dev/null 2>&1
 has "it runs as the session's user in its dev container" "exec -it -u vscode aidc-demo-dev sh -c" "$(cat "$T/docker.log")"

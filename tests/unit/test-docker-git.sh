@@ -492,17 +492,17 @@ assert_has "a verb with no container says to set it up" "run \`aidc git start\`"
 echo "=== the git agent is the session named git ==="
 out=$(run attach git)
 assert_has "aidc attach git opens its tmux as the git user" "exec -it -u git -e TERM=" "$(calls)"
-assert_has "...asking first who is there (tests/unit/test-attach.sh)" "aidc-attach ask aidc git attach" "$(calls)"
+assert_has "...asking first who is there (tests/unit/test-attach.sh)" "aidc-attach ask aidc attach git" "$(calls)"
 out=$(run git attach)
 assert_has "aidc git attach is the same" "aidc-attach ask aidc git attach" "$(calls)"
 out=$(run attach git --take-over)
-assert_has "a switch reaches it through aidc attach git" "aidc-attach take aidc git attach" "$(calls)"
+assert_has "a switch reaches it through aidc attach git" "aidc-attach take aidc attach git" "$(calls)"
 out=$(run git attach --watch)
 assert_has "...and through aidc git attach" "aidc-attach watch aidc git attach" "$(calls)"
 out=$(run git attach --backend docker)
 assert_has "a backend given is in the commands it offers, so they reach the same git agent" "aidc-attach ask aidc git attach --backend docker" "$(calls)"
 out=$(run attach git --backend docker)
-assert_has "...through aidc attach git too" "aidc-attach ask aidc git attach --backend docker" "$(calls)"
+assert_has "...through aidc attach git too" "aidc-attach ask aidc attach git --backend docker" "$(calls)"
 out=$(run git login)
 assert_has "login runs gitctl login in its terminal" "aidc-git-dev gitctl login" "$(calls)"
 for v in kill restart proxy network egress refresh; do   # upgrade git: test-upgrade-parts.sh

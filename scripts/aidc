@@ -313,7 +313,9 @@ case "${BACKEND:-docker}" in
         # session (logs work as for any session).
         if aidc_is_git_session "${1:-}"; then
             case "$SUBCOMMAND" in
-                attach) shift; AIDC_GIT_BACKEND=docker exec bash "$AIDC_SCRIPTS/git/git-attach.sh" "$@" ;;
+                # What it offers a second person to run is this command again: it finds the agent
+                # where it is, as `aidc git attach` (the default backend's) may not.
+                attach) shift; AIDC_ATTACH_AGAIN="aidc attach git${AIDC_ATTACH_BACKEND}" AIDC_GIT_BACKEND=docker exec bash "$AIDC_SCRIPTS/git/git-attach.sh" "$@" ;;
                 status) shift; AIDC_GIT_BACKEND=docker exec bash "$AIDC_SCRIPTS/git/git-status.sh" "$@" ;;
                 kill|restart|proxy|network|egress|refresh)
                     err "git is your git agent (the git container), not a session aidc ${SUBCOMMAND} manages: aidc git start and stop turn it on and off, aidc upgrade git moves it to this version"

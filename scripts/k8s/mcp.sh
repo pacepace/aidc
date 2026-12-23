@@ -476,9 +476,16 @@ mcp_start() {
     local image digest running_digest="" K8S_MCP_IMAGE_DIGEST="" local_tok secret_tok tok_set=""
     # A token first: the pod mounts it, and a cluster that does not say whether there is one
     # must not get a second. The file is the source (every machine's start puts it in the Secret).
+    k8s_settings_ready "$ns" "aidc mcp start" || exit 1
     local_tok=$(aidc_mcp_token_file_read) || exit 1
     secret_tok=$(mcp_token_read) || rc=$?
     [ "$rc" = 0 ] || die "cannot read your MCP token in ${ns}: the cluster did not answer"
+    # Several people work as another user (CLI-32), so there the server's token is the one it has:
+    # a file here from before someone rotated it must not bring the old one back.
+    if [ -n "${AIDC_ACT_AS:-}" ] && [ -n "$secret_tok" ] && [ "$secret_tok" != "$local_tok" ]; then
+        aidc_mcp_token_file_write "$secret_tok" || exit 1
+        local_tok="$secret_tok"
+    fi
     tok="${local_tok:-$secret_tok}"
     # The faces (TRS-19, TRS-23): a mesh face it cannot start is refused before anything changes
     mcp_load_settings
@@ -879,7 +886,9 @@ mcp_token() {
         show)
             # The token file is the source (a cluster start puts it into the Secret), so it is
             # what callers use; the Secret can lag it until the next start (a file copied in).
-            tok=$(aidc_mcp_token_file_read) || exit 1
+            # (Another user's, CLI-32: the Secret, since anyone who works as them may have rotated it.)
+            tok=""
+            [ -n "${AIDC_ACT_AS:-}" ] || tok=$(aidc_mcp_token_file_read) || exit 1
             if [ -n "$tok" ]; then printf '%s\n' "$tok"; return 0; fi
             tok=$(mcp_token_read) || rc=$?
             [ "$rc" = 0 ] || die "cannot read your MCP token in ${ns}: the cluster did not answer"
@@ -897,6 +906,7 @@ VERB="${1:-}"
 shift || true
 case "$VERB" in ""|help|-h|--help) usage; exit 0 ;; esac
 k8s_require || exit 1
+TOKEN_FILE=$(aidc_mcp_token_file)
 ns=$(k8s_user_ns "$AIDC_K8S_USER")
 case "$VERB" in
     start)  mcp_start "$@" ;;

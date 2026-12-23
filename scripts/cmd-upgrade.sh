@@ -206,6 +206,12 @@ if [ "$NETS_MOVE" = 1 ]; then
     printf '    up again; its live TCP relays (aidc egress) are joined to the new networks, anything\n' >&2
     printf '    else attached to them is detached\n' >&2
 fi
+# With storage.encrypted_dir its storage is a volume of the session's (docker/storage.sh), else it
+# is in the container that is replaced.
+if ! grep -q 'inner-docker:/var/lib/docker' "$COMPOSE_FILE"; then
+    printf '  - its inner Docker is made anew: its images and volumes are DELETED (a database kept in one:\n' >&2
+    printf '    dump it to the repo or the session home first)\n' >&2
+fi
 printf '  - dev-home volume, repo mount, memory, and audit dir all survive\n' >&2
 # NET-14: upgrade re-uses the compose file rendered at create time, so a session
 # created before v1.3.0 (or with --egress direct) keeps its NATed bridge. Say so

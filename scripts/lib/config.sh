@@ -717,7 +717,10 @@ _aidc_yaml_nested() {
 # The global config file readable from here: the host's ~/.config/aidc, or, inside
 # the aidc-mcp container (which runs `aidc create` for session_create, with HOME
 # /root), the /aidc-config mount. Echoes nothing when neither exists.
+# AIDC_CONFIG_FILE names the one to use instead, while a command acts as another aidc user (their
+# settings, k8s/lib.sh, k8s_act_as).
 _aidc_global_config_file() {
+    if [ -n "${AIDC_CONFIG_FILE:-}" ]; then printf '%s' "$AIDC_CONFIG_FILE"; return 0; fi
     local host_cfg="${HOME}/.config/aidc/config.yaml"
     local mcp_cfg="${AIDC_MCP_CONFIG_MOUNT:-/aidc-config}/config.yaml"
     if [ -f "$host_cfg" ]; then

@@ -13,6 +13,11 @@ sessions (owner rulings 2026-12-23).
   disconnect whoever is connected. They refuse, say how long ago the other terminal was used, and
   offer `--share`, `--watch` and `--take-over`; the same program runs in the container on both
   backends.
+- Chunk 02 (`scripts/lib/act-as.sh`, `k8s_act_as`, CLI-32): `--user <name>` and `aidc user use` act as
+  another aidc user of the cluster, with their login and their settings, which are kept on the
+  cluster (`aidc config global edit --user <name>`).
+- `aidc upgrade` and `aidc restart` say that a cluster session's inner Docker images and volumes
+  are deleted; they said only that its containers stop.
 
 ## Consumer note
 

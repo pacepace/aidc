@@ -928,6 +928,7 @@ with `aidc git approve|deny`.
 | `aidc config [global\|<name>]` | Show / edit config. `<name>`: the session's frozen config snapshot, on Docker or in the cluster (where the session lives). |
 | `aidc mcp <verb>` | Control-plane lifecycle (see "Driving from another machine" above). |
 | `aidc k8s {check\|setup\|build\|teardown}` | Check the cluster in the `kubernetes:` config, make its registry, build aidc's images in it, and remove what setup made once no user remains (see "Kubernetes backend"). |
+| `aidc user use [<name>\|--own]`, `--user <name>` on any command | Kubernetes backend: work as another aidc user, from now on or for one command (see "Working as another user"). |
 | `aidc user {add\|creds\|remove} <name>` | Kubernetes backend: make a user's namespace, disk and own credentials (a kubeconfig), renew or revoke the kubeconfig, remove the user and everything made for them (see "Admins and users"). |
 | `aidc git {start\|stop\|login\|logout\|attach\|status\|push\|pr\|merge\|tidy\|protect\|requests\|approve\|deny\|mode}` | Your git container (Docker or Kubernetes), which holds your GitHub login and pushes, opens and merges PRs for you and your sessions (see "The git container"). |
 | `aidc repo {add\|list\|remove}` | The repos your git container works on: your own working copies on Docker, clones on your disk in a cluster. |
@@ -1280,6 +1281,26 @@ With it they run every session, git and repo command and `aidc audit`; `aidc k8s
 what their credentials may and may not do (the registry is the admin's, so it shows as a note).
 They renew before the token expires with `aidc user creds alice` (their kubeconfig is renewed
 in place). A user may bring their own kubeconfig instead; the check says what it lacks.
+
+**Working as another user.** One aidc user can be shared, say by the people who look after an
+orchestrator that has a user of its own. `--user <name>` on a command makes it about that user's
+sessions, repos, git, Claude accounts and MCP server; `aidc user use <name>` keeps the choice for
+the commands after it, and `aidc user use --own` goes back. The switch wins over the kept choice, and
+the kept choice over `kubernetes.user`. Such a command says `[aidc] as <name>`. It uses
+`~/.config/aidc/users/<name>.kubeconfig` when this machine has one, else your own credentials.
+
+```bash
+aidc list --user team                  # their sessions
+aidc user use team                     # from now on
+aidc config global edit                # their settings, kept on the cluster
+aidc user use --own
+```
+
+A shared user's settings (`orchestrator`, `mcp`, `git`, `claude_accounts` and the rest) are kept in
+that user's namespace for everyone who works as them, so nobody's own config replaces them. What
+belongs to a machine stays in your own config: `backend`, `kubernetes`, `storage`, `sync` and
+`ports`. A session made for another user gets none of your own Claude state or login token, and
+`aidc sync` and `aidc storage` stay about you. Docker has no users.
 
 **testament** (optional): when your config names its repo, sessions on both backends come with
 testament (a distributed test runner) at its newest release. The repo is private for now, so this is opt-in and uses

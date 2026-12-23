@@ -119,6 +119,8 @@ printf '  - the proxy first: the session has no network for the seconds it takes
 printf '    flag, the names it serves) is kept, and its settings stay the ones it was made with\n' >&2
 printf '  - an in-flight Claude turn is interrupted; Claude resumes the conversation (--continue)\n' >&2
 printf '  - processes started in the dev pod and its inner Docker containers stop\n' >&2
+printf '  - its inner Docker is made anew: its images and volumes are DELETED (a database kept in one:\n' >&2
+printf '    dump it to the repo folder or the session home first)\n' >&2
 printf '  - the session home, your disk and the audit trail are kept\n' >&2
 printf '  current proxy: %s\n' "${proxy_cur:-unknown}" >&2
 printf '  current image: %s\n  new image:     %s (pulled again)\n\n' "${cur:-unknown}" "$img" >&2

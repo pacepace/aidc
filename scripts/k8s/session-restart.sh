@@ -6,7 +6,7 @@
 # home (Claude's conversation and login, shell history) and the user's disk are claims, and the
 # proxy pod (squid, the taint flag, the audit trail) is not touched. Claude starts again with
 # --continue when the home holds a conversation (AIDC_CLAUDE_RESUME), so it picks up where it
-# was. What ran only in the old pod (a process started by hand, its inner Docker's containers)
+# was. What ran only in the old pod (a process started by hand, its inner Docker with its images and volumes)
 # is gone, as after a Docker restart.
 
 set -euo pipefail
@@ -20,6 +20,7 @@ aidc restart <name>
 
 Gives the session a new dev pod on the same image; the proxy pod keeps running. The
 session home and your disk are kept, so Claude resumes its conversation (--continue).
+Its inner Docker is made anew: the images and volumes in it are DELETED.
 Use 'aidc upgrade <name>' to move it onto this aidc version's image instead.
 USAGE
         exit 0 ;;
@@ -36,7 +37,7 @@ k8s_require_session "$ns" "$NAME"
 # while it terminates): a read that fails stops here, before anything changes.
 old=$(k8s_dev_pod_uid "$ns" "$NAME") \
     || die "cannot read ${NAME}'s dev pod in ${ns}: the cluster did not answer (${old}); nothing changed"
-info "restarting ${NAME}'s dev pod (the proxy keeps running)"
+info "restarting ${NAME}'s dev pod (the proxy keeps running; its inner Docker is made anew)"
 k8s_kubectl -n "$ns" delete pod "${NAME}-dev-0" --ignore-not-found --wait=false >/dev/null \
     || die "the cluster did not take the restart; nothing changed"
 k8s_wait_dev_ready "$ns" "$NAME" "$old" "${AIDC_K8S_READY_WAIT:-600}" || exit 1

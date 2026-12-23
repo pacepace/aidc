@@ -20,7 +20,10 @@ _AIDC_MCP_TOKEN_BACKEND=docker
 # aidc_mcp_token_file_of <docker|kubernetes>: that backend's token file's path.
 aidc_mcp_token_file_of() {
     case "$1" in
-        kubernetes) printf '%s' "${HOME}/.config/aidc/mcp-token-kubernetes" ;;
+        kubernetes)
+            # Another aidc user's (CLI-32) is kept apart: their server's token is not this one's.
+            if [ -n "${AIDC_ACT_AS:-}" ]; then printf '%s/.config/aidc/users/%s.mcp-token' "$HOME" "$AIDC_ACT_AS"
+            else printf '%s' "${HOME}/.config/aidc/mcp-token-kubernetes"; fi ;;
         docker) printf '%s' "${HOME}/.config/aidc/mcp-token" ;;
         *) printf '[aidc] error: no MCP token file for backend %s\n' "'$1'" >&2; return 1 ;;
     esac

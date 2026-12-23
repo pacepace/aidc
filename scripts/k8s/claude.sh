@@ -30,7 +30,7 @@ cf_state() { k8s_broker_state "$ns"; }
 cf_status_label() { printf 'kubernetes, %s' "$ns"; }
 cf_exec() { k8s_broker_exec "$ns" "$@"; }
 cf_exec_tty() { k8s_broker_exec_tty "$ns" "$@"; }
-cf_start() { k8s_broker_start "$ns"; }
+cf_start() { k8s_settings_ready "$ns" "aidc claude broker start" && k8s_broker_start "$ns"; }
 cf_stop() { k8s_deployment_stop "$ns" "$K8S_BROKER_NAME"; }
 cf_logs() { k8s_deployment_logs "$ns" "$K8S_BROKER_NAME" broker "${1:-}"; }
 

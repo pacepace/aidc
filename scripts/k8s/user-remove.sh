@@ -29,6 +29,8 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$USER_NAME" ] || die "usage: aidc user remove <name> [--yes]"
 k8s_valid_label "$USER_NAME" || die "user name '${USER_NAME}' must be lowercase letters, digits and dashes (a DNS label)"
+# shellcheck source=../lib/act-as.sh
+. "$AIDC_SCRIPTS/lib/act-as.sh"
 k8s_require || exit 1
 WAIT="${AIDC_USER_REMOVE_WAIT:-300s}"
 
@@ -124,6 +126,12 @@ esac
 kc="$HOME/.config/aidc/users/${USER_NAME}.kubeconfig"
 if [ -f "$kc" ]; then
     rm -f "$kc" && info "removed ${kc} (its token was already dead with the namespace)"
+fi
+# What else this machine kept to work as them (CLI-32): their MCP server's token, the settings the
+# last command used, and the choice itself, which every later command would fail on.
+rm -f "$HOME/.config/aidc/users/${USER_NAME}.mcp-token" "${XDG_STATE_HOME:-$HOME/.local/state}/aidc/users/${USER_NAME}.yaml"
+if [ "$(aidc_kept_user)" = "$USER_NAME" ]; then
+    rm -f "$(aidc_act_as_file)" && info "commands act as your own user again (they acted as ${USER_NAME})"
 fi
 [ "$rc" = 0 ] || die "${USER_NAME} is not completely removed (see above); run aidc user remove ${USER_NAME} again"
 info "${USER_NAME} is removed"

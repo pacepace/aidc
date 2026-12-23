@@ -100,12 +100,15 @@ fi
 # The backend switch point (docs/design-12-kubernetes.md, "Backend seam"): `--backend
 # kubernetes` runs the verb's Kubernetes implementation, scripts/k8s/session-<verb>.sh, instead
 # of the Docker one. `--backend docker` (the default) is the same as no flag.
-BACKEND=""
+# `--user <name>` acts as that aidc user of the cluster (CLI-32; lib/act-as.sh).
+BACKEND="" USER_FLAG=""
 ARGS=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --backend) BACKEND="${2:-}"; shift 2 || { err "--backend needs a value"; exit 2; } ;;
         --backend=*) BACKEND="${1#--backend=}"; shift ;;
+        --user) USER_FLAG="${2:-}"; [ -n "$USER_FLAG" ] || { err "--user needs a name"; exit 2; }; shift 2 ;;
+        --user=*) USER_FLAG="${1#--user=}"; [ -n "$USER_FLAG" ] || { err "--user needs a name"; exit 2; }; shift ;;
         *) ARGS+=("$1"); shift ;;
     esac
 done
@@ -115,6 +118,33 @@ case "$BACKEND" in
     k8s) BACKEND=kubernetes ;;
     *) err "unknown backend: ${BACKEND}; the backends are docker and kubernetes"; exit 2 ;;
 esac
+
+# Who the command acts as. Never inherited: a value from the caller's environment is not a choice.
+unset AIDC_ACT_AS AIDC_ACT_AS_SWITCH AIDC_CONFIG_FILE AIDC_K8S_SETTINGS
+# shellcheck source=lib/act-as.sh
+. "$AIDC_SCRIPTS/lib/act-as.sh"
+act="$USER_FLAG"
+if aidc_act_as_own_only "$SUBCOMMAND"; then
+    [ -z "$act" ] || { err "aidc ${SUBCOMMAND} is about this machine or the whole cluster, not one aidc user: drop --user ${act}"; exit 2; }
+else
+    [ -n "$act" ] || act=$(aidc_kept_user)
+fi
+if [ -n "$act" ]; then
+    aidc_act_as_valid "$act" || { err "'${act}' is not the name of an aidc user (lowercase letters, digits and dashes)$([ -n "$USER_FLAG" ] || printf ': aidc user use <name> sets another')"; exit 2; }
+    # shellcheck source=lib/config.sh
+    . "$AIDC_SCRIPTS/lib/config.sh"
+    if [ -n "$USER_FLAG" ]; then
+        # Docker has no users, so the switch means the cluster.
+        [ "$BACKEND" != docker ] || { err "--user names an aidc user of the cluster; Docker on this machine has no users: drop one of --user and --backend docker"; exit 2; }
+        bash "$AIDC_SCRIPTS/k8s/session-where.sh" --configured \
+            || { err "--user names an aidc user of a cluster, and none is configured here (README, Kubernetes backend)"; exit 2; }
+        [ "$SUBCOMMAND" = config ] || BACKEND=kubernetes
+        AIDC_ACT_AS_SWITCH=" --user ${USER_FLAG}"; export AIDC_ACT_AS_SWITCH
+    fi
+    if [ "$act" != "$(aidc_own_user)" ]; then AIDC_ACT_AS="$act"; export AIDC_ACT_AS; fi
+fi
+# say_act_as: whose area this is, when it is not this machine's own user's.
+say_act_as() { [ -z "${AIDC_ACT_AS:-}" ] || printf '[aidc] as %s\n' "$AIDC_ACT_AS" >&2; }
 
 # storage_gate <backend> <command> [args]: with storage.encrypted_dir set, nothing that writes on
 # this machine runs while that folder is not open (CLI-30). A command is refused unless it is named
@@ -168,12 +198,14 @@ if [ "$SUBCOMMAND" = upgrade ]; then
         storage_gate "$gate" upgrade "$@" || exit 1
     fi
     if [ "$all" = 1 ]; then
+        [ "$BACKEND" = docker ] || say_act_as
         AIDC_BACKEND_FLAG="$BACKEND"; export AIDC_BACKEND_FLAG
         exec bash "$AIDC_SCRIPTS/upgrade-all.sh" "$@"
     fi
     if aidc_is_part "$part"; then
         AIDC_BACKEND_FLAG="$BACKEND"; export AIDC_BACKEND_FLAG
         if [ "$help" = 1 ] || ! aidc_part_name_taken "$part"; then
+            [ "$gate" != kubernetes ] || say_act_as
             exec bash "$AIDC_SCRIPTS/part-upgrade.sh" "$@"
         fi
         printf "[aidc] '%s' is a session of yours, so this upgrades the session, not aidc's own %s (rename it by making it again: the name is kept for aidc now)\n" "$part" "$part" >&2
@@ -187,7 +219,7 @@ if [ "$SUBCOMMAND" = attach ]; then
     for a in "$@"; do case "$a" in -*) switches+=("$a") ;; *) names+=("$a") ;; esac; done
     set -- ${names[@]+"${names[@]}"} ${switches[@]+"${switches[@]}"}
     # The commands it offers when someone is connected name the backend when this one did.
-    AIDC_ATTACH_BACKEND="${BACKEND:+ --backend ${BACKEND}}"; export AIDC_ATTACH_BACKEND
+    AIDC_ATTACH_BACKEND="${AIDC_ACT_AS_SWITCH:-${BACKEND:+ --backend ${BACKEND}}}"; export AIDC_ATTACH_BACKEND
 fi
 
 # A verb that names a session, with -h or --help anywhere on its line, prints its help and
@@ -239,6 +271,13 @@ if [ -z "$BACKEND" ]; then
 fi
 
 storage_gate "$BACKEND" "$SUBCOMMAND" "$@" || exit 1
+
+case "${BACKEND}/${SUBCOMMAND}" in
+    kubernetes/*|/config|/audit) say_act_as ;;
+    *) if [ "${LIST_BOTH:-0}${STATUS_BOTH:-0}" != 00 ]; then say_act_as
+       else case "$SUBCOMMAND" in git|repo|mcp|claude)
+           [ "$(AIDC_BACKEND_FLAG="$BACKEND" aidc_default_backend 2>/dev/null)" != kubernetes ] || say_act_as ;; esac; fi ;;
+esac
 
 # Every command warns when the kept audit trails total more than 100 MB (K8S-26), without
 # slowing it: on Docker one du of the audit dir; on Kubernetes only during a cluster command,

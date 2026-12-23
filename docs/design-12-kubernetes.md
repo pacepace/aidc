@@ -807,6 +807,21 @@ invalidates every token issued before. Tradeoff accepted: a stolen kubeconfig ca
 until it is revoked. A user may instead bring their own kubeconfig; `aidc k8s check` says what
 it may and may not do.
 
+**Acting as another user** (CLI-32). The dispatcher settles who once (`--user`, else the kept
+`~/.config/aidc/user`, else `kubernetes.user`) and exports `AIDC_ACT_AS` only when it is not this
+machine's own user; a value in the caller's environment is dropped. `k8s_act_as`
+(scripts/k8s/lib.sh) then reads that user's settings from ConfigMap `aidc-settings` in their
+namespace and writes the config the command uses: this machine's `backend`, `kubernetes`, `storage`,
+`sync` and `ports`, and everything else theirs. `aidc config global edit --user <name>` writes it at
+the version it read, so two people's edits never overwrite each other.
+- `aidc mcp start`, `git start` and `claude broker start` send settings to the cluster, so they
+  refuse when the user acted as keeps none, and when this machine's own config would replace kept ones.
+- A kept setting may not name a file (`mcp.*_file`): the file read and sent would be that of
+  whoever ran the command. The edit refuses one, and one written another way is dropped.
+- The MCP token's source is the Secret, not a file, since any of them may rotate it.
+- `aidc create` gives such a session neither this person's `~/.claude.json` state nor their
+  long-lived Claude token.
+
 **`aidc k8s check`** asks the cluster what the credentials in use may do (one
 SelfSubjectRulesReview, which everyone may make) and compares it with the tables: missing
 namespace rights are `missing:`, missing cluster-wide reads a `note:` naming what is skipped

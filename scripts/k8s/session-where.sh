@@ -16,10 +16,13 @@ set -uo pipefail
 # shellcheck source=lib.sh
 . "$AIDC_SCRIPTS/k8s/lib.sh" 2>/dev/null || exit 1
 command -v kubectl >/dev/null 2>&1 && _aidc_has_yq || exit 1
-k8s_load_settings
-[ "$AIDC_K8S_CONFIGURED" = "true" ] || exit 1
 name="${1:-}"
-[ "$name" = "--configured" ] && exit 0
+if [ "$name" = "--configured" ]; then
+    cfg=$(_aidc_global_config_file)
+    [ -n "$cfg" ] && [ "$(aidc_yq '.kubernetes | type' "$cfg" 2>/dev/null)" = "!!map" ]; exit
+fi
+k8s_load_settings || exit 2
+[ "$AIDC_K8S_CONFIGURED" = "true" ] || exit 1
 session_name_ok "$name" || exit 1   # lib/common.sh's one rule, through lib.sh
 errf=$(mktemp) || exit 2
 found=$(k8s_kubectl -n "$(k8s_user_ns "$AIDC_K8S_USER")" get deployment,statefulset \

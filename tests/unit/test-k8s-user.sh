@@ -444,10 +444,12 @@ out=$(K_PVS="$PVS" K_NETS='shop
 assert_has "the user's network grants in other namespaces are listed" "rolebinding aidc-u-alice-network in shop (aidc user allow-network)" "$out"
 assert_has "  and go" "-n shop delete rolebinding aidc-u-alice-network --ignore-not-found" "$(cat "$K_LOG")"
 assert_eq "the shared ClusterRoles stay while another user is left" "0" "$(grep -c 'delete clusterrole ' "$K_LOG" || true)"
-: > "$KC"
+: > "$KC"; echo alice > "$HOME/.config/aidc/user"; echo t > "$HOME/.config/aidc/users/alice.mcp-token"
 out=$(K_PVS="$PVS" K_USERS_LEFT='' remove alice --yes)
 assert_has "with the last user, the shared ClusterRoles go" "delete clusterrole aidc-user aidc-mcp aidc-network --ignore-not-found" "$(cat "$K_LOG")"
 assert_has "and the admission policies" "delete validatingadmissionpolicybinding,validatingadmissionpolicy aidc-user-volumes aidc-user-ingresses aidc-user-services aidc-user-secrets aidc-user-middlewares" "$(cat "$K_LOG")"
+assert_eq "...and what else was kept here to work as them" "absent absent" \
+    "$([ -e "$HOME/.config/aidc/user" ] && echo present || echo absent) $([ -e "$HOME/.config/aidc/users/alice.mcp-token" ] && echo present || echo absent)"
 assert_eq "the user's kubeconfig on this machine is removed" "absent" "$([ -e "$KC" ] && echo present || echo absent)"
 out=$(K_NO_NS=1 remove alice --yes)
 assert_has "nothing left: says so" "nothing of alice is in the cluster" "$out"

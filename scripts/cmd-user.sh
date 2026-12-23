@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# desc: Add, credential and remove users on the Kubernetes backend (namespace, disk, kubeconfig).
+# desc: Choose, add, credential and remove users on the Kubernetes backend (namespace, disk, kubeconfig).
 #
-# Usage: aidc user <add|creds|allow-network|remove> <name> [options]
+# Usage: aidc user <use|add|creds|allow-network|remove> <name> [options]
 #
 # Users exist on the Kubernetes backend only (docs/design-12-kubernetes.md, "Users and
 # credentials"): each has a namespace and one disk shared by their sessions, and their own
@@ -13,8 +13,16 @@ set -euo pipefail
 
 usage() {
     cat <<'USAGE'
-aidc user <add|creds|allow-network|remove> <name> [options]
+aidc user <use|add|creds|allow-network|remove> <name> [options]
 
+  use [<name>|--own]
+           Work as the aidc user <name> from now on, on this machine: every command about
+           sessions, repos, git, Claude accounts or the MCP server in the cluster is then
+           about theirs, with their settings, and says so. --own goes back to your own user;
+           with no name, says which one is in use. For one command, add --user <name> to it.
+           What is about this machine or the whole cluster (sync, storage, rebuild, user,
+           k8s) stays yours. Their settings are kept on the cluster, for everyone who works
+           as them: aidc config global [edit] --user <name>.
   add <name> [--out FILE] [--duration D]
            (admin) Create <name>'s area in the cluster of the `kubernetes:` config: a
            namespace (Pod Security "baseline") and a disk (on kubernetes.storage_class)

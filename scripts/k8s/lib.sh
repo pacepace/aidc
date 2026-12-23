@@ -40,6 +40,89 @@ _k8s_cfg_json() {
     case "${v:-null}" in null|'') printf '%s' "$2" ;; *) printf '%s' "$v" ;; esac
 }
 
+# Another aidc user than this machine's own (CLI-32; lib/act-as.sh settles which, AIDC_ACT_AS).
+# Their settings (orchestrator, claude_accounts, git, mcp and the rest) are kept on the cluster, in
+# this ConfigMap of their area, for everyone who works as them: sent from whoever ran a command
+# last, they would replace each other's callback address, accounts and token (owner ruling
+# 2026-12-23). How to reach the cluster and what is in it stay this machine's `kubernetes:` block.
+K8S_SETTINGS_CM=aidc-settings
+k8s_user_kubeconfig() { printf '%s/.config/aidc/users/%s.kubeconfig' "$HOME" "$1"; }
+
+# k8s_act_as: with AIDC_ACT_AS set, writes the settings the command uses (this machine's cluster,
+# that user's everything else, and their kubeconfig when this machine has one) and points
+# AIDC_CONFIG_FILE at them; AIDC_K8S_SETTINGS says whether they keep any ("kept" or "none").
+# Processes it starts inherit both and do not ask again. Returns 1, saying why, when they cannot be read.
+k8s_act_as() {
+    local cfg kc dir f tmp raw="" theirs mine
+    [ -n "${AIDC_ACT_AS:-}" ] && [ -z "${AIDC_CONFIG_FILE:-}" ] || return 0
+    cfg=$(_aidc_global_config_file)
+    [ -n "$cfg" ] && mine=$(aidc_yq '.' -o=json -I=0 "$cfg" 2>/dev/null) || return 0   # k8s_require says it
+    [ "$(printf '%s' "$mine" | jq -r '.kubernetes | type' 2>/dev/null)" = object ] || return 0
+    AIDC_K8S_PREFIX=$(printf '%s' "$mine" | jq -r '.kubernetes.namespace_prefix // "aidc"')
+    AIDC_K8S_CONTEXT=$(printf '%s' "$mine" | jq -r '.kubernetes.context // ""')
+    AIDC_K8S_KUBECONFIG=$(printf '%s' "$mine" | jq -r '.kubernetes.kubeconfig // ""')
+    # shellcheck disable=SC2088  # the literal "~/" a user wrote in the config file
+    case "$AIDC_K8S_KUBECONFIG" in "~/"*) AIDC_K8S_KUBECONFIG="${HOME}/${AIDC_K8S_KUBECONFIG#\~/}" ;; esac
+    kc=$(k8s_user_kubeconfig "$AIDC_ACT_AS")
+    if [ -f "$kc" ]; then
+        AIDC_K8S_KUBECONFIG="$kc" AIDC_K8S_CONTEXT=$(k8s_user_ns "$AIDC_ACT_AS")
+    fi
+    if ! raw=$(k8s_get "$(k8s_user_ns "$AIDC_ACT_AS")" configmap "$K8S_SETTINGS_CM" -o json); then
+        printf '[aidc] error: cannot read the settings of the aidc user %s: %s%s\n' "$AIDC_ACT_AS" "$raw" \
+            "$([ -f "$kc" ] || printf ' (this machine has no login of its own for %s: an admin makes one with aidc user creds %s, for %s)' "$AIDC_ACT_AS" "$AIDC_ACT_AS" "$kc")" >&2
+        return 1
+    fi
+    AIDC_K8S_SETTINGS=none theirs='{}'
+    # No settings: is there such a user at all? A mistyped name must not read as an empty area.
+    if [ -z "$raw" ]; then
+        if ! raw=$(k8s_get "$(k8s_user_ns "$AIDC_ACT_AS")" pvc disk -o name); then
+            printf '[aidc] error: cannot tell whether there is an aidc user %s: %s\n' "$AIDC_ACT_AS" "$raw" >&2; return 1
+        fi
+        [ -n "$raw" ] || { printf '[aidc] error: there is no aidc user %s in the cluster (an admin adds one with aidc user add %s)\n' "$AIDC_ACT_AS" "$AIDC_ACT_AS" >&2; return 1; }
+    else
+        AIDC_K8S_SETTINGS=kept
+        theirs=$(printf '%s' "$raw" | jq -r '.data["config.yaml"] // ""' | aidc_yq '. // {}' -o=json -I=0 2>/dev/null) \
+            && [ "$(printf '%s' "$theirs" | jq -r type 2>/dev/null)" = object ] \
+            || { printf '[aidc] error: the settings of the aidc user %s are not YAML settings (ConfigMap %s in %s)\n' \
+                     "$AIDC_ACT_AS" "$K8S_SETTINGS_CM" "$(k8s_user_ns "$AIDC_ACT_AS")" >&2; return 1; }
+    fi
+    # A setting that names a file is dropped (aidc config global edit refuses one): others write
+    # these settings, and the file read and sent to the cluster would be this person's.
+    dir="${XDG_STATE_HOME:-${HOME}/.local/state}/aidc/users" f="${dir}/${AIDC_ACT_AS}.yaml"
+    (umask 077 && mkdir -p "$dir") && tmp=$(umask 077 && mktemp "${f}.XXXXXX") \
+        || { printf '[aidc] error: cannot write %s\n' "$f" >&2; return 1; }
+    if ! printf '%s\n%s\n' "$mine" "$theirs" | jq -s --arg u "$AIDC_ACT_AS" --arg kc "$AIDC_K8S_KUBECONFIG" --arg ctx "$AIDC_K8S_CONTEXT" '
+            .[0] as $m | .[1] as $t
+            | ($t | del(.backend, .kubernetes, .storage, .sync, .ports)
+                  | if (.mcp | type) == "object" then .mcp |= with_entries(select(.key | endswith("_file") | not)) else . end)
+            + ({backend: $m.backend, storage: $m.storage, sync: $m.sync, ports: $m.ports,
+                require_encryption: (if $m.require_encryption == true then true else $t.require_encryption end),
+                kubernetes: ($m.kubernetes | del(.git_mode, .git_storage_warn)
+                    | .user = $u | .kubeconfig = $kc | .context = $ctx)}
+               | with_entries(select(.value != null)))' | yq -p=json -P '.' > "$tmp"; then
+        rm -f "$tmp"; printf '[aidc] error: cannot put together the settings of the aidc user %s\n' "$AIDC_ACT_AS" >&2; return 1
+    fi
+    mv -f "$tmp" "$f" || return 1
+    AIDC_CONFIG_FILE="$f"
+    export AIDC_CONFIG_FILE AIDC_K8S_SETTINGS
+}
+
+# k8s_settings_ready <namespace> <command>: before a command sends settings to the cluster (the MCP
+# server's, the broker's, the git container's): they are the ones that belong there. Returns 1,
+# saying what to run, for a user whose settings are kept on the cluster when this machine's would
+# be sent, or for another user who keeps none (this machine's are not theirs).
+k8s_settings_ready() {
+    local out
+    if [ -n "${AIDC_ACT_AS:-}" ]; then
+        [ "${AIDC_K8S_SETTINGS:-none}" = none ] || return 0
+        err "${AIDC_ACT_AS} keeps no settings on the cluster, so there are none for $2 to use: make them first with aidc config global edit --user ${AIDC_ACT_AS}"
+        return 1
+    fi
+    out=$(k8s_get "$1" configmap "$K8S_SETTINGS_CM" -o name) \
+        || { err "cannot tell whether ${AIDC_K8S_USER}'s settings are kept on the cluster: ${out} (nothing was changed)"; return 1; }
+    [ -z "$out" ] || { err "${AIDC_K8S_USER}'s settings are kept on the cluster, for everyone who works as ${AIDC_K8S_USER}, and this machine's config has kubernetes.user: ${AIDC_K8S_USER}, so $2 would replace them with its own: set kubernetes.user to a name of your own (or remove it), then add --user ${AIDC_K8S_USER}"; return 1; }
+}
+
 # k8s_load_settings: the kubernetes block into AIDC_K8S_* variables, with defaults.
 #   AIDC_K8S_CONFIGURED     "true" when the block exists
 #   AIDC_K8S_CONTEXT        kubeconfig context ("" = kubectl's current context)
@@ -89,8 +172,10 @@ _k8s_cfg_json() {
 #                           _CONTROLLER traefik | ingress-nginx | other (how a login is put in
 #                           front; default from the IngressClass's spec.controller), _CONTROLLER_NS and _CONTROLLER_LABELS
 #                           (JSON) the controller's pods, the only ones let in to an exposed port
+# Returns 1, saying why on stderr, only when the settings of the user acted as cannot be read.
 k8s_load_settings() {
     local cfg
+    k8s_act_as || return 1
     cfg=$(_aidc_global_config_file)
     AIDC_K8S_CONFIGURED="false"
     if [ -n "$cfg" ] && [ "$(aidc_yq '.kubernetes | type' "$cfg" 2>/dev/null)" = "!!map" ]; then
@@ -268,7 +353,7 @@ k8s_require() {
     command -v kubectl >/dev/null 2>&1 || { err "kubectl not found on PATH"; bad=1; }
     _aidc_has_yq || { err "yq not found on PATH (the kubernetes backend reads its settings with it)"; bad=1; }
     [ "$bad" = 0 ] || return 1
-    k8s_load_settings
+    k8s_load_settings || return 1
     if [ "$AIDC_K8S_CONFIGURED" != "true" ]; then
         err "no kubernetes block in $(_aidc_global_config_file || true) (see README, Kubernetes backend)"
         return 1

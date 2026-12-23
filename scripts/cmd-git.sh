@@ -33,6 +33,8 @@ aidc git <subcommand>
   attach   Open its terminal (tmux): its Claude, your git agent, and a shell. Detach with
            Ctrl-b d. The git agent is an aidc session named git: aidc list shows it, aidc
            attach git is the same as this, and aidc kill refuses it.
+           Stops when someone is connected: --share joins them, --watch only
+           looks, --take-over disconnects them.
   status   Whether it is running and logged in, its git mode, waiting requests, its storage.
            Says "unknown" when the cluster or the container cannot be asked, and why the
            request watcher cannot take requests when it cannot.

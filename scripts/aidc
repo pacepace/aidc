@@ -186,6 +186,8 @@ if [ "$SUBCOMMAND" = attach ]; then
     names=() switches=()
     for a in "$@"; do case "$a" in -*) switches+=("$a") ;; *) names+=("$a") ;; esac; done
     set -- ${names[@]+"${names[@]}"} ${switches[@]+"${switches[@]}"}
+    # The commands it offers when someone is connected name the backend when this one did.
+    AIDC_ATTACH_BACKEND="${BACKEND:+ --backend ${BACKEND}}"; export AIDC_ATTACH_BACKEND
 fi
 
 # A verb that names a session, with -h or --help anywhere on its line, prints its help and

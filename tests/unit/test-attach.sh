@@ -6,7 +6,7 @@
 # both backends run this program is in test-docker-git.sh, test-k8s-git.sh and
 # test-k8s-session.sh; the Docker session's own command is checked here with a stand-in docker.
 #
-# Skipped when tmux is not installed. The sockets live under a short mktemp dir in /tmp: a unix
+# Without tmux only that part is skipped. The sockets live under a short mktemp dir in /tmp: a unix
 # socket path longer than 108 bytes cannot be used.
 
 set -uo pipefail
@@ -15,10 +15,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 export AIDC_SCRIPTS="$AIDC_ROOT/scripts"
 PASS=0 FAIL=0
-if ! command -v tmux >/dev/null 2>&1; then
-    echo "attach: SKIPPED (tmux not installed)"
-    exit 0
-fi
 
 T="$(mktemp -d /tmp/aidc-attach.XXXXXX)"
 export LANG=C.UTF-8
@@ -62,6 +58,9 @@ settle() {
 there() { inner list-clients -t main 2>/dev/null | grep -c .; }
 gone() { for _ in $(seq 1 30); do [ ! -f "$T/$1.rc" ] || return 0; sleep 0.1; done; return 1; }
 
+if ! command -v tmux >/dev/null 2>&1; then
+    echo "  SKIP: the parts on a real tmux server (tmux not installed)"
+else
 echo "=== attach never takes over unasked ==="
 inner -f /dev/null new-session -d -s main -x 100 -y 20 "cat > '$T/typed'"
 CLIENTS=0
@@ -97,6 +96,7 @@ eq "...nor change the window's size, from a smaller terminal" "$before" "$(inner
 outer kill-session -t eve; sleep 0.4; CLIENTS=$(there)
 person gus ask
 eq "someone who only watches is in nobody's way: a plain attach goes in, and they stay" 2 "$(there)"
+fi
 
 echo "=== the switches ==="
 args() { bash -c 'die() { echo "error: $*"; exit 1; }; . "$AIDC_SCRIPTS/lib/attach.sh"; aidc_attach_args "$@"; echo "$ATTACH_MODE:$ATTACH_NAME"' _ "$@"; }
@@ -106,6 +106,17 @@ eq "before the name" "watch:demo" "$(args --watch demo)"
 has "two different ones are refused" "error: give one of" "$(args demo --share --watch)"
 has "an unknown one is refused" "error: unknown option: --shared" "$(args demo --shared)"
 has "two sessions are refused" "error: aidc attach takes one session" "$(args demo other)"
+
+echo "=== how long ago the other terminal was used ==="
+printf '#!/bin/sh\n[ "$1" = list-clients ] && echo "$CLIENT_LINES"\nexit 0\n' > "$T/bin/tmux"; chmod +x "$T/bin/tmux"
+ago() { # <seconds>...: the refusal with terminals last used that long ago
+    local now lines="" s; now=$(date +%s)
+    for s in "$@"; do lines="${lines}0:$((now - s)) "; done
+    CLIENT_LINES="$lines" PATH="$T/bin:$PATH" bash -c '. "$AIDC_SCRIPTS/lib/attach.sh"; "${AIDC_ATTACH_CMD[@]}" ask "aidc attach demo"' 2>&1
+}
+has "minutes" "last used 25 min ago" "$(ago 1510)"
+has "hours, for the laptop that went to sleep" "last used 9 hours ago" "$(ago 33000)"
+has "of several, the one used last" "2 other terminals are connected (last used 5 min ago)" "$(ago 33000 310)"
 
 echo "=== a Docker session's command ==="
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/docker.log"\n[ "$1" = ps ] && echo aidc-demo-dev\nexit 0\n' "$T" > "$T/bin/docker"

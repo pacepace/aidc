@@ -31,4 +31,4 @@ DEV="$(container_name "$NAME" dev)"
 # starting tmux, so the tmux socket lives in /tmp/tmux-1000/. docker exec
 # without -u runs as the container's USER (root by default in our image),
 # which can't see vscode's socket.
-exec docker exec -it -u vscode "$DEV" "${AIDC_ATTACH_CMD[@]}" "$ATTACH_MODE" "aidc attach ${NAME}"
+exec docker exec -it -u vscode "$DEV" "${AIDC_ATTACH_CMD[@]}" "$ATTACH_MODE" "aidc attach ${NAME}${AIDC_ATTACH_BACKEND:-}"

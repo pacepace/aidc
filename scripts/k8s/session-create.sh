@@ -430,9 +430,7 @@ AIDC_K8S_GIT_TOKEN=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
 # A value with a control character is not taken (it would end up in the session's .gitconfig).
 AIDC_K8S_GIT_USER_NAME=$(git config --get user.name 2>/dev/null || true)
 AIDC_K8S_GIT_USER_EMAIL=$(git config --get user.email 2>/dev/null || true)
-if [ "$(printf '%s%s' "$AIDC_K8S_GIT_USER_NAME" "$AIDC_K8S_GIT_USER_EMAIL" | LC_ALL=C tr -d -c '\000-\037\177' | wc -c)" != 0 ]; then
-    AIDC_K8S_GIT_USER_NAME="" AIDC_K8S_GIT_USER_EMAIL=""
-fi
+case "${AIDC_K8S_GIT_USER_NAME}${AIDC_K8S_GIT_USER_EMAIL}" in *[[:cntrl:]]*) AIDC_K8S_GIT_USER_NAME="" AIDC_K8S_GIT_USER_EMAIL="" ;; esac
 if [ -n "$AIDC_K8S_GIT_USER_NAME" ] && [ -n "$AIDC_K8S_GIT_USER_EMAIL" ]; then
     info "git identity: ${AIDC_K8S_GIT_USER_NAME} <${AIDC_K8S_GIT_USER_EMAIL}>"
 else

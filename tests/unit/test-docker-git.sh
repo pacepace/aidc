@@ -543,10 +543,13 @@ render() {
 if command -v yq >/dev/null 2>&1; then
     # The user's git identity, as compose reads it: a quote and a backslash survive the YAML (and
     # a $ is doubled, compose's literal $); a control character is not bridged.
+    # With macOS's wc, which pads its count: a check comparing it as text dropped every name there.
+    printf '#!/bin/sh\nprintf "%%8s\\n" "$(%s "$@")"\n' "$(command -v wc)" > "$SCRATCH/bin/wc"; chmod +x "$SCRATCH/bin/wc"
     y=$(render GIT_USER_NAME="Alice \"Al\" O'Neil \\ Example" GIT_USER_EMAIL=alice@example.com)
     assert_eq "Docker: a git name with a double quote and a backslash reaches the session as written" \
         "Alice \"Al\" O'Neil \\ Example|alice@example.com" \
         "$(printf '%s' "$y" | yq '.services.dev.environment | .AIDC_GIT_USER_NAME + "|" + .AIDC_GIT_USER_EMAIL')"
+    rm -f "$SCRATCH/bin/wc"
     y=$(render GIT_USER_NAME='Cost $HOME' GIT_USER_EMAIL=alice@example.com)
     assert_eq "a \$ in it is compose's literal \$ (\$\$), not a variable" 'Cost $$HOME' "$(printf '%s' "$y" | yq '.services.dev.environment.AIDC_GIT_USER_NAME')"
     y=$(render GIT_USER_NAME=$'Two\nlines: x' GIT_USER_EMAIL=alice@example.com)

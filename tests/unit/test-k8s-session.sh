@@ -1311,7 +1311,10 @@ echo "=== the session's git identity: the user's, as on Docker ==="
 idenv() { yq -N ea 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "dev") | .env[] | select(.name == "'"$1"'") | .value' "$K_APPLIED" | sort -u; }
 git config --global user.name "Alice \"Al\" O'Neil \\ Example"
 git config --global user.email alice@example.com
+# With macOS's wc, which pads its count: a check comparing it as text dropped every name there.
+printf '#!/bin/sh\nprintf "%%8s\\n" "$(%s "$@")"\n' "$(command -v wc)" > "$SCRATCH/bin/wc"; chmod +x "$SCRATCH/bin/wc"
 out=$(run create demo --backend kubernetes)
+rm -f "$SCRATCH/bin/wc"
 assert_eq "the session pod gets the user's name, quoting and all" "Alice \"Al\" O'Neil \\ Example" "$(idenv AIDC_GIT_USER_NAME)"
 assert_eq "and email" "alice@example.com" "$(idenv AIDC_GIT_USER_EMAIL)"
 assert_has "and create says which identity" "git identity: Alice" "$out"

@@ -427,7 +427,7 @@ _aidc_config_value_ok() {
     local re
     case "$2" in
         profile|claude_mode|claude_resume|taint_response|tld_taints|share_*|egress) re='^[A-Za-z]+$' ;;
-        notify_webhook) re='^https?://[^][:space:][:cntrl:]"'"'"'\\`$<>]+$' ;;
+        notify_webhook) re='^https?://[^[:space:][:cntrl:]"'"'"'\\`$<>]+$' ;;
         *) re='^[^[:cntrl:]"'"'"'\\`$]*$' ;;
     esac
     [[ "$3" =~ $re ]] && return 0

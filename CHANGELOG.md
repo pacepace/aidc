@@ -22,10 +22,11 @@ sessions (`mcp.session_create`), also run `aidc rebuild` and `aidc upgrade mcp`.
   `.aidc/config.yaml`, which a session can write, could hold a `claude_mode`, `claude_resume` or
   `profile` with a quote and lines of its own, and those lines went into the compose file (Docker)
   or the objects applied to the cluster (Kubernetes) of the next session created from that repo. On
-  Kubernetes that was with the login of whoever ran the command. Every value in every config file
-  now has to have the form its key takes: one that does not stops the command, naming the file and
-  the key, before anything is made. `aidc create --profile` on Kubernetes also refuses a name that
-  is no profile, as on Docker.
+  Kubernetes that was with the login of whoever ran the command. Every setting a
+  repo's config is read for now has to have the form its key takes, there and in your own config: a
+  value that does not stops the command, naming the file and the key, before anything is made.
+- On Kubernetes, `aidc create` refuses a profile or a `taint_response` that is none, as on Docker. A
+  misspelt `freeze` was taken there, and the session was never frozen.
 
 ## [2.0.0-beta.29] - 2026-12-23
 The twenty-ninth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,

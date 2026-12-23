@@ -14,9 +14,13 @@ write its repo's `.aidc/config.yaml`.
 **What:**
 - `_aidc_config_value_ok` (`scripts/lib/config.sh`): `load_config` refuses a value that does not have
   the form its key takes, for every config file and both parsers, naming the file and the key.
-- `scripts/k8s/session-create.sh` refuses a profile that is none, `--profile` included, as Docker's
-  create does.
+- `scripts/k8s/session-create.sh` refuses a profile (`--profile` included) or a `taint_response`
+  that is none, as Docker's create does: a misspelt `freeze` never froze the session there.
+
+Run for real 2026-12-23, on Docker: `aidc config` with a real config and with an ordinary repo's
+loads as before; `aidc create` in a repo whose `claude_mode` carries lines of its own stops, naming
+the file and the key, and no container is made.
 
 ## Consumer note
-A repo's `.aidc/config.yaml` can no longer add to what `aidc create` makes. A config value with a
+A repo's `.aidc/config.yaml` can no longer add to what `aidc create` makes. A value of those settings with a
 quote, a line break, a backslash, a backtick or a dollar sign is refused, naming the file and the key.

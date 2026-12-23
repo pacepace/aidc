@@ -888,6 +888,10 @@ assert_eq "...and nothing is applied" "" "$(cat "$K_APPLIED")"
 rm -f "$REPO_CFG"
 out=$(run create demo --backend kubernetes --profile $'go"}\n---\nkind: X')
 assert_has "a --profile that is none is refused, as on Docker" "invalid profile" "$out"
+printf 'taint_response: freez\n' > "$REPO_CFG"
+: > "$K_APPLIED"; out=$(run create demo --backend kubernetes --trust-repo-config)
+assert_has "a misspelt taint_response is refused, as on Docker" "invalid taint_response 'freez'" "$out"
+assert_eq "...and nothing is applied" "" "$(cat "$K_APPLIED")"
 printf 'taint_response: log\n' > "$REPO_CFG"
 out=$(run create demo --backend kubernetes --trust-repo-config)
 assert_not_has "taint_response log: no warning" "WARNING: taint_response" "$out"

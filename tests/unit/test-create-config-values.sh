@@ -57,7 +57,7 @@ printf 'audit_dir: %s/audit\nshare_scratchpad: false\ntaint_response: log\n' "$S
 
 run() {
     : > "$D_LOG"; rm -f "$D_COMPOSE"
-    (cd "$HOME/code/proj" && "$AIDC_ROOT/scripts/aidc" create demo "$@" 2>&1 </dev/null)
+    (cd "$HOME/code/proj" && "$AIDC_ROOT/scripts/aidc" create demo 2>&1 </dev/null)
     echo "exit=$?"
 }
 dev() { yq -o=json -I=0 ".services.dev${1}" "$D_COMPOSE"; }

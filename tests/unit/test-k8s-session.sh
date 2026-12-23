@@ -910,6 +910,10 @@ out=$(K_SETTINGS=$'claude_mode: plan\nnotify_webhook: "https://x\\"}\\n---\\nkin
 assert_has "settings kept on the cluster: the create goes on" "session demo is ready" "$out"
 assert_not_has "...without the object their webhook carries" "ClusterRoleBinding" "$(cat "$K_APPLIED")"
 assert_not_has "...or their profile" "kind: X" "$(cat "$K_APPLIED")"
+printf 'taint_response: freez\n' > "$REPO_CFG"
+: > "$K_APPLIED"; out=$(run create demo --backend kubernetes --trust-repo-config)
+assert_has "a misspelt taint_response is refused, as on Docker" "invalid taint_response 'freez'" "$out"
+assert_eq "...and nothing is applied" "" "$(cat "$K_APPLIED")"
 printf 'taint_response: log\n' > "$REPO_CFG"
 out=$(run create demo --backend kubernetes --trust-repo-config)
 assert_not_has "taint_response log: no warning" "WARNING: taint_response" "$out"

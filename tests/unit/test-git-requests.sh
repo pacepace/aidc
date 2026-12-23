@@ -32,12 +32,12 @@ assert_has() { case "$3" in *"$2"*) pass "$1" ;; *) fail "$1 (no '$2' in: $(prin
 assert_not_has() { case "$3" in *"$2"*) fail "$1 ('$2' in: $(printf '%s' "$3" | tail -5))" ;; *) pass "$1" ;; esac; }
 
 # Stub gitctl: logs each call (%q words) to gitctl.log; G_FAIL=<verb> makes that verb fail,
-# G_SLOW=<verb> makes it take four seconds.
+# G_SLOW=<verb> makes it take eight seconds.
 cat > "$S/bin/gitctl" <<'STUB'
 #!/usr/bin/env bash
 d=$(dirname "$0")
 { printf '%q ' "$@"; echo; } >> "$d/gitctl.log"
-[ "${G_SLOW:-}" = "$1" ] && sleep 4
+[ "${G_SLOW:-}" = "$1" ] && sleep 8
 [ "${G_FAIL:-}" = "$1" ] && { echo "${G_MSG:-gitctl: refused: no GitHub login (gitctl login)}" >&2; exit 1; }
 case "$1" in
     push) echo "pushed $3 $(git -C "$2" rev-parse "refs/heads/$3")" ;;
@@ -855,9 +855,10 @@ unset G_FAIL
 assert_eq "a fetch that failed exits 1" 1 "$RC"
 assert_has "...with the git container's reason" "no GitHub login" "$OUT"
 # A fetch of a large repository outlasts the wait: the request is still running, which is not
-# a failure and not a reason to ask again.
+# a failure and not a reason to ask again. Five seconds of the fetch's eight: on a busy machine
+# the holder needed more than two to say it is running.
 export G_SLOW=fetch
-reset_calls; watching 8; OUT=$(AIDC_GH_WAIT=2 bash "$GH" aidc fetch 2>&1); RC=$?
+reset_calls; watching 8; OUT=$(AIDC_GH_WAIT=5 bash "$GH" aidc fetch 2>&1); RC=$?
 unset G_SLOW
 assert_eq "a fetch still running when the wait ends exits 0" 0 "$RC"
 assert_has "...saying the git container is running it, with the request's id" "requested; the git container is running it (request " "$OUT"

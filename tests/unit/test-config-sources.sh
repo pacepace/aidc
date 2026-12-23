@@ -346,6 +346,8 @@ for bad in "claude_mode: 'a\"b'" "profile: 'x y'" "taint_response: 'freeze}'" "n
         "notify_webhook: 'file:///etc/passwd'" "container_only_paths: ['a\"b']"; do
     eq "refused: ${bad}" "" "$(trust_load "$bad" true loaded)"
 done
+eq "a webhook at an IPv6 address loads" "https://[fd00::5]:8443/hook" \
+    "$(trust_load 'notify_webhook: "https://[fd00::5]:8443/hook"' true '$AIDC_NOTIFY_WEBHOOK')"
 eq "ordinary values load" "plan https://hooks.example/a?b=c&d=e **/node_modules" \
     "$(trust_load 'claude_mode: plan
 notify_webhook: https://hooks.example/a?b=c&d=e

@@ -892,7 +892,8 @@ mcp_load_settings() {
         fi
         [ -n "$v" ] || continue
         # Another user's settings are written by others: they never name a file read here (CLI-32).
-        case "${AIDC_ACT_AS:+acting}/${key}" in acting/*_file) continue ;; esac
+        # Only while theirs is the config read: on Docker it is this machine's own, whoever is kept.
+        case "${AIDC_ACT_AS:+${AIDC_CONFIG_FILE:+acting}}/${key}" in acting/*_file) continue ;; esac
         var="AIDC_MCP_$(printf '%s' "$key" | tr '[:lower:]' '[:upper:]')"
         printf -v "$var" '%s' "$v"
     done

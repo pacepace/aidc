@@ -102,11 +102,13 @@ k8s_act_as() {
     (umask 077 && mkdir -p "$dir") && tmp=$(umask 077 && mktemp "${f}.XXXXXX") \
         || { printf '[aidc] error: cannot write %s\n' "$f" >&2; return 1; }
     if ! printf '%s\n%s\n' "$mine" "$theirs" | jq -s --argjson keys "$K8S_SETTINGS_KEYS" --arg u "$AIDC_ACT_AS" --arg kc "$AIDC_K8S_KUBECONFIG" --arg ctx "$AIDC_K8S_CONTEXT" "def settings_bad: ${K8S_SETTINGS_BAD};"'
+            # Anything but a plain false asks for encryption, on either side (SEC-10).
+            def asks: has("require_encryption") and (.require_encryption | tostring | ascii_downcase) != "false";
             .[0] as $m | .[1] as $t
             | ($m | with_entries(select(.key | IN($keys[]) | not)))
             + ($t | with_entries(select(.key | IN($keys[])))
                   | delpaths(settings_bad))
-            + ({require_encryption: (if $m.require_encryption == true then true else $t.require_encryption end),
+            + ({require_encryption: (if ($m | asks) or ($t | asks) then true else null end),
                 kubernetes: ($m.kubernetes | del(.git_mode, .git_storage_warn)
                     | .user = $u | .kubeconfig = $kc | .context = $ctx)}
                | with_entries(select(.value != null)))' | yq -p=json -P '.' > "$tmp"; then

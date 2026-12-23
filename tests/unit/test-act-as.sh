@@ -159,6 +159,25 @@ printf 'mcp: {mesh_key_file: /etc/hostname}\n' > "$T/own.yaml"
 eq "...and one's own is read as before" "/etc/hostname" "$(AIDC_CONFIG_FILE="$T/own.yaml" bash -c '. "$AIDC_SCRIPTS/k8s/lib.sh"; mcp_load_settings; printf %s "$AIDC_MCP_MESH_KEY_FILE"')"
 before=$(cat "$T/cm/aidc-u-team")
 has "text that could end the value it is written into is refused" "notify_webhook" "$(edit 'notify_webhook: "https://x\"}\n---"')"
+cp "$CFG" "$T/cfg.keep"; printf 'mcp: {faces: mesh, mesh_key_file: /etc/hostname, state_l3_url_file: /etc/hosts}\n' >> "$CFG"
+eq "on Docker a kept user changes nothing: this machine's own files are read" "mesh|/etc/hostname|/etc/hosts" \
+    "$(AIDC_ACT_AS=team bash -c '. "$AIDC_SCRIPTS/lib/config.sh"; mcp_load_settings; printf "%s|%s|%s" "$AIDC_MCP_FACES" "$AIDC_MCP_MESH_KEY_FILE" "$AIDC_MCP_STATE_L3_URL_FILE"')"
+cp "$T/cfg.keep" "$CFG"
+
+# SEC-10: either side may ask for encryption, in any words but a plain false; neither turns it off.
+cp "$T/cm/aidc-u-team" "$T/keep2"
+enc() { # <this machine's line> <the kept line>
+    cp "$T/cfg.keep" "$CFG"; printf '%s\n' "$1" >> "$CFG"
+    jq --arg c "claude_mode: plan"$'\n'"$2"$'\n' '.data["config.yaml"] = $c' "$T/keep2" > "$T/cm/aidc-u-team"
+    AIDC_ACT_AS=team seen '$(_k8s_cfg .require_encryption)'
+}
+for pair in 'require_encryption: yes|' 'require_encryption: yes|require_encryption: false' 'require_encryption: true|require_encryption: false' \
+        'require_encryption:|' 'require_encryption: false|require_encryption: "on"' '|require_encryption: true'; do
+    eq "encryption is required (${pair})" true "$(enc "${pair%%|*}" "${pair#*|}")"
+done
+eq "encryption is not asked for when neither side says so" "" "$(enc '' '')"
+eq "...nor when both say false" false "$(enc 'require_encryption: false' 'require_encryption: False')"
+cp "$T/cfg.keep" "$CFG"; cp "$T/keep2" "$T/cm/aidc-u-team"
 has "a file named deeper down is refused too" "mcp.kubernetes.mesh_key_file" "$(edit 'mcp: {kubernetes: {mesh_key_file: ~/.ssh/id}}')"
 out=$(edit 'mcp: {state_l3_url_file: ~/dsn}
 kubernetes: {user: x}

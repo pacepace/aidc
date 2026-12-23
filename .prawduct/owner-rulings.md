@@ -654,3 +654,13 @@ Asked whether `aidc update` may keep an old aidc version on disk while the Docke
 
 ## 2026-12-23 Encrypted storage: the second piece starts
 Owner: "1. yes", to "Should I start building the second part of encryption now?", told that aidc would keep what it stores on this machine inside the user's encrypted folder, configurable, that building it moves nothing, and that the builder would show exactly what would move and ask before touching the owner's real files. Landed as CLI-30 and `.prawduct/artifacts/build-plan-encrypted-folder.md`.
+
+## 2026-12-23: A second orchestrator drives aidc directly, as an aidc user of its own
+
+Asked whether another product should drive aidc's control server itself, as its own aidc user on
+the cluster, instead of through the orchestrator already in use: "1. yes". aidc therefore serves
+more than one orchestrator by giving each its own user: its own namespace, control server, token
+and callback address. One server still serves one orchestrator.
+
+Not decided here: who approves git requests for that user's sessions, whose Claude account they
+use, who writes the changes to aidc, and which changes are made.

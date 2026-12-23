@@ -684,3 +684,6 @@ here, so nobody else can merge; ask again before anyone else, person or product,
 Asked whose Claude account they run on, the owner: "I think we're both going to want to give
 tokens to this effort." Read as: each signs an account of their own into that aidc user's account
 broker, which already uses several accounts in turn (K8S-17).
+
+Then "1. yes" to an optional hard limit per Claude account, which no session takes it past
+(sessions pause there, say why, and go on when its week resets or another account has room).

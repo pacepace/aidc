@@ -8,7 +8,8 @@
 # stand for a network one. Only what git can read no other way than as a path: not a bare name,
 # nor host:path, nor <helper>::<address>.
 case "${2:-}" in
-    /*|./*|../*|file://*) exit 0 ;;
+    /*|./*|../*|file://*)
+        AIDC_HOOK_NAME=pre-push exec "$(dirname -- "$0")/repo-hook" "$@" ;; # the repo's own, then
 esac
 echo "aidc: git push is disabled inside the dev container." >&2
 if [ -n "${AIDC_GIT_REQUESTS:-}" ]; then

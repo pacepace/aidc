@@ -13,6 +13,23 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.26] - 2026-12-23
+The twenty-sixth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0
+beta, `aidc update`; then `aidc rebuild`, and `aidc upgrade <session>` for each running session
+that should run its repo's git hooks.
+### Changed
+- **A repo's own git hooks run in its sessions.** aidc's push check had turned every repo's
+  `.git/hooks` off, so a pre-commit check never ran there, nor a test origin's `pre-receive`.
+  They now run as they do on your machine, the repo's `pre-push` after aidc's check. A check
+  that fails in the container (on Docker, one naming a tool only your machine has) now stops the
+  commit there; `git commit --no-verify` skips it. Four rare hooks are left out: `push-to-checkout`,
+  `proc-receive`, `reference-transaction` and `post-index-change`.
+### Fixed
+- **A plugin installs in a session that has had its marketplace for a while.** Claude ignores a
+  marketplace recorded from another source than the settings give now (another ref, say), so the
+  install failed as "not found". It is now added again from the settings' source, and the install
+  tried once more.
+
 ## [2.0.0-beta.25] - 2026-12-22
 The twenty-fifth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0
 beta, `aidc update`; then `aidc rebuild`, and `aidc upgrade <session>` for each running session
@@ -2518,7 +2535,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.25...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.26...HEAD
+[2.0.0-beta.26]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.25...v2.0.0-beta.26
 [2.0.0-beta.25]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.24...v2.0.0-beta.25
 [2.0.0-beta.24]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.23...v2.0.0-beta.24
 [2.0.0-beta.23]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.22...v2.0.0-beta.23

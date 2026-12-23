@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# Unit tests for aidc storage check (docs/design-14-encrypted-storage.md): what each kind of disk is
+# judged to be, on made-up disks, since no one machine has them all. What matters most is that
+# nothing unproven comes out as encrypted.
+#
+# Hygiene: scratch lives under tests/scratch/ INSIDE the repo (gitignored); every tool asked about
+# disks, and docker, is a stub first on PATH, and the tests refuse to run without them.
+
+set -uo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+SCRATCH="$AIDC_ROOT/tests/scratch/storage-check-$$"
+PASS=0
+FAIL=0
+trap 'rm -rf "$SCRATCH"' EXIT INT TERM
+BIN="$SCRATCH/bin" SYS="$SCRATCH/sys" H="$SCRATCH/home"
+mkdir -p "$BIN" "$SYS/class/block" "$SYS/fs/btrfs" "$H/.claude" "$SCRATCH/repo"
+: > "$SCRATCH/swaps"
+
+assert_eq() {
+    if [ "$2" = "$3" ]; then echo "  PASS: $1"; PASS=$((PASS + 1))
+    else echo "  FAIL: $1 (want '$2', got '$3')"; FAIL=$((FAIL + 1)); fi
+}
+
+# The stubs answer from variables: MNT is "<source> <fstype>" for every path, MNT_FILE maps a path
+# prefix to one ("<prefix> <source> <fstype>" a line, first match wins).
+stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$BIN/$1"; chmod +x "$BIN/$1"; }
+# shellcheck disable=SC2016  # the stubs' own variables
+{
+stub findmnt '
+while [ $# -gt 0 ]; do case "$1" in -T) p="$2"; shift 2 ;; -o) o="$2"; shift 2 ;; *) shift ;; esac; done
+m="${MNT:-}"
+if [ -n "${MNT_FILE:-}" ]; then while read -r pre rest; do case "$p" in "$pre"*) m="$rest"; break ;; esac; done < "$MNT_FILE"; fi
+case "$o" in SOURCE) echo "${m% *}" ;; FSTYPE) echo "${m##* }" ;; esac'
+stub zfs '[ "${ZFS:-}" != fail ] || exit 1; echo "${ZFS:-off}"'
+stub docker '
+case "$1" in
+    context) echo "${CTX:-unix:///var/run/docker.sock}" ;;
+    info) [ "${DOCKER_DOWN:-}" != 1 ] || exit 1; echo "/var/lib/docker|${DOCKER_OS:-Ubuntu}|${DOCKER_ST:-[]}" ;;
+    *) exit 1 ;;
+esac'
+stub uname 'case "${1:-}" in -r) echo "${UNAME_R:-6.8.0-generic}" ;; *) echo "${UNAME_S:-Linux}" ;; esac'
+stub df 'printf "Filesystem x\n/dev/disk3s5 x\n"'
+stub diskutil '[ -n "${DISKUTIL:-}" ] || exit 1; printf "%b\n" "$DISKUTIL"'
+stub hdiutil 'printf "%b\n" "${HDIUTIL:-}"'
+stub sysctl 'echo "${ARM:-0}"'
+}
+export PATH="$BIN:$PATH" AIDC_SYSFS="$SYS" AIDC_PROC_SWAPS="$SCRATCH/swaps"
+unset DOCKER_HOST AIDC_SYNCTHING_CONFIG XDG_STATE_HOME XDG_CONFIG_HOME
+for t in findmnt zfs docker uname df diskutil hdiutil sysctl; do
+    [ "$(command -v "$t")" = "$BIN/$t" ] || { echo "refusing to run: $t is not the stub"; exit 1; }
+done
+
+# disk <name> [<slave>...]: a made-up disk; crypt <name>: a LUKS layer on something.
+disk() { local n="$1" s; shift; mkdir -p "$SYS/class/block/$n/slaves"; for s in "$@"; do mkdir -p "$SYS/class/block/$n/slaves/$s"; done; }
+crypt() { disk "$1" "$2"; mkdir -p "$SYS/class/block/$1/dm"; echo "CRYPT-LUKS2-0123-$1" > "$SYS/class/block/$1/dm/uuid"; }
+disk xsda1; disk xsdb1
+crypt xdm0 xsda1; crypt xdm1 xsdb1
+disk xlvm0 xdm0                       # a volume on an encrypted disk
+disk xmd0 xdm0 xdm1                   # a RAID of two encrypted disks
+disk xmd1 xdm0 xsdb1                  # one leg bare
+disk zram0
+disk loop77; mkdir -p "$SYS/class/block/loop77/loop"; echo "$SCRATCH/image" > "$SYS/class/block/loop77/loop/backing_file"
+mkdir -p "$SYS/fs/btrfs/good/devices/xdm0" "$SYS/fs/btrfs/good/devices/xdm1" "$SYS/fs/btrfs/bad/devices/xlvm0" "$SYS/fs/btrfs/bad/devices/xsdb1"
+
+# shellcheck source=../../scripts/lib/encryption.sh
+. "$AIDC_ROOT/scripts/lib/encryption.sh"
+# is <mount "source fstype">: the state alone.
+is() { local r; r=$(MNT="$1" aidc_enc_path "$SCRATCH/repo"); echo "${r%% *}"; }
+
+echo "=== Linux disks ==="
+assert_eq "a LUKS disk" yes "$(is '/dev/xdm0 xfs')"
+assert_eq "a volume built on one" yes "$(is '/dev/xlvm0 ext4')"
+assert_eq "a RAID of encrypted disks" yes "$(is '/dev/xmd0 ext4')"
+assert_eq "a RAID with one bare disk is a bare copy" no "$(is '/dev/xmd1 ext4')"
+assert_eq "a plain disk" no "$(is '/dev/xsda1 ext4')"
+assert_eq "a disk the system does not list" unknown "$(is '/dev/xnone ext4')"
+assert_eq "a plain disk under WSL is Windows' to say" unknown "$(UNAME_R=5.15-microsoft-WSL2 is '/dev/xsda1 ext4')"
+printf '%s\n' "$SCRATCH/image /dev/xdm0 ext4" "$SCRATCH /dev/loop77 ext4" > "$SCRATCH/map"; : > "$SCRATCH/image"
+assert_eq "a file mounted as a disk is what the file is on" yes "$(MNT_FILE="$SCRATCH/map" is x)"
+sed -i.bak 's/xdm0/xsda1/' "$SCRATCH/map"
+assert_eq "...bare when that is" no "$(MNT_FILE="$SCRATCH/map" is x)"
+echo "=== file systems ==="
+assert_eq "ZFS with encryption" yes "$(ZFS=aes-256-gcm is 'pool/a zfs')"
+assert_eq "ZFS without" no "$(ZFS=off is 'pool/a zfs')"
+assert_eq "ZFS that does not answer" unknown "$(ZFS=fail is 'pool/a zfs')"
+assert_eq "btrfs with every disk encrypted" yes "$(is '/dev/xdm1[/@home] btrfs')"
+assert_eq "btrfs with one that is not, whichever the mount names" no "$(is '/dev/xlvm0[/@home] btrfs')"
+assert_eq "memory" yes "$(is 'tmpfs tmpfs')"
+assert_eq "gocryptfs" yes "$(is '/c fuse.gocryptfs')"
+assert_eq "a network drive" unknown "$(is 'nas:/x nfs4')"
+assert_eq "no answer at all" unknown "$(is ' ')"
+mkdir -p "$SCRATCH/plain"; ln -s "$SCRATCH/plain" "$SCRATCH/link"; ln -s "$SCRATCH/nowhere" "$SCRATCH/dead"
+printf '%s\n' "$SCRATCH/plain /dev/xsda1 ext4" "$SCRATCH /dev/xdm0 ext4" > "$SCRATCH/map2"
+r=$(MNT_FILE="$SCRATCH/map2" aidc_enc_path "$SCRATCH/link"); assert_eq "a link is judged by where it leads" no "${r%% *}"
+r=$(MNT_FILE="$SCRATCH/map2" aidc_enc_path "$SCRATCH/dead"); assert_eq "a link to nothing is not vouched for" unknown "${r%% *}"
+r=$(MNT_FILE="$SCRATCH/map2" aidc_enc_path "$SCRATCH/plain/not/yet"); assert_eq "a folder not made yet, by where it would be" no "${r%% *}"
+
+echo "=== a Mac ==="
+export UNAME_S=Darwin
+INT='   Protocol:   Apple Fabric\n   Device Location:   Internal'
+assert_eq "FileVault on" yes "$(DISKUTIL="$INT\n   FileVault:   Yes (Unlocked)" is x)"
+assert_eq "an M-series Mac's own disk without FileVault" yes "$(ARM=1 DISKUTIL="$INT\n   FileVault:   No" is x)"
+assert_eq "an Intel one without" no "$(DISKUTIL="$INT\n   FileVault:   No" is x)"
+assert_eq "an M-series Mac's external drive without" no "$(ARM=1 DISKUTIL='   Device Location:   External\n   FileVault:   No' is x)"
+IMG='   Protocol:   Disk Image\n   Device Location:   External\n   FileVault:   No'
+assert_eq "an encrypted disk image" yes "$(DISKUTIL="$IMG" HDIUTIL='=====\nimage-path      : /i.dmg\nimage-encrypted : TRUE\n/dev/disk3s5\tuuid\t/v' is x)"
+assert_eq "an image listed after an encrypted one is not taken for it" unknown "$(DISKUTIL="$IMG" HDIUTIL='=====\nimage-path : /i\nimage-encrypted : TRUE\n/dev/disk9 x\n=====\n/dev/disk3s5 x' is x)"
+assert_eq "a disk diskutil does not know" unknown "$(DISKUTIL='' is x)"
+unset UNAME_S
+
+echo "=== Docker ==="
+d() { local r; r=$(MNT="${1:-/dev/xdm0 ext4}" aidc_enc_docker); echo "${r%% *}"; }
+assert_eq "its folder on an encrypted disk" yes "$(d)"
+assert_eq "...on a plain one" no "$(d '/dev/xsda1 ext4')"
+assert_eq "Docker on another machine" unknown "$(DOCKER_HOST=ssh://elsewhere d)"
+assert_eq "...by its context" unknown "$(CTX=tcp://10.0.0.1:2376 d)"
+assert_eq "Docker that does not answer" unknown "$(DOCKER_DOWN=1 d)"
+printf '%s\n' "/var/lib/containerd /dev/xsda1 ext4" "/ /dev/xdm0 ext4" > "$SCRATCH/map3"
+mkdir -p "$SCRATCH/none"
+if [ -d /var/lib/containerd ]; then
+    assert_eq "containerd's store counts when images are kept there" no \
+        "$(MNT_FILE="$SCRATCH/map3" DOCKER_ST='[["driver-type","io.containerd.snapshotter.v1"]]' d)"
+fi
+
+echo "=== the command ==="
+git init -q "$SCRATCH/repo"; export HOME="$H"; export GIT_CONFIG_NOSYSTEM=1
+run() { bash "$AIDC_ROOT/scripts/aidc" storage check "$SCRATCH/repo" 2>&1; }
+out=$(MNT='/dev/xdm0 ext4' run); rc=$?
+assert_eq "all encrypted: exit 0, said" "0 yes" "$rc $(case "$out" in *"places are encrypted."*) echo yes ;; esac)"
+ln -s "$SCRATCH/plain" "$H/.claude/projects"
+printf '%s\n' "$SCRATCH/plain /dev/xsda1 ext4" "/ /dev/xdm0 ext4" > "$SCRATCH/map4"
+out=$(MNT_FILE="$SCRATCH/map4" run); rc=$?
+assert_eq "one part of Claude's folder linked to a plain disk: exit 1, named" "1 yes" \
+    "$rc $(case "$out" in *"NOT encrypted:  Claude's folder ($H/.claude/projects)"*"1 of "*) echo yes ;; esac)"
+rm "$H/.claude/projects"
+printf 'Filename Type Size Used Priority\n/dev/xsda1 partition 1 0 -2\n' > "$SCRATCH/swaps"
+out=$(MNT='/dev/xdm0 ext4' run); rc=$?
+assert_eq "bare swap is noted and does not count" "0 yes" "$rc $(case "$out" in *"swap is not shown to be encrypted"*) echo yes ;; esac)"
+git -C "$SCRATCH/repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m x
+git -C "$SCRATCH/repo" worktree add -q "$SCRATCH/wt" -b wt
+out=$(MNT='/dev/xdm0 ext4' bash "$AIDC_ROOT/scripts/aidc" storage check "$SCRATCH/wt" 2>&1)
+assert_eq "a worktree's history is looked at too" yes "$(case "$out" in *"its git history ($SCRATCH/repo/.git)"*) echo yes ;; *) echo "$out" ;; esac)"
+assert_eq "no such command: exit 2" 2 "$(bash "$AIDC_ROOT/scripts/aidc" storage lock >/dev/null 2>&1; echo $?)"
+
+echo
+echo "storage check: ${PASS} passed, ${FAIL} failed"
+[ "$FAIL" -eq 0 ]

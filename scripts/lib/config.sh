@@ -54,6 +54,7 @@ aidc_config_defaults() {
     AIDC_CONTAINER_ONLY_PATHS=""  # paths overlaid by session-scoped volumes (CLI-18); newline-separated
     AIDC_DNS_SERVERS=""           # per-session DNS override; newline-separated IPs; empty = Quad9 default
     AIDC_NETWORKS=""              # foreign docker bridges to attach (NET-13); newline-separated
+    AIDC_REQUIRE_ENCRYPTION="false"  # refuse a repo whose content would be on an unencrypted disk (SEC-10)
     AIDC_EGRESS="proxied"         # proxied|direct -- internal session bridge vs NATed (NET-14)
     AIDC_EGRESS_TCP=""            # host:port TCP destinations relayed to the session (NET-15); newline-separated
 }
@@ -74,6 +75,9 @@ taint_response: freeze      # log | notify | freeze
                             #   log:    write taint flag only.
 tld_taints: false           # also taint on state-actor TLD hits
 audit_dir: ~/aidc-audit
+require_encryption: false   # true: refuse any repo whose content would be on a disk not shown to
+                            # be encrypted (aidc storage check). A repo can ask for itself, in its
+                            # own .aidc/config.yaml; neither file turns off what the other asks for.
 
 claude_mode: yolo           # yolo (--dangerously-skip-permissions) | safe (=default) |
                             # default|acceptEdits|auto|bypassPermissions|dontAsk|plan (--permission-mode).
@@ -446,6 +450,16 @@ orchestrator|block|global|
 ROWS
 }
 
+# _aidc_requires_encryption <config file>: does it ask for encrypted storage? Anything it says but
+# a plain false counts, a misspelt true and a file the parser cannot read included: the other way
+# round, a typo would put the repo on a bare disk with nothing said.
+_aidc_requires_encryption() {
+    local v
+    grep -E '^[[:space:]]*["'"'"']?require_encryption["'"'"']?[[:space:]]*:' "$1" >/dev/null 2>&1 || return 1
+    v=$(_aidc_yaml_scalar "$1" require_encryption | tr '[:upper:]' '[:lower:]')
+    [ "$v" != false ]
+}
+
 # _aidc_repo_tightens <key> <value> <current>: does a repo's value only tighten?
 _aidc_repo_tightens() {
     case "$1" in
@@ -542,6 +556,9 @@ load_config() {
             trusted=true
         fi
 
+        # Apart from the table below: any file turns it on and none turns it off, trusted or not.
+        if _aidc_requires_encryption "$f"; then AIDC_REQUIRE_ENCRYPTION=true; fi
+
         local key kind class var cur
         while IFS='|' read -r key kind class var; do
             [ -n "$key" ] || continue
@@ -590,7 +607,7 @@ EOF_KEYS
            AIDC_CLAUDE_MODE AIDC_CLAUDE_RESUME AIDC_SHARE_MEMORY \
            AIDC_SHARE_PLUGINS AIDC_SHARE_SCRATCHPAD \
            AIDC_PORTS AIDC_CONTAINER_ONLY_PATHS AIDC_DNS_SERVERS AIDC_NETWORKS \
-           AIDC_EGRESS AIDC_EGRESS_TCP AIDC_REPO_REQUESTED AIDC_CONFIG_SET
+           AIDC_REQUIRE_ENCRYPTION AIDC_EGRESS AIDC_EGRESS_TCP AIDC_REPO_REQUESTED AIDC_CONFIG_SET
 }
 
 # Emit the loaded config as YAML, for `aidc config` printing.
@@ -604,6 +621,7 @@ emit_loaded_config_yaml() {
     printf 'share_memory: %s\n' "$AIDC_SHARE_MEMORY"
     printf 'share_plugins: %s\n' "$AIDC_SHARE_PLUGINS"
     printf 'share_scratchpad: %s\n' "$AIDC_SHARE_SCRATCHPAD"
+    printf 'require_encryption: %s\n' "$AIDC_REQUIRE_ENCRYPTION"
     printf 'egress: %s\n' "$AIDC_EGRESS"
     printf 'notify_webhook: "%s"\n' "$AIDC_NOTIFY_WEBHOOK"
     printf 'state_actor_tlds:\n'

@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# desc: Show whether what aidc stores is on encrypted disks (check).
+#
+# Usage: aidc storage check [<repo path>]
+
+set -euo pipefail
+
+: "${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}"
+# shellcheck source=lib/common.sh
+. "$AIDC_SCRIPTS/lib/common.sh"
+# shellcheck source=lib/config.sh
+. "$AIDC_SCRIPTS/lib/config.sh"
+# shellcheck source=lib/encryption.sh
+. "$AIDC_SCRIPTS/lib/encryption.sh"
+
+usage() {
+    cat <<'EOT'
+aidc storage check [<repo path>]
+
+Says, for each place on this machine that holds a repo's content, whether its disk is encrypted:
+the repo (the one you are in, unless you name another), Claude's folder, the audit records,
+Docker's storage, /tmp, and the sync database when there is one. Changes nothing.
+
+"cannot tell" means just that: aidc found nothing that says either way. Swap is shown for you to
+judge and does not count.
+
+Exits 0 when every place is encrypted, 1 when one is not or cannot be told.
+EOT
+}
+
+case "${1:-}" in
+    -h|--help) usage; exit 0 ;;
+    check) shift ;;
+    "") usage >&2; exit 2 ;;
+    *) err "aidc storage: unknown command $1"; usage >&2; exit 2 ;;
+esac
+REPO=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -h|--help) usage; exit 0 ;;
+        -*) die "aidc storage check: unknown option $1" ;;
+        *) [ -z "$REPO" ] || die "one repo at a time (got: $REPO and $1)"; REPO="$1"; shift ;;
+    esac
+done
+if [ -n "$REPO" ]; then
+    [ -d "$REPO" ] || die "no such folder: ${REPO}"
+    REPO=$(cd "$REPO" && pwd)
+else
+    REPO=$(git rev-parse --show-toplevel 2>/dev/null || true)
+fi
+load_config "$REPO" "$REPO"
+
+BAD=0 ALL=0
+say() { # <what> <path> <"state why">
+    local word
+    case "$3" in
+        yes*) word="encrypted:" ;;
+        no*) word="NOT encrypted:"; BAD=$((BAD + 1)) ;;
+        *) word="cannot tell:"; BAD=$((BAD + 1)) ;;
+    esac
+    ALL=$((ALL + 1))
+    printf '%-15s %s%s: %s\n' "$word" "$1" "${2:+ ($2)}" "${3#* }"
+}
+
+echo "This machine:"
+aidc_enc_places "$REPO" "$AIDC_AUDIT_DIR" > /dev/null   # sets AIDC_ENC_PLACES
+while IFS='|' read -r what path; do
+    [ -n "$what" ] || continue
+    say "$what" "$path" "$(aidc_enc_path "$path")"
+done <<EOT
+$AIDC_ENC_PLACES
+EOT
+say "Docker's storage" "" "$(aidc_enc_docker)"
+aidc_enc_swap | while read -r state why; do
+    [ "$state" = yes ] || printf '%-15s %s\n' "note:" "swap is not shown to be encrypted (${why}): memory can be written there"
+done
+echo
+if [ "$BAD" = 0 ]; then echo "All ${ALL} places are encrypted."; exit 0; fi
+echo "${BAD} of ${ALL} places are not shown to be encrypted."
+exit 1

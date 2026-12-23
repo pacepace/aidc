@@ -332,6 +332,23 @@ fi
 export AIDC_TRUST_REPO_CONFIG
 load_config "$REPO_PATH" "$WORKSPACE_PATH"
 
+# require_encryption (SEC-10), before anything of the repo is written anywhere.
+# shellcheck source=lib/encryption.sh
+. "$AIDC_SCRIPTS/lib/encryption.sh"
+if _who=$(aidc_enc_required "$REPO_PATH" "$WORKSPACE_PATH"); then
+    if [ -n "${AIDC_HOST_HOME:-}" ] && [ "$AIDC_HOST_HOME" != "$HOME" ]; then
+        die "${_who} requires encrypted storage, and this machine's disks cannot be examined from the aidc-mcp container: run aidc create on the machine itself"
+    fi
+    _bare=$(aidc_enc_refusals "$REPO_PATH" "$AIDC_AUDIT_DIR" "$WORKSPACE_PATH")
+    if [ -n "$_bare" ]; then
+        err "${_who} requires encrypted storage (require_encryption), and these are not shown to be encrypted:"
+        printf '%s\n' "$_bare" >&2
+        die "nothing was made. \`aidc storage check\` shows this again; put each on an encrypted disk (share_scratchpad: false takes /tmp off the list)"
+    fi
+    info "storage: encrypted, as ${_who} requires"
+fi
+unset _who _bare
+
 # --conversation, before anything is built or made.
 if [ -n "$CONVERSATION_ARG" ]; then
     [ "$RESUME_OVERRIDE" != false ] || die "--conversation and --no-resume say opposite things: give one"

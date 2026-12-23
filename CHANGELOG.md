@@ -12,6 +12,11 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Fixed
+- **A plugin installs in a session that has had its marketplace for a while.** Claude ignores a
+  marketplace recorded from another source than the settings give now (another ref, say), so the
+  install failed as "not found". It is now added again from the settings' source, and the install
+  tried once more.
 
 ## [2.0.0-beta.25] - 2026-12-22
 The twenty-fifth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0

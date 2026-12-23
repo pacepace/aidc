@@ -57,9 +57,10 @@ _aidc_plugin_run() {
 # Installs each enabled plugin that is not installed yet, its marketplace added first. Says what
 # it did, and what it could not do and why, on stderr; always succeeds (Claude starts either way).
 aidc_install_enabled_plugins() {
-    local claude="$1" cfg="$2" repo="$3" merged id market src why
+    local claude="$1" cfg="$2" repo="$3" merged id market src why again
     local installed="$2/plugins/installed_plugins.json" known="$2/plugins/known_marketplaces.json"
     local -A failed=()   # marketplace -> why it is not there: each of its plugins says so
+    local -A added=()    # marketplace -> added at this start
     merged=$(_aidc_plugin_settings "$cfg" "$repo") || return 0
     # The built-in marketplace's plugins come with Claude Code.
     while IFS= read -r id; do
@@ -87,6 +88,7 @@ aidc_install_enabled_plugins() {
                 echo "aidc: adding plugin marketplace ${market} (${src})" >&2
                 why=$(_aidc_plugin_run "$claude" marketplace add "$src") \
                     || failed[$market]="could not add its marketplace ${src}: ${why}"
+                added[$market]=1
             fi
         fi
         if [ -n "${failed[$market]:-}" ]; then
@@ -94,8 +96,23 @@ aidc_install_enabled_plugins() {
             continue
         fi
         echo "aidc: installing plugin ${id} (enabled in this session's or the repo's settings)" >&2
-        why=$(_aidc_plugin_run "$claude" install "$id" --scope user) \
-            || echo "aidc: WARNING: plugin ${id} is enabled but NOT running: ${why}" >&2
+        why=$(_aidc_plugin_run "$claude" install "$id" --scope user) && continue
+        # A marketplace this session has had for a while: Claude ignores one whose recorded source
+        # is not what the settings give now (another ref, say), answering "not found" for its
+        # plugins. Added again from the settings' source, it replaces the old one (2.1.356).
+        if [ -z "${added[$market]:-}" ]; then
+            added[$market]=1
+            src=$(_aidc_marketplace_source "$merged" "$market")
+            if [ -n "$src" ]; then
+                echo "aidc: that failed; adding plugin marketplace ${market} again (${src})" >&2
+                if again=$(_aidc_plugin_run "$claude" marketplace add "$src"); then
+                    why=$(_aidc_plugin_run "$claude" install "$id" --scope user) && continue
+                else
+                    why="${why}; and adding its marketplace again: ${again}"
+                fi
+            fi
+        fi
+        echo "aidc: WARNING: plugin ${id} is enabled but NOT running: ${why}" >&2
     done < <(printf '%s' "$merged" | jq -r '.p | to_entries[] | select(.value == true) | .key
                 | gsub("\n"; " ") | select(endswith("@builtin") | not)' 2>/dev/null)
     return 0

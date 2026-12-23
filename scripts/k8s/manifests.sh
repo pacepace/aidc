@@ -837,10 +837,11 @@ traefik.io middlewares create,delete'
 
 # The cluster-wide part, one ClusterRole shared by all users, bound per user:
 #   runtimeclasses, storageclasses (get): aidc create and git setup read the runtime class's node
-#     selector; aidc k8s check reads both
+#     selector; aidc k8s check reads both, and require_encryption what a class declares
 #   ingressclasses (get): --expose reads the configured IngressClass's controller when the
 #     config does not name it
-#   nodes (list): aidc k8s check, the ready nodes sessions can land on
+#   nodes (list): aidc k8s check, the ready nodes sessions can land on; require_encryption, what
+#     they declare
 #   persistentvolumes (get, list, watch, patch): aidc audit lists released audit volumes, and
 #     trim sets a volume to Delete before deleting its claim, so the data goes with it. RBAC
 #     cannot say "volumes claimed in your namespace", so patch is narrowed by an admission
@@ -876,7 +877,9 @@ apps statefulsets get,list,watch,create,patch,delete
 networking.k8s.io networkpolicies get,list,watch,create,patch,delete
 networking.k8s.io ingresses list,watch,delete
 traefik.io middlewares delete'
-K8S_MCP_CLUSTER_RULES='node.k8s.io runtimeclasses get'
+K8S_MCP_CLUSTER_RULES='node.k8s.io runtimeclasses get
+storage.k8s.io storageclasses get
+core nodes list'
 
 # Another namespace a user's sessions may reach (--network): a ClusterRole bound in that
 # namespace only, by `aidc user allow-network <user> <namespace>` (an admin's grant), so the

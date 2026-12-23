@@ -8,7 +8,7 @@
 # declared the same way on each node. Only an admin can write either.
 
 # shellcheck source=lib.sh
-declare -F k8s_kubectl >/dev/null || . "${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}/k8s/lib.sh"
+declare -F k8s_load_settings >/dev/null || . "${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}/k8s/lib.sh"
 # shellcheck source=manifests.sh
 declare -F k8s_node_selector >/dev/null || . "${AIDC_SCRIPTS}/k8s/manifests.sh"
 
@@ -16,11 +16,19 @@ K8S_ENC_ANNOTATION="aidc/encrypted"
 # shellcheck disable=SC2034  # read by the scripts that source this
 K8S_ENC_HOWTO="where a disk is encrypted and its storage class or node does not say so, a cluster admin declares it: kubectl annotate storageclass <class> ${K8S_ENC_ANNOTATION}=true, kubectl annotate node <node> ${K8S_ENC_ANNOTATION}=true"
 
+# _k8s_enc_unread <what> <kubectl's error>: why it could not be read. A right that is missing is
+# not a disk that is bare, and nothing an annotation mends.
+_k8s_enc_unread() {
+    case "$2" in
+        *orbidden*) printf 'no right to read %s: an admin runs aidc user add %s again' "$1" "$AIDC_K8S_USER" ;;
+        *) printf 'cannot read %s: %s' "$1" "$(printf '%s' "$2" | tail -n1)" ;;
+    esac
+}
+
 # k8s_enc_class <class> <created, of a claim there or "">: "<state> <why>".
 k8s_enc_class() {
     local j
-    j=$(k8s_kubectl get storageclass "$1" -o json --request-timeout=10s 2>/dev/null) \
-        || { echo "unknown cannot read storage class $1"; return 0; }
+    j=$(k8s_kubectl get storageclass "$1" -o json --request-timeout=10s 2>&1) || { echo "unknown $(_k8s_enc_unread "storage class $1" "$j")"; return 0; }
     printf '%s' "$j" | jq -r --arg a "$K8S_ENC_ANNOTATION" --arg made "$2" '
         .metadata.name as $n
         | if $made != "" and $made < .metadata.creationTimestamp then
@@ -34,7 +42,8 @@ k8s_enc_class() {
 }
 
 # k8s_enc_places <namespace>: "<what>|<state> <why>" for each place on the cluster that holds, or
-# would hold, a repo's content.
+# would hold, a repo's content: every claim manifests.sh renders but the registry's (images) and
+# the two that hold only logins (git-cred, claude-accounts). test-k8s-repo.sh compares them.
 k8s_enc_places() {
     local ns="$1" pvcs what claim class row have made nodes sel
     pvcs=$(k8s_get "$ns" pvc -o json) || { echo "your disks|unknown the cluster did not answer (${pvcs})"; return 0; }
@@ -46,17 +55,20 @@ k8s_enc_places() {
         echo "${what}|$(k8s_enc_class "${have:-$class}" "$made")"
     done <<EOF_CLAIMS
 your disk (repos, conversations)|disk|${AIDC_K8S_STORAGE_CLASS}
-Claude's own files|claude-config|${AIDC_K8S_SESSION_STORAGE_CLASS}
+Claude's own files|${K8S_CLAUDE_CONFIG_CLAIM}|${AIDC_K8S_SESSION_STORAGE_CLASS}
 the git container's copies|git-run|${AIDC_K8S_SESSION_STORAGE_CLASS}
 the git container's home|git-home|${AIDC_K8S_STORAGE_CLASS}
+copies of conversations|${K8S_TRANSCRIPTS_CLAIM}|${AIDC_K8S_SESSION_STORAGE_CLASS}
+the MCP server's records|${K8S_MCP_STATE_CLAIM}|${AIDC_K8S_STORAGE_CLASS}
+the sync database|${K8S_SYNC_CLAIM}|${AIDC_K8S_STORAGE_CLASS}
 a new session's home|-|${AIDC_K8S_SESSION_STORAGE_CLASS}
 a new session's audit records|-|${AIDC_K8S_STORAGE_CLASS}
 EOF_CLAIMS
     # The nodes a session can land on, by the configured selector and the runtime class's.
     sel=$(k8s_node_selector 2>/dev/null) || { echo "the nodes' own disk (/tmp)|unknown cannot tell which nodes sessions land on"; return 0; }
     sel=$(printf '%s' "$sel" | jq -r 'to_entries | map("\(.key)=\(.value)") | join(",")')
-    nodes=$(k8s_kubectl get nodes ${sel:+-l "$sel"} -o json --request-timeout=10s 2>/dev/null) \
-        || { echo "the nodes' own disk (/tmp)|unknown your credentials cannot read the nodes"; return 0; }
+    nodes=$(k8s_kubectl get nodes ${sel:+-l "$sel"} -o json --request-timeout=10s 2>&1) \
+        || { echo "the nodes' own disk (/tmp)|unknown $(_k8s_enc_unread "the nodes" "$nodes")"; return 0; }
     printf '%s' "$nodes" | jq -r --arg a "$K8S_ENC_ANNOTATION" '
         [.items[] | select(.metadata.annotations[$a] != "true") | .metadata.name] as $bare
         | "the nodes\u0027 own disk (/tmp)|" + (if (.items | length) == 0 then "unknown no node matches"
@@ -65,7 +77,9 @@ EOF_CLAIMS
 }
 
 # k8s_enc_refusals <namespace>: the places above not shown to be encrypted, one a line.
-k8s_enc_refusals() { k8s_enc_places "$1" | awk -F'|' '$2 !~ /^yes / { sub(/^[a-z]+ /, "", $2); print "  " $1 ": " $2 }'; }
+k8s_enc_refusals() {
+    k8s_enc_places "$1" | awk -F'|' '$2 !~ /^yes / { sub(/^[a-z]+ /, "", $2); print "  " $1 ": " $2 }'
+}
 
 # k8s_enc_check <who asks or ""> <namespace> <git pod> <owner/name or "">: refuse (return 1, having
 # said why) when encryption is asked for and not shown. The repo is asked, at GitHub, only when it

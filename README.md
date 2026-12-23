@@ -610,7 +610,7 @@ running session's trail, or one killed before aidc recorded sizes, counts as unk
 
 `aidc storage check` says, for every place that holds a repo's content, whether its disk is
 encrypted: the repo, Claude's folder (conversations), the audit records, Docker's storage, `/tmp`,
-the sync database, and on a cluster your disks and the nodes' own. It changes nothing. It knows
+the sync database, the MCP server's copies of conversations, and on a cluster your disks and the nodes' own. It changes nothing. It knows
 LUKS, ZFS, FileVault and an M-series Mac's own disk; what it cannot tell it says it cannot tell.
 
 A repo that must not reach a plain disk says so in its `.aidc/config.yaml`:
@@ -634,7 +634,10 @@ kubectl annotate node <node> aidc/encrypted=true
 ```
 
 `aidc repo add` asks GitHub for the setting through your git container before it fetches anything, so
-the container must be this version's: `aidc git setup`.
+the container must be this version's: `aidc git setup`. A session your orchestrator creates on a
+cluster is held to the same: an admin runs `aidc user add <user>` again once, for the MCP server's
+right to read what is declared, and your own config's setting reaches it at the next `aidc mcp
+start`. On Docker the MCP server cannot see the machine's disks and refuses such a repo.
 
 ### Picking up a new dev image
 

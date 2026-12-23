@@ -25,7 +25,9 @@ the nodes' own. --backend docker leaves the cluster out. Changes nothing.
 "cannot tell" means just that: aidc found nothing that says either way. Swap is shown for you to
 judge and does not count.
 
-Exits 0 when every place is encrypted, 1 when one is not or cannot be told.
+The machines your conversations sync to are named, not checked: run it on each.
+
+Exits 0 when every place seen from here is encrypted, 1 when one is not or cannot be told.
 EOT
 }
 
@@ -93,8 +95,11 @@ $places
 EOT
     [ "$BAD" = "$before" ] || HOWTO="$K8S_ENC_HOWTO"
 fi
+# Conversations are copied to every synced machine, whose disks only they can see.
+PEERS=$(bash "$AIDC_SCRIPTS/k8s/sync.sh" peers 2>/dev/null | awk '{ print $1 }' | paste -sd' ' - || true)
 echo
+[ -z "$PEERS" ] || printf 'Conversations are synced between: %s. Run aidc storage check on each: this cannot see their disks.\n\n' "$PEERS"
 [ -z "$HOWTO" ] || printf 'On the cluster, %s\n\n' "$HOWTO"
-if [ "$BAD" = 0 ]; then echo "All ${ALL} places are encrypted."; exit 0; fi
+if [ "$BAD" = 0 ]; then echo "All ${ALL} places seen from here are encrypted."; exit 0; fi
 echo "${BAD} of ${ALL} places are not shown to be encrypted."
 exit 1

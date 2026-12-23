@@ -83,6 +83,10 @@ printf '%s\n' "$SCRATCH/image /dev/xdm0 ext4" "$SCRATCH /dev/loop77 ext4" > "$SC
 assert_eq "a file mounted as a disk is what the file is on" yes "$(MNT_FILE="$SCRATCH/map" is x)"
 sed -i.bak 's/xdm0/xsda1/' "$SCRATCH/map"
 assert_eq "...bare when that is" no "$(MNT_FILE="$SCRATCH/map" is x)"
+crypt xint xsda1; echo CRYPT-INTEGRITY-x > "$SYS/class/block/xint/dm/uuid"
+crypt xver xdm0; echo CRYPT-VERITY-x > "$SYS/class/block/xver/dm/uuid"
+assert_eq "an integrity layer encrypts nothing" no "$(is '/dev/xint ext4')"
+assert_eq "...nor does verity, but what is under it can" yes "$(is '/dev/xver ext4')"
 echo "=== file systems ==="
 assert_eq "ZFS with encryption" yes "$(ZFS=aes-256-gcm is 'pool/a zfs')"
 assert_eq "ZFS without" no "$(ZFS=off is 'pool/a zfs')"
@@ -127,11 +131,19 @@ if [ -d /var/lib/containerd ]; then
         "$(MNT_FILE="$SCRATCH/map3" DOCKER_ST='[["driver-type","io.containerd.snapshotter.v1"]]' d)"
 fi
 
+mkdir -p "$SCRATCH/moved" "$H/.docker/desktop/vms"
+printf '%s\n' "$SCRATCH/moved /dev/xsda1 ext4" "/ /dev/xdm0 ext4" > "$SCRATCH/map5"
+dd_() { local r; r=$(HOME="$H" DOCKER_OS='Docker Desktop' MNT_FILE="$SCRATCH/map5" aidc_enc_docker); echo "${r%% *}"; }
+assert_eq "Docker Desktop's disk file where it is by default" yes "$(dd_)"
+printf '{\n  "DataFolder": "%s"\n}\n' "$SCRATCH/moved" > "$H/.docker/desktop/settings-store.json"
+assert_eq "...moved to a plain drive in its settings" no "$(dd_)"
+rm -r "$H/.docker"; assert_eq "...nowhere to be found" unknown "$(dd_)"
+
 echo "=== the command ==="
 git init -q "$SCRATCH/repo"; export HOME="$H"; export GIT_CONFIG_NOSYSTEM=1
 run() { bash "$AIDC_ROOT/scripts/aidc" storage check "$SCRATCH/repo" 2>&1; }
 out=$(MNT='/dev/xdm0 ext4' run); rc=$?
-assert_eq "all encrypted: exit 0, said" "0 yes" "$rc $(case "$out" in *"places are encrypted."*) echo yes ;; esac)"
+assert_eq "all encrypted: exit 0, said" "0 yes" "$rc $(case "$out" in *"seen from here are encrypted."*) echo yes ;; esac)"
 ln -s "$SCRATCH/plain" "$H/.claude/projects"
 printf '%s\n' "$SCRATCH/plain /dev/xsda1 ext4" "/ /dev/xdm0 ext4" > "$SCRATCH/map4"
 out=$(MNT_FILE="$SCRATCH/map4" run); rc=$?
@@ -145,6 +157,32 @@ git -C "$SCRATCH/repo" -c user.name=t -c user.email=t@example.com commit -q --al
 git -C "$SCRATCH/repo" worktree add -q "$SCRATCH/wt" -b wt
 out=$(MNT='/dev/xdm0 ext4' bash "$AIDC_ROOT/scripts/aidc" storage check "$SCRATCH/wt" 2>&1)
 assert_eq "a worktree's history is looked at too" yes "$(case "$out" in *"its git history ($SCRATCH/repo/.git)"*) echo yes ;; *) echo "$out" ;; esac)"
+mkdir -p "$H/.config/aidc"
+printf 'sync:\n  peers:\n    - {name: laptop, device_id: AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA, address: 192.168.1.2}\n' > "$H/.config/aidc/config.yaml"
+out=$(MNT='/dev/xdm0 ext4' run)
+assert_eq "machines the conversations sync to are named" yes "$(case "$out" in *"synced between: laptop."*) echo yes ;; *) echo "$out" ;; esac)"
+echo "=== the command, with a cluster ==="
+cat > "$BIN/kubectl" <<'STUB_STORAGE_KUBECTL'
+#!/usr/bin/env bash
+case "$*" in
+    *"get storageclass"*)
+        [ "${K_FORBID:-}" != 1 ] || { echo 'Error from server (Forbidden): storageclasses is forbidden' >&2; exit 1; }
+        a='{}'; case "$*" in *"${K_BARE:-none}"*) ;; *) a='{"aidc/encrypted":"true"}' ;; esac
+        printf '{"metadata":{"name":"c","creationTimestamp":"2026-01-01T00:00:00Z","annotations":%s},"provisioner":"p"}' "$a" ;;
+    *"get nodes"*) echo '{"items":[{"metadata":{"name":"n1","annotations":{"aidc/encrypted":"true"}}}]}' ;;
+    *"get runtimeclass"*) echo '{}' ;;
+esac
+STUB_STORAGE_KUBECTL
+chmod +x "$BIN/kubectl"
+printf 'backend: kubernetes\nkubernetes: {context: lab, user: alice, storage_class: user-disk, session_storage_class: session-disk}\n' > "$H/.config/aidc/config.yaml"
+out=$(MNT='/dev/xdm0 ext4' run); rc=$?
+assert_eq "machine and cluster encrypted: exit 0" "0 yes" "$rc $(case "$out" in *"The cluster:"*"seen from here are encrypted."*) echo yes ;; *) echo "$out" ;; esac)"
+out=$(MNT='/dev/xdm0 ext4' K_BARE=session-disk run); rc=$?
+assert_eq "one class not declared: exit 1, with how to declare it" "1 yes" "$rc $(case "$out" in *"does not say"*"kubectl annotate storageclass"*) echo yes ;; *) echo "$out" ;; esac)"
+out=$(MNT='/dev/xdm0 ext4' K_FORBID=1 run)
+assert_eq "a missing right is said as that" yes "$(case "$out" in *"no right to read storage class user-disk: an admin runs aidc user add alice again"*) echo yes ;; *) echo "$out" ;; esac)"
+out=$(MNT='/dev/xdm0 ext4' K_BARE=session-disk bash "$AIDC_ROOT/scripts/aidc" storage check "$SCRATCH/repo" --backend docker 2>&1); rc=$?
+assert_eq "--backend docker leaves the cluster out" "0 no" "$rc $(case "$out" in *"The cluster:"*) echo yes ;; *) echo no ;; esac)"
 assert_eq "no such command: exit 2" 2 "$(bash "$AIDC_ROOT/scripts/aidc" storage lock >/dev/null 2>&1; echo $?)"
 
 echo

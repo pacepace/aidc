@@ -16,4 +16,5 @@ each was named rightly; read-only on a live cluster, whose ZFS classes do not sa
 
 ## Consumer note
 On a cluster run `aidc git setup` after updating: `aidc repo add` and `aidc create --repo` ask the
-git container a question an older one cannot answer, and stop.
+git container a question an older one cannot answer, and stop. For repos that require encryption an
+admin also runs `aidc user add <user>` again (the MCP server's new read rights).

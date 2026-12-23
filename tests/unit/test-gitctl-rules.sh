@@ -631,6 +631,21 @@ for v in true yes treu '"true"' ''; do echo "require_encryption: $v" > "$CFG"; a
 echo 'require_encryption: False # not here' > "$CFG"; assert_eq "false: no" "0 no" "$(enc)"
 echo '# require_encryption: true' > "$CFG"; assert_eq "a comment: no" "0 no" "$(enc)"
 rm -f "$CFG"; echo 'gh: Server Error (HTTP 502)' > "$CFG.err"; r=$(enc); assert_eq "GitHub failing is no answer" "1" "${r%% *}"; rm -f "$CFG.err" "$A/repos_o_r"
+# Logged out: gh has no token and makes no call; anybody's read of a public repo, with curl.
+sed -i.bak 's/^case "\$1 \$2" in$/case "$1 $2" in\n    "auth token") exit "$(cat "$d\/token.rc" 2>\/dev\/null || echo 0)" ;;/' "$S/bin/gh"; chmod +x "$S/bin/gh"
+echo 1 > "$S/bin/token.rc"
+cat > "$S/bin/curl" <<'STUB_ENC_CURL'
+#!/usr/bin/env bash
+d=$(dirname "$0"); u="${*: -1}"
+case "$u" in *contents*) f=cfg ;; *) f=repo ;; esac
+cat "$d/curl.$f" 2>/dev/null; printf '\n%s' "$(cat "$d/curl.$f.code" 2>/dev/null || echo 200)"
+STUB_ENC_CURL
+chmod +x "$S/bin/curl"; export AIDC_GITCTL_REAL_CURL="$S/bin/curl"
+echo 'require_encryption: true' > "$S/bin/curl.cfg"; assert_eq "logged out, a public repo: its config is read" "0 yes" "$(enc)"
+echo 404 > "$S/bin/curl.cfg.code"; assert_eq "...none there: no" "0 no" "$(enc)"
+echo 403 > "$S/bin/curl.cfg.code"; r=$(enc); assert_eq "...GitHub refusing (its limit): no answer" 1 "${r%% *}"
+echo 404 > "$S/bin/curl.repo.code"; r=$(enc); assert_eq "...a private repo: no answer, never no" 1 "${r%% *}"
+unset AIDC_GITCTL_REAL_CURL; rm -f "$S/bin/token.rc" "$S/bin/curl"*
 ctl requires-encryption o/unlisted; refused "a repo the user did not add is not asked about"
 
 echo "=== clone: a new working copy from gitrun's bundle ==="

@@ -36,11 +36,12 @@ require_encryption: true
 | A session's home and state | Docker volumes | the session's claims |
 | Audit records | `audit_dir` | the audit claims |
 | `/tmp`, a session's own Docker images | the container's layer, Docker volumes | the node's own disk |
-| Names of files | the sync database | the same, on the user's disk |
+| Names of files | the sync database | the sync pod's own claim |
+| Copies of conversations | the MCP server's state folder | the transcripts claim |
 
 Conversations are synced, so each machine that syncs them must be encrypted, not only the one the
-session runs on. `aidc sync` carries no per-repo choice today: `check` reports each synced machine
-it can ask, and names those it cannot.
+session runs on. `aidc sync` carries no per-repo choice today: `check` names each synced
+machine and says to run it there: one machine cannot see another's disks.
 
 ## Keys: one per user, opened either way (*ruled*)
 

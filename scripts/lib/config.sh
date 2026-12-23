@@ -416,7 +416,8 @@ _aidc_taint_rank() {
 }
 
 # Every config key load_config reads, one row each: key|kind|class|variable.
-#   kind   scalar | list | block (a nested mapping with its own loader)
+#   kind   scalar | list | block (a nested mapping with its own loader) | own (load_config reads
+#          it apart from the table)
 #   class  what a workspace/repo config may do with it (SEC-09):
 #          safe     applied as written: it cannot open a path out or reach the host
 #          tighten  applied only when the value tightens (_aidc_repo_tightens)

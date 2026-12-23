@@ -514,6 +514,23 @@ reset_enc; out=$(K_ENC=fail K_SC="$SC_NONE" run repo add octo/hello)
 assert_has "GitHub not answering is no 'no'" "cannot tell whether octo/hello requires encrypted storage" "$out"
 export K_STATE=repo; rm -f "$K_CM"; out=$(K_ENC=yes K_SC="$SC_NONE" K_NODES="$N_DECL" run repo add octo/hello)
 assert_has "one already on the disk is refused too" "exit=3" "$out"
+# Every claim aidc renders for a user is one of the places, or named here as holding no repo content.
+missing=$(
+    set +u; . "$AIDC_SCRIPTS/k8s/lib.sh"; . "$AIDC_SCRIPTS/k8s/encryption.sh"
+    listed=$(sed -n '/^k8s_enc_places()/,/^}/p' "$AIDC_SCRIPTS/k8s/encryption.sh")
+    grep -A6 'kind: PersistentVolumeClaim' "$AIDC_SCRIPTS/k8s/manifests.sh" \
+        | grep -oE 'name: (\$\{[A-Za-z0-9_]+\}[a-z-]*|[a-z][a-z-]*)' | sed 's/name: //' | sort -u > "$SCRATCH/claims"
+    while IFS= read -r c; do
+        case "$c" in
+            registry|git-cred|'${K8S_CLAUDE_ACCOUNTS_CLAIM}') continue ;;
+            '${session}-home'|'${session}-state') c="a new session's home" ;;
+            '${audit}') c="a new session's audit records" ;;
+            *) c="|${c}|" ;;
+        esac
+        case "$listed" in *"$c"*) ;; *) printf '%s ' "$c" ;; esac
+    done < "$SCRATCH/claims")
+assert_eq "no claim aidc makes is left off the list" "" "$missing"
+assert_eq "...of a list that was read" yes "$([ "$(grep -c . "$SCRATCH/claims")" -ge 10 ] && echo yes || cat "$SCRATCH/claims")"
 cp "$HOME/.config/aidc/config.yaml" "$SCRATCH/cfg.bak"; echo 'require_encryption: true' >> "$HOME/.config/aidc/config.yaml"
 reset_enc; out=$(K_ENC=no K_SC="$SC_NONE" run repo add octo/hello)
 assert_has "the user's own config asks for every repo" "your aidc config requires encrypted storage" "$out"

@@ -22,6 +22,8 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 ### Changed
 - On a cluster, `aidc create --repo` and `aidc repo add` ask your git container whether the repo
   requires encryption, which an older one cannot answer: run `aidc git setup` after updating.
+- A cluster user's MCP server may read storage classes and nodes, to see what is declared encrypted
+  (`aidc user add <user>` again, by an admin; without it only repos that require encryption are refused).
 
 ## [2.0.0-beta.26] - 2026-12-23
 The twenty-sixth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0

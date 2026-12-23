@@ -9,6 +9,8 @@
 
 # shellcheck source=config.sh
 declare -F aidc_host_home >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/config.sh"
+# shellcheck source=common.sh
+declare -F aidc_mcp_state_dir >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 # aidc_enc_block <device>: a block device. Encrypted when it is a crypt layer, or when everything
 # it is built from is (one bare leg of a RAID or a volume group is a bare copy of the data).
@@ -18,7 +20,9 @@ aidc_enc_block() {
     name="${dev##*/}"
     [ -e "${sys}/${name}" ] || { echo "unknown no such disk here: $1"; return 0; }
     uuid=$(cat "${sys}/${name}/dm/uuid" 2>/dev/null || true)
-    case "$uuid" in CRYPT-*) echo "yes encrypted disk ($1)"; return 0 ;; esac
+    # dm-integrity and dm-verity carry the CRYPT- prefix too and encrypt nothing: judged by what
+    # is under them.
+    case "$uuid" in CRYPT-LUKS*|CRYPT-PLAIN*|CRYPT-BITLK*|CRYPT-FVAULT2*|CRYPT-TCRYPT*|CRYPT-LOOPAES*) echo "yes encrypted disk ($1)"; return 0 ;; esac
     case "$name" in
         zram*) echo "yes in memory"; return 0 ;;
         loop*)
@@ -115,6 +119,29 @@ aidc_enc_path() {
     esac
 }
 
+# _aidc_enc_docker_vm <docker info>: Docker in a VM of its own keeps everything in a disk file, which
+# Docker Desktop's settings can put on any drive.
+_aidc_enc_docker_vm() {
+    local f d
+    case "$1" in
+        *OrbStack*) set -- "$HOME/Library/Group Containers/HUAQ24HBR6.dev.orbstack" "$HOME/.orbstack" ;;
+        *"Docker Desktop"*)
+            for f in "$HOME/Library/Group Containers/group.com.docker/settings-store.json" \
+                     "$HOME/Library/Group Containers/group.com.docker/settings.json" \
+                     "$HOME/.docker/desktop/settings-store.json" "$HOME/.docker/desktop/settings.json"; do
+                [ -f "$f" ] || continue
+                d=$(sed -nE 's/.*"[Dd]ataFolder"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p' "$f" | head -n1)
+                [ -z "$d" ] || { aidc_enc_path "$d"; return 0; }
+            done
+            set -- "$HOME/Library/Containers/com.docker.docker/Data/vms" "$HOME/.docker/desktop/vms" ;;
+        *) set -- "$HOME/.colima" ;;
+    esac
+    for d in "$@"; do
+        if [ -d "$d" ]; then aidc_enc_path "$d"; return 0; fi
+    done
+    echo "unknown cannot find the disk file of Docker's VM"
+}
+
 # aidc_enc_docker: where Docker keeps volumes, containers and their logs.
 aidc_enc_docker() {
     local host root one
@@ -123,9 +150,7 @@ aidc_enc_docker() {
     root=$(docker info -f '{{.DockerRootDir}}|{{.OperatingSystem}}|{{json .DriverStatus}}' 2>/dev/null) \
         || { echo "unknown Docker does not answer"; return 0; }
     case "$(uname -s)|$root" in
-        Darwin*|*"|Docker Desktop|"*)
-            # Its storage is a VM's disk file under the user's home.
-            aidc_enc_path "$HOME"; return 0 ;;
+        Darwin*|*"|Docker Desktop|"*) _aidc_enc_docker_vm "$root"; return 0 ;;
     esac
     case "$root" in
         *io.containerd.snapshotter*)
@@ -168,12 +193,14 @@ aidc_enc_places() {
     fi
     if [ -n "${3:-}" ] && [ "$3" != "$1" ]; then _aidc_enc_place "the workspace" "$3"; fi
     _aidc_enc_place "Claude's folder" "${home}/.claude"
-    # Any part of it can be a link to another disk.
-    for d in "${home}/.claude"/*; do
+    # Any part of it can be a link to another disk, one repo's conversations too.
+    for d in "${home}/.claude"/* "${home}/.claude/projects"/*; do
         if [ -L "$d" ]; then _aidc_enc_place "Claude's folder" "$d"; fi
     done
     _aidc_enc_place "Claude's settings and prompts" "${home}/.claude.json"
     _aidc_enc_place "audit records" "$2"
+    # Every session copies its conversation here for the MCP server, whether one runs or not.
+    _aidc_enc_place "the MCP server's copies of conversations" "$(aidc_mcp_state_dir)"
     # A session's scratch files are in this machine's /tmp only while share_scratchpad is on.
     [ "${AIDC_SHARE_SCRATCHPAD:-true}" = false ] || _aidc_enc_place "temporary files" /tmp
     for d in "${XDG_STATE_HOME:-${home}/.local/state}/syncthing" "${XDG_CONFIG_HOME:-${home}/.config}/syncthing" \
@@ -184,11 +211,12 @@ aidc_enc_places() {
     printf '%s' "$AIDC_ENC_PLACES"
 }
 
-# aidc_enc_required <repo> <workspace>: does the repo, or one beside it in the workspace the session
-# is given whole, or the user's own config (load_config, run before), require encryption? Names who.
+# aidc_enc_required <repo> <workspace or "">: does the repo (from any folder inside it), or one
+# beside it in the workspace the session is given whole, or the user's own config (load_config, run before), require encryption? Names who.
 aidc_enc_required() {
-    local f
-    for f in "$1/.aidc/config.yaml" "$2/.aidc/config.yaml" "$2"/*/.aidc/config.yaml; do
+    local f top
+    top=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || top="$1"
+    for f in "$1/.aidc/config.yaml" "$top/.aidc/config.yaml" ${2:+"$2/.aidc/config.yaml" "$2"/*/.aidc/config.yaml}; do
         if [ -f "$f" ] && _aidc_requires_encryption "$f"; then printf '%s' "${f%/.aidc/config.yaml}"; return 0; fi
     done
     [ "${AIDC_REQUIRE_ENCRYPTION:-false}" = true ] || return 1

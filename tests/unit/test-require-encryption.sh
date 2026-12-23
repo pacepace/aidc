@@ -98,6 +98,21 @@ BARE=/var/lib/docker; create --repo "$P"; assert_eq "Docker's storage counts" re
 BARE="$AUDIT"; create --repo "$P"; assert_eq "the audit folder counts before it exists" "refused" "$(BARE="$HOME"; create --repo "$P"; echo "$R")"
 BARE=/tmp; PAD=true user; create --repo "$P"; assert_eq "/tmp counts" refused "$R"
 user; create --repo "$P"; assert_eq "...unless the session does not use it" made "$R"
+echo "=== every folder of this machine a session writes to is one of the places ==="
+binds=$(yq -o=json '.services[].volumes // []' "$D_COMPOSE" | jq -r '.[] | if type == "string" then . else "\(.source):\(.target):\(if .read_only then "ro" else "rw" end)" end' \
+    | grep '^/' | grep -vE ':ro(,|$)' | cut -d: -f1 | sort -u)
+assert_eq "the compose file binds some (else this checks nothing)" yes "$([ "$(printf '%s\n' "$binds" | grep -c .)" -ge 4 ] && echo yes || echo "$binds")"
+places=$(AIDC_SCRIPTS="$AIDC_ROOT/scripts"; . "$AIDC_ROOT/scripts/lib/encryption.sh"; aidc_enc_places "$P" "$AUDIT" "$P")
+for b in $binds; do
+    [ "$b" != /var/run/docker.sock ] || continue   # a socket holds nothing
+    in=no
+    while IFS='|' read -r _ p; do case "$b/" in "$p"/*) in=yes ;; esac; done <<< "$places"
+    assert_eq "${b#"$SCRATCH"} is in one" yes "$in"
+done
+BARE="$HOME/.local/state/aidc-mcp"; create --repo "$P"; assert_eq "the MCP server's copies of conversations count" refused "$R"
+mkdir -p "$SCRATCH/bare" "$HOME/.claude/projects"; ln -s "$SCRATCH/bare" "$HOME/.claude/projects/-some-repo"
+BARE="$SCRATCH/bare"; create --repo "$P"; assert_eq "one repo's conversations linked to a bare disk count" refused "$R"
+rm "$HOME/.claude/projects/-some-repo"
 echo "=== who else can ask, and who can take it back ==="
 BARE="$HOME/.claude"; nobody; user 'require_encryption: true'
 create --repo "$P"; assert_eq "the user, for every repo" refused "$R"
@@ -109,6 +124,9 @@ create --repo "$P"; assert_eq "nor the user what the repo asks" refused "$R"
 nobody; asks "$WS/other" 'require_encryption: true'
 create --repo "$P"; assert_eq "a repo beside it, not in the session, does not count" made "$R"
 create --repo "$P" --workspace "$WS"; assert_eq "...in a workspace session it does" refused "$R"
+nobody; asks "$P" 'require_encryption: true'; git init -q "$P"; mkdir -p "$P/sub"
+create --repo "$P/sub"; assert_eq "from a folder inside the repo, the repo's config counts" refused "$R"
+rm -rf "$P/.git"
 echo "=== a slip in the setting does not switch it off ==="
 for v in True yes '"true"' treu ''; do
     nobody; asks "$P" "require_encryption: $v"; create --repo "$P"

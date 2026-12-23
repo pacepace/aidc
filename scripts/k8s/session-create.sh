@@ -168,6 +168,8 @@ load_config "$PWD" "$PWD"
 aidc_report_repo_requests
 # shellcheck source=encryption.sh
 . "$AIDC_SCRIPTS/k8s/encryption.sh"
+# shellcheck source=../lib/encryption.sh
+. "$AIDC_SCRIPTS/lib/encryption.sh"
 PROFILE="${PROFILE_OVERRIDE:-${AIDC_PROFILE:-multi}}"
 # --resume / --no-resume over claude_resume: (the dev pod's AIDC_CLAUDE_RESUME, manifests.sh).
 if [ -n "$RESUME_OVERRIDE" ]; then
@@ -350,9 +352,10 @@ done
 
 # require_encryption (SEC-10): this folder's config or the user's. The repo's own word, on GitHub,
 # is asked where the repo is put on the disk, below.
-if [ "$AIDC_REQUIRE_ENCRYPTION" = true ]; then
-    k8s_enc_check "your aidc config or this folder's" "$ns" "" "" || die "nothing of the session was made"
+if _who=$(aidc_enc_required "$PWD" ""); then
+    k8s_enc_check "$_who" "$ns" "" "" || die "nothing of the session was made"
 fi
+unset _who
 
 sel=$(k8s_node_selector) || exit 1
 # This version's images, before anything is applied: without them the session's pods wait on

@@ -21,7 +21,7 @@ Design: `docs/design-14-encrypted-storage.md`, step 1 of its Order. Owner ruling
 - **Either file turns it on, neither turns it off** (design): `false` in a repo does not undo the
   user's `true`. So it is a "tighten" key under SEC-09 and applies without `--trust-repo-config`.
 - **A cluster's storage class is believed when its parameters say so (EBS `encrypted: "true"`) or an
-  admin declared it** with the annotation `aidc.dev/encrypted: "true"`. A ZFS class cannot show it:
+  admin declared it** with the annotation `aidc/encrypted: "true"`. A ZFS class cannot show it:
   the volumes inherit it from the dataset. Only an admin can write a class, so a session cannot forge it.
 - **The nodes' own disk** is declared the same way, on the node. Undeclared, a cluster refuses.
 - **In the aidc-mcp container** the host's disks cannot be examined: `session_create` of a repo that

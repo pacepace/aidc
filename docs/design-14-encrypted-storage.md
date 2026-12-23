@@ -1,6 +1,6 @@
 # Design 14: encrypted storage
 
-Status: **proposed, nothing built.** Owner rulings: `.prawduct/owner-rulings.md`, 2026-12-22
+Status: **agreed 2026-12-23; the first step (see Order) is being built, the rest is not.** Owner rulings: `.prawduct/owner-rulings.md`, 2026-12-22
 "Encrypted storage" and 2026-12-23. Each point below is marked *ruled*, *proposed* or *to test*.
 
 ## What it is for

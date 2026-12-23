@@ -475,8 +475,11 @@ USER root
 # Container lifecycle hook that doesn't run for the compose-driven path.)
 RUN mkdir -p /etc/git-hooks
 COPY pre-push-hook.sh /etc/git-hooks/pre-push
-RUN chmod 0755 /etc/git-hooks/pre-push \
-    && chown root:root /etc/git-hooks/pre-push \
+COPY repo-hook.sh /etc/git-hooks/repo-hook
+COPY install-git-hooks.sh /usr/local/share/aidc/install-git-hooks.sh
+RUN chmod 0755 /etc/git-hooks/pre-push /etc/git-hooks/repo-hook \
+    && chown root:root /etc/git-hooks/pre-push /etc/git-hooks/repo-hook \
+    && sh /usr/local/share/aidc/install-git-hooks.sh /etc/git-hooks \
     && git config --system core.hooksPath /etc/git-hooks \
     && git config --system --add safe.directory '*'
 

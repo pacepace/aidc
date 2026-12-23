@@ -627,3 +627,9 @@ In a design discussion (nothing built), on encrypting what aidc stores so that w
 
 ## 2026-12-23 A cloud cluster's encryption must not need Ubuntu nodes
 Owner: "If we need to run the NODE in Ubuntu then we're probably not going to do that unless it is super easy with EKS". It is easy only on a cluster made with eksctl; elsewhere the team would keep the image and its start-up script itself. So ZFS on EBS is dropped for AWS, and the design proposes Amazon's own encryption with one key per user, the user supplying the key's secret where they want to unlock it themselves (the builder's proposal, not ruled on).
+
+## 2026-12-23 A repo's own git hooks run in its sessions
+Owner: "yes", to running a repo's own git hooks inside sessions after aidc's push check, put to him with its cost (commits in sessions could then be blocked by checks that had been silently off). aidc's system `core.hooksPath`, there for GIT-05's pre-push check, had turned every repo's `.git/hooks` off, on the receiving side of a local push too. The builder's choices, not put to him one by one: aidc's hooks folder holds one script under each hook's name, which runs the repo's own; `push-to-checkout` and `proc-receive` are left out, since git acts on their mere presence, and `reference-transaction` and `post-index-change`, for what they cost every commit; a repo that sets its own `core.hooksPath` is untouched, as before.
+
+## 2026-12-23 Encrypted storage: the design is agreed, its first piece starts
+Owner: "yes", to "Are you happy with the encryption design, so I can start on the first piece?", the piece being `aidc storage check`, which changes nothing, and `require_encryption`, which makes aidc refuse a repo whose storage is not encrypted. The design is `docs/design-14-encrypted-storage.md`; its AWS part still waits for a test on a real cluster.

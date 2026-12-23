@@ -31,7 +31,10 @@ case "$2 $3" in
     "marketplace add")
         [ -z "${STUB_FAIL:-}" ] || { echo "Cloning..."; echo "no such repo"; exit 1; }
         n="${4%%#*}"; n="${n##*/}"; jq --arg n "$n" '.[$n] = {}' "$k" > "$k.t" && mv "$k.t" "$k" ;;
-    "install "*) jq --arg p "$3" '.plugins[$p] = [{scope: "user"}]' "$i" > "$i.t" && mv "$i.t" "$i" ;;
+    # Known from another source than the settings give now: Claude answers as if it had none.
+    "install "*) jq -e --arg n "${3#*@}" '.[$n].old' "$k" >/dev/null \
+            && { echo "Plugin not found in marketplace"; exit 1; }
+        jq --arg p "$3" '.plugins[$p] = [{scope: "user"}]' "$i" > "$i.t" && mv "$i.t" "$i" ;;
 esac
 STUBEOF
 chmod +x "$STUB"
@@ -64,6 +67,17 @@ printf '{"enabledPlugins":{"g@guard":true},%s}' "$MARKET" > "$REPO/.claude/setti
 go >/dev/null
 check "a marketplace both declare is added from the session's own source (Claude refuses the repo's)" \
     "plugin marketplace add https://h.example/mine/guard.git" "$(head -n 1 "$LOG")"
+fresh; mkdir "$CFG/plugins"; echo '{"guard":{"old":true}}' > "$CFG/plugins/known_marketplaces.json"
+printf '{"enabledPlugins":{"g@guard":true},%s}' "$MARKET" > "$REPO/.claude/settings.json"
+out=$(go)
+check "a marketplace had from before that Claude no longer accepts: added again, then installed" \
+    "plugin install g@guard --scope user|plugin marketplace add o/guard#main|plugin install g@guard --scope user|" "$(tr '\n' '|' < "$LOG")"
+check "...with no warning, as it now runs" "no" "$(case "$out" in *WARNING*) echo "yes: $out" ;; *) echo no ;; esac)"
+fresh; mkdir "$CFG/plugins"; echo '{"guard":{"old":true}}' > "$CFG/plugins/known_marketplaces.json"
+printf '{"enabledPlugins":{"g@guard":true,"h@guard":true},%s}' "$MARKET" > "$REPO/.claude/settings.json"
+out=$(STUB_FAIL=1 go)
+check "...and when it cannot be: tried once, each plugin named with why" "1 yes yes" \
+    "$(grep -c 'marketplace add' "$LOG") $(has 'g@guard is enabled but NOT running: Plugin not found in marketplace; and adding its marketplace again: no such repo' "$out") $(has 'h@guard is enabled but NOT running: Plugin not found' "$out")"
 fresh; go >/dev/null
 check "no settings: nothing runs" "" "$(cat "$LOG")"
 
@@ -84,6 +98,11 @@ check "...each of its plugins named as not running, with the reason" "yes yes" \
 printf '#!/bin/sh\nsleep 5\n' > "$SCRATCH/slow"; chmod +x "$SCRATCH/slow"
 out=$(AIDC_PLUGIN_TIMEOUT=1 aidc_install_enabled_plugins "$SCRATCH/slow" "$CFG" "$REPO" 2>&1)
 check "one that never answers is given up on, saying so" yes "$(has 'no answer in 1s' "$out")"
+fresh; mkdir "$CFG/plugins"; echo '{"guard":{}}' > "$CFG/plugins/known_marketplaces.json"
+printf '{"enabledPlugins":{"g@guard":true},%s}' "$MARKET" > "$REPO/.claude/settings.json"
+printf '#!/bin/sh\necho "$*" >> "$LOG"\nsleep 5\n' > "$SCRATCH/slow"
+AIDC_PLUGIN_TIMEOUT=1 aidc_install_enabled_plugins "$SCRATCH/slow" "$CFG" "$REPO" >/dev/null 2>&1
+check "...an install too: its marketplace is not added again for that" "plugin install g@guard --scope user" "$(cat "$LOG")"
 fresh; printf '{"enabledPlugins":{"s@claude-plugins-official":true}}' > "$CFG/settings.json"
 go >/dev/null
 check "Anthropic's marketplace needs no declaring" yes "$(has 'marketplace add anthropics/claude-plugins-official' "$(cat "$LOG")")"

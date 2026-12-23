@@ -103,6 +103,50 @@ r=$(MNT_FILE="$SCRATCH/map2" aidc_enc_path "$SCRATCH/link"); assert_eq "a link i
 r=$(MNT_FILE="$SCRATCH/map2" aidc_enc_path "$SCRATCH/dead"); assert_eq "a link to nothing is not vouched for" unknown "${r%% *}"
 r=$(MNT_FILE="$SCRATCH/map2" aidc_enc_path "$SCRATCH/plain/not/yet"); assert_eq "a folder not made yet, by where it would be" no "${r%% *}"
 
+echo "=== the encrypted folder (storage.encrypted_dir) ==="
+CH="$SCRATCH/cfghome"; E="$CH/crypt/aidc"; mkdir -p "$CH/.config/aidc" "$CH/crypt"
+cfg() { printf '%b' "$1" > "$CH/.config/aidc/config.yaml"; }
+state() { HOME="$CH" MNT="/dev/xdm0 xfs" aidc_storage_state; }
+req() { HOME="$CH" MNT="${1:-/dev/xdm0 xfs}" aidc_storage_require 2>"$SCRATCH/err"; echo $?; }
+cfg 'profile: multi\n'
+assert_eq "not set: off" off "$(state)"
+assert_eq "...and nothing is refused, on a plain disk" 0 "$(req '/dev/xsda1 ext4')"
+cfg 'storage:\n  encrypted_dir: ""\n'
+assert_eq "set to nothing is not set" off "$(state)"
+cfg 'storage:\n  encrypted_dir: ~/crypt/aidc/   # mine\n'
+assert_eq "locked: nothing under the mount point" "locked $E" "$(state)"
+assert_eq "...is refused" 1 "$(req)"
+assert_eq "...saying to unlock it" 1 "$(grep -c "Unlock its disk.*aidc storage setup" "$SCRATCH/err")"
+mkdir -p "$E"
+assert_eq "a folder without the marker is not the real one, on an encrypted disk or not" "locked $E" "$(state)"
+: > "$E/.aidc-storage"
+assert_eq "open" "open $E" "$(state)"
+assert_eq "...is let through" 0 "$(req)"
+assert_eq "the real folder on a plain disk is refused" 1 "$(req '/dev/xsda1 ext4')"
+assert_eq "...saying why" 1 "$(grep -c "not shown to be encrypted: a plain disk" "$SCRATCH/err")"
+assert_eq "one nothing can vouch for is refused" 1 "$(req 'nas:/x nfs4')"
+r=$(_aidc_dev_of() { if [ "$1" = "$E" ]; then echo 7; else echo 8; fi; }; state)
+assert_eq "the mount point itself is refused, open or not" "bad $E is where the encrypted disk is mounted: name a folder inside it ($E/aidc)" "$r"
+r=$(AIDC_HOST_HOME=/home/someone; export AIDC_HOST_HOME; aidc_yq() { return 1; }; req '/dev/xsda1 ext4')
+assert_eq "in the aidc-mcp container, which cannot see the disks, it is not judged" 0 "$r"
+cfg 'storage:\n  encrypted_dir: crypt/aidc\n'
+assert_eq "a path that is not a full one is refused" 1 "$(req)"
+r=$(_aidc_has_yq() { return 1; }; cfg 'storage:\n  encrypted_dir: "~/crypt/aidc"\n'; state)
+assert_eq "read without yq too" "open $E" "$r"
+mkdir -p "$SCRATCH/evil/.aidc"; printf 'storage:\n  encrypted_dir: /tmp/x\n' > "$SCRATCH/evil/.aidc/config.yaml"; cfg 'profile: multi\n'
+r=$(cd "$SCRATCH/evil" && HOME="$CH" load_config "$PWD" "$PWD" && state)
+assert_eq "a repo's config does not set it" off "$r"
+cfg 'storage:\n  encrypted_dir: ~/crypt/aidc\n'; rm "$E/.aidc-storage"
+for c in "create x --repo $SCRATCH/repo --backend docker" "restart x --backend docker" "upgrade x --yes --backend docker" "kill x --backend docker" \
+         "mcp start --backend docker" "sync setup" "sync prune --older-than 30d" "sync push-settings"; do
+    # shellcheck disable=SC2086  # words
+    out=$(cd "$SCRATCH/repo" && HOME="$CH" MNT='/dev/xdm0 xfs' bash "$AIDC_ROOT/scripts/aidc" $c </dev/null 2>&1); rc=$?
+    assert_eq "locked: aidc ${c%% --*} refuses" "1 1" "$([ "$rc" != 0 ] && echo 1) $(printf '%s\n' "$out" | grep -c 'your encrypted folder is not there')"
+done
+assert_eq "...and nothing was made under the mount point or for Claude" "" "$(find "$E" "$CH/.claude" "$CH/aidc-audit" -mindepth 1 2>/dev/null)"
+out=$(HOME="$CH" MNT='/dev/xdm0 xfs' bash "$AIDC_ROOT/scripts/aidc" storage check --backend docker 2>&1)
+assert_eq "check works while locked, and says so" 1 "$(printf '%s\n' "$out" | grep -c "^your folder: .*locked, or not made yet")"
+
 echo "=== a Mac ==="
 export UNAME_S=Darwin
 INT='   Protocol:   Apple Fabric\n   Device Location:   Internal'

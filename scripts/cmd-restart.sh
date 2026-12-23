@@ -45,6 +45,9 @@ esac
 
 NAME="${1:-}"
 validate_session_name "$NAME"
+# shellcheck source=lib/encryption.sh
+. "$AIDC_SCRIPTS/lib/encryption.sh"
+aidc_storage_require || exit 1
 require_docker
 session_exists "$NAME" || die "no such session: $NAME"
 

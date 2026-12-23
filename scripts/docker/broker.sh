@@ -30,6 +30,8 @@
 . "${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}/lib/common.sh"
 # shellcheck source=../lib/config.sh
 . "$AIDC_SCRIPTS/lib/config.sh"
+# shellcheck source=storage.sh
+. "$AIDC_SCRIPTS/docker/storage.sh"
 # shellcheck source=subnets.sh
 . "$AIDC_SCRIPTS/docker/subnets.sh"
 
@@ -126,7 +128,7 @@ dk_broker_volumes() {
     local v
     for v in "$DK_BROKER_ACCOUNTS_VOLUME" "$DK_CLAUDE_CONFIG_VOLUME"; do
         docker volume inspect "$v" >/dev/null 2>&1 \
-            || docker volume create --label aidc.claude=volume "$v" >/dev/null \
+            || aidc_volume_create aidc.claude=volume "$v" \
             || { err "could not create the volume ${v}"; return 1; }
     done
     docker run --rm --network none --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add FOWNER \

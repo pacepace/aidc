@@ -179,14 +179,15 @@ do_prune() {
     }
     for dir in "${SHARE_DIR}"/aidc-*; do
         [ -d "$dir" ] || continue
+        case "$current" in
+            "$dir"/*) info "keeping  $dir (current)"; continue ;;
+        esac
         if printf '%s\n' "$in_use" | grep -Fx "$dir" >/dev/null; then
             info "keeping  $dir (your MCP server runs from it; aidc upgrade mcp moves it and removes this)"
             continue
         fi
-        case "$current" in
-            "$dir"/*) info "keeping  $dir (current)" ;;
-            *) rm -rf "$dir"; info "removed  $dir" ;;
-        esac
+        rm -rf "$dir"
+        info "removed  $dir"
     done
 }
 

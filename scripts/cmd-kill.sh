@@ -40,12 +40,16 @@ esac
 
 NAME="${1:-}"
 validate_session_name "$NAME"
+# shellcheck source=docker/storage.sh
+. "$AIDC_SCRIPTS/docker/storage.sh"
+aidc_storage_require || exit 1
 require_docker
 aidc_retire_auth_bridge
 if ! session_exists "$NAME"; then
     # No containers, but its compose file (which carries its secrets and outlives a
     # reboot) or a network may be left over.
     LEFT_FILES=$(aidc_remove_session_compose "$NAME")
+    aidc_storage_session_forget "$NAME" || true
     [ -n "$LEFT_FILES" ] && info "removed the leftover compose file: ${LEFT_FILES}"
     # A network may be left over (from a kill that could not remove
     # it). aidc-mcp still counts the session as alive while it exists, so remove it.
@@ -114,6 +118,8 @@ if [ -n "$sovl_vols" ]; then
     info "cleaning up container-only-path overlay volumes"
     printf '%s\n' "$sovl_vols" | xargs docker volume rm >/dev/null 2>&1 || true
 fi
+
+aidc_storage_session_forget "$NAME" || true
 
 # Drop the rendered compose file (it carries the session's secrets), wherever it is.
 aidc_remove_session_compose "$NAME" >/dev/null

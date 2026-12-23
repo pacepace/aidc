@@ -13,6 +13,28 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.29] - 2026-12-23
+The twenty-ninth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0 beta,
+`aidc update`, then `aidc rebuild`, then `aidc upgrade --all`. If the MCP server runs on Docker,
+run `aidc upgrade mcp --backend docker` right after the update (see Fixed).
+### Added
+- **`storage.encrypted_dir`** in your own config names a folder inside an encrypted mount for what
+  aidc and Claude keep on this machine. While it is locked, aidc refuses whatever would write here,
+  and a session or the MCP server does not start instead of writing in the clear. On Linux, new
+  Docker sessions keep their volumes, their own Docker's storage and `/tmp` in it. Without the
+  setting nothing changes.
+- **`aidc storage setup <folder>`** makes that folder and names it in your config, and **`aidc
+  storage move`** moves what is already here into it: Claude's folder and settings, the audit
+  records, the MCP server's state, the sync database and Docker's shared volumes. It asks first,
+  compares every copy, leaves links, and asks again before removing the originals.
+### Fixed
+- A session's proxy that was killed, or lost with the machine, never started again ("Squid is
+  already running").
+- `aidc update` on a beta still removed the version folder the Docker MCP server runs from: the
+  clean-up came from the latest release's installer, which has no such check. It is now this
+  copy's own. Updating from 2.0.0-beta.28 or older still removes it once: `aidc upgrade mcp`
+  mends that.
+
 ## [2.0.0-beta.28] - 2026-12-23
 The twenty-eighth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0
 beta, `aidc update`, then `aidc rebuild`, then `aidc upgrade --all`, which lists what restarts and
@@ -2570,7 +2592,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.28...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.29...HEAD
+[2.0.0-beta.29]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.28...v2.0.0-beta.29
 [2.0.0-beta.28]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.27...v2.0.0-beta.28
 [2.0.0-beta.27]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.26...v2.0.0-beta.27
 [2.0.0-beta.26]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.25...v2.0.0-beta.26

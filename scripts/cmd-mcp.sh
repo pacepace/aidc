@@ -88,6 +88,9 @@ mcp_start() {
         info "removing stopped container"
         docker rm "$CONTAINER" >/dev/null
     fi
+    # shellcheck source=docker/storage.sh
+    . "$AIDC_SCRIPTS/docker/storage.sh"
+    aidc_storage_require || exit 1
     mcp_load_settings
     # The faces before anything is made: a mesh face it cannot start is refused here, saying why
     mcp_state_l3_check || die "cannot keep the state on Postgres: mcp.state_l3_url_file (see above)"
@@ -146,6 +149,7 @@ mcp_start() {
         ${MOUNT_ARGS[@]+"${MOUNT_ARGS[@]}"} \
         -e "AIDC_MCP_PORT=${AIDC_MCP_PORT}" \
         -e "AIDC_HOST_HOME=${HOME}" \
+        -e "AIDC_STORAGE_VOLUMES=$(if _aidc_storage_takes_volumes; then echo yes; else echo no; fi)" \
         -e "AIDC_MCP_STATE_HOST=${AUDIT_DIR}" \
         -e "AIDC_MCP_MOUNTS=$(AIDC_MCP_STATE_DIR="$AUDIT_DIR" mcp_mounts_env)" \
         -p "${AIDC_MCP_BIND_ADDRESS}:${AIDC_MCP_PORT}:${AIDC_MCP_PORT}" \

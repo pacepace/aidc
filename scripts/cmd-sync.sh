@@ -246,6 +246,12 @@ do_prune() {
 VERB="${1:-}"
 shift || true
 case "$VERB" in
+    setup|pair|prune|reconcile|push-settings)   # these read or write ~/.claude here
+        # shellcheck source=lib/encryption.sh
+        . "$AIDC_SCRIPTS/lib/encryption.sh"
+        aidc_storage_require || exit 1 ;;
+esac
+case "$VERB" in
     ""|help|-h|--help) usage ;;
     setup) do_setup "$@" ;;
     pair) do_pair "$@" ;;

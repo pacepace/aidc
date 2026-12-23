@@ -624,8 +624,33 @@ require_encryption: true
 `aidc create` and `aidc repo add` then refuse it, before anything of it is written, until every one
 of those places is encrypted, and name the ones that are not. In your own config the setting covers
 every repo. A session made before the setting is not checked again, and other
-machines your conversations sync to (`aidc sync`) are not checked from here: run the check on each. aidc does not encrypt anything
-itself yet: put the folders on an encrypted disk. With `share_scratchpad: false`, `/tmp` is not used.
+machines your conversations sync to (`aidc sync`) are not checked from here: run the check on each.
+With `share_scratchpad: false`, `/tmp` is not used.
+
+**On this machine**, an encrypted disk you unlock yourself (LUKS, gocryptfs, an encrypted volume on a Mac) can hold
+everything aidc and Claude keep. aidc does not make the disk; it uses a folder in it:
+
+```bash
+aidc storage setup ~/crypt/aidc   # makes the folder and names it in your config (storage.encrypted_dir)
+aidc storage move                 # moves what is here already into it; asks first
+aidc storage check
+```
+
+The folder must be *inside* the mounted disk, not the mount point. `move` leaves a link where each
+thing was (`~/.claude`, `~/.claude.json`, `~/aidc-audit`, the MCP server's state, the sync database),
+compares every copy with its original, and asks again before it removes the originals. Claude,
+Syncthing and aidc's own Docker services have to be stopped for it; it names what still runs.
+Some of the files belong to aidc's containers' users, so Docker itself has to run. Stopped halfway, run it again. What was once on a plain disk can be read from it until it is overwritten.
+
+While the disk is locked, aidc commands that write here refuse, sessions, the MCP server and
+Syncthing do not start, and nothing is written in the clear. After a restart of the machine: unlock
+it, start Syncthing, and `docker start` the containers or restart Docker.
+
+On Linux new Docker sessions keep their volumes, their own Docker's storage and `/tmp` in it too.
+Sessions made before keep theirs where they are until you kill them. What a session writes elsewhere
+in its container (a package it installs) and its containers' logs stay in Docker's storage, so
+`require_encryption` still refuses there until Docker's own storage is on an encrypted disk. On a Mac, and with Docker
+Desktop, volumes are in the VM's disk file: put that on an encrypted disk.
 
 On a cluster, a storage class shows EBS's own encryption. For any other encrypted storage, and for the
 nodes' own disks, an admin declares it, and aidc takes their word:
@@ -907,6 +932,7 @@ with `aidc git approve|deny`.
 | `aidc git {start\|stop\|login\|logout\|attach\|status\|push\|pr\|merge\|tidy\|protect\|requests\|approve\|deny\|mode}` | Your git container (Docker or Kubernetes), which holds your GitHub login and pushes, opens and merges PRs for you and your sessions (see "The git container"). |
 | `aidc repo {add\|list\|remove}` | The repos your git container works on: your own working copies on Docker, clones on your disk in a cluster. |
 | `aidc storage check [<repo>]` | Whether each place that holds a repo's content is on an encrypted disk, here and on your cluster (see "Encrypted storage" above). Changes nothing. |
+| `aidc storage {setup [<folder>]\|move}` | Make a folder in your encrypted disk ready for what aidc and Claude keep on this machine, and move what is here into it (see "Encrypted storage" above). |
 
 ### Profiles
 
@@ -1311,6 +1337,8 @@ tld_taints: false                     # also taint on state-actor TLD hits
 audit_dir: ~/aidc-audit               # where audit data lands
 require_encryption: false             # true: refuse a repo whose content would be on a plain disk
                                       # (Encrypted storage, above)
+storage:
+  encrypted_dir: ~/crypt/aidc         # a folder in an encrypted disk for what is kept here; not set by default
 claude_mode: yolo                     # yolo (--dangerously-skip-permissions) | safe (= default) |
                                       # default | acceptEdits | auto | bypassPermissions | dontAsk | plan
                                       # (--permission-mode). Non-yolo modes surface approve prompts

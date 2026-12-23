@@ -140,8 +140,12 @@ case "$KIND" in
             bash "${tmp}/install.sh"
         fi
         # The versions installed before stay on disk otherwise; going back is a reinstall
-        # (aidc update --version), so none is kept.
-        bash "${tmp}/install.sh" --prune || info "could not remove the older versions (install.sh --prune)"
+        # (aidc update --version), so none is kept but one a container runs from. By this copy's own
+        # install.sh, not the one downloaded: that is the latest release's, which on a beta is
+        # older than this and removed the folder under a running MCP server (2.0.0-beta.28). From
+        # a copy of it, as this copy's folder is one of those that go.
+        cp "${AIDC_ROOT}/install.sh" "${tmp}/prune.sh" 2>/dev/null || cp "${tmp}/install.sh" "${tmp}/prune.sh"
+        bash "${tmp}/prune.sh" --prune || info "could not remove the older versions (install.sh --prune)"
         ;;
     brew)
         require_cmd brew

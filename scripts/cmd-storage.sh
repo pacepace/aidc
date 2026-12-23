@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# desc: Show whether what aidc stores is on encrypted disks (check).
+# desc: Keep what aidc stores on encrypted disks: check, setup, move.
 #
-# Usage: aidc storage check [<repo path>]
+# Usage: aidc storage check [<repo path>] | setup [<folder>] | move [--yes]
 
 set -euo pipefail
 
@@ -10,20 +10,37 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/lib/common.sh"
 # shellcheck source=lib/config.sh
 . "$AIDC_SCRIPTS/lib/config.sh"
-# shellcheck source=lib/encryption.sh
-. "$AIDC_SCRIPTS/lib/encryption.sh"
+# shellcheck source=docker/storage.sh
+. "$AIDC_SCRIPTS/docker/storage.sh"
+# shellcheck source=lib/storage-move.sh
+. "$AIDC_SCRIPTS/lib/storage-move.sh"
 
 usage() {
     cat <<'EOT'
 aidc storage check [<repo path>]
+aidc storage setup [<folder>]
+aidc storage move [--yes]
 
-Says, for each place on this machine and, when you have one, your cluster that holds a repo's content, whether its disk is encrypted:
+setup: make a folder inside your encrypted disk ready (~/crypt/aidc, say) and name it in your
+config (storage.encrypted_dir). From then on aidc refuses to run while it is locked, and new
+Docker sessions keep their volumes in it. Moves nothing.
+
+move: put what aidc and Claude already keep on this machine into it, with a link where each was:
+Claude's folder and settings, the audit records, the MCP server's state, the sync database, and on
+Linux Docker's shared volumes. It shows the list and asks, compares every copy with its original,
+and asks again before removing the originals. Everything that writes there has to be stopped first;
+it names what is. --yes answers the first question only.
+
+check: says, for each place on this machine and, when you have one, your cluster that holds a repo's content, whether its disk is encrypted:
 the repo (the one you are in, unless you name another), Claude's folder, the audit records,
 Docker's storage, /tmp, and the sync database when there is one; on the cluster your disks and
 the nodes' own. --backend docker leaves the cluster out. Changes nothing.
 
 "cannot tell" means just that: aidc found nothing that says either way. Swap is shown for you to
 judge and does not count.
+
+storage.encrypted_dir in your config names a folder inside an encrypted mount for what aidc and
+Claude keep on this machine. While it is locked aidc refuses what would write here.
 
 The machines your conversations sync to are named, not checked: run it on each.
 
@@ -34,6 +51,17 @@ EOT
 case "${1:-}" in
     -h|--help) usage; exit 0 ;;
     check) shift ;;
+    setup)
+        shift
+        case "${1:-}" in -h|--help) usage; exit 0 ;; -*) die "aidc storage setup: unknown option $1" ;; esac
+        [ $# -le 1 ] || die "one folder (got: $*)"
+        aidc_storage_setup "${1:-}"; exit $? ;;
+    move)
+        shift; yes=0
+        case "${1:-}" in -h|--help) usage; exit 0 ;; --yes) yes=1; shift ;; esac
+        [ $# = 0 ] || die "aidc storage move: unknown argument $1"
+        load_config
+        aidc_storage_move "$yes"; exit $? ;;
     "") usage >&2; exit 2 ;;
     *) err "aidc storage: unknown command $1"; usage >&2; exit 2 ;;
 esac
@@ -66,6 +94,14 @@ say() { # <what> <path> <"state why">
 }
 
 echo "This machine:"
+# The encrypted folder first: locked, the places linked into it have nothing to be judged by.
+STATE=$(aidc_storage_state)
+case "$STATE" in
+    off) ;;
+    open*) printf '%-15s %s\n' "your folder:" "${STATE#* }, open (storage.encrypted_dir)" ;;
+    locked*) printf '%-15s %s\n' "your folder:" "${STATE#* } is not there: locked, or not made yet (storage.encrypted_dir)" ;;
+    *) printf '%-15s %s\n' "your folder:" "${STATE#* } (storage.encrypted_dir)" ;;
+esac
 aidc_enc_places "$REPO" "$AIDC_AUDIT_DIR" > /dev/null   # sets AIDC_ENC_PLACES
 while IFS='|' read -r what path; do
     [ -n "$what" ] || continue
@@ -73,7 +109,7 @@ while IFS='|' read -r what path; do
 done <<EOT
 $AIDC_ENC_PLACES
 EOT
-say "Docker's storage" "" "$(aidc_enc_docker)"
+say "Docker's storage" "" "$(aidc_storage_docker)"
 aidc_enc_swap | while read -r state why; do
     [ "$state" = yes ] || printf '%-15s %s\n' "note:" "swap is not shown to be encrypted (${why}): memory can be written there"
 done

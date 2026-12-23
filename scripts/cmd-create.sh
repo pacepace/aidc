@@ -335,8 +335,9 @@ export AIDC_TRUST_REPO_CONFIG
 load_config "$REPO_PATH" "$WORKSPACE_PATH"
 
 # require_encryption (SEC-10), before anything of the repo is written anywhere.
-# shellcheck source=lib/encryption.sh
-. "$AIDC_SCRIPTS/lib/encryption.sh"
+# shellcheck source=docker/storage.sh
+. "$AIDC_SCRIPTS/docker/storage.sh"
+aidc_storage_require || die "nothing was made"
 aidc_enc_require "$REPO_PATH" "$WORKSPACE_PATH" || die "nothing was made"
 
 # --conversation, before anything is built or made.
@@ -1216,6 +1217,8 @@ export OVERLAY_VOLUMES_DECLARATIONS OVERLAY_VOLUMES_MOUNTS
       < "$AIDC_ROOT/proxy/compose.yaml.template" \
       > "$COMPOSE_OUT" )
 chmod 600 "$COMPOSE_OUT"
+aidc_storage_strict_binds "$COMPOSE_OUT" || die "nothing was started"
+aidc_storage_session_volumes "$COMPOSE_OUT" "$NAME" || die "could not put ${NAME}'s volumes in your encrypted folder; nothing was started"
 
 # Inject aidc.session / aidc.role labels onto every service so list/status
 # can discover sessions even when container_name is unknown. The template

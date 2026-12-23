@@ -28,8 +28,8 @@ slug=$(dk_git_slug "$url") || die "${p}'s origin is ${url}: the git container wo
 # require_encryption (SEC-10): the git container keeps a copy of its own, in Docker's storage.
 # shellcheck source=../lib/config.sh
 . "$AIDC_SCRIPTS/lib/config.sh"
-# shellcheck source=../lib/encryption.sh
-. "$AIDC_SCRIPTS/lib/encryption.sh"
+# shellcheck source=storage.sh
+. "$AIDC_SCRIPTS/docker/storage.sh"
 load_config "$p" "$p"
 aidc_enc_require "$p" "$p" || die "${slug} was not added"
 dk_git_target

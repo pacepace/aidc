@@ -204,14 +204,49 @@ aidc_enc_places() {
     _aidc_enc_place "audit records" "$2"
     # Every session copies its conversation here for the MCP server, whether one runs or not.
     _aidc_enc_place "the MCP server's copies of conversations" "$(aidc_mcp_state_dir)"
+    # Originals aidc storage move left until their owner says to remove them.
+    while IFS='|' read -r _ d _ _; do
+        [ ! -e "${d}${AIDC_STORAGE_LEFT}" ] || _aidc_enc_place "the original aidc storage move left" "${d}${AIDC_STORAGE_LEFT}"
+    done <<EOF_LEFT
+$(AIDC_AUDIT_DIR="$2" aidc_storage_items)
+EOF_LEFT
     # A session's scratch files are in this machine's /tmp only while share_scratchpad is on.
     [ "${AIDC_SHARE_SCRATCHPAD:-true}" = false ] || _aidc_enc_place "temporary files" /tmp
-    for d in "${XDG_STATE_HOME:-${home}/.local/state}/syncthing" "${XDG_CONFIG_HOME:-${home}/.config}/syncthing" \
-             "${home}/Library/Application Support/Syncthing" \
-             "${AIDC_SYNCTHING_CONFIG:+$(dirname "${AIDC_SYNCTHING_CONFIG:-}")}"; do
-        if [ -n "$d" ] && [ -d "$d" ]; then _aidc_enc_place "sync database" "$d"; fi
-    done
+    while IFS='|' read -r _ d; do
+        if [ -d "$d" ]; then _aidc_enc_place "sync database" "$d"; fi
+    done <<EOF_SYNC
+$(aidc_sync_db_dirs)
+EOF_SYNC
     printf '%s' "$AIDC_ENC_PLACES"
+}
+
+# What aidc storage move renames an original to when the link takes its place.
+AIDC_STORAGE_LEFT=".before-aidc-storage"
+
+# aidc_sync_db_dirs: "<name in the encrypted folder>|<folder>" a line, each place Syncthing keeps
+# its database and keys, there or not.
+aidc_sync_db_dirs() {
+    local home
+    home=$(aidc_host_home)
+    printf '%s\n' "syncthing|${XDG_STATE_HOME:-${home}/.local/state}/syncthing" \
+        "syncthing-config|${XDG_CONFIG_HOME:-${home}/.config}/syncthing" \
+        "syncthing-app|${home}/Library/Application Support/Syncthing"
+    [ -z "${AIDC_SYNCTHING_CONFIG:-}" ] || printf 'syncthing-own|%s\n' "$(dirname "$AIDC_SYNCTHING_CONFIG")"
+}
+
+# aidc_storage_items: "<what>|<where it is>|<name in the folder>|<dir or file>" a line: what is kept
+# on this machine for as long as it is used. aidc storage move moves these, and
+# aidc_enc_places looks for what a move of them left.
+aidc_storage_items() {
+    local home name d
+    home=$(aidc_host_home)
+    printf '%s\n' "Claude's folder|${home}/.claude|claude|dir" \
+        "Claude's settings and prompts|${home}/.claude.json|claude.json|file" \
+        "audit records|${AIDC_AUDIT_DIR%/}|audit|dir" \
+        "the MCP server's copies of conversations|$(aidc_mcp_state_dir)|aidc-mcp|dir"
+    aidc_sync_db_dirs | awk -F'|' '!seen[$2]++' | while IFS='|' read -r name d; do
+        if [ -d "$d" ] || [ -e "${d}${AIDC_STORAGE_LEFT}" ]; then printf 'sync database|%s|%s|dir\n' "$d" "$name"; fi
+    done
 }
 
 # aidc_enc_required <repo> <workspace or "">: does the repo (from any folder inside it), or one
@@ -238,7 +273,8 @@ aidc_enc_refusals() {
     done <<EOF_PLACES
 $AIDC_ENC_PLACES
 EOF_PLACES
-    r=$(aidc_enc_docker)
+    # Docker's own answer (docker/storage.sh, when loaded) counts volumes in the encrypted folder.
+    r=$("${AIDC_ENC_DOCKER_ASK:-aidc_enc_docker}")
     case "$r" in yes*) ;; *) printf "  Docker's storage: %s\n" "${r#* }" ;; esac
 }
 
@@ -255,5 +291,46 @@ aidc_enc_require() {
     if [ -z "$bare" ]; then printf '[aidc] storage: encrypted, as %s requires\n' "$who" >&2; return 0; fi
     printf '[aidc] error: %s requires encrypted storage (require_encryption), and these are not shown to be encrypted:\n%s\n' "$who" "$bare" >&2
     printf '[aidc] put each on an encrypted disk (share_scratchpad: false takes /tmp off the list); aidc storage check shows them again\n' >&2
+    return 1
+}
+
+# ---- the machine's encrypted folder (storage.encrypted_dir) ------------------
+
+# The file that says a folder is the real one. Whether the path is encrypted cannot say it: on an
+# M-series Mac the empty mount point left by a locked volume is on an encrypted disk too.
+AIDC_STORAGE_MARKER=".aidc-storage"
+
+_aidc_dev_of() { stat -c %d "$1" 2>/dev/null || stat -f %d "$1" 2>/dev/null; }
+
+# aidc_storage_state: one line, "<state> <why>". off: not set. open: ready to be written to.
+# locked: not there, which is what a locked volume looks like. bad: there, and not fit for use.
+aidc_storage_state() {
+    local dir r
+    dir=$(aidc_storage_dir)
+    [ -n "$dir" ] || { echo "off"; return 0; }
+    case "$dir" in /*) ;; *) echo "bad storage.encrypted_dir is not a full path: ${dir}"; return 0 ;; esac
+    # What a locked volume leaves is its mount point. Links into that would be written through, in
+    # the clear; into a folder below it they lead nowhere, and nothing is written.
+    if [ -d "$dir" ] && [ "$(_aidc_dev_of "$dir")" != "$(_aidc_dev_of "$(dirname "$dir")")" ]; then
+        echo "bad ${dir} is where the encrypted disk is mounted: name a folder inside it (${dir}/aidc)"; return 0
+    fi
+    [ -f "${dir}/${AIDC_STORAGE_MARKER}" ] || { echo "locked ${dir}"; return 0; }
+    r=$(aidc_enc_path "$dir")
+    case "$r" in yes*) echo "open ${dir}" ;; *) echo "bad ${dir} is not shown to be encrypted: ${r#* }" ;; esac
+}
+
+# aidc_storage_require: return 1, having said why, when the folder is set and cannot be written to
+# now. For every command that writes on this machine, before it does.
+aidc_storage_require() {
+    local r
+    # In the aidc-mcp container the machine's disks cannot be seen. It does not start while the
+    # folder is locked, and running it keeps the folder's disk from being closed.
+    if [ -n "${AIDC_HOST_HOME:-}" ] && [ "$AIDC_HOST_HOME" != "$HOME" ]; then return 0; fi
+    r=$(aidc_storage_state)
+    case "$r" in
+        off|open*) return 0 ;;
+        locked*) printf '[aidc] error: your encrypted folder is not there: %s (storage.encrypted_dir). Unlock its disk and run this again; if you have not made it yet: aidc storage setup\n' "${r#* }" >&2 ;;
+        *) printf '[aidc] error: %s (storage.encrypted_dir)\n' "${r#* }" >&2 ;;
+    esac
     return 1
 }

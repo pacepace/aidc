@@ -374,9 +374,10 @@ dk_git_start() {
         && mv -f "$settings/settings.tmp" "$settings/settings"; } || die "cannot write ${settings}/settings"
     while IFS= read -r p; do
         [ -n "$p" ] || continue
-        if dk_git_mount_ok "$p"; then mounts+=(-v "${p}:${p}:rw"); mounted+=("$p")
+        if dk_git_mount_ok "$p"; then aidc_bind "$p" "$p" rw; mounts+=("${AIDC_BIND[@]}"); mounted+=("$p")
         else info "warning: ${p} is gone, not a working copy, or reached through a symlink; not mounted (aidc repo remove ${p})"; fi
     done < <(dk_git_repos)
+    aidc_bind "$transcripts" /var/aidc/transcript-out rw; mounts+=("${AIDC_BIND[@]}")
     docker rm -f "$DK_GIT_CT" >/dev/null 2>&1 || true
     docker run -d --name "$DK_GIT_CT" --hostname git --restart unless-stopped \
         --network "$DK_GIT_NET" --dns 9.9.9.9 --dns 149.112.112.112 \
@@ -392,7 +393,7 @@ dk_git_start() {
         -e "CLAUDE_CODE_OAUTH_TOKEN=${token}" \
         -v aidc-git-home:/home/git -v aidc-git-cred:/var/lib/gitctl/gitcred \
         -v aidc-git-run:/var/lib/gitctl/gitrun -v "${DK_GIT_REQUESTS_VOLUME}:${DK_GIT_REQUESTS}" \
-        -v "${transcripts}:/var/aidc/transcript-out:rw" -v "${added}:/etc/aidc/git-repos:ro" \
+        -v "${added}:/etc/aidc/git-repos:ro" \
         -v "${settings}:/etc/aidc/git-settings:ro" \
         ${claude[@]+"${claude[@]}"} \
         ${mounts[@]+"${mounts[@]}"} \

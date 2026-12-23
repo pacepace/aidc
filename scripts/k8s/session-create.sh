@@ -171,6 +171,8 @@ aidc_report_repo_requests
 . "$AIDC_SCRIPTS/k8s/encryption.sh"
 # shellcheck source=../lib/encryption.sh
 . "$AIDC_SCRIPTS/lib/encryption.sh"
+# Claude's folder on this machine is read for the session (its settings, a conversation to take up).
+aidc_storage_require || die "nothing was made"
 PROFILE="${PROFILE_OVERRIDE:-${AIDC_PROFILE:-multi}}"
 # --resume / --no-resume over claude_resume: (the dev pod's AIDC_CLAUDE_RESUME, manifests.sh).
 if [ -n "$RESUME_OVERRIDE" ]; then

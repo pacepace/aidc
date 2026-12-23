@@ -184,6 +184,7 @@ A `.aidc/config.yaml` in the repo or the workspace is writable from inside the s
 so an agent can edit it and the next `aidc create` would read it. From those files aidc
 applies only settings that cannot widen the sandbox, and anything that only tightens it
 (`require_encryption: true` among them, SEC-10; its `false` turns nothing off).
+`storage.encrypted_dir` is read from the operator's own config only.
 The rest (`egress: direct`, `networks`, `ports`, `egress_tcp`, `dns_servers`, `audit_dir`
 — which the policy sidecar mounts read-write — `notify_webhook`, `share_*: true`, a
 softer `taint_response`) is listed by `aidc create` and ignored unless the operator passes

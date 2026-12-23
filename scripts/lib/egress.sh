@@ -35,6 +35,9 @@
 # cmd-egress.sh (live: `aidc egress <s> add|rm|ls`). Pure functions are unit-tested by
 # tests/unit/test-egress-tcp.sh; aidc_egress_resolve needs a resolver.
 
+# shellcheck source=config.sh
+declare -F aidc_storage_dir >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/config.sh"
+
 # ---- PURE --------------------------------------------------------------------
 
 # aidc_egress_is_ipv4 <s>: a dotted quad, each part 0-255.
@@ -354,13 +357,14 @@ aidc_egress_start_adhoc() {
     local session="$1" audit_dir="$2" image="$3" host="$4" ip="$5" ct
     shift 5
     ct=$(aidc_egress_adhoc_name "$session" "$host")
+    aidc_bind "$audit_dir" /var/aidc/audit rw
     docker run -d --name "$ct" \
         --label "aidc.session=${session}" --label "aidc.egress=adhoc" \
         --label "aidc.egress.host=${host}" --label "aidc.egress.ip=${ip}" \
         --label "aidc.egress.ports=$*" \
         --network "aidc-${session}-egress" \
         --restart unless-stopped \
-        -v "${audit_dir}:/var/aidc/audit:rw" \
+        "${AIDC_BIND[@]}" \
         --entrypoint /bin/sh "$image" -c "$(aidc_egress_script "$host" "$ip" "$@")" \
         >/dev/null || return 1
     local out alias=()

@@ -91,6 +91,9 @@ done
 [ -z "$NAME" ] && { usage >&2; exit 2; }
 
 validate_session_name "$NAME"
+# shellcheck source=docker/storage.sh
+. "$AIDC_SCRIPTS/docker/storage.sh"
+aidc_storage_require || exit 1
 require_docker
 session_exists "$NAME" || die "no such session: $NAME"
 
@@ -266,6 +269,7 @@ if [ "$ADD_RESOLVER" = 1 ]; then
         || die "could not give ${COMPOSE_FILE} squid's resolver; recreate the session instead (aidc kill ${NAME} && aidc create ${NAME} ...)"
     info "${NAME}'s proxy gets its own resolver, so its relays are reached through it too"
 fi
+aidc_storage_strict_binds "$COMPOSE_FILE" || die "${NAME} was not upgraded"
 # wait_squid <what-is-left>: until the session's squid reports healthy; dies saying what is left
 # as it is otherwise.
 wait_squid() {

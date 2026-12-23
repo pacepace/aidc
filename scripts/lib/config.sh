@@ -78,6 +78,9 @@ audit_dir: ~/aidc-audit
 require_encryption: false   # true: refuse any repo whose content would be on a disk not shown to
                             # be encrypted (aidc storage check). A repo can ask for itself, in its
                             # own .aidc/config.yaml; neither file turns off what the other asks for.
+storage:
+  encrypted_dir: ""         # a folder inside an encrypted mount, for what aidc and Claude keep on
+                            # this machine (~/crypt/aidc). aidc refuses to run while it is locked.
 
 claude_mode: yolo           # yolo (--dangerously-skip-permissions) | safe (=default) |
                             # default|acceptEdits|auto|bypassPermissions|dontAsk|plan (--permission-mode).
@@ -449,6 +452,7 @@ networks|list|operator|AIDC_NETWORKS
 egress_tcp|list|operator|AIDC_EGRESS_TCP
 mcp|block|global|
 orchestrator|block|global|
+storage|block|global|
 ROWS
 }
 
@@ -723,6 +727,31 @@ _aidc_global_config_file() {
     fi
 }
 
+# aidc_storage_dir: the folder, from the user's own config only (a repo's says nothing about where
+# aidc writes); nothing when it is not set.
+aidc_storage_dir() {
+    local cfg v=""
+    cfg=$(_aidc_global_config_file)
+    [ -n "$cfg" ] || return 0
+    if _aidc_has_yq; then v=$(aidc_yq '.storage.encrypted_dir' "$cfg" 2>/dev/null) || v=""; fi
+    [ "$v" != null ] || v=""
+    [ -n "$v" ] || v=$(_aidc_yaml_nested "$cfg" storage encrypted_dir)
+    [ -n "$v" ] || return 0
+    v=$(_aidc_expand_path "$v")
+    printf '%s' "${v%/}"
+}
+
+# aidc_bind <folder here> <path inside> <rw|ro>: AIDC_BIND, the docker run arguments that mount it.
+# With storage.encrypted_dir set it is --mount, which fails while the folder is not there; -v would
+# have Docker make it, in the clear when its disk is locked.
+aidc_bind() {
+    if [ -n "$(aidc_storage_dir)" ]; then
+        AIDC_BIND=(--mount "type=bind,src=$1,dst=$2$([ "$3" != ro ] || printf ',readonly')")
+    else
+        AIDC_BIND=(-v "$1:$2:$3")
+    fi
+}
+
 # aidc_git_admin_merge: the repos the user put in admin merge mode (git.admin_merge, a list of
 # owner/name), space-separated, or nothing. A merge there always waits for the user, and runs
 # past the branch's protection when the user approves it (owner ruling 2026-12-17). Returns 1,
@@ -959,12 +988,15 @@ MCP_STATUS_SCRIPT='said=$(curl -fsS --max-time 5 -H "Authorization: Bearer $(cat
 # per-project memory and got "memory: NOT shared" anyway. `aidc mcp start` passes this
 # list to the container as AIDC_MCP_MOUNTS, and aidc_resolve_local reads only that.
 aidc_mcp_mount_pairs() {
+    local enc
     printf '%s|/var/log/aidc-mcp\n' "${AIDC_MCP_STATE_DIR:-$(aidc_host_home)/.local/state/aidc-mcp}"
     printf '%s|/var/aidc-audit\n' "${AIDC_AUDIT_DIR:-$(aidc_host_home)/aidc-audit}"
     # The operator's home, at the same path it has on the host, so a repo and Claude's
     # per-project memory are reachable. Only with mcp.session_create (see below).
     if [ "${AIDC_MCP_SESSION_CREATE:-}" = "true" ]; then
         printf '%s|%s\n' "$(aidc_host_home)" "$(aidc_host_home)"
+        enc=$(aidc_storage_dir)   # a folder outside the home holds what is linked from inside it
+        case "$enc" in ""|"$(aidc_host_home)"/*) ;; *) printf '%s|%s\n' "$enc" "$enc" ;; esac
     fi
 }
 
@@ -974,7 +1006,8 @@ mcp_mount_args() {
     local pair
     aidc_mcp_mount_pairs | while IFS= read -r pair; do
         [ -n "$pair" ] || continue
-        printf -- '-v\n%s:%s:rw\n' "${pair%%|*}" "${pair##*|}"
+        aidc_bind "${pair%%|*}" "${pair##*|}" rw
+        printf '%s\n' "${AIDC_BIND[@]}"
     done
 }
 

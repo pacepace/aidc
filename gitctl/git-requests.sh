@@ -24,7 +24,7 @@
 #
 # The folder (the settings' requests: /home/<user>/.aidc/git-requests on Kubernetes, the
 # aidc-git-requests volume at /var/aidc/git-requests on Docker) is gitreq's, made by
-# `aidc git setup`; the session group (the sessions, and the agent) may only drop files into
+# `aidc git start`; the session group (the sessions, and the agent) may only drop files into
 # requests/:
 #   requests/   1730  sessions write <id>.json (they cannot list it, so one session never
 #                     sees another's ids); the holder moves each one out as it takes it
@@ -50,7 +50,7 @@
 # Every mode decision is keyed on the session's token (AIDC_GIT_TOKEN, made by aidc create, in
 # that session's pod or container only; no other session can read it). The holder keeps, per
 # session, its token's SHA-256 and its mode (state/modes/<session>: "<mode> <sha256>", mode
-# default, rules or ask): `aidc create` registers a new session (default), `aidc git setup`
+# default, rules or ask): `aidc create` registers a new session (default), `aidc git start`
 # brings the records in line with the sessions there are (sync: a record whose session is gone
 # is pruned), `aidc kill` forgets the session, and `aidc git mode <session> <rules|ask|default>`
 # sets its own. A request is run by:
@@ -185,10 +185,10 @@ printable() { LC_ALL=C tr -d '\000-\010\013-\037\177' | head -c "${1:-$MAX_OUTPU
 # afterwards changes nothing.
 enter() {
     local d want
-    [ -n "${AIDC_GIT_REQUESTS:-}" ] || die "no request folder (the settings name none: aidc git setup)"
-    cd -P -- "$AIDC_GIT_REQUESTS" 2>/dev/null || die "${AIDC_GIT_REQUESTS}: no request folder (aidc git setup makes it)"
+    [ -n "${AIDC_GIT_REQUESTS:-}" ] || die "no request folder (the settings name none: aidc git start)"
+    cd -P -- "$AIDC_GIT_REQUESTS" 2>/dev/null || die "${AIDC_GIT_REQUESTS}: no request folder (aidc git start makes it)"
     [ "$(pwd -P)" = "$AIDC_GIT_REQUESTS" ] || die "${AIDC_GIT_REQUESTS}: a symlink on the way"
-    [ "$(stat -c %u .)" = "$(id -u)" ] || die "${AIDC_GIT_REQUESTS} is not the request holder's (aidc git setup)"
+    [ "$(stat -c %u .)" = "$(id -u)" ] || die "${AIDC_GIT_REQUESTS} is not the request holder's (aidc git start)"
     (( 8#$(stat -c %a .) & 8#022 )) && die "${AIDC_GIT_REQUESTS} is writable by others"
     for d in requests:1730 results:0710 work:0700 state:0700; do
         want="${d#*:}" d="${d%%:*}"
@@ -812,7 +812,7 @@ case "$cmd" in
 esac
 case "$cmd" in
     watch)
-        # Waits for the folder (aidc git setup makes it), then takes requests every 2 seconds.
+        # Waits for the folder (aidc git start makes it), then takes requests every 2 seconds.
         # Why it cannot use the folder is logged (stderr: the main process keeps it), once per
         # reason, so a folder it refuses never leaves it waiting in silence.
         last=""
@@ -989,7 +989,7 @@ EOF
         rm -f -- "${MODES_DIR:?}/${1}" || die "cannot forget ${1}"
         echo "forgot ${1}" ;;
     sync)
-        # Every session there is, as "<session> <token>" lines on stdin (aidc git setup): each is
+        # Every session there is, as "<session> <token>" lines on stdin (aidc git start): each is
         # registered, and the record of every other session (one that is gone) is pruned.
         [ $# = 0 ] || die "usage: git-requests sync"
         enter

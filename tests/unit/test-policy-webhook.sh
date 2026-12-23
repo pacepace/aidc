@@ -17,7 +17,7 @@ PASS=0
 FAIL=0
 POLICY_PID=""
 cleanup() { [ -z "$POLICY_PID" ] || { pkill -P "$POLICY_PID" 2>/dev/null; kill "$POLICY_PID" 2>/dev/null; }; rm -rf "$SCRATCH"; }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH/bin"
 
 check() {

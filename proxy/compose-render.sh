@@ -167,7 +167,7 @@ export MCP_DENY
 : "${DEV_NETWORKS_BLOCK:=      - default}"
 export EXTNET_DECLARATIONS DEV_NETWORKS_BLOCK
 
-# The git container (aidc git setup): its request folder's volume declaration, mount and path,
+# The git container (aidc git start): its request folder's volume declaration, mount and path,
 # all empty when none is set up, and the session's own git token.
 : "${GIT_REQUESTS_VOLUME_DECL:=}"
 : "${GIT_REQUESTS_MOUNT:=}"

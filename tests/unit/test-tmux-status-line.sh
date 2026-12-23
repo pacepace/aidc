@@ -32,7 +32,7 @@ cleanup() {
     inner kill-server 2>/dev/null
     rm -rf "$SOCKETS"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SOCKETS/inner" "$SOCKETS/outer" "$SOCKETS/bin"
 
 assert_contains() {

@@ -455,14 +455,14 @@ k8s_get() {
 # The user's own one-replica Deployments (the MCP server, the Claude account broker, Syncthing)
 # share these: their state, stop and logs.
 
-# k8s_deployment_state <namespace> <name>: RUNNING, STARTING or NOT RUNNING, from the Deployment;
-# returns 2, saying why on stdout, when the cluster did not answer.
+# k8s_deployment_state <namespace> <name>: RUNNING, STARTING or NOT RUNNING (none, or scaled to
+# nothing), from the Deployment; returns 2, saying why on stdout, when the cluster did not answer.
 k8s_deployment_state() {
     local out
-    out=$(k8s_get "$1" deployment "$2" -o 'jsonpath={.metadata.name}|{.status.readyReplicas}') \
+    out=$(k8s_get "$1" deployment "$2" -o 'jsonpath={.metadata.name}|{.spec.replicas}|{.status.readyReplicas}') \
         || { printf 'unknown (the cluster did not answer: %s)' "$out"; return 2; }
     case "$out" in
-        "") printf 'NOT RUNNING' ;;
+        ""|*"|0|"*) printf 'NOT RUNNING' ;;
         *"|"|*"|0") printf 'STARTING' ;;
         *) printf 'RUNNING' ;;
     esac
@@ -698,7 +698,7 @@ K8S_GIT_HOLDER_UID=2003
 # The git agent's session name, reserved: the git container's Deployment carries it as its
 # aidc/session label, so `aidc list|attach|logs|status` find it like any session. No session may
 # take it (its objects would also collide with the git container's: git-home is the git
-# container's home claim), and `aidc kill` refuses it: `aidc git setup` manages it.
+# container's home claim), and `aidc kill` refuses it: `aidc git start` manages it.
 # shellcheck disable=SC2034  # read by manifests.sh and session-list.sh
 K8S_GIT_SESSION="$AIDC_GIT_SESSION"
 k8s_is_git_session() { aidc_is_git_session "$@"; }
@@ -712,7 +712,7 @@ k8s_git_attach() {
     pod=$(k8s_git_pod "$ns") || rc=$?
     case "$rc" in
         0) ;;
-        1) die "no running git container in ${ns}: run \`aidc git setup\`" ;;
+        1) die "no running git container in ${ns}: run \`aidc git start\`" ;;
         *) die "cannot reach the git container: the cluster did not answer: ${pod#unknown }" ;;
     esac
     k8s_kubectl -n "$ns" exec -it "$pod" -c git -- env TERM="${TERM:-xterm-256color}" tmux attach -d -t main
@@ -939,7 +939,7 @@ k8s_git_target() {
     GIT_POD=$(k8s_git_pod "$GIT_NS") || rc=$?
     case "$rc" in
         0) ;;
-        1) die "no running git container in ${GIT_NS}: run \`aidc git setup\`" ;;
+        1) die "no running git container in ${GIT_NS}: run \`aidc git start\`" ;;
         *) die "cannot reach the git container: the cluster did not answer: ${GIT_POD#unknown }" ;;
     esac
 }
@@ -962,6 +962,7 @@ k8s_git_exec() { k8s_kubectl -n "$GIT_NS" exec "$GIT_POD" -c git -- "$@" </dev/n
 # script for both backends.
 
 gb_require() { k8s_require || exit 1; }
+gb_stop() { k8s_deployment_stop "$(k8s_user_ns "$AIDC_K8S_USER")" git; }
 gb_target() { k8s_git_target; }
 gb_exec() { k8s_git_exec "$@"; }
 gb_exec_in() { k8s_kubectl -n "$GIT_NS" exec -i "$GIT_POD" -c git -- "$@"; }
@@ -1017,7 +1018,7 @@ gb_status_head() {
             # No running pod: say whether there is a git container at all.
             if dep=$(k8s_get "$ns" deployment git -o name); then
                 if [ -n "$dep" ]; then printf 'pod:      not running (see: kubectl -n %s describe pod -l app=git)\n' "$ns"
-                else printf 'pod:      not set up (run: aidc git setup)\n'; fi
+                else printf 'pod:      not set up (run: aidc git start)\n'; fi
             else
                 printf 'pod:      unknown (the cluster did not answer)\n'
             fi ;;

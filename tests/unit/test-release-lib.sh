@@ -10,7 +10,7 @@ AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SCRATCH="$AIDC_ROOT/tests/scratch/release-lib-$$"
 PASS=0
 FAIL=0
-trap 'rm -rf "$SCRATCH"' EXIT INT TERM
+trap 'rm -rf "$SCRATCH"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH"
 # shellcheck source=../../release/release-lib.sh
 . "$AIDC_ROOT/release/release-lib.sh"
@@ -128,7 +128,7 @@ mkdir -p "$BAD"
 old_formula "$BAD/aidc@1.9.rb" 1.9 19 v1.9.10 "$SHA_A"
 old_formula "$BAD/aidc@1.7.rb" 1.7 17 'v1.7.0";system("x' "$SHA_A"
 eq "a tag that is not one: refused, nothing listed" "no" "$(yes_no release_formula_others "$BAD" 2.0)"
-eq "...naming the file" yes "$({ release_formula_others "$BAD" 2.0 2>&1 >/dev/null || true; } | grep -q 'aidc@1.7.rb: the tag it pins cannot be read' && echo yes || echo no)"
+eq "...naming the file" yes "$({ release_formula_others "$BAD" 2.0 2>&1 >/dev/null || true; } | grep 'aidc@1.7.rb: the tag it pins cannot be read' >/dev/null && echo yes || echo no)"
 eq "...and printing nothing (no formula half re-rendered)" "" "$(release_formula_others "$BAD" 2.0 2>/dev/null)"
 old_formula "$BAD/aidc@1.7.rb" 1.7 17 v1.6.0 "$SHA_A"
 eq "a tag of another line than its name's is refused (what it pins never changes line)" \

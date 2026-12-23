@@ -18,7 +18,7 @@ AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SCRATCH="$AIDC_ROOT/tests/scratch/k8s-repo-$$"
 PASS=0
 FAIL=0
-trap 'rm -rf "$SCRATCH"' EXIT INT TERM
+trap 'rm -rf "$SCRATCH"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH/bin" "$SCRATCH/home/.config/aidc"
 
 for t in yq jq; do
@@ -179,7 +179,7 @@ for src in https://github.com/octo/hello https://github.com/octo/hello.git https
 done
 for src in http://github.com/o/r https://gitlab.com/o/r git@gitlab.com:o/r "o/r/x" "-x" "o/.." "o" "ext::sh -c x" "o/r;x"; do
     out=$(run repo add "$src")
-    if [ -z "$(cat "$K_APPLIED")" ] && ! grep -q "gitctl clone" "$K_LOG" && printf '%s' "$out" | grep -q "exit=[12]"; then
+    if [ -z "$(cat "$K_APPLIED")" ] && ! grep -q "gitctl clone" "$K_LOG" && printf '%s' "$out" | grep "exit=[12]" >/dev/null; then
         pass "'$src' is refused before anything is made"
     else fail "'$src' was not refused cleanly ($out)"; fi
 done
@@ -190,7 +190,7 @@ out=$(run repo add octo/hello --path=/home/alice/work/h)
 assert_has "--path=/home/<user>/... is taken as it is" "gitctl clone octo/hello /home/alice/work/h" "$(execs)"
 for p in /etc/x "/home/alice/a b" "/home/alice/a/../b" /home/alice /home/bob/x '/home/alice/x"y'; do
     out=$(run repo add octo/hello --path "$p")
-    if [ -z "$(cat "$K_APPLIED")" ] && printf '%s' "$out" | grep -q "exit=1"; then pass "--path '$p' is refused"
+    if [ -z "$(cat "$K_APPLIED")" ] && printf '%s' "$out" | grep "exit=1" >/dev/null; then pass "--path '$p' is refused"
     else fail "--path '$p' was not refused ($out)"; fi
 done
 
@@ -207,7 +207,7 @@ out=$(K_EXEC_FAIL=1 run repo add octo/hello)
 assert_has "a git container that cannot be asked stops the add" "cannot tell what is at /home/alice/hello" "$out"
 assert_eq "and nothing is made" "" "$(cat "$K_APPLIED")"
 out=$(K_NO_POD=1 run repo add octo/hello)
-assert_has "no git container: says to set it up" "run \`aidc git setup\` first" "$out"
+assert_has "no git container: says to set it up" "run \`aidc git start\` first" "$out"
 out=$(K_DOWN=1 run repo add octo/hello)
 assert_has "a cluster that does not answer is said so" "the cluster did not answer" "$out"
 out=$(K_FAIL_STEP=make K_DIR_LOG="refused: /home/alice/hello is not empty" run repo add octo/hello)
@@ -509,7 +509,7 @@ assert_has "a disk older than the class: the class does not speak for it" "made 
 reset_enc; out=$(K_ENC=no K_SC="$SC_NONE" run repo add octo/hello)
 assert_has "a repo that does not ask is added as ever" "added octo/hello at" "$out"
 reset_enc; out=$(K_ENC=old K_SC="$SC_NONE" run repo add octo/hello)
-assert_has "a git container that cannot say: refused, with what to do" "run aidc git setup" "$out"
+assert_has "a git container that cannot say: refused, with what to do" "run aidc upgrade git" "$out"
 reset_enc; out=$(K_ENC=fail K_SC="$SC_NONE" run repo add octo/hello)
 assert_has "GitHub not answering is no 'no'" "cannot tell whether octo/hello requires encrypted storage" "$out"
 export K_STATE=repo; rm -f "$K_CM"; out=$(K_ENC=yes K_SC="$SC_NONE" K_NODES="$N_DECL" run repo add octo/hello)

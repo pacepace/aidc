@@ -17,7 +17,7 @@ AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SCRATCH="$AIDC_ROOT/tests/scratch/k8s-images-$$"
 PASS=0
 FAIL=0
-trap 'rm -rf "$SCRATCH"' EXIT INT TERM
+trap 'rm -rf "$SCRATCH"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH/bin" "$SCRATCH/home/.config/aidc"
 
 if ! command -v yq >/dev/null 2>&1; then
@@ -143,7 +143,7 @@ assert_eq "the registry lands where session pods land: runtime class selector me
 assert_eq "the registry carries the configured tolerations" \
     '[{"key":"role","operator":"Equal","value":"dev","effect":"NoSchedule"}]' "$(dep '.spec.template.spec.tolerations')"
 assert_eq "the registry image is pinned, not a moving tag" "true" \
-    "$(dep '.spec.template.spec.containers[0].image' | grep -Eq ':[0-9]+\.[0-9]+\.[0-9]+"$' && echo true)"
+    "$(dep '.spec.template.spec.containers[0].image' | grep -E ':[0-9]+\.[0-9]+\.[0-9]+"$' >/dev/null && echo true)"
 assert_eq "the registry volume uses the configured class and size" '["fast","7Gi"]' \
     "$(yq -N ea 'select(.kind == "PersistentVolumeClaim") | [.spec.storageClassName, .spec.resources.requests.storage]' -o=json -I=0 "$K_APPLIED")"
 assert_eq "the Service exposes the configured port in-cluster" "5050" \
@@ -166,7 +166,7 @@ out=$(K_CAN_BUILD=no K_REGISTRY_READY="" AIDC_K8S_IMAGE_CHECK_WAIT=6 "$AIDC_ROOT
 assert_eq "a cluster user's build succeeds when this version's images are in the cluster" 0 "$rc"
 assert_has "...saying building is the admin's" "your kubeconfig is a cluster user's: building the cluster's images is its admin's" "$out"
 assert_has "...and that they are there" "images: aidc v" "$out"
-assert_has "...and what moves a session onto them" "aidc upgrade <session> moves a running session onto this version's images" "$out"
+assert_has "...and what moves a session onto them" "aidc upgrade --all moves what runs onto this version's images" "$out"
 assert_not_has "...never the registry it cannot see" "no ready registry" "$out"
 assert_has "...asked in the user's own namespace" "-n aidc-u-" "$(grep 'image-check' "$K_LOG")"
 assert_not_has "...and no builder pod in the system namespace" "builder-" "$(cat "$K_LOG")"
@@ -180,7 +180,7 @@ assert_not_has "...never saying it rebuilds what it cannot" "rebuilding the clus
 out=$(K_CAN_BUILD=no K_IMG_SLOW=1 AIDC_K8S_IMAGE_CHECK_WAIT=2 "$AIDC_ROOT/scripts/aidc" k8s build 2>&1); rc=$?
 assert_eq "no answer in time: still not an error (nothing a user can build)" 0 "$rc"
 assert_has "...saying it is not known yet, never that the images are there" "is not known yet" "$out"
-assert_not_has "...no upgrade advice as if confirmed" "aidc upgrade <session> moves" "$out"
+assert_not_has "...no upgrade advice as if confirmed" "aidc upgrade --all moves" "$out"
 assert_has "every image of the build's inventory is checked, dev-base last" \
     "squid refresher policy audit forwarder mcp gitctl broker dev-base" \
     "$(bash -c '. "$1/scripts/lib/common.sh"; . "$1/scripts/k8s/manifests.sh"; AIDC_ROOT="$1" AIDC_VERSION_TAG=v0 k8s_all_image_roles' _ "$AIDC_ROOT" 2>/dev/null)"

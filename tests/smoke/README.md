@@ -59,7 +59,7 @@ malware injection. The default `tld_taints=false` is what we're checking.
 Both smokes include the git container (`tests/smoke/git.sh`, shared). `AIDC_SMOKE_GIT=0` skips
 it in `make smoke`.
 
-**Always (no login needed):** `aidc git setup` and `status`; a public repo
+**Always (no login needed):** `aidc git start` and `status`; a public repo
 (`AIDC_SMOKE_PUBLIC_REPO`, default `octocat/Hello-World`, only ever fetched) added with
 `aidc repo add` and listed; a session created after setup has the request folder, its 64-hex
 git token and the `gh` stand-in, and cannot list requests; it makes its own worktree and branch

@@ -4,7 +4,7 @@
 #
 #   assert <desc> <command>   eval the command, count PASS/FAIL (both smokes have one)
 #   SG_BACKEND                docker or kubernetes (passed to every aidc command as --backend)
-#   SG_SESSION                a session created AFTER `aidc git setup` (so it has the request
+#   SG_SESSION                a session created AFTER `aidc git start` (so it has the request
 #                             folder), on a workspace from which SG_WC is reachable
 #   SG_WC                     the working copy the git container works on, at the path both the
 #                             session and the git container see (a public GitHub repo's clone)
@@ -70,7 +70,7 @@ sg_request() {
 # The git container is set up and answers; the session made after it has what requests need.
 sg_part_setup() {
     echo "[git] the git container"
-    assert "aidc git setup starts it (again: setup is idempotent)" "sg_aidc git setup"
+    assert "aidc git start starts it (again: setup is idempotent)" "sg_aidc git start"
     assert "aidc git status reports it running" "sg_has running git status"
     assert "aidc git status shows the git mode and waiting requests" \
         "sg_has 'mode:' git status && sg_has 'requests:' git status"

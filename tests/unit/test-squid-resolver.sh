@@ -14,7 +14,7 @@ PASS=0
 FAIL=0
 PIDS=""
 cleanup() { for p in $PIDS; do kill "$p" 2>/dev/null; done; rm -rf "$SCRATCH"; }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH/bin"
 # docker and kubectl first on PATH are stubs (this test runs neither), or it refuses to run.
 # shellcheck source=lib/stub-tools.sh

@@ -1821,7 +1821,7 @@ k8s_render_git_repos() {
 #   own     after the clone: the working copy becomes the session user's, like any repo a
 #           session made, group-shared (setgid) so the agent, in the session group, can work
 #           in it too; symlinks in it are not followed;
-#   requests  aidc git setup: the git container's request folder (missing parents as the
+#   requests  aidc git start: the git container's request folder (missing parents as the
 #           session user); made, or taken when empty, for the agent ($4) with the session group,
 #           setgid, 2755. One that holds anything and is not the agent's is refused, not taken.
 #   delete  aidc repo remove --delete-working-copy: the folder goes, if it is a git working copy.

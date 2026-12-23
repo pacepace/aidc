@@ -43,7 +43,7 @@ else
 fi
 
 for pkg in $TOOLS $CHROMIUM; do
-    if printf '%s\n' "$installed" | grep -qxF "$pkg"; then
+    if printf '%s\n' "$installed" | grep -xF "$pkg" >/dev/null; then
         echo "  PASS: ${pkg}"; PASS=$((PASS + 1))
     else
         echo "  FAIL: ${pkg} is NOT installed in .devcontainer/Dockerfile"; FAIL=$((FAIL + 1))
@@ -51,7 +51,7 @@ for pkg in $TOOLS $CHROMIUM; do
 done
 
 # The browser stays a per-project download, matching each project's Playwright.
-if grep -v '^[[:space:]]*#' "$DF" | grep -q 'playwright install'; then
+if grep -v '^[[:space:]]*#' "$DF" | grep 'playwright install' >/dev/null; then
     echo "  FAIL: the Dockerfile installs a Playwright browser; leave that to the project"
     FAIL=$((FAIL + 1))
 else

@@ -22,7 +22,7 @@ aidc user <add|creds|allow-network|remove> <name> [options]
            that may do what aidc does in that namespace and nothing in any other, one for
            their MCP server, and a kubeconfig for <name> (see creds). The new user then
            adds their own GitHub login and Claude accounts; the admin never handles them
-           (they run `aidc git setup`, log in to GitHub with `aidc git login` and to Claude
+           (they run `aidc git start`, log in to GitHub with `aidc git login` and to Claude
            through `aidc git attach`). Safe to run again. Needs a cluster with
            ValidatingAdmissionPolicy (Kubernetes 1.30 or later); add and creds refuse
            without it. Pages are held to kubernetes.ingress.domain as configured here.

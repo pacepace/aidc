@@ -7,7 +7,8 @@
 #
 #   installer   re-runs the latest release's install.sh (the README's curl one-liner), which
 #               installs beside the old version and flips the ~/.local/bin/aidc symlink, then
-#               removes the older versions (install.sh --prune): going back is a reinstall
+#               removes the older versions (install.sh --prune), but one a container still runs
+#               from: going back is a reinstall
 #               with --version, so nothing old is kept (owner ruling 2026-12-01).
 #   brew        `brew upgrade` of the installed formula; to reach another formula (--version,
 #               --beta, a beta's next line, a beta reaching the release) it uninstalls the
@@ -17,7 +18,7 @@
 #   git         `git pull --ff-only` in the checkout
 #
 # This updates the CLI only. Container images are built from the CLI's tree,
-# so follow with `aidc rebuild`, then `aidc upgrade <session>` per session.
+# so follow with `aidc rebuild`, then `aidc upgrade --all`.
 
 set -euo pipefail
 
@@ -62,7 +63,7 @@ only, and an aidc@X.Y pinned with --version stays on its line. --version and
 --beta are for installer and Homebrew copies, not a git checkout.
 
 Images are built from the CLI's tree, so after updating run `aidc rebuild`,
-then `aidc upgrade <session>` for each running session.
+then `aidc upgrade --all` for what runs.
 HELP
             exit 0 ;;
         --check) CHECK=1; shift ;;
@@ -211,5 +212,12 @@ if advice=$(aidc_rebuild_advice); then
     printf '%s\n' "$advice" | while IFS= read -r line; do info "  ${line}"; done
 else
     info "  aidc rebuild, or aidc k8s build --force in a cluster   # bake images at the new version"
-    info "  aidc upgrade <session>       # per running session"
+    info "  aidc upgrade --all           # then everything that runs onto it (it lists them and asks)"
+fi
+# Homebrew removes the old version's folder itself, and the MCP server on Docker runs from it.
+if [ "$KIND" = brew ] && command -v docker >/dev/null 2>&1; then
+    ran_from=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/aidc"}}{{.Source}}{{end}}{{end}}' aidc-mcp 2>/dev/null) || ran_from=""
+    if [ -n "$ran_from" ] && [ ! -d "$ran_from" ]; then
+        info "your MCP server ran from the version Homebrew just removed: it creates no sessions until aidc upgrade mcp"
+    fi
 fi

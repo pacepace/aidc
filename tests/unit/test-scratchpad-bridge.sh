@@ -40,7 +40,7 @@ PASS=0
 FAIL=0
 
 cleanup() { rm -rf "$SCRATCH" 2>/dev/null || true; }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 
 mkdir -p "$SCRATCH"
 # docker and kubectl first on PATH are stubs, or the test refuses to run (tests/unit/lib/stub-tools.sh).
@@ -208,7 +208,7 @@ assert "refuses when the dir cannot be created" \
     "! aidc_scratchpad_prepare_host_dir '$UNWRITABLE_ROOT/$ENC'"
 
 assert "refusal is a return, not an abort, under set -e" \
-    "bash -c 'set -euo pipefail; . \"$AIDC_ROOT/scripts/lib/common.sh\"; if aidc_scratchpad_prepare_host_dir \"$UNWRITABLE_ROOT/$ENC\"; then exit 1; fi; echo survived' | grep -q survived"
+    "bash -c 'set -euo pipefail; . \"$AIDC_ROOT/scripts/lib/common.sh\"; if aidc_scratchpad_prepare_host_dir \"$UNWRITABLE_ROOT/$ENC\"; then exit 1; fi; echo survived' | grep survived >/dev/null"
 
 chmod 0700 "$UNWRITABLE_ROOT"
 

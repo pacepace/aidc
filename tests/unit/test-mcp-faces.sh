@@ -14,7 +14,7 @@ AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SCRATCH="$AIDC_ROOT/tests/scratch/mcp-faces-$$"
 PASS=0
 FAIL=0
-trap 'rm -rf "$SCRATCH"' EXIT INT TERM
+trap 'rm -rf "$SCRATCH"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH/bin" "$SCRATCH/home/.config/aidc"
 
 assert_has() {
@@ -167,6 +167,15 @@ assert_has "...read in its own container, with its own token" "exec aidc-mcp sh 
 out=$(D_RUNNING=1 D_STATUS_FAIL=1 run status)
 assert_has "a server that does not answer is said so (its curl fails, the real script runs)" \
     "the server did not answer /status" "$out"
+
+echo "=== aidc upgrade mcp: the old server is replaced, and the new one must answer ==="
+write_config ""
+out=$(D_RUNNING=1 AIDC_MCP_RECREATE=1 run start)
+assert_has "a running server is replaced" "rm -f aidc-mcp" "$(cat "$D_LOG")"
+assert_has "...and the new one answers: done" "exit=0" "$out"
+out=$(D_RUNNING=1 D_STATUS_FAIL=1 AIDC_MCP_READY_TRIES=3 AIDC_MCP_RECREATE=1 run start)
+assert_has "one that never answers is a failure, saying where to look" "the new aidc-mcp does not answer; see: aidc mcp logs" "$out"
+assert_has "...exit 1" "exit=1" "$out"
 
 echo
 echo "passed: ${PASS}  failed: ${FAIL}"

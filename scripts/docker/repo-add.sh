@@ -59,7 +59,7 @@ if ! dk_git_exec gitctl adopt "$p" 2>&1 | aidc_printable >&2; then
         mv -f "${f}.tmp" "$f"
         dk_git_start
     fi
-    die "${slug} was not added (a private repo needs the git container's GitHub login: aidc git login; a container set up before the list of added repos: aidc git setup)"
+    die "${slug} was not added (a private repo needs the git container's GitHub login: aidc git login; a container older than the list of added repos: aidc upgrade git)"
 fi
 info "added ${p} (${slug}). Sessions created on it (or a workspace holding it) ask with gh pr create;"
 info "their worktrees must be inside it: git -C ${p} worktree add -b <branch> ${p}/<folder> origin/HEAD"

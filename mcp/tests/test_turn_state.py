@@ -1562,8 +1562,8 @@ class TestSessionsFromBeforeHookEvents:
 
     def test_the_git_agent_is_told_its_own_remedy(self):
         """`aidc kill` refuses the git agent, so recreating it is no remedy: its image is
-        rebuilt and set up again."""
-        assert "aidc git setup" in tn.outdated_remedy("git")
+        rebuilt and it is moved onto it."""
+        assert "aidc upgrade git" in tn.outdated_remedy("git")
         assert "aidc kill" not in tn.outdated_remedy("git")
         assert "aidc kill, then aidc create" in tn.outdated_remedy("proj")
 

@@ -56,7 +56,7 @@ and move marks under `~/.local/state/aidc-mcp/`, and the git container's lists u
 `~/.config/aidc/`. On every exit path it tears the session down and removes what it made, and
 keeps what was there before. One thing it leaves changed: a git container already running is
 made again on this tree's images (its volumes, with the GitHub login, are kept), so run
-`aidc git setup` from your installed aidc afterwards. CI does not run it (see *Releases* below),
+`aidc upgrade git` from your installed aidc afterwards. CI does not run it (see *Releases* below),
 so run it locally for any change that touches the CLI, proxy, or container wiring.
 
 If you change behavior, add or update a test (a shell assertion in `tests/smoke/run.sh` or a

@@ -76,12 +76,15 @@ mcp_validate_bind_address() {
 # ---- verbs -------------------------------------------------------------------
 
 mcp_start() {
-    if docker ps --filter "name=${CONTAINER}$" --format '{{.Names}}' | grep -x "$CONTAINER" >/dev/null; then
+    # AIDC_MCP_RECREATE=1 (aidc upgrade mcp): a running one is replaced, once everything a start
+    # checks and builds is there.
+    if [ "${AIDC_MCP_RECREATE:-}" = 1 ]; then :
+    elif docker ps --filter "name=${CONTAINER}$" --format '{{.Names}}' | grep -x "$CONTAINER" >/dev/null; then
         info "aidc-mcp already running"
         mcp_status
         return 0
     fi
-    if docker ps -a --filter "name=${CONTAINER}$" --format '{{.Names}}' | grep -x "$CONTAINER" >/dev/null; then
+    if [ "${AIDC_MCP_RECREATE:-}" != 1 ] && docker ps -a --filter "name=${CONTAINER}$" --format '{{.Names}}' | grep -x "$CONTAINER" >/dev/null; then
         info "removing stopped container"
         docker rm "$CONTAINER" >/dev/null
     fi
@@ -133,6 +136,7 @@ mcp_start() {
     else
         info "session_create: not offered (set mcp.session_create: true to enable; it mounts your home)"
     fi
+    [ "${AIDC_MCP_RECREATE:-}" != 1 ] || docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
     docker run -d \
         --name "$CONTAINER" \
         --restart unless-stopped \
@@ -149,6 +153,15 @@ mcp_start() {
         ${FACE_ARGS[@]+"${FACE_ARGS[@]}"} \
         "$IMAGE" >/dev/null
     sleep 1
+    # An upgrade took a working server away: it is done only once the new one answers.
+    if [ "${AIDC_MCP_RECREATE:-}" = 1 ]; then
+        local i=0
+        until docker exec "$CONTAINER" sh -c "$MCP_STATUS_SCRIPT" sh "$(mcp_status_jq)" >/dev/null 2>&1; do
+            i=$((i + 1))
+            [ "$i" -lt "${AIDC_MCP_READY_TRIES:-30}" ] || die "the new aidc-mcp does not answer; see: aidc mcp logs --backend docker"
+            sleep 1
+        done
+    fi
     mcp_status
 }
 

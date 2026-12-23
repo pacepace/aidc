@@ -186,7 +186,7 @@ http_access allow aidc_relayed"
     echo "[aidc-squid] the session's relayed names go to their relays (${AIDC_SQUID_RELAYS})" >&2
 fi
 
-# Public addresses only (AIDC_PUBLIC_ONLY=1): the git container's proxy (aidc git setup on
+# Public addresses only (AIDC_PUBLIC_ONLY=1): the git container's proxy (aidc git start on
 # Docker) and every Kubernetes session's proxy, the same intent as the NetworkPolicy of the git
 # pod and of a session's proxy pod. The git container sits on an internal network with this
 # proxy as its only way out; denying every private, loopback,

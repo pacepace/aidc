@@ -39,7 +39,7 @@ AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SCRATCH="$AIDC_ROOT/tests/scratch/config-sources-$$"
 PASS=0
 FAIL=0
-trap 'rm -rf "$SCRATCH"' EXIT INT TERM
+trap 'rm -rf "$SCRATCH"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH/host/.config/aidc" "$SCRATCH/mount" "$SCRATCH/empty" "$SCRATCH/container" \
          "$SCRATCH/bin"
 # docker and kubectl first on PATH are stubs, or the test refuses to run; the inner shells' bare
@@ -406,7 +406,7 @@ eq "a workspace config is held to the same rule" \
 unclassified=$(env -i PATH="$TEST_PATH" AIDC_NO_YQ="$AIDC_NO_YQ" AIDC_ROOT="$AIDC_ROOT" bash -c '
     . "$AIDC_ROOT/scripts/lib/config.sh"
     default_config_yaml | awk -F: "/^[a-z_]+:/ { print \$1 }" | while read -r k; do
-        _aidc_config_keys | cut -d"|" -f1 | grep -qx "$k" || printf "%s " "$k"
+        _aidc_config_keys | cut -d"|" -f1 | grep -x "$k" >/dev/null || printf "%s " "$k"
     done')
 eq "every key in the config template has a trust class" "" "$unclassified"
 # And the table covers what load_config exports: no AIDC_* setting set from config

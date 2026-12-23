@@ -43,7 +43,7 @@ volumes:
   pyenv-versions:
     name: aidc-pyenv-versions
     external: true
-  # The git container's request folder (aidc git setup), shared and never removed with a
+  # The git container's request folder (aidc git start), shared and never removed with a
   # session: external. Declared only when it exists.
 ${GIT_REQUESTS_VOLUME_DECL}
   # The Claude account broker's sessions' folders (aidc claude account add), shared and never
@@ -187,7 +187,7 @@ ${DEV_NETWORKS_BLOCK}
       AIDC_SHARE_PLUGINS: "${AIDC_SHARE_PLUGINS}"
       AIDC_GIT_USER_NAME: "${GIT_USER_NAME}"
       AIDC_GIT_USER_EMAIL: "${GIT_USER_EMAIL}"
-      # The git container (aidc git setup): the request folder the gh stand-in writes to (empty
+      # The git container (aidc git start): the request folder the gh stand-in writes to (empty
       # when none is set up), and this session's own token, sent with each request.
       AIDC_BACKEND: "docker"
       AIDC_GIT_REQUESTS: "${GIT_REQUESTS_PATH}"

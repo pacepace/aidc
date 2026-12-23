@@ -44,7 +44,7 @@ check "it wrote one file" "$([ "${#files[@]}" -eq 1 ] && [ -f "${files[0]}" ] &&
 ev="${files[0]}"
 check "event names the hook" "$([ "$(jq -r .event "$ev")" = "Stop" ] && echo yes || echo no)"
 check "at is UTC with milliseconds" \
-    "$(jq -r .at "$ev" | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$' && echo yes || echo no)"
+    "$(jq -r .at "$ev" | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$' >/dev/null && echo yes || echo no)"
 check "the hook's own fields are kept: session_id and last_assistant_message" \
     "$([ "$(jq -r '.session_id + "|" + .last_assistant_message' "$ev")" = "sid-1|done." ] && echo yes || echo no)"
 
@@ -66,9 +66,9 @@ order=$(for f in "$AIDC_HOOK_EVENTS_DIR"/*.json; do jq -r .event "$f"; done | pa
 check "names sort in the order the events happened (got: $order)" \
     "$([ "$order" = "Stop Notification UserPromptSubmit" ] && echo yes || echo no)"
 check "a Notification keeps its type" \
-    "$(cat "$AIDC_HOOK_EVENTS_DIR"/*.json | jq -r 'select(.event=="Notification") | .notification_type' | grep -qx permission_prompt && echo yes || echo no)"
+    "$(cat "$AIDC_HOOK_EVENTS_DIR"/*.json | jq -r 'select(.event=="Notification") | .notification_type' | grep -x permission_prompt >/dev/null && echo yes || echo no)"
 check "a UserPromptSubmit keeps the prompt" \
-    "$(cat "$AIDC_HOOK_EVENTS_DIR"/*.json | jq -r 'select(.event=="UserPromptSubmit") | .prompt' | grep -qx 'run the tests' && echo yes || echo no)"
+    "$(cat "$AIDC_HOOK_EVENTS_DIR"/*.json | jq -r 'select(.event=="UserPromptSubmit") | .prompt' | grep -x 'run the tests' >/dev/null && echo yes || echo no)"
 others=0; badname=0
 for f in "$AIDC_HOOK_EVENTS_DIR"/* "$AIDC_HOOK_EVENTS_DIR"/.[!.]*; do
     [ -e "$f" ] || continue
@@ -206,7 +206,7 @@ mkdir -p "$S/ro/etc"; chmod 0500 "$S/ro/etc"
 err=$(aidc_install_managed_settings "$S/ro" "$reg" true 2>&1; echo "|$?")
 chmod 0700 "$S/ro/etc"
 check "a settings dir that cannot be written fails non-zero and says why" \
-    "$(printf '%s' "$err" | grep -q 'cannot create' && [ "${err##*|}" != 0 ] && echo yes || echo no)"
+    "$(printf '%s' "$err" | grep 'cannot create' >/dev/null && [ "${err##*|}" != 0 ] && echo yes || echo no)"
 
 echo "=== the image installs both, executable ==="
 DF="$AIDC_ROOT/.devcontainer/Dockerfile"

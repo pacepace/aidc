@@ -29,6 +29,8 @@ set -euo pipefail
 usage() {
     cat <<'USAGE'
 aidc upgrade <name> [--yes]
+aidc upgrade --all [--yes]            everything that is behind (aidc status shows what)
+aidc upgrade git|mcp|broker|sync      one of aidc's own parts
 
 Moves the session onto this aidc version's images: its proxy pod first (its state, taint flag
 included, is kept), then its dev pod (run `aidc k8s build` first for a new version; `--force`
@@ -51,7 +53,7 @@ done
 validate_session_name "$NAME"
 k8s_require || exit 1
 k8s_is_git_session "$NAME" \
-    && die "git is your git agent (the git container), not a session aidc upgrade manages: aidc git setup starts or updates it"
+    && die "git is your git agent (the git container), not a session: aidc upgrade git is scripts/part-upgrade.sh"
 ns=$(k8s_user_ns "$AIDC_K8S_USER")
 k8s_require_session "$ns" "$NAME"
 # A tainted session gets nothing new (SEC-06): it is looked at, then killed. Not knowing is never

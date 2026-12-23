@@ -148,10 +148,11 @@ while [ $# -gt 0 ]; do
     esac
 done
 validate_session_name "$NAME"
-! k8s_is_git_session "$NAME" || die "'git' is reserved for your git agent (aidc git setup); pick another session name"
+! k8s_is_git_session "$NAME" || die "'git' is reserved for your git agent (aidc git start); pick another session name"
 # The user's MCP server is served at mcp-<user>.<domain> (scripts/k8s/mcp.sh), a page name a
 # session named mcp would take.
 [ "$NAME" != mcp ] || die "'mcp' is reserved on the kubernetes backend: your MCP server's network name is mcp-${AIDC_K8S_USER:-<user>}.<domain>; pick another session name"
+! aidc_is_part "$NAME" || die "'${NAME}' is reserved: aidc upgrade ${NAME} means aidc's own ${NAME}; pick another session name"
 # Stricter than Docker's names: a Kubernetes Service name must start with a letter, and a label
 # value must end with a letter or digit. Checked before anything is created, so a refused name
 # leaves nothing behind.
@@ -596,7 +597,7 @@ if gpod=$(k8s_git_pod "$ns" 2>/dev/null) \
         && printf '%s\n' "$AIDC_K8S_GIT_TOKEN" | k8s_kubectl -n "$ns" exec -i "$gpod" -c gitreq -- git-requests register "$NAME" >/dev/null 2>&1; then
     info "git container: session ${NAME} registered (your git mode applies to it)"
 else
-    info "git container: not running, so ${NAME} is not registered yet: its requests wait for your approval until aidc git setup"
+    info "git container: not running, so ${NAME} is not registered yet: its requests wait for your approval until aidc git start"
 fi
 # aidc attach finds a session where it lives (the cluster is asked first when one is configured),
 # so the name is all it needs.

@@ -57,7 +57,7 @@ rc=0
 pod=$(k8s_git_pod "$ns") || rc=$?
 case "$rc" in
     0) ;;
-    1) die "no running git container in ${ns}: run \`aidc git setup\` first" ;;
+    1) die "no running git container in ${ns}: run \`aidc git start\` first" ;;
     *) die "cannot reach the git container: the cluster did not answer: ${pod#unknown }" ;;
 esac
 
@@ -71,7 +71,7 @@ list_repo() {
     info "waiting for the git container to see ${slug} on the list of added repos (up to ${AIDC_K8S_GIT_REPOS_WAIT:-180}s)"
     if ! k8s_git_repos_wait "$ns" "$pod" "$slug"; then
         unlist_repo
-        die "the git container does not see ${slug} on the list of added repos yet (is it set up with this aidc? aidc git setup); run aidc repo add again"
+        die "the git container does not see ${slug} on the list of added repos yet (is it on this aidc version? aidc upgrade git); run aidc repo add again"
     fi
 }
 unlist_repo() {

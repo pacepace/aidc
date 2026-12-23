@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# desc: Move a session onto this aidc version's images: its proxy sidecars and dev container.
+# desc: Move what runs onto this aidc version: a session, git, mcp, broker, sync, or --all. Never aidc itself (update).
 #
 # Usage: aidc upgrade <session> [--yes]
 #
@@ -53,6 +53,8 @@ YES=0
 usage() {
     cat <<'EOF'
 aidc upgrade <session> [--yes]
+aidc upgrade --all [--yes]            everything that is behind (aidc status shows what)
+aidc upgrade git|mcp|broker|sync      one of aidc's own parts
 
 Moves <session> onto this aidc version's images: its proxy sidecars (squid,
 refresher, policy, audit; their state, taint flag included, is kept) and its dev

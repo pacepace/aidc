@@ -15,7 +15,7 @@ cat >/dev/null
         echo "aidc: then merge or rebase from origin/<branch> as usual. A repository not on this disk yet"
         echo "aidc: is added by the user (aidc repo add)."
     else
-        echo "aidc: the user fetches on the host machine (or runs aidc git setup and creates this session"
+        echo "aidc: the user fetches on the host machine (or runs aidc git start and creates this session"
         echo "aidc: again, to have the git container fetch: gh aidc fetch)."
     fi
 } >&2

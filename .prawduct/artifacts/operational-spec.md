@@ -16,3 +16,7 @@ plane. Releasing aidc is `docs/release-process.md`. This file only points there.
   Why: owner ruling 2026-12-01. A beta is for the people who chose it, and an install that
   changes line by itself, or keeps old copies around, is one its user can no longer reason
   about.
+  Exception (owner ruling 2026-12-23): the version folder the Docker MCP server runs from is kept
+  until `aidc upgrade mcp` moves the server and removes it, since removing it under the server
+  breaks it. When Docker does not say what runs, every older version is kept until the next
+  update or MCP upgrade.

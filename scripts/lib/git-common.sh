@@ -12,6 +12,23 @@
 AIDC_GIT_SESSION=git
 aidc_is_git_session() { [ "${1:-}" = "$AIDC_GIT_SESSION" ]; }
 
+# aidc_is_part <name>: whether it names one of aidc's own running parts (`aidc upgrade <part>`,
+# scripts/part-upgrade.sh). No new session may take one of these names, on either backend.
+aidc_is_part() { case "${1:-}" in "$AIDC_GIT_SESSION"|mcp|broker|sync) return 0 ;; esac; return 1; }
+
+# aidc_part_name_taken <name>: whether a session has that name all the same (made before the names
+# were kept), so that `aidc upgrade <name>` means it. --backend narrows where it looks.
+aidc_part_name_taken() {
+    ! aidc_is_git_session "$1" || return 1
+    case "${AIDC_BACKEND_FLAG:-}" in
+        docker) ;;
+        *) ! bash "${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}/k8s/session-where.sh" "$1" >/dev/null || return 0 ;;
+    esac
+    case "${AIDC_BACKEND_FLAG:-}" in kubernetes|k8s) return 1 ;; esac
+    declare -F docker_has_dev_container >/dev/null || . "$AIDC_SCRIPTS/lib/common.sh"
+    docker_has_dev_container "$1"
+}
+
 # aidc_default_backend: the backend a command uses when no --backend flag says, "docker" or
 # "kubernetes". The one rule, for `aidc create`, `aidc git` and `aidc repo` alike (and the MCP
 # server's create_backend, held to it by its tests): the --backend flag (the dispatcher passes it
@@ -80,7 +97,7 @@ aidc_rebuild_advice() {
     else
         printf '%s\n' "aidc rebuild                 # the cluster's images at the new version (a cluster user: whether they are there)"
     fi
-    printf '%s\n' "aidc upgrade <session>       # per running session"
+    printf '%s\n' "aidc upgrade --all           # then everything that runs onto it (it lists them and asks)"
 }
 
 # aidc_printable: stdin to stdout without control characters other than tab and newline (an

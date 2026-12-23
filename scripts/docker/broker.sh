@@ -22,7 +22,7 @@
 # Sessions made with no broker running keep today's ways (their own /login, or the long-lived
 # token); a session's choice is in its compose file, so restart and upgrade keep it.
 #
-# Sourced by scripts/docker/lib.sh (and through it by aidc create, aidc kill, aidc git setup and
+# Sourced by scripts/docker/lib.sh (and through it by aidc create, aidc kill, aidc git start and
 # scripts/docker/claude.sh). Sources the shared libraries itself; its functions report their own
 # failures (on stderr) and return non-zero, never die.
 

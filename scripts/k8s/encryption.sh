@@ -107,7 +107,7 @@ k8s_enc_check() {
         case "$ans" in
             no) return 0 ;;
             yes) who="$slug" ;;
-            *"not a gitctl verb"*) err "your git container is older than this aidc and cannot say whether ${slug} requires encrypted storage: run aidc git setup, then this again"; return 1 ;;
+            *"not a gitctl verb"*) err "your git container is older than this aidc and cannot say whether ${slug} requires encrypted storage: run aidc upgrade git, then this again"; return 1 ;;
             *) err "cannot tell whether ${slug} requires encrypted storage: ${ans#gitctl: refused: }"; return 1 ;;
         esac
     fi

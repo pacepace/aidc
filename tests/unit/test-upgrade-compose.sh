@@ -23,7 +23,7 @@ SCRATCH="$AIDC_ROOT/tests/scratch/upgrade-compose-unit-$$"
 PASS=0
 FAIL=0
 cleanup() { rm -rf "$SCRATCH" "$SCRATCH-bin" 2>/dev/null || true; }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH"
 # docker and kubectl are stubs first on PATH, or the test refuses to run. Their folder is beside
 # $SCRATCH, not in it: the cases count what $SCRATCH holds.
@@ -78,7 +78,7 @@ assert "sidecar images are untouched by it (aidc_set_compose_proxy_images moves 
 assert "the file keeps its 0600 mode" "[ \"\$(mode_of '$COMPOSE')\" = 600 ]"
 assert "no temp file is left behind" "[ \"\$(ls '$SCRATCH' | wc -l)\" -eq 1 ]"
 assert "rewriting to the same tag is a no-op success" \
-    "aidc_set_compose_dev_image '$COMPOSE' aidc/dev-base:v1.5.0 && grep -c 'aidc/dev-base:v1.5.0' '$COMPOSE' | grep -qx 1"
+    "aidc_set_compose_dev_image '$COMPOSE' aidc/dev-base:v1.5.0 && grep -c 'aidc/dev-base:v1.5.0' '$COMPOSE' | grep -x 1 >/dev/null"
 printf 'services:\n  dev:\n    image: something-else:1\n' > "$SCRATCH/odd.yaml"
 assert "a file with no dev-base image line fails loudly" "! aidc_set_compose_dev_image '$SCRATCH/odd.yaml' aidc/dev-base:v1.5.0"
 assert "and is left unchanged" "grep -q 'something-else:1' '$SCRATCH/odd.yaml'"

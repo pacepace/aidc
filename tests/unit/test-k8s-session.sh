@@ -14,7 +14,7 @@ AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SCRATCH="$AIDC_ROOT/tests/scratch/k8s-session-$$"
 PASS=0
 FAIL=0
-trap 'rm -rf "$SCRATCH"' EXIT INT TERM
+trap 'rm -rf "$SCRATCH"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH/bin" "$SCRATCH/home/.config/aidc"
 
 if ! command -v yq >/dev/null 2>&1; then
@@ -101,7 +101,7 @@ case "$*" in
     *"get runtimeclass"*"-o json"*) echo '{"scheduling":{"nodeSelector":{"kubernetes.io/hostname":"n1"}}}' ;;
     # Each apply its own YAML document, as each is its own request to the API server.
     *"apply -f -"*|*"create -f -"*) doc=$(cat)
-        if [ "${K_TRANSCRIPTS_APPLY_FAIL:-}" = 1 ] && printf '%s\n' "$doc" | grep -qx '  name: transcripts'; then
+        if [ "${K_TRANSCRIPTS_APPLY_FAIL:-}" = 1 ] && printf '%s\n' "$doc" | grep -x '  name: transcripts' >/dev/null; then
             echo 'Error from server (Forbidden): persistentvolumeclaims is forbidden' >&2; exit 1
         fi
         printf -- '---\n%s\n' "$doc" >> "$K_APPLIED" ;;
@@ -1129,7 +1129,7 @@ out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$HOME/code/proj" && printf 'n\n' | K_E
 assert_has "without --yes it asks, and n aborts" "aborted" "$out"
 assert_not_has "changing nothing" "patch statefulset" "$(cat "$K_LOG")"
 out=$(K_GIT=1 run upgrade git --yes --backend kubernetes)
-assert_has "the git agent is not upgraded as a session" "not a session aidc upgrade manages" "$out"
+assert_not_has "the git agent is upgraded as aidc's own part, never as a session" "patch statefulset" "$(cat "$K_LOG")"
 
 out=$(K_EXISTS=1 run refresh demo)
 assert_has "refresh runs the refresher's one-shot refresh in the proxy pod" "exec pod/demo-proxy-abc -c refresher -- /usr/local/bin/refresh.sh" "$(cat "$K_LOG")"
@@ -1257,7 +1257,7 @@ assert_eq "and nothing is applied" "" "$(cat "$K_APPLIED")"
 out=$(run create demo --backend kubernetes)
 tok=$(yq -N ea 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "dev") | .env[] | select(.name == "AIDC_GIT_TOKEN") | .value' "$K_APPLIED" | sort -u)
 assert_eq "each session gets one token of its own (64 hex), the same in both renders" yes \
-    "$(printf '%s' "$tok" | grep -Eqx '[0-9a-f]{64}' && echo yes || echo no)"
+    "$(printf '%s' "$tok" | grep -Ex '[0-9a-f]{64}' >/dev/null && echo yes || echo no)"
 out=$(run create demo --backend kubernetes)
 tok2=$(yq -N ea 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "dev") | .env[] | select(.name == "AIDC_GIT_TOKEN") | .value' "$K_APPLIED" | sort -u)
 assert_eq "and a new session a new one" yes "$([ -n "$tok2" ] && [ "$tok" != "$tok2" ] && echo yes || echo no)"

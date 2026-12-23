@@ -28,7 +28,7 @@ cleanup() {
     rm -rf "$SCRATCH" 2>/dev/null || true
     rm -f "/tmp/aidc-${N1}.yaml" "/tmp/aidc-${N2}.yaml" "/tmp/aidc-${N3}.yaml"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH/home"
 # docker and kubectl are stubs first on PATH, or the test refuses to run (the cases below write
 # their own docker stub into the same folder).
@@ -137,12 +137,12 @@ printf 'secret\n' > "$STATE/$N3.yaml"
 printf 'secret\n' > "/tmp/aidc-${N3}.yaml"
 out=$(run_kill "$N3" 2>&1); rc=$?
 assert "kill exits 0 when only the compose file is left" "[ $rc -eq 0 ]"
-assert "kill says it removed the leftover file" "printf '%s' \"\$out\" | grep -q 'removed its leftover compose file'"
+assert "kill says it removed the leftover file" "printf '%s' \"\$out\" | grep 'removed its leftover compose file' >/dev/null"
 assert "the state copy is gone" "[ ! -e '$STATE/$N3.yaml' ]"
 assert "the /tmp copy is gone" "[ ! -e /tmp/aidc-${N3}.yaml ]"
 out=$(run_kill "$N3" 2>&1); rc=$?
 assert "with nothing left, kill still fails" "[ $rc -ne 0 ]"
-assert "with nothing left, kill says no such session" "printf '%s' \"\$out\" | grep -q 'no such session'"
+assert "with nothing left, kill says no such session" "printf '%s' \"\$out\" | grep 'no such session' >/dev/null"
 
 echo "[7/7] aidc upgrade on a session whose compose file is gone"
 # docker stub: the session's containers exist; nothing else is reached before the check.
@@ -159,9 +159,9 @@ out=$(env -i PATH="$SCRATCH/bin:/usr/bin:/bin" HOME="$SCRATCH/home" \
     AIDC_HOST_HOME="$SCRATCH/home" AIDC_SCRIPTS="$AIDC_ROOT/scripts" AIDC_ROOT="$AIDC_ROOT" \
     bash "$AIDC_ROOT/scripts/cmd-upgrade.sh" "$N3" --yes 2>&1); rc=$?
 assert "upgrade refuses" "[ $rc -ne 0 ]"
-assert "it names the state path" "printf '%s' \"\$out\" | grep -qF '$STATE/$N3.yaml'"
-assert "it names the /tmp path" "printf '%s' \"\$out\" | grep -qF /tmp/aidc-${N3}.yaml"
-assert "it says to recreate" "printf '%s' \"\$out\" | grep -q 'aidc kill ${N3} && aidc create ${N3}'"
+assert "it names the state path" "printf '%s' \"\$out\" | grep -F '$STATE/$N3.yaml' >/dev/null"
+assert "it names the /tmp path" "printf '%s' \"\$out\" | grep -F /tmp/aidc-${N3}.yaml >/dev/null"
+assert "it says to recreate" "printf '%s' \"\$out\" | grep 'aidc kill ${N3} && aidc create ${N3}' >/dev/null"
 
 echo
 echo "session-compose-path: ${PASS} passed, ${FAIL} failed"

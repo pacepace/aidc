@@ -23,7 +23,7 @@ fix before any public disclosure.
 ## Supported versions
 
 Security fixes land on the latest released version only. There is no long-term-support branch;
-upgrade to the newest release (`git pull` + `aidc rebuild` + `aidc upgrade <session>`) to stay
+upgrade to the newest release (`git pull` + `aidc rebuild` + `aidc upgrade --all`) to stay
 covered.
 
 | Version | Supported |

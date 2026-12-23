@@ -633,3 +633,21 @@ Owner: "yes", to running a repo's own git hooks inside sessions after aidc's pus
 
 ## 2026-12-23 Encrypted storage: the design is agreed, its first piece starts
 Owner: "yes", to "Are you happy with the encryption design, so I can start on the first piece?", the piece being `aidc storage check`, which changes nothing, and `require_encryption`, which makes aidc refuse a repo whose storage is not encrypted. The design is `docs/design-14-encrypted-storage.md`; its AWS part still waits for a test on a real cluster.
+
+## 2026-12-23: One word per job: update, upgrade, start and stop, setup
+
+The commands had grown apart: the same job (move a running part to the installed version) was
+`aidc upgrade` for a session, `aidc git setup` for the git container and `start` for the MCP
+server, the broker and Syncthing. Agreed for the release after 2.0.0-beta.27:
+
+- `update` brings a new aidc to this machine and touches nothing that runs.
+- `upgrade` moves what runs to the version installed here: a session, git, mcp, the broker, sync,
+  or `--all` (lists what is behind, then does it after a yes). It never updates aidc itself.
+- `start` and `stop` turn a background service on and off, the git container included.
+- `setup` is for what is done once.
+- `aidc status` shows what runs an older version, and the command that mends it.
+
+The same on Docker and Kubernetes. The old spellings keep working.
+
+## 2026-12-23 An older version stays only while the Docker MCP server runs from it
+Asked whether `aidc update` may keep an old aidc version on disk while the Docker MCP server still runs from it (removed by `aidc upgrade mcp` once the server has moved; all older versions kept when Docker does not answer, until the next update or MCP upgrade), the owner: "1 yes, but update ehwn it is ready". Read as: kept only until the server can be moved, then gone. A bounded exception to 2026-12-01 "no old versions kept", which stands for everything else.

@@ -196,7 +196,7 @@ user, and the lockdown is outside the container. A marketplace given as a path i
 
 ### The git container: what a session can ask it to do (K8S-04, K8S-24)
 
-With `aidc git setup` (either backend) one trusted container per user holds the GitHub login and
+With `aidc git start` (either backend) one trusted container per user holds the GitHub login and
 pushes and opens PRs for sessions. Sessions still cannot push: they write request files, and the
 container acts on them by gitctl's fixed verbs and rules (fast-forward only, never main, master,
 develop or the default branch, merge commits only, no AI attribution in commits or PR text), in

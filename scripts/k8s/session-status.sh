@@ -25,6 +25,7 @@ if [ -z "$NAME" ]; then
     sessions=$(k8s_kubectl -n "$ns" get statefulset -l app=dev -o name --request-timeout=10s) \
         || die "the cluster did not answer; its sessions are unknown (${ns})"
     printf '\nTotal sessions: %s (in the cluster)\n' "$(printf '%s\n' "$sessions" | grep -c .)"
+    AIDC_BACKEND_FLAG=kubernetes bash "$AIDC_SCRIPTS/versions.sh"
     exit 0
 fi
 validate_session_name "$NAME"

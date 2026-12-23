@@ -13,6 +13,24 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.28] - 2026-12-23
+The twenty-eighth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0
+beta, `aidc update`, then `aidc rebuild`, then `aidc upgrade --all`, which lists what restarts and
+asks. The one rule from here: `update` changes aidc on this machine, `upgrade` what runs.
+### Added
+- **`aidc upgrade --all`** moves everything of aidc's that runs an older version onto the one
+  installed here, on this machine and in your cluster: it lists what restarts and asks, then does
+  aidc's own parts first and the sessions last. A tainted session is left.
+- **`aidc upgrade git`, `mcp`, `broker` and `sync`** move one of those parts. One that is off stays off.
+- **`aidc status`** ends with the version each session and part runs, and which are behind.
+- **`aidc git start` and `aidc git stop`**, as the other services have. `aidc git setup` still works.
+### Changed
+- `mcp`, `broker` and `sync` are no longer names a new session can take, as `git` was not.
+### Fixed
+- `aidc update` removed the older version's folder while the Docker MCP server still ran from it,
+  which then could not create sessions. That folder is kept until the server is upgraded; on
+  Homebrew, which removes it itself, `aidc update` says to run `aidc upgrade mcp`.
+
 ## [2.0.0-beta.27] - 2026-12-23
 The twenty-seventh 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0
 beta, `aidc update`, then `aidc rebuild`. On a cluster, then `aidc git setup`, and an admin runs
@@ -2552,7 +2570,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.27...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.28...HEAD
+[2.0.0-beta.28]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.27...v2.0.0-beta.28
 [2.0.0-beta.27]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.26...v2.0.0-beta.27
 [2.0.0-beta.26]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.25...v2.0.0-beta.26
 [2.0.0-beta.25]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.24...v2.0.0-beta.25

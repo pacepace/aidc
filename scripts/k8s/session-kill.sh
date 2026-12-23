@@ -35,7 +35,7 @@ k8s_require || exit 1
 # Before anything is asked or removed: the git agent holds the user's GitHub login and is
 # managed with the git container, never killed as a session.
 if k8s_is_git_session "$NAME"; then
-    die "'${NAME}' is your git agent (the git container's Claude): aidc kill does not remove it. It is managed by aidc git setup; to stop it: kubectl -n $(k8s_user_ns "$AIDC_K8S_USER") scale deployment/git --replicas=0"
+    die "'${NAME}' is your git agent (the git container's Claude): aidc kill does not remove it. aidc git stop turns it off"
 fi
 ns=$(k8s_user_ns "$AIDC_K8S_USER")
 sel="aidc/session=${NAME}"
@@ -86,9 +86,9 @@ k8s_claude_session_forget "$ns" "$NAME"
 k8s_kubectl -n "$ns" delete secret "$(k8s_claude_token_name "$NAME")" --ignore-not-found >/dev/null 2>&1 \
     || info "WARNING: ${NAME}'s Claude token Secret could not be removed: kubectl -n ${ns} delete secret $(k8s_claude_token_name "$NAME")"
 # The git container forgets the session (its token and any git mode of its own), so a mode never
-# outlives the session it was given to. Best effort: aidc git setup prunes what is left.
+# outlives the session it was given to. Best effort: aidc git start prunes what is left.
 if gpod=$(k8s_git_pod "$ns" 2>/dev/null); then
     k8s_kubectl -n "$ns" exec "$gpod" -c gitreq -- git-requests forget "$NAME" </dev/null >/dev/null 2>&1 \
-        || info "the git container did not forget ${NAME}'s git mode; aidc git setup prunes it"
+        || info "the git container did not forget ${NAME}'s git mode; aidc git start prunes it"
 fi
 info "session ${NAME} removed; its audit trail is kept in ${audit#persistentvolumeclaim/} (namespace ${ns}; aidc audit list)"

@@ -70,7 +70,7 @@ while IFS="$(printf '\t')" read -r ct_name status; do
     # The taint flag, from the policy sidecar (aidc_session_taint); one that cannot be read is "?".
     tainted="no"
     if aidc_is_git_session "$session"; then
-        # The git agent (aidc git setup): trusted, no sandbox proxy and no policy sidecar.
+        # The git agent (aidc git start): trusted, no sandbox proxy and no policy sidecar.
         tainted="-"
     else
         case "$(aidc_session_taint "$session")" in

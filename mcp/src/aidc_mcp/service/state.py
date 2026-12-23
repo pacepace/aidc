@@ -234,7 +234,7 @@ WATCHER_STATE_DIR = Path(
 )
 
 
-# Where `aidc upgrade` and `aidc git setup` mark a Docker session whose network they are making
+# Where `aidc upgrade` and `aidc git start` mark a Docker session whose network they are making
 # again on a new range (scripts/lib/common.sh, aidc_mcp_moving_mark): one file per session.
 MOVING_DIR = Path(os.environ.get("AIDC_MCP_MOVING", "/var/log/aidc-mcp/moving"))
 

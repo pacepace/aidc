@@ -54,13 +54,13 @@ unsupported() {
 }
 
 # The request folder: set when the user has a git container (on Docker, for sessions created
-# after aidc git setup), the git container's, and ready.
+# after aidc git start), the git container's, and ready.
 need_folder() {
     if [ -z "$REQ" ]; then
-        die "no git container is set up for this session, so nothing here can push or reach GitHub. On the Docker backend, push and open pull requests from your own machine, or have the user run aidc git setup and create this session again."
+        die "no git container is set up for this session, so nothing here can push or reach GitHub. On the Docker backend, push and open pull requests from your own machine, or have the user run aidc git start and create this session again."
     fi
     { [ -d "$REQ/requests" ] && [ "$(stat -c %u "$REQ" 2>/dev/null)" = "$HOLDER_UID" ]; } \
-        || die "the git container's request folder (${REQ}) is not set up, or is not the git container's: ask the user to run aidc git setup"
+        || die "the git container's request folder (${REQ}) is not set up, or is not the git container's: ask the user to run aidc git start"
 }
 
 # The working copy this session is in: REPO (the main working copy), WORKTREE (this checkout).

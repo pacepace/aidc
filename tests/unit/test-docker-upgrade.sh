@@ -14,7 +14,7 @@ SCRATCH="$AIDC_ROOT/tests/scratch/docker-upgrade-$$"
 PASS=0
 FAIL=0
 cleanup() { rm -rf "$SCRATCH"; }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH/bin" "$SCRATCH/home/.local/state/aidc/sessions" "$SCRATCH/state"
 VER=$(head -n1 "$AIDC_ROOT/VERSION" | tr '+' '_')
 
@@ -207,7 +207,7 @@ assert_eq "squid's service gains it as a new session's has it" \
     "$(yq -o=json -I=0 '{"env": (.services.squid.environment | with_entries(select(.key | test("RESOLVER")))), "sysctls": .services.squid.sysctls, "vol": (.services.squid.volumes[] | select(test("^names:"))), "names": .volumes.names.name}' "$COMPOSE")"
 tmpl=$(awk '/^  squid:$/ { s = 1; next } s && /^  [a-z]/ { exit } s' "$AIDC_ROOT/proxy/compose.yaml.template")
 assert_eq "...the same lines the template gives squid" "" \
-    "$(for l in 'AIDC_SQUID_RESOLVER: "127.0.0.1"' 'AIDC_SQUID_SELF_RESOLVER: "1"' 'net.ipv4.ip_unprivileged_port_start: "0"' '- names:/var/aidc/names'; do printf '%s\n' "$tmpl" | grep -qF -- "$l" || echo "template lacks: $l"; grep -qF -- "$l" "$COMPOSE" || echo "upgrade lacks: $l"; done)"
+    "$(for l in 'AIDC_SQUID_RESOLVER: "127.0.0.1"' 'AIDC_SQUID_SELF_RESOLVER: "1"' 'net.ipv4.ip_unprivileged_port_start: "0"' '- names:/var/aidc/names'; do printf '%s\n' "$tmpl" | grep -F -- "$l" >/dev/null || echo "template lacks: $l"; grep -qF -- "$l" "$COMPOSE" || echo "upgrade lacks: $l"; done)"
 assert_eq "...still 0600" 600 "$(stat -c %a "$COMPOSE" 2>/dev/null || stat -f %Lp "$COMPOSE")"
 assert_eq "the session's relays are told to the resolver" "db.example aidc-demo-egressx-db-example" "$(cat "$D_STATE/targets")"
 out=$(run D_PROXY_NEW=1 D_WITH_RESOLVER=1)

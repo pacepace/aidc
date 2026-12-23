@@ -12,7 +12,7 @@ AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SCRATCH="$AIDC_ROOT/tests/scratch/git-hooks-$$"
 PASS=0
 FAIL=0
-trap 'rm -rf "$SCRATCH"' EXIT INT TERM
+trap 'rm -rf "$SCRATCH"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH/hooks" "$SCRATCH/home"
 HOOK="$SCRATCH/hooks/pre-push"
 cp "$AIDC_ROOT/.devcontainer/pre-push-hook.sh" "$HOOK"; cp "$AIDC_ROOT/.devcontainer/repo-hook.sh" "$SCRATCH/hooks/repo-hook"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# aidc git setup (Docker): the user's git container on this machine (scripts/docker/lib.sh says
+# aidc git start (Docker): the user's git container on this machine (scripts/docker/lib.sh says
 # what it is made of). Idempotent: volumes, which hold the user's secrets and gitrun's copies,
 # are never recreated; the proxy and the container are recreated, so they run the current
 # image and settings (a request running then is reported to its session as interrupted).
@@ -10,7 +10,7 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/docker/lib.sh"
 
 case "${1:-}" in -h|--help) exec bash "$AIDC_SCRIPTS/cmd-git.sh" --help ;; esac
-[ $# -eq 0 ] || die "aidc git setup takes no arguments (got: $*)"
+[ $# -eq 0 ] || die "aidc git start takes no arguments (got: $*)"
 require_docker
 dk_git_settings
 disk=$(dk_git_disk)
@@ -37,7 +37,7 @@ dk_git_own_transcripts "$transcripts" || die "could not give ${transcripts} to t
 # container is recreated.
 dk_git_networks || die "could not make the git container's networks"
 [ "$(docker network inspect -f '{{.Internal}}' "$DK_GIT_NET" 2>/dev/null)" = true ] \
-    || die "${DK_GIT_NET} exists and is not internal: remove it (docker network rm ${DK_GIT_NET}) and run aidc git setup again"
+    || die "${DK_GIT_NET} exists and is not internal: remove it (docker network rm ${DK_GIT_NET}) and run aidc git start again"
 
 info "starting the git container's proxy (public addresses only)"
 docker rm -f "$DK_GIT_PROXY" >/dev/null 2>&1 || true

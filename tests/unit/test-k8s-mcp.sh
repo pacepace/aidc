@@ -13,7 +13,7 @@ AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SCRATCH="$AIDC_ROOT/tests/scratch/k8s-mcp-$$"
 PASS=0
 FAIL=0
-trap 'rm -rf "$SCRATCH"' EXIT INT TERM
+trap 'rm -rf "$SCRATCH"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH/bin" "$SCRATCH/home/.config/aidc"
 
 for t in yq jq; do
@@ -83,6 +83,9 @@ case "$*" in
     *"get deployment aidc-mcp"*"AIDC_MCP_SESSION_CREATE"*)
         [ "${K_SC_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
         printf '%s' "${K_HELD_SC:-}" ;;
+    # the Deployment's generation: an apply that changes its template raises it (K_GEN_MOVES=1)
+    *"get deployment aidc-mcp"*"metadata.generation"*)
+        if [ "${K_GEN_MOVES:-}" = 1 ] && grep -q 'aidc/image-digest' "$K_APPLIED"; then printf 8; else printf 7; fi ;;
     *"get deployment aidc-mcp"*"image-digest"*)
         [ "${K_DIGEST_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
         printf '%s' "${K_RUNNING_DIGEST:-}" ;;
@@ -275,7 +278,7 @@ assert_has "exit 0" "exit=0" "$out"
 assert_eq "every object goes in the user's namespace" "aidc-u-alice" "$(q '.metadata.namespace' | sort -u | tr -d '"')"
 secret_tok=$(q 'select(.kind == "Secret") | .stringData.token' | tr -d '"')
 assert_eq "a token is made, as the Docker server's (32 random bytes, base64url)" yes \
-    "$(printf '%s' "$secret_tok" | grep -Eq '^[A-Za-z0-9_-]{43}$' && echo yes || echo no)"
+    "$(printf '%s' "$secret_tok" | grep -E '^[A-Za-z0-9_-]{43}$' >/dev/null && echo yes || echo no)"
 assert_eq "it is a Secret (MCP-05), labelled for the user's server" \
     '{"name":"aidc-mcp-token","namespace":"aidc-u-alice","labels":{"app.kubernetes.io/managed-by":"aidc","aidc/user":"alice","app":"aidc-mcp"}}' \
     "$(q 'select(.kind == "Secret") | .metadata')"
@@ -532,7 +535,7 @@ assert_eq "on the pages' class and wildcard certificate" \
 assert_eq "labelled as the server's (stop removes it), in the user's namespace" \
     '["aidc-u-alice","aidc-mcp"]' "$(ing | jq -c '[.metadata.namespace, .metadata.labels.app]')"
 assert_eq "a name the user's admission policy lets them serve (<x>-<user>.<domain>)" yes \
-    "$(printf '%s' "$(ing | jq -r '.spec.rules[0].host')" | grep -Eq '^[a-z0-9-]+-alice[.]pages[.]example[.]org$' && echo yes || echo no)"
+    "$(printf '%s' "$(ing | jq -r '.spec.rules[0].host')" | grep -E '^[a-z0-9-]+-alice[.]pages[.]example[.]org$' >/dev/null && echo yes || echo no)"
 yq -i '.kubernetes.ingress = {"domain": "pages.example.org", "class": "web", "cluster_issuer": "letsencrypt"}' "$CFG"
 out=$(run start)
 assert_eq "with a cert-manager issuer instead: its annotation and a certificate of its own" \
@@ -840,6 +843,11 @@ out=$(K_RUNNING_DIGEST="$D2" running)
 assert_eq "no record here: the running server's digest is kept on its template, so the apply changes nothing" "\"$D2\"" \
     "$(pod_meta '.annotations["aidc/image-digest"]')"
 assert_not_has "...and it is not restarted" "rollout restart" "$(cat "$K_LOG")"
+out=$(AIDC_MCP_RECREATE=1 K_RUNNING_DIGEST="$D2" running)
+assert_has "aidc upgrade mcp, no record here: it is restarted all the same" "rollout restart deployment/aidc-mcp" "$(cat "$K_LOG")"
+assert_not_has "...and not told it keeps its image" "keeps the image it runs" "$out"
+out=$(AIDC_MCP_RECREATE=1 K_GEN_MOVES=1 K_RUNNING_DIGEST="$D2" running)
+assert_not_has "...but not twice, when the apply replaced its pod" "rollout restart" "$(cat "$K_LOG")"
 out=$(K_CP_NODES='198.51.100.1 198.51.100.2' run start)
 assert_eq "a kubeconfig address that is no control-plane node's (a load balancer, a tunnel): that address only" \
     '["192.0.2.10/32","10.43.0.1/32"]' "$(pols | tail -1)"
@@ -995,7 +1003,7 @@ out=$(K_DOCKER_OK=1 run token rotate --backend docker)
 d_new=$(cat "$DOCKER_TOKEN_FILE")
 assert_has "Docker's rotate: exit 0" "exit=0" "$out"
 assert_eq "...the Docker server's file has a new token" yes \
-    "$([ "$d_new" != "$shared" ] && printf '%s' "$d_new" | grep -Eq '^[A-Za-z0-9_-]{43}$' && echo yes || echo no)"
+    "$([ "$d_new" != "$shared" ] && printf '%s' "$d_new" | grep -E '^[A-Za-z0-9_-]{43}$' >/dev/null && echo yes || echo no)"
 assert_eq "...the cluster server's file is untouched" "$before" "$(cksum < "$TOKEN_FILE")"
 assert_not_has "...nothing in the cluster is touched" "secret" "$(cat "$K_LOG")"
 assert_has "...and it says where the new token goes" "put it in the orchestrator's entry for this server" "$out"

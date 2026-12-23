@@ -12,6 +12,11 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Fixed
+- `aidc update` on a beta still removed the version folder the Docker MCP server runs from: the
+  clean-up came from the latest release's installer, which has no such check. It is now this
+  copy's own. Updating from 2.0.0-beta.28 or older still removes it once: `aidc upgrade mcp`
+  mends that.
 
 ## [2.0.0-beta.28] - 2026-12-23
 The twenty-eighth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10). From a 2.0

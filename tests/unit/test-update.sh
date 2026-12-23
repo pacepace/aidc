@@ -201,6 +201,19 @@ prune() { # leaves the versions kept in $KEPT
 DK_MOUNT="" DK_DOWN="" prune; eq "no container uses one: only the current is kept" "aidc-3" "$KEPT"
 DK_MOUNT="$PS/aidc-2" DK_DOWN="" prune; eq "one a container runs from is kept" "aidc-2 aidc-3" "$KEPT"
 DK_MOUNT="" DK_DOWN=1 prune; eq "Docker does not answer: none is removed" "aidc-1 aidc-2 aidc-3" "$KEPT"
+DK_MOUNT="$PS/aidc-3" DK_DOWN="" prune; eq "the current one in use is kept as the current" 1 "$(said 'aidc-3 (current)')"
+# The whole path: a beta's update, whose downloaded install.sh is an older release's that removes
+# every other version. This copy's own must be the one that prunes, and it removes this copy.
+rm -rf "$PS"; mkdir -p "$PS/aidc-1.3.0" "$PS/aidc-1.2.0" "$PS/aidc-1.3.1/scripts"
+cp "$AIDC_SCRIPTS/../install.sh" "$PS/aidc-1.3.0/"; ln -sfn "$PS/aidc-1.3.1/scripts/aidc" "$PR/.local/bin/aidc"
+upd() { : > "$TMP/calls.log"; printf 'v1.3.0\n' > "$PS/aidc-1.3.0/VERSION"
+    PATH="$PR/dk:$TMP/bin:$PATH" LATEST_TAG=v1.3.1 HOME="$PR" AIDC_ROOT="$PS/aidc-1.3.0" AIDC_SCRIPTS="$AIDC_SCRIPTS" AIDC_VERSION=v1.3.0 \
+        bash "$AIDC_SCRIPTS/cmd-update.sh" > "$TMP/out.log" 2>&1; RC=$?; KEPT=$(cd "$PS" && echo *); }
+DK_MOUNT="$PS/aidc-1.3.0" DK_DOWN="" upd
+eq "aidc update keeps the version the MCP server runs from" "aidc-1.3.0 aidc-1.3.1" "$KEPT"
+DK_MOUNT="" DK_DOWN="" upd
+eq "...and with none in use removes its own old folder too, ending cleanly" "0 aidc-1.3.1" "$RC $KEPT"
+eq "...the downloaded install.sh only installs" "install.sh ;" "$(calls)"
 
 echo
 echo "-- dispatch: brew --"

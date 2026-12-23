@@ -418,6 +418,24 @@ _aidc_taint_rank() {
     esac
 }
 
+# _aidc_config_value_ok <file> <key> <value>: whether the value has the form its key takes (SEC-11).
+# Values are written into the compose file and the cluster's manifests, so one that carries a
+# quote or a line of its own could add a mount or an object there; a session can write its repo's
+# config file. Returns 1, saying which, and nothing is made. Which words a key knows is each
+# create's to say.
+_aidc_config_value_ok() {
+    local re
+    case "$2" in
+        profile|claude_mode|claude_resume|taint_response|tld_taints|share_*|egress) re='^[A-Za-z]+$' ;;
+        notify_webhook) re='^https?://[^][:space:][:cntrl:]"'"'"'\\`$<>]+$' ;;
+        *) re='^[^[:cntrl:]"'"'"'\\`$]*$' ;;
+    esac
+    [[ "$3" =~ $re ]] && return 0
+    printf '[aidc] error: %s: %s holds a value it cannot have (%s): correct it first\n' "$1" "$2" \
+        "$(printf '%s' "$3" | LC_ALL=C tr '\000-\037\177' ' ' | cut -c1-80)" >&2
+    return 1
+}
+
 # Every config key load_config reads, one row each: key|kind|class|variable.
 #   kind   scalar | list | block (a nested mapping with its own loader) | own (load_config reads
 #          it apart from the table)
@@ -572,6 +590,7 @@ load_config() {
                 scalar)
                     val=$(_aidc_yaml_scalar "$f" "$key")
                     [ -n "$val" ] || continue
+                    _aidc_config_value_ok "$f" "$key" "$val" || return 1
                     cur="${!var}"
                     if [ "$trusted" = true ] || [ "$class" = safe ] || \
                        { [ "$class" = tighten ] && _aidc_repo_tightens "$key" "$val" "$cur"; }; then
@@ -585,6 +604,7 @@ load_config() {
                 list)
                     val=$(_aidc_yaml_list "$f" "$key" || true)
                     [ -n "$val" ] || continue
+                    while IFS= read -r cur; do _aidc_config_value_ok "$f" "$key" "$cur" || return 1; done <<<"$val"
                     if [ "$trusted" = true ] || [ "$class" = safe ]; then
                         cur="${!var}"
                         printf -v "$var" '%s' "$(printf '%s\n%s' "$cur" "$val" | _aidc_dedupe_lines)"
@@ -850,10 +870,13 @@ mcp_load_settings() {
         [ "$b" = "null" ] && b=""
         [ "$p" = "null" ] && p=""
         [ "$c" = "null" ] && c=""
+    else
+        # Only without yq: this one takes the key at any depth under mcp:, a line of a multi-line
+        # text included, so it must not answer for a key yq says is not there.
+        b=$(_aidc_yaml_nested "$cfg" "mcp" "bind_address")
+        p=$(_aidc_yaml_nested "$cfg" "mcp" "port")
+        c=$(_aidc_yaml_nested "$cfg" "mcp" "session_create")
     fi
-    if [ -z "$b" ]; then b=$(_aidc_yaml_nested "$cfg" "mcp" "bind_address"); fi
-    if [ -z "$p" ]; then p=$(_aidc_yaml_nested "$cfg" "mcp" "port"); fi
-    if [ -z "$c" ]; then c=$(_aidc_yaml_nested "$cfg" "mcp" "session_create"); fi
     [ -n "$b" ] && AIDC_MCP_BIND_ADDRESS="$b"
     [ -n "$p" ] && AIDC_MCP_PORT="$p"
     [ "$c" = "true" ] && AIDC_MCP_SESSION_CREATE="true"
@@ -864,9 +887,12 @@ mcp_load_settings() {
         if _aidc_has_yq; then
             v=$(aidc_yq ".mcp.${key}" "$cfg" 2>/dev/null || printf '')
             [ "$v" = "null" ] && v=""
+        else
+            v=$(_aidc_yaml_nested "$cfg" "mcp" "$key")
         fi
-        [ -n "$v" ] || v=$(_aidc_yaml_nested "$cfg" "mcp" "$key")
         [ -n "$v" ] || continue
+        # Another user's settings are written by others: they never name a file read here (CLI-32).
+        case "${AIDC_ACT_AS:+acting}/${key}" in acting/*_file) continue ;; esac
         var="AIDC_MCP_$(printf '%s' "$key" | tr '[:lower:]' '[:upper:]')"
         printf -v "$var" '%s' "$v"
     done

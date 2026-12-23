@@ -25,7 +25,7 @@ esac
 
 [ -n "$raw" ] || have="# The settings of the aidc user ${AIDC_K8S_USER}, kept on the cluster for everyone who works as them.
 # The same settings as in your own ~/.config/aidc/config.yaml, but for what is a machine's own
-# (backend, kubernetes, storage, sync, ports) and anything that names a file.
+# (backend, kubernetes, storage, sync, ports, testament, audit_dir) and anything that names a file.
 #
 # orchestrator:
 #   callback_url: https://orchestrator.example.com
@@ -46,9 +46,9 @@ new=$(cat "$f")
 if [ -n "$raw" ] && [ "$new" = "$have" ]; then info "no change"; exit 0; fi
 json=$(aidc_yq '. // {}' -o=json -I=0 "$f" 2>/dev/null) && [ "$(printf '%s' "$json" | jq -r type 2>/dev/null)" = object ] \
     || lost "that is not YAML settings"
-bad=$(printf '%s' "$json" | jq -r '([keys[] | select(IN("backend", "kubernetes", "storage", "sync", "ports"))]
-    + [(.mcp // {}) | objects | keys[] | select(endswith("_file")) | "mcp." + .]) | join(", ")')
-[ -z "$bad" ] || lost "these are a machine's own and cannot be kept for everyone: ${bad}"
+bad=$(printf '%s' "$json" | jq -r --argjson keys "$K8S_SETTINGS_KEYS" "def settings_bad: ${K8S_SETTINGS_BAD};"'([keys[] | select(IN($keys[]) | not)]
+    + [settings_bad[] | map(tostring | @json[1:-1]) | join(".")]) | unique | join(", ")')
+[ -z "$bad" ] || lost "these cannot be kept for everyone (a machine's own, no setting aidc has, one that names a file, or text with a quote, a line break, a backslash, a backtick or a dollar sign): ${bad}"
 verb=create; [ -z "$rv" ] || verb=replace
 jq -n --arg ns "$ns" --arg name "$K8S_SETTINGS_CM" --arg rv "$rv" --rawfile cfg "$f" \
     '{apiVersion: "v1", kind: "ConfigMap", metadata: ({name: $name, namespace: $ns, labels: {"app.kubernetes.io/managed-by": "aidc"}}

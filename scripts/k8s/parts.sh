@@ -11,7 +11,11 @@ declare -F k8s_load_settings >/dev/null || . "${AIDC_SCRIPTS:?AIDC_SCRIPTS not s
 declare -F k8s_node_selector >/dev/null || . "$AIDC_SCRIPTS/k8s/manifests.sh"
 
 parts_require() { k8s_require || exit 1; }
-part_has() { :; }
+# Syncthing syncs a person's own conversations with their machines (sync.peers, this machine's):
+# never another user's, whose peers these are not (CLI-32).
+part_has() {
+    [ "$1" != sync ] || [ -z "${AIDC_ACT_AS:-}" ] || { printf "aidc sync is about your own user, not %s: aidc user use --own first" "$AIDC_ACT_AS"; return 1; }
+}
 
 # part_state <part>: RUNNING, STARTING or NOT RUNNING; returns 2, saying why on stdout, when the
 # cluster did not answer.
@@ -73,6 +77,7 @@ parts_versions() {
                 else ([$tags[] | select(. != $tag)] | first) as $old
                 | if $old == null then row($w[0]; $w[1]; $tag; "current") else row($w[0]; $w[1]; $old; "behind") end end
           end)') || { printf 'its answer could not be read'; return 2; }
+    [ -z "${AIDC_ACT_AS:-}" ] || rows=$(printf '%s\n' "$rows" | grep -v '^part|sync|' || true)
     [ -n "$rows" ] || return 0
     printf '%s\n' "$rows" | sort -u | while IFS='|' read -r a b c d; do
         case "$d" in

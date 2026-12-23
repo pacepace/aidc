@@ -22,7 +22,7 @@ GLOBAL_CFG="${HOME}/.config/aidc/config.yaml"
 PROJECT_CFG=".aidc/config.yaml"
 
 # Another aidc user's settings are kept on the cluster (CLI-32).
-if [ -n "${AIDC_ACT_AS:-}" ]; then
+if [ -n "${AIDC_ACT_AS:-}" ] && [ "${AIDC_BACKEND_FLAG:-}" != docker ]; then
     case "${1:-}" in
         global) shift; exec bash "$AIDC_SCRIPTS/k8s/config-settings.sh" "$@" ;;
         "")

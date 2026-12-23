@@ -174,6 +174,10 @@ aidc_report_repo_requests
 # Claude's folder on this machine is read for the session (its settings, a conversation to take up).
 aidc_storage_require || die "nothing was made"
 PROFILE="${PROFILE_OVERRIDE:-${AIDC_PROFILE:-multi}}"
+case "$PROFILE" in
+    python|node|go|rust|multi) ;;
+    *) die "invalid profile '$PROFILE' (must be: python|node|go|rust|multi)" ;;
+esac
 # --resume / --no-resume over claude_resume: (the dev pod's AIDC_CLAUDE_RESUME, manifests.sh).
 if [ -n "$RESUME_OVERRIDE" ]; then
     AIDC_CLAUDE_RESUME="$RESUME_OVERRIDE"

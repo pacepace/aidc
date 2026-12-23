@@ -811,13 +811,18 @@ it may and may not do.
 `~/.config/aidc/user`, else `kubernetes.user`) and exports `AIDC_ACT_AS` only when it is not this
 machine's own user; a value in the caller's environment is dropped. `k8s_act_as`
 (scripts/k8s/lib.sh) then reads that user's settings from ConfigMap `aidc-settings` in their
-namespace and writes the config the command uses: this machine's `backend`, `kubernetes`, `storage`,
-`sync` and `ports`, and everything else theirs. `aidc config global edit --user <name>` writes it at
+namespace and writes the config the command uses: theirs for the settings in `K8S_SETTINGS_KEYS`,
+this machine's for every other (the kept ones are written by others and by their MCP server's
+ServiceAccount, so none may make this machine run a program or use its owner's logins, as
+`testament.repo` would). `aidc config global edit --user <name>` writes it at
 the version it read, so two people's edits never overwrite each other.
 - `aidc mcp start`, `git start` and `claude broker start` send settings to the cluster, so they
   refuse when the user acted as keeps none, and when this machine's own config would replace kept ones.
+- A kept text may not hold a quote, a line break, a backslash, a backtick or a dollar sign: it is
+  written into manifests applied with the login of whoever ran the command (SEC-11).
 - A kept setting may not name a file (`mcp.*_file`): the file read and sent would be that of
   whoever ran the command. The edit refuses one, and one written another way is dropped.
+- `aidc upgrade` leaves their Syncthing alone: it would get this machine's `sync.peers`.
 - The MCP token's source is the Secret, not a file, since any of them may rotate it.
 - `aidc create` gives such a session neither this person's `~/.claude.json` state nor their
   long-lived Claude token.

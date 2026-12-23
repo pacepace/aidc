@@ -46,6 +46,16 @@ _k8s_cfg_json() {
 # last, they would replace each other's callback address, accounts and token (owner ruling
 # 2026-12-23). How to reach the cluster and what is in it stay this machine's `kubernetes:` block.
 K8S_SETTINGS_CM=aidc-settings
+# K8S_SETTINGS_BAD (jq): the paths in the kept settings that may not be there: a key that names a
+# file, and text with a quote, a line break or another character that could end the value it is
+# written into (a manifest applied with the login of whoever runs the command).
+K8S_SETTINGS_BAD='def bad: test("[\\x00-\\x1f\\x7f\"\\\\`$]");
+    [paths as $p | select(($p[-1] | strings | (endswith("_file") or bad)) // (getpath($p) | strings | bad) // false) | $p]'
+# What may be kept there: what aidc puts in that user's sessions and services. Every other setting
+# is a machine's own and comes from this machine's config: others write the kept ones, so none may
+# make this machine read a file, use a login of its owner's or run a program (testament.repo is
+# cloned and built here). A new setting is a machine's own until it is named here.
+K8S_SETTINGS_KEYS='["profile","claude_mode","claude_resume","taint_response","tld_taints","share_memory","share_plugins","share_scratchpad","egress","require_encryption","notify_webhook","state_actor_tlds","blocklist_additions","container_only_paths","dns_servers","networks","egress_tcp","mcp","orchestrator","git","claude_accounts","claude_account_switch"]'
 k8s_user_kubeconfig() { printf '%s/.config/aidc/users/%s.kubeconfig' "$HOME" "$1"; }
 
 # k8s_act_as: with AIDC_ACT_AS set, writes the settings the command uses (this machine's cluster,
@@ -86,17 +96,17 @@ k8s_act_as() {
             || { printf '[aidc] error: the settings of the aidc user %s are not YAML settings (ConfigMap %s in %s)\n' \
                      "$AIDC_ACT_AS" "$K8S_SETTINGS_CM" "$(k8s_user_ns "$AIDC_ACT_AS")" >&2; return 1; }
     fi
-    # A setting that names a file is dropped (aidc config global edit refuses one): others write
-    # these settings, and the file read and sent to the cluster would be this person's.
+    # What may not be kept (K8S_SETTINGS_KEYS, K8S_SETTINGS_BAD) is dropped here too:
+    # aidc config global edit refuses it, but the ConfigMap can be written without that.
     dir="${XDG_STATE_HOME:-${HOME}/.local/state}/aidc/users" f="${dir}/${AIDC_ACT_AS}.yaml"
     (umask 077 && mkdir -p "$dir") && tmp=$(umask 077 && mktemp "${f}.XXXXXX") \
         || { printf '[aidc] error: cannot write %s\n' "$f" >&2; return 1; }
-    if ! printf '%s\n%s\n' "$mine" "$theirs" | jq -s --arg u "$AIDC_ACT_AS" --arg kc "$AIDC_K8S_KUBECONFIG" --arg ctx "$AIDC_K8S_CONTEXT" '
+    if ! printf '%s\n%s\n' "$mine" "$theirs" | jq -s --argjson keys "$K8S_SETTINGS_KEYS" --arg u "$AIDC_ACT_AS" --arg kc "$AIDC_K8S_KUBECONFIG" --arg ctx "$AIDC_K8S_CONTEXT" "def settings_bad: ${K8S_SETTINGS_BAD};"'
             .[0] as $m | .[1] as $t
-            | ($t | del(.backend, .kubernetes, .storage, .sync, .ports)
-                  | if (.mcp | type) == "object" then .mcp |= with_entries(select(.key | endswith("_file") | not)) else . end)
-            + ({backend: $m.backend, storage: $m.storage, sync: $m.sync, ports: $m.ports,
-                require_encryption: (if $m.require_encryption == true then true else $t.require_encryption end),
+            | ($m | with_entries(select(.key | IN($keys[]) | not)))
+            + ($t | with_entries(select(.key | IN($keys[])))
+                  | delpaths(settings_bad))
+            + ({require_encryption: (if $m.require_encryption == true then true else $t.require_encryption end),
                 kubernetes: ($m.kubernetes | del(.git_mode, .git_storage_warn)
                     | .user = $u | .kubeconfig = $kc | .context = $ctx)}
                | with_entries(select(.value != null)))' | yq -p=json -P '.' > "$tmp"; then

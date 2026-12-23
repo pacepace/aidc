@@ -341,6 +341,17 @@ egress_tcp:
   - db.example:5432
 '
 
+# SEC-11: a value has the form its key takes, or nothing is loaded (both parsers).
+for bad in "claude_mode: 'a\"b'" "profile: 'x y'" "taint_response: 'freeze}'" "notify_webhook: 'https://x/\$(id)'" \
+        "notify_webhook: 'file:///etc/passwd'" "container_only_paths: ['a\"b']"; do
+    eq "refused: ${bad}" "" "$(trust_load "$bad" true loaded)"
+done
+eq "ordinary values load" "plan https://hooks.example/a?b=c&d=e **/node_modules" \
+    "$(trust_load 'claude_mode: plan
+notify_webhook: https://hooks.example/a?b=c&d=e
+container_only_paths: ["**/node_modules"]
+' true '$AIDC_CLAUDE_MODE $AIDC_NOTIFY_WEBHOOK $AIDC_CONTAINER_ONLY_PATHS')"
+
 eq "a repo cannot turn egress direct" "proxied" \
     "$(trust_load "$REPO_WIDEN" false '$AIDC_EGRESS')"
 eq "nor move the audit dir" "/operator/audit" \

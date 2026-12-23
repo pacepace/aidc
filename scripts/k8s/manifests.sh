@@ -2036,6 +2036,14 @@ k8s_mcp_config() {
         printf '[aidc] error: no config to give the MCP server\n' >&2
         return 1
     fi
+    # Another user's server (CLI-32) is not told what is this machine's own.
+    if [ -n "${AIDC_ACT_AS:-}" ]; then
+        yq -o=json '.' "$cfg" | jq --argjson keys "$K8S_SETTINGS_KEYS" \
+            'with_entries(select(.key == "kubernetes" or (.key | IN($keys[])))) | .backend = "kubernetes"
+             | del(.kubernetes.kubeconfig, .kubernetes.context)' | yq -p=json -P '.' \
+            || { printf '[aidc] error: cannot read %s\n' "$cfg" >&2; return 1; }
+        return 0
+    fi
     AIDC_K8S_USER="$AIDC_K8S_USER" yq '.backend = "kubernetes"
         | .kubernetes.user = strenv(AIDC_K8S_USER)
         | del(.kubernetes.kubeconfig) | del(.kubernetes.context) | del(.ports)' "$cfg" \

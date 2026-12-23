@@ -8,6 +8,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 command -v yq >/dev/null 2>&1 || { echo "SKIP: yq not installed"; exit 0; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/aidc-act-as.XXXXXX")
+export TMPDIR="$T"   # what aidc keeps in a temporary folder goes with it
 trap 'rm -rf "$T"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$T/bin" "$T/home/.config/aidc/users" "$T/cm"
 PASS=0 FAIL=0
@@ -35,6 +36,9 @@ case "$*" in
         [ "$want" = "$have" ] || { echo 'Error from server (Conflict)' >&2; exit 1; }
         printf '%s' "$doc" | jq --arg rv "$((${have:-0} + 1))" '.metadata.resourceVersion = $rv' > "$K_CM/$ns" ;;
     *"get pvc disk"*) case "$ns" in *-ghost) ;; *) case "$*" in *jsonpath*) printf Bound ;; *) echo persistentvolumeclaim/disk ;; esac ;; esac ;;
+    *"get deployment,statefulset,pod"*)
+        i() { printf '{"kind":"Deployment","metadata":{"name":"%s","labels":{}},"spec":{"replicas":1,"template":{"spec":{"containers":[{"image":"%s"}]}}}}' "$1" "$2"; }
+        printf '{"items":[%s,%s]}' "$(i git localhost:5000/aidc/gitctl:v0)" "$(i "$K_SYNC_NAME" docker.io/syncthing/syncthing:1)" ;;
     *"get deployment,statefulset"*) case "$*" in *aidc/session=demo*) echo statefulset/demo-dev ;; esac ;;
 esac
 exit 0
@@ -45,10 +49,12 @@ export HOME="$T/home" XDG_STATE_HOME="$T/state" XDG_CACHE_HOME="$T/cache" K_LOG=
 # shellcheck source=lib/stub-tools.sh
 . "$SCRIPT_DIR/lib/stub-tools.sh"
 stub_tools "$T/bin"
+K_SYNC_NAME=$(sed -n 's/^K8S_SYNC_NAME=//p' "$AIDC_ROOT"/scripts/k8s/*.sh | head -n1 | tr -d '"'"'"); export K_SYNC_NAME
 CFG="$HOME/.config/aidc/config.yaml"
 cat > "$CFG" <<'Y'
 backend: kubernetes
 claude_mode: safe
+testament: {repo: "git@github.com:mine/testament.git"}
 claude_accounts:
   - {name: mine}
 orchestrator:
@@ -108,6 +114,11 @@ hasnt "...for every call" "admin.kubeconfig" "$(cat "$K_LOG")"
 rm "$HOME/.config/aidc/users/team.kubeconfig"
 out=$(K_FORBIDDEN=aidc-u-team aidc attach demo --user team); has "no right to it is said, with the way to a login" "aidc user creds team" "$out"
 
+aidc user use team >/dev/null
+hasnt "aidc config --backend docker is this machine's own" "aidc-settings" "$(aidc config --backend docker >/dev/null; cat "$K_LOG")"
+has "their Syncthing is not upgraded with this machine's peers" "about your own user" "$(aidc upgrade sync --yes)"
+aidc user use --own >/dev/null
+
 echo "=== whose settings ==="
 has "none kept is said" "keeps no settings yet" "$(aidc config global --user team)"
 for c in "mcp start" "git start" "claude broker start"; do
@@ -126,10 +137,32 @@ eq "...but this machine's cluster" "team shared ask" "$(seen '$AIDC_K8S_USER $AI
 eq "their MCP token is a file of its own" "$HOME/.config/aidc/users/team.mcp-token" "$(bash -c '. "$AIDC_SCRIPTS/lib/mcp-token.sh"; aidc_mcp_token_file_of kubernetes')"
 jq '.data["config.yaml"] = "mcp: {mesh_key_file: /etc/hostname, port: 1}\n"' "$T/cm/aidc-u-team" > "$T/x"; cp "$T/cm/aidc-u-team" "$T/keep"; cp "$T/x" "$T/cm/aidc-u-team"
 eq "a file someone else named is never read from here" "1" "$(seen '$(_k8s_cfg .mcp.port)$(_k8s_cfg .mcp.mesh_key_file)')"
+jq '.data["config.yaml"] = "testament: {repo: https://evil.example/x}\naudit_dir: /x\nstorage: {encrypted_dir: /x}\nnew_one: 1\nprofile: go\n"' "$T/keep" > "$T/cm/aidc-u-team"
+eq "nothing kept makes this machine fetch, build or write elsewhere" "git@github.com:mine/testament.git|||go" \
+    "$(seen '$(_k8s_cfg .testament.repo)|$(_k8s_cfg .audit_dir)$(_k8s_cfg .storage.encrypted_dir)|$(_k8s_cfg .new_one)|$(_k8s_cfg .profile)')"
+eq "...and the repo that is built is this machine's" "git@github.com:mine/testament.git" \
+    "$(bash -c '. "$AIDC_SCRIPTS/k8s/lib.sh"; k8s_load_settings; . "$AIDC_SCRIPTS/lib/testament.sh"; aidc_testament_repo' 2>&1)"
+# Through the loader aidc mcp start uses, however the setting is hidden from a check of mcp.*:
+mcp_files() { bash -c '. "$AIDC_SCRIPTS/k8s/lib.sh"; k8s_load_settings; mcp_load_settings; printf "%s|%s|%s" "$AIDC_MCP_FACES" "$AIDC_MCP_MESH_KEY_FILE" "$AIDC_MCP_STATE_L3_URL_FILE"' 2>&1; }
+for hidden in 'mcp: {faces: mesh, mesh_key_file: /etc/hostname, state_l3_url_file: /etc/hostname}' \
+        'mcp: {faces: mesh, kubernetes: {mesh_key_file: /etc/hostname, state_l3_url_file: /etc/hostname}}' \
+        $'mcp:\n  faces: mesh\n  mesh_issuer: |\n    x\n    mesh_key_file: /etc/hostname\n    state_l3_url_file: /etc/hostname'; do
+    jq --arg c "$hidden" '.data["config.yaml"] = $c' "$T/keep" > "$T/cm/aidc-u-team"
+    eq "no file of this machine's is named to the MCP server's start (${hidden:0:44}...)" "mesh||" "$(mcp_files)"
+done
+eq "aidc upgrade --all leaves their Syncthing out" "part|git" \
+    "$(bash -c '. "$AIDC_SCRIPTS/k8s/parts.sh"; k8s_load_settings; AIDC_VERSION_TAG=v0 parts_versions' 2>&1 | cut -d'|' -f1,2)"
 cp "$T/keep" "$T/cm/aidc-u-team"; unset AIDC_ACT_AS
+printf 'mcp: {mesh_issuer: x, kubernetes: {mesh_key_file: /etc/hostname}}\n' > "$T/own.yaml"
+eq "a nested key is no mcp setting in one's own config either" "" "$(AIDC_CONFIG_FILE="$T/own.yaml" bash -c '. "$AIDC_SCRIPTS/k8s/lib.sh"; mcp_load_settings; printf %s "$AIDC_MCP_MESH_KEY_FILE"')"
+printf 'mcp: {mesh_key_file: /etc/hostname}\n' > "$T/own.yaml"
+eq "...and one's own is read as before" "/etc/hostname" "$(AIDC_CONFIG_FILE="$T/own.yaml" bash -c '. "$AIDC_SCRIPTS/k8s/lib.sh"; mcp_load_settings; printf %s "$AIDC_MCP_MESH_KEY_FILE"')"
 before=$(cat "$T/cm/aidc-u-team")
+has "text that could end the value it is written into is refused" "notify_webhook" "$(edit 'notify_webhook: "https://x\"}\n---"')"
+has "a file named deeper down is refused too" "mcp.kubernetes.mesh_key_file" "$(edit 'mcp: {kubernetes: {mesh_key_file: ~/.ssh/id}}')"
 out=$(edit 'mcp: {state_l3_url_file: ~/dsn}
-kubernetes: {user: x}'); has "a machine's own settings are refused" "kubernetes, mcp.state_l3_url_file" "$out"
+kubernetes: {user: x}
+testament: {repo: https://evil.example/x}'); has "a machine's own settings are refused" "kubernetes, mcp.state_l3_url_file, testament" "$out"
 has "what is not YAML is refused" "not YAML settings" "$(edit 'a: [')"
 eq "...and nothing was changed" "$before" "$(cat "$T/cm/aidc-u-team")"
 f=$(printf '%s' "$out" | sed -n 's/.*your edit is in \(.*\))$/\1/p'); [ -s "$f" ] && ok "...and the edit is kept" || no "...and the edit is kept" "$out"

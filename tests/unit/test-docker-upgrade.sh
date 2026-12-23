@@ -183,6 +183,7 @@ run() {
 
 echo "=== a session on an older version: proxy sidecars first, then the dev container ==="
 out=$(run D_WITH_RESOLVER=1)
+assert_has "it says the inner Docker's images and volumes go" "images and volumes are DELETED" "$out"
 assert_has "exit 0" "exit=0" "$out"
 assert_eq "the stale sidecars are recreated in one call, before the dev container" \
     "up -d --force-recreate --no-deps squid refresher policy audit|up -d --force-recreate --no-deps dev" \

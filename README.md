@@ -1298,8 +1298,8 @@ aidc user use --own
 
 A shared user's settings (`orchestrator`, `mcp`, `git`, `claude_accounts` and the rest) are kept in
 that user's namespace for everyone who works as them, so nobody's own config replaces them. What
-belongs to a machine stays in your own config: `backend`, `kubernetes`, `storage`, `sync` and
-`ports`. A session made for another user gets none of your own Claude state or login token, and
+belongs to a machine stays in your own config: `backend`, `kubernetes`, `storage`, `sync`, `ports`,
+`testament` and `audit_dir`. A session made for another user gets none of your own Claude state or login token, and
 `aidc sync` and `aidc storage` stay about you. Docker has no users.
 
 **testament** (optional): when your config names its repo, sessions on both backends come with

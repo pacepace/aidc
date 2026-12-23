@@ -18,6 +18,9 @@ sessions (owner rulings 2026-12-23).
   cluster (`aidc config global edit --user <name>`).
 - `aidc upgrade` and `aidc restart` say that a cluster session's inner Docker images and volumes
   are deleted; they said only that its containers stop.
+- Security (`_aidc_config_value_ok`, SEC-11): config values are checked before they are written into
+  the compose file or a manifest. `claude_mode`, `claude_resume` and `profile` in a repo's own
+  `.aidc/config.yaml`, which a session can edit, could carry extra lines into either.
 
 ## Consumer note
 

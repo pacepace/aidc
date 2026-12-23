@@ -181,6 +181,13 @@ if [ "$SUBCOMMAND" = upgrade ]; then
     fi
 fi
 
+# `aidc attach --share demo` is `aidc attach demo --share`: the name comes first below.
+if [ "$SUBCOMMAND" = attach ]; then
+    names=() switches=()
+    for a in "$@"; do case "$a" in -*) switches+=("$a") ;; *) names+=("$a") ;; esac; done
+    set -- ${names[@]+"${names[@]}"} ${switches[@]+"${switches[@]}"}
+fi
+
 # A verb that names a session, with -h or --help anywhere on its line, prints its help and
 # nothing else: no session is looked up, no backend asked, and nothing named runs (`aidc kill
 # demo --help` must not kill demo). With --backend it is that backend's help; without, the

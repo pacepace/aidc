@@ -1371,6 +1371,12 @@ assert_has "the cluster row names the session" "demo" "$out"
 : > "$K_LOG"; K_EXISTS=1 run attach demo --backend kubernetes >/dev/null
 assert_has "attach runs tmux as the session user in the dev container" \
     "exec -it demo-dev-0 -c dev -- sudo -u vscode -H env" "$(cat "$K_LOG")"
+assert_has "...asking first who is there (tests/unit/test-attach.sh)" "aidc-attach ask aidc attach demo" "$(cat "$K_LOG")"
+: > "$K_LOG"; K_EXISTS=1 run attach --share demo >/dev/null
+assert_has "a switch may come before the name, and reaches the container" "aidc-attach share aidc attach demo" "$(cat "$K_LOG")"
+: > "$K_LOG"; out=$(K_EXISTS=1 run attach demo --share --take-over)
+assert_has "two switches are refused" "give one of --share, --watch and --take-over" "$out"
+assert_not_has "...opening nothing" "exec -it" "$(cat "$K_LOG")"
 out=$(K_EXISTS=1 run status demo)
 assert_has "status names the repo" "repo:     /home/alice/code/proj" "$out"
 assert_has "status says the session is clean" "taint:    clean" "$out"

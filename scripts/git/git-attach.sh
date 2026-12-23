@@ -7,7 +7,10 @@ set -euo pipefail
 : "${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}"
 # shellcheck source=backend.sh
 . "$AIDC_SCRIPTS/git/backend.sh"
-[ $# -eq 0 ] || die "aidc git attach takes no arguments (got: $*)"
+# shellcheck source=../lib/attach.sh
+. "$AIDC_SCRIPTS/lib/attach.sh"
+aidc_attach_args "$@"
+[ -z "$ATTACH_NAME" ] || die "aidc git attach takes no session name (got: ${ATTACH_NAME})"
 gb_require
 gb_target
-gb_exec_tty tmux attach -d -t main
+gb_exec_tty "${AIDC_ATTACH_CMD[@]}" "$ATTACH_MODE" "aidc git attach"

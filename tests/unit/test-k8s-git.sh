@@ -430,7 +430,8 @@ assert_eq "an unknown subcommand exits 2" "2" "$rc"
 echo "=== aidc git attach ==="
 out=$(run git attach)
 assert_has "attach opens the running pod's tmux as the container's own user, with the caller's terminal" \
-    "--context lab -n aidc-u-alice exec -it git-7d9f-abc -c git -- env TERM=xterm-test tmux attach -d -t main" "$(cat "$K_LOG")"
+    "--context lab -n aidc-u-alice exec -it git-7d9f-abc -c git -- env TERM=xterm-test sh -c" "$(cat "$K_LOG")"
+assert_has "...asking first who is there" "aidc-attach ask aidc git attach" "$(cat "$K_LOG")"
 assert_not_has "it never attaches to a pod that is being replaced" "git-old" "$(grep ' exec ' "$K_LOG")"
 out=$(K_NO_POD=1 run git attach)
 assert_has "no running container: says to set it up" "run \`aidc git start\`" "$out"
@@ -440,7 +441,7 @@ assert_has "a cluster that does not answer is said so" "the cluster did not answ
 
 out=$(run attach git --backend kubernetes)
 assert_has "aidc attach git is the same as aidc git attach" \
-    "exec -it git-7d9f-abc -c git -- env TERM=xterm-test tmux attach -d -t main" "$(cat "$K_LOG")"
+    "exec -it git-7d9f-abc -c git -- env TERM=xterm-test sh -c" "$(cat "$K_LOG")"
 
 echo "=== aidc git mode: a session's own git mode ==="
 out=$(run git mode)

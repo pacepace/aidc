@@ -703,9 +703,9 @@ K8S_GIT_HOLDER_UID=2003
 K8S_GIT_SESSION="$AIDC_GIT_SESSION"
 k8s_is_git_session() { aidc_is_git_session "$@"; }
 
-# k8s_git_attach: the git agent's tmux (its Claude in window "claude", a shell beside it), as
-# the git user: the container runs as that user, so `kubectl exec` reaches its tmux socket.
-# `aidc attach git` and `aidc git attach` both come here.
+# k8s_git_attach COMMAND...: COMMAND (lib/attach.sh) on the git agent's tmux (its Claude in
+# window "claude", a shell beside it), as the git user: the container runs as that user, so `kubectl exec` reaches its tmux socket.
+# `aidc attach git` comes here.
 k8s_git_attach() {
     local ns pod rc=0
     ns=$(k8s_user_ns "$AIDC_K8S_USER")
@@ -715,7 +715,7 @@ k8s_git_attach() {
         1) die "no running git container in ${ns}: run \`aidc git start\`" ;;
         *) die "cannot reach the git container: the cluster did not answer: ${pod#unknown }" ;;
     esac
-    k8s_kubectl -n "$ns" exec -it "$pod" -c git -- env TERM="${TERM:-xterm-256color}" tmux attach -d -t main
+    k8s_kubectl -n "$ns" exec -it "$pod" -c git -- env TERM="${TERM:-xterm-256color}" "$@"
 }
 
 # k8s_repo_state <namespace> <git-pod> <cluster-path>: what is at the path, asked of the git

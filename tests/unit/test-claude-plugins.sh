@@ -98,6 +98,11 @@ check "...each of its plugins named as not running, with the reason" "yes yes" \
 printf '#!/bin/sh\nsleep 5\n' > "$SCRATCH/slow"; chmod +x "$SCRATCH/slow"
 out=$(AIDC_PLUGIN_TIMEOUT=1 aidc_install_enabled_plugins "$SCRATCH/slow" "$CFG" "$REPO" 2>&1)
 check "one that never answers is given up on, saying so" yes "$(has 'no answer in 1s' "$out")"
+fresh; mkdir "$CFG/plugins"; echo '{"guard":{}}' > "$CFG/plugins/known_marketplaces.json"
+printf '{"enabledPlugins":{"g@guard":true},%s}' "$MARKET" > "$REPO/.claude/settings.json"
+printf '#!/bin/sh\necho "$*" >> "$LOG"\nsleep 5\n' > "$SCRATCH/slow"
+AIDC_PLUGIN_TIMEOUT=1 aidc_install_enabled_plugins "$SCRATCH/slow" "$CFG" "$REPO" >/dev/null 2>&1
+check "...an install too: its marketplace is not added again for that" "plugin install g@guard --scope user" "$(cat "$LOG")"
 fresh; printf '{"enabledPlugins":{"s@claude-plugins-official":true}}' > "$CFG/settings.json"
 go >/dev/null
 check "Anthropic's marketplace needs no declaring" yes "$(has 'marketplace add anthropics/claude-plugins-official' "$(cat "$LOG")")"

@@ -99,8 +99,9 @@ aidc_install_enabled_plugins() {
         why=$(_aidc_plugin_run "$claude" install "$id" --scope user) && continue
         # A marketplace this session has had for a while: Claude ignores one whose recorded source
         # is not what the settings give now (another ref, say), answering "not found" for its
-        # plugins. Added again from the settings' source, it replaces the old one (2.1.356).
-        if [ -z "${added[$market]:-}" ]; then
+        # plugins. Added again from the settings' source, it replaces the old one (2.1.356). Not after
+        # no answer at all: that is the network, and trying on would only hold Claude's start up.
+        if [ -z "${added[$market]:-}" ] && [ "${why#no answer in }" = "$why" ]; then
             added[$market]=1
             src=$(_aidc_marketplace_source "$merged" "$market")
             if [ -n "$src" ]; then

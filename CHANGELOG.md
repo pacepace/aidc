@@ -12,6 +12,13 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Changed
+- **A repo's own git hooks run in its sessions.** aidc's push check had turned every repo's
+  `.git/hooks` off, so a pre-commit check never ran there, nor a test origin's `pre-receive`.
+  They now run as they do on your machine, the repo's `pre-push` after aidc's check. A check
+  that fails in the container (on Docker, one naming a tool only your machine has) now stops the
+  commit there; `git commit --no-verify` skips it. Four rare hooks are left out: `push-to-checkout`,
+  `proc-receive`, `reference-transaction` and `post-index-change`.
 ### Fixed
 - **A plugin installs in a session that has had its marketplace for a while.** Claude ignores a
   marketplace recorded from another source than the settings give now (another ref, say), so the

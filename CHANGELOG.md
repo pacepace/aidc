@@ -20,7 +20,8 @@ Each release also has full notes on the [GitHub releases page](https://github.co
   longer "running" with the columns after it shifted.
 - **An audit trail of a tainted Docker session that was never closed is not taken for a finished one.**
   Its taint time was read as its kill time, so with Docker down `aidc audit trim` could remove it.
-- **After `aidc user move`, `aidc audit list` still shows when each trail began**, not when it was moved.
+- **After `aidc user move`, `aidc audit list` still shows when each trail began**, not when it was moved, and
+  `aidc audit trim --older-than` goes by that.
 - **`aidc user move` and `aidc storage lock` say, before they stop a session, that the images and
   volumes of its own Docker are deleted**, as `aidc upgrade` does.
 

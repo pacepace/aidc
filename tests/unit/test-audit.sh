@@ -229,7 +229,7 @@ fi
 #   run-audit-20260101000000    named by a running session's StatefulSet
 #   mnt-audit-20260101000000    mounted by a pod
 #   old-audit-20260101000000    killed before sizes were recorded, volume pv-old; its claim made again since
-# and the cluster a released volume pv-orphan, whose claim orph-audit-20260101000000 is gone.
+# and the cluster a released volume pv-orphan, whose claim orph-audit-20251111000000 is gone.
 #   K_DOWN=1      the cluster does not answer
 #   K_NO_PV=1     volumes cannot be read
 #   K_STUCK=1     the provisioner never deletes a volume
@@ -256,7 +256,7 @@ case "$*" in
     *"get pod"*"jsonpath"*) printf 'run-home\nmnt-audit-20260101000000\n' ;;
     *"get pv -o json"*) [ "${K_NO_PV:-}" = 1 ] && { echo 'forbidden' >&2; exit 1; }
         printf '{"items":[%s,%s,%s]}' "$(pv pv-demo Retain Bound demo-audit-20260101000000)" \
-            "$(pv pv-orphan Retain Released orph-audit-20260101000000)" \
+            "$(pv pv-orphan Retain Released orph-audit-20251111000000)" \
             "$(pv pv-other Retain Released someone-elses-claim)" ;;
     *"get pvc demo-audit-20260101000000 -o jsonpath"*) printf 'pv-demo' ;;
     *"get pvc old-audit-20260101000000 -o jsonpath"*) printf 'pv-old' ;;
@@ -296,6 +296,8 @@ assert_eq "...from when it began, though its claim was made again since (aidc us
     "$(printf '%s\n' "$out" | awk '$1 == "old-audit-20260101000000" { print $3 }')"
 assert_eq "a released audit volume whose claim is gone is listed" "released" \
     "$(printf '%s\n' "$out" | awk '$1 == "pv-orphan" { print $(NF-1) }')"
+assert_eq "...from when it began, by its claim's name" "2025-11-11" \
+    "$(printf '%s\n' "$out" | awk '$1 == "pv-orphan" { print $3 }')"
 assert_not_has "a released volume that is not an audit trail is not" "pv-other" "$out"
 assert_has "the total counts what aidc kill measured, and says what it could not" \
     "kubernetes: 5 trails, 2 MB in the cluster (4 of unknown size" "$out"

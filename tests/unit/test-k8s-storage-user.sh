@@ -103,7 +103,9 @@ ok "run again, it makes nothing" "0 $REC" "$RC $(cat "$DS/key")"
 echo "=== lock and unlock ==="
 st "" lock
 ok "not without a yes" "1 open 2 0 1" "$RC $(is) $(work)"
+has "it says a session's own Docker is deleted" "own Docker are DELETED" "$OUT"
 st "" lock --yes
+has "...with --yes too, before anything stops" "own Docker are DELETED" "$(printf '%s\n' "$OUT" | sed '/stopping what uses/,$d')"
 ok "locked, everything stopped" "0 locked 0 0 0" "$RC $(is) $(work)"
 st "" lock --yes
 has "once is enough" "already locked" "$OUT"

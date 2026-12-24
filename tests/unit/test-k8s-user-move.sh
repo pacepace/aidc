@@ -81,7 +81,9 @@ D="$SCRATCH/one"; cluster "$D"
 out=$(move "$D")
 has "nothing without a yes" "--yes says yes" "$out"
 ok "...and nothing touched" "null" "$(at "$D" .changes)"
+has "before that, it says a session's own Docker is deleted" "own Docker are DELETED" "$out"
 out=$(move "$D" --yes); ok "done" 0 "$?"
+has "...with --yes too, before anything stops" "own Docker are DELETED" "$(printf '%s\n' "$out" | sed '/stopping what uses/,$d')"
 ok "everything is on encrypted storage, the same, and running" good "$(good "$D")"
 has "the old volumes are named" "move alice --delete-old" "$out"
 N=$(at "$D" .changes)

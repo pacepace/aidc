@@ -71,7 +71,8 @@ is not in the 3tears repo, so what it supports is unknown here.
 - **23 tools** in `mcp/published-tools.json`: session create, list, status, exec, invoke (blocking
   and async), send, watch, unwatch, resend, interrupt, queue cancel, transcript, the read-only
   repo and file tools, `file_put`, `audit_get`, `session_mcp_set`. `session_kill` and
-  `session_run` are deliberately not offered.
+  `session_run` are deliberately not offered (since then `session_end` and `session_send_status`
+  were added, MCP-48 and MCP-49).
 - **5 resources** (`aidc://sessions`, `aidc://config`, per-session status and audit files).
 - **Out-of-band delivery:** a finished turn is POSTed to the orchestrator's callback URL with
   retry and dead letters, exactly once (MCP-17/18/19), from per-session transcript watchers; a

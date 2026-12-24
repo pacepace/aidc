@@ -25,6 +25,12 @@ sessions (owner rulings 2026-12-23).
   turns is dropped) now holds the new one.
 - Chunk 07 (`request_key`, the `request_keys` table, `session_send_status`, MCP-49): a send repeated
   with its key runs nothing and says what became of the first.
+- Chunk 08 (`session_end`, `service/ending.py`, `service/made.py`, the `made_sessions` table,
+  `gitctl/git-read.sh`, MCP-48): an orchestrator ends a session it made, and reads its branches
+  afterwards through the git container. `file_get`, `file_list` and `file_search` take a `ref`.
+- Security (`gitctl_agent_git`): the git container's git fetches nothing from a remote a working copy
+  names; a copy's own `protocol.ext.allow` outranked `protocol.allow=never`, so a missing object in a
+  partial clone ran the remote's command there.
 - `aidc upgrade` and `aidc restart` say that a cluster session's inner Docker images and volumes
   are deleted; they said only that its containers stop.
 - Security (`_aidc_config_value_ok`, SEC-11): config values are checked before they are written into

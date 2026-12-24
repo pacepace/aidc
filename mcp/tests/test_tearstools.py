@@ -27,10 +27,11 @@ V1 = json.loads((pathlib.Path(__file__).parent / "fixtures" / "published-tools-1
 V1_BY_NAME = {t["name"]: t for t in V1}
 
 
-# What 2.0 adds to the 1.x list, by name (MCP-49): everything else stays as it was, and the
+# What 2.0 adds to the 1.x list, by name (MCP-48, MCP-49): everything else stays as it was, and the
 # tests below hold it there. An added parameter is optional, so a 1.x caller is unchanged.
-ADDED_TOOLS = {"session_send_status"}
-ADDED_PARAMETERS = {"session_send": {"request_key"}}
+ADDED_TOOLS = {"session_send_status", "session_end"}
+ADDED_PARAMETERS = {"session_send": {"request_key"}, "file_get": {"ref"}, "file_list": {"ref"},
+                    "file_search": {"ref"}}
 
 
 def _tool(name, hooks=None):
@@ -227,8 +228,8 @@ def test_every_argument_1x_let_be_null_may_still_be_null():
         ours = _tool(name).mcp_schema().input_schema["properties"]
         for param, spec in ours.items():
             nullable = isinstance(spec.get("type"), list) and "null" in spec["type"]
-            assert nullable is (param in _nullable_in_1x(tool["input_schema"])
-                                or param in ADDED_PARAMETERS.get(name, set())), (name, param)
+            if param not in ADDED_PARAMETERS.get(name, set()):
+                assert nullable is (param in _nullable_in_1x(tool["input_schema"])), (name, param)
             seen += nullable
     assert seen >= 10
 

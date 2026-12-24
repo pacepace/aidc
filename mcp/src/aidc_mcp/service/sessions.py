@@ -22,6 +22,7 @@ from aidc_mcp.service import common as com
 from aidc_mcp.service import config as orc
 from aidc_mcp.service import delivery as dlv
 from aidc_mcp.service import invoke as inv
+from aidc_mcp.service import made
 from aidc_mcp.service import repos as rps
 from aidc_mcp.service import sending as snd
 from aidc_mcp.service import state as ss
@@ -202,10 +203,12 @@ async def create_session(
         "is ready":                    "ready",
         "waiting for":                 "wait",
     }
+    before, was = await tn.session_instance(name)
     if progress is not None:
         result = await com.run_cli_streaming(args, progress, phases)
     else:
         result = com.run_cli(args, timeout=CREATE_TIMEOUT_S[_create_backend_of(args)])
+    await _record_made(name, before, was, created=result["exit"] == 0)
     if result["exit"] != 0:
         return com.envelope_err(result["stderr"] or result["stdout"] or "create failed", result,
                                 code="cli_failed")
@@ -217,6 +220,18 @@ async def create_session(
         created["mcp"] = await hand_session_mcp(name, mcp_server, mcp_path, mcp_bearer)
     com.session_changed(name)
     return com.envelope_ok(created)
+
+
+async def _record_made(name: str, before: str, was: str, *, created: bool) -> None:
+    """Record that this create made the session, so session_end may remove it (MCP-48): it is
+    there now and was not before, or was another one. A create that failed after making it
+    counts, or nothing but a person could remove what it left."""
+    state, instance = await tn.session_instance(name)
+    if state == tn.SESSION_EXISTS and instance and (
+            before == tn.SESSION_GONE or (before == tn.SESSION_EXISTS and was != instance)):
+        made.record(name, instance)
+    elif created:
+        audit.log_event("session_made_unrecorded", session=name, before=before, state=state)
 
 
 async def create(

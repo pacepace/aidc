@@ -127,6 +127,8 @@ TABLES: dict[str, TableSchema] = {
     "reply_openers": _documents("reply_openers", "session", "conversation_id"),
     # a send's request_key and what became of its prompt, one row per key (MCP-49)
     "request_keys": _documents("request_keys", "session"),
+    # the sessions session_create made, and what session_end left of one (MCP-48)
+    "made_sessions": _documents("made_sessions", "session"),
     "dead_letters": TableSchema(
         name="dead_letters", primary_key="id",
         columns=[Column("id", UUID_TYPE), Column("kind", STRING_TYPE),

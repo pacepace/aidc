@@ -140,6 +140,16 @@ that ships separately.
   fields is additive and both readers must accept the other's; the folder ids and directions are
   fixed (`scripts/lib/claude-sync.sh`) and changed only with an upgrade note.
 
+### The MCP server ↔ the git container's reader
+- **Producer**: aidc-mcp's `repo.py`, for a session `session_end` removed (`EndedRepo`).
+- **Consumer**: `gitctl/git-read.sh <git dir> <git command> [<arguments>]`, run as the agent (git).
+- **Contract**: the git dir is an absolute path with no symlink in it, the same path in the session
+  and in the git container (on Docker only for a repo added with `aidc repo add`). Commands: `diff`,
+  `log`, `grep`, `cat-file`, `for-each-ref`, `ls-tree`, `rev-parse`. git's own exit and output, or
+  exit 10 with a `git-read: ` line when the repo cannot be read there. No working tree: only commits.
+- **Rule**: a git image from before it has no such program (126 or 127), which the server reports as
+  `branches_unreadable`, like a git container that is not running.
+
 ### The MCP server ↔ the git container's request holder
 - **Producer**: aidc-mcp's `service/gitapprove.py`, carrying out an orchestrator's answer to the
   git agent's question; the user's `aidc git approve|deny|requests` uses the same entry point.

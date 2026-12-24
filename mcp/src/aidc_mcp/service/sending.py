@@ -26,7 +26,7 @@ from aidc_mcp.service import callbacks as cbk
 from aidc_mcp.service import common as com
 from aidc_mcp.service import config as orc
 from aidc_mcp.service import delivery as dlv
-from aidc_mcp.service import gitapprove
+from aidc_mcp.service import gitapprove, made
 from aidc_mcp.service import state as ss
 from aidc_mcp.service import tmux as tmx
 from aidc_mcp.service import turns as tn
@@ -586,7 +586,7 @@ async def _drop_prompts_of_removed_session(container: str, name: str) -> None:
         ss.pending_sends[name] = kept
     else:
         ss.pending_sends.pop(name, None)
-    _abandon_queue(name, dropped)
+    abandon_queue(name, dropped)
     persist_queue(name)
 
 
@@ -1043,7 +1043,7 @@ _DROPPED_NOTE = ("[Not delivered: the session '{session}' was removed before thi
                  "could be pasted. It was never seen by the agent.]")
 
 
-def _abandon_queue(name: str, prompts: list[ts.QueuedPrompt]) -> None:
+def abandon_queue(name: str, prompts: list[ts.QueuedPrompt]) -> None:
     """The session these prompts were accepted for is gone. Keep each as a send dead
     letter, tell each prompt's conversation it was not delivered (never
     silence: the orchestrator was promised it would go in), and forget the session's
@@ -1187,7 +1187,7 @@ async def _load_persisted_queue_once(container: str, name: str) -> None:
     if not saved:
         return
     if (await tn.session_instance(name))[0] == tn.SESSION_GONE:
-        _abandon_queue(name, saved)
+        abandon_queue(name, saved)
         persist_queue(name)
         return
     ss.pending_sends[name] = saved + ss.pending_sends.get(name, [])
@@ -1289,7 +1289,7 @@ async def send(
         return refusal
     container = backend.target(name)
     exists, instance = await tn.session_instance(name)
-    if exists == tn.SESSION_GONE:
+    if exists == tn.SESSION_GONE or made.just_ended(name, instance):
         # Checked before anything else, so a send to a session that does not exist
         # neither opens a webhook nor leaves one persisted. Audit every refusal:
         # these paths used to return silently, so the ONLY trace of a dropped send

@@ -51,6 +51,11 @@
         "path": {
           "description": "The file: relative to the session's repository, or an absolute path inside it.",
           "type": "string"
+        },
+        "ref": {
+          "default": "",
+          "description": "A branch or commit to read instead of the working tree; empty for the working tree. Once the session has ended (session_end) there is no working tree, and empty reads the branch it was on.",
+          "type": "string"
         }
       },
       "required": [
@@ -83,6 +88,11 @@
         "pattern": {
           "default": "",
           "description": "A glob such as *.py or src/*/test_*.py; empty for every file.",
+          "type": "string"
+        },
+        "ref": {
+          "default": "",
+          "description": "A branch or commit to read instead of the working tree; empty for the working tree. Once the session has ended (session_end) there is no working tree, and empty reads the branch it was on.",
           "type": "string"
         }
       },
@@ -142,6 +152,11 @@
         },
         "pattern": {
           "description": "The text to find (a regex when regex is true).",
+          "type": "string"
+        },
+        "ref": {
+          "default": "",
+          "description": "A branch or commit to read instead of the working tree; empty for the working tree. Once the session has ended (session_end) there is no working tree, and empty reads the branch it was on.",
           "type": "string"
         },
         "regex": {
@@ -298,6 +313,33 @@
     },
     "mesh_name": "aidc.session_create",
     "name": "session_create"
+  },
+  {
+    "description": "End a session this server's session_create made. Permanent.\n\nIts containers, home and inner Docker data are deleted. Its audit trail stays, and so\ndoes its repository with every commit in it, on the user's disk.\n\nRefused, with nothing removed, and error_code saying why: not_created_here (it was\nmade any other way), tainted or taint_unknown: only a person ends these, with\n`aidc kill <name>`. turn_running (it is working, or that cannot be told) and\nprompts_waiting (prompts have not gone in yet): ask the person, then call again with\nstop_work=true. uncommitted_changes (`uncommitted` lists them by working tree): have\nit commit them, or call again with discard_changes=true. session_unknown: try again.\n\nReturns status (\"ended\", or \"already_ended\" for a repeat, with what the first call\nfound), ended_at, repo, branch (the one it was on), branches (each branch of the\nrepository with commits not on GitHub, as last fetched: name, commits, commit,\nsubject; other sessions' in the same repository are among them), uncommitted,\nwas_working and dropped (the prompts dropped: each also gets a prompt_dropped\ncallback). file_get, file_list, file_search, repo_status, repo_diff, repo_log and\nrepo_branches go on answering for `name`, by commit: pass a branch as `ref`. When\nbranches_readable is false, branches_note says what the user must do first.\n",
+    "input_schema": {
+      "properties": {
+        "discard_changes": {
+          "default": false,
+          "description": "End it although it has changes it has not committed.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "The aidc session to use. Pick a running session (call session_list) or one of the open-webhook sessions named in this tool's description.",
+          "type": "string"
+        },
+        "stop_work": {
+          "default": false,
+          "description": "End it although it is working or prompts wait: the work stops, and each waiting prompt is dropped and reported.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "mesh_name": "aidc.session_end",
+    "name": "session_end"
   },
   {
     "description": "Run a shell command in the session container YOURSELF. Returns stdout, stderr, exit code.\n\nFor when you need to run git / npm / builds / file ops directly. To instead ASK\nthe session's Claude agent a question or have it do the work — it has the project's\ncontext loaded — use session_send, don't reverse-engineer the repo by hand here.\n",

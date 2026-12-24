@@ -380,6 +380,13 @@ missing a code or uses one outside the set:
 | `no_such_session` | the session does not exist (its network is gone) | tell the person, no retry | no |
 | `queue_full` | 25 prompts already waiting: the session is wedged | tell the person, no retry | no |
 | `request_key_reused` | `session_send`: this `request_key` was already sent to the session with another prompt (S11); nothing was sent, and `data` names the first (`prompt_id`, `fate`) | give a new send its own key | no |
+| `not_created_here` | `session_end`: this server's `session_create` did not make the session (S12) | tell the person (`aidc kill <name>`) | no |
+| `taint_unknown` | `session_end`: whether the session is tainted could not be read (S12) | retry, then tell the person (`aidc kill <name>`) | yes |
+| `turn_running` | `session_end`: the session is on a turn or a headless run, or whether it is could not be told; `data.why` says which (S12) | ask the person, then `stop_work: true` | no |
+| `prompts_waiting` | `session_end`: prompts wait to go in; `data.prompts` names them (`prompt_id`, `request_key`) (S12) | ask the person, then `stop_work: true` | no |
+| `uncommitted_changes` | `session_end`: `data.uncommitted` lists them, each `{"tree", "changes", "paths"}` (S12) | have the session commit, or `discard_changes: true` | no |
+| `session_unknown` | `session_end`: whether the session exists, or left work behind, could not be told; nothing was removed (S12) | retry | yes |
+| `branches_unreadable` | a repo or file tool on a session that has ended: the git container could not read its repository; the message says what to do (S12) | tell the person | no |
 | `out_of_scope` | a scoped server refusing another session (MCP-31) | tell the person, no retry | no |
 | `create_not_allowed` | `session_create` on a scoped server | tell the person, no retry | no |
 | `invalid_argument` | a required argument is missing or invalid | fix the call | no |
@@ -391,7 +398,7 @@ missing a code or uses one outside the set:
 | `no_reply` / `callback_failed` | `session_resend` found nothing, or its POST failed | tell the person | no |
 | `not_found` | a file or directory the call reads is missing | tell the person | no |
 | `path_not_allowed` | `session_create`: a `repo` or `workspace` outside the directory the operator exposed to this server (MCP-38) | fix the call | no |
-| `tainted` | the session is tainted: `session_send`, `session_resend`, `session_invoke`, `session_invoke_async`, `session_exec` and `file_put` put nothing into it; `data.tainted` says when and why | tell the person, no retry | no |
+| `tainted` | the session is tainted: `session_send`, `session_resend`, `session_invoke`, `session_invoke_async`, `session_exec` and `file_put` put nothing into it, and `session_end` leaves it to a person; `data.tainted` says when and why | tell the person, no retry | no |
 | `outside_repo` | `file_get`, `file_list`, `file_search`, `repo_diff`, `repo_log`: a path outside the session's repository, or a symlink in it that points out | fix the call | no |
 | `invoke_busy` | `session_invoke` / `session_invoke_async`: a headless run is already going in the session (one at a time per session, S6); `data.running` names it (`run_id`, `started_at`, `tool`, `prompt`, `pid`, `orphan`) | wait, stop it with `session_interrupt` `target: "headless"`, or use `session_send` | yes |
 | `session_outdated` | `session_send`: the session predates aidc 2.0's hook events, so whether it is free cannot be told (MCP-47); `session_status` reports `turn: "unknown"`, `why: "session_predates_hook_events"` | kill it and create it again (the git agent, which `aidc kill` refuses: `aidc rebuild`, then `aidc upgrade git`) | no |
@@ -406,6 +413,7 @@ missing a code or uses one outside the set:
 **Retryable** is what a failed call carries as `retryable` from 2.0 (TRS-05): whether the same
 call, made again unchanged, can succeed later. It follows the Caller column: `cli_failed` is
 transient (retry once), `invoke_busy` succeeds once the running headless run ends, and
+`session_unknown` and `taint_unknown` once the session's containers answer,
 `git_requests_unreadable` once the git container answers, `git_transcript_unreadable` once
 the git agent's transcript copy or screen can be read again. Every
 other code meets the same refusal until something changes (the person acts, or the call is
@@ -1202,6 +1210,45 @@ An answer to the git agent's question (S10) counts as `pasted` once its request 
 "Approve" repeated with its key never decides the next request; one that decided nothing leaves the
 key unused. A repeat is refused like any send while the session is `tainted`; ask
 `session_send_status` then.
+
+### S12. Ending a session, and its branches afterwards (MCP-48)
+
+2026-12-23, owner ruling. `session_end(name, stop_work, discard_changes)` is `aidc kill` for the
+sessions this server made. `session_create` records the instance it made (`made_sessions`), also when
+the create failed after making it. A session made before this version is on no record, so a person
+ends it.
+
+The checks run in this order and change nothing; the first that fails is the answer: made here
+(`not_created_here`), taint (`tainted`, `taint_unknown`), a turn or a headless run (`turn_running`),
+the queue (`prompts_waiting`), changes not committed (`uncommitted_changes`). `stop_work` passes the
+turn and the queue, `discard_changes` the changes, nothing passes the taint. What cannot be told is
+refused, never taken for "nothing there". It all runs under the session's send lock.
+
+**Whose changes.** The session's repository folder, the working trees of that repository its
+transcripts name, and any other working tree Claude's own folder was in. The repository's other
+trees are other sessions' or people's (on the cluster they share the user's disk). Nothing in the
+repository is deleted, with or without `discard_changes`; a tree in the session's home, or
+elsewhere in its container, goes with it.
+
+| Answer | |
+|---|---|
+| `status` | `ended`, or `already_ended` for a repeat, with what the first call found |
+| `ended_at`, `repo`, `branch` | when, the repository (null: it was in none), the branch that folder was on |
+| `branches` | each branch of the repository with commits on no branch of `origin` as last fetched: `{"name", "commits", "commit", "subject"}`. Other sessions' are among them |
+| `branches_readable`, `branches_note` | whether the git container can read them now, and if not what to do |
+| `uncommitted`, `was_working` | what was left uncommitted, and what it was in the middle of (`""`: nothing) |
+| `dropped` | with `ended`: the prompts dropped, `{"prompt_id", "request_key"?}`; each also gets `prompt_dropped` (D5) |
+| `log` | with `ended`: what `aidc kill` said. On Kubernetes with no account broker running it says the session's Claude config folder stays, since the server may make no pod to remove it (`aidc kill` from the user's machine does) |
+
+What the checks found is written before the removal, so a repeat after a lost answer, or a server
+that stopped half way, still knows it. A removal that failed (`cli_failed`) drops no prompt and can
+be called again. The webhook stays open three minutes for a reply that had just finished.
+
+**Reading afterwards.** `file_get`, `file_list`, `file_search`, `repo_status`, `repo_diff`,
+`repo_log` and `repo_branches` go on answering for the name, with `ended: true`, until a session is
+created under it again. They run `gitctl/git-read.sh` in the user's git container and read commits
+only: with no `ref`, the branch the session was on, which is also what HEAD means. `repo_diff` needs
+a `ref`; `repo_status` has no changes to show.
 
 ## Out of scope
 

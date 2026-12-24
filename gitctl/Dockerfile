@@ -107,7 +107,7 @@ RUN groupadd -g 2003 gitreq \
 # claude-state.sh the CLI's own writer of Claude's first-launch keys (scripts/lib/, which
 # git-claude.sh sources), put beside this Dockerfile by the staged build context
 # (aidc_build_context, scripts/lib/common.sh).
-COPY gitctl-rules.sh gitctl.sh gitctl-run.sh gitctl-cred.sh gitctl-agent.sh git-requests.sh gh-standin.sh cred-helper.sh claude-hook.sh \
+COPY gitctl-rules.sh gitctl.sh gitctl-run.sh gitctl-cred.sh gitctl-agent.sh git-read.sh git-requests.sh gh-standin.sh cred-helper.sh claude-hook.sh \
      git-claude.sh git-notify.sh transcript-mirror.sh claude-state.sh claude-refresh.sh /opt/aidc/lib/gitctl/
 COPY gitconfig /etc/gitconfig
 COPY sudoers /etc/sudoers.d/aidc-gitctl
@@ -120,7 +120,7 @@ RUN chown -R root:root /opt/aidc /etc/claude-code /etc/gitconfig /etc/sudoers.d/
     && chmod 0755 /opt/aidc /opt/aidc/lib /opt/aidc/lib/gitctl /etc/claude-code \
     && chmod 0644 /opt/aidc/lib/gitctl/gitctl-rules.sh /opt/aidc/lib/gitctl/transcript-mirror.sh /etc/gitconfig /etc/claude-code/managed-settings.json \
                   /etc/claude-code/CLAUDE.md \
-    && chmod 0755 /opt/aidc/lib/gitctl/gitctl.sh /opt/aidc/lib/gitctl/git-requests.sh /opt/aidc/lib/gitctl/gh-standin.sh \
+    && chmod 0755 /opt/aidc/lib/gitctl/gitctl.sh /opt/aidc/lib/gitctl/git-read.sh /opt/aidc/lib/gitctl/git-requests.sh /opt/aidc/lib/gitctl/gh-standin.sh \
                   /opt/aidc/lib/gitctl/cred-helper.sh /opt/aidc/lib/gitctl/claude-hook.sh \
                   /opt/aidc/lib/gitctl/git-claude.sh /opt/aidc/lib/gitctl/git-notify.sh \
                   /opt/aidc/lib/gitctl/claude-refresh.sh \

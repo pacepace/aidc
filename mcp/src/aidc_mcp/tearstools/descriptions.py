@@ -60,3 +60,9 @@ def watching_suffix() -> str:
         "\n\nNo session is being watched yet. session_send auto-starts a "
         "webhook for the `name` you pass (session_watch starts one explicitly)."
     )
+
+
+FILES_REF_DESC = (
+    "A branch or commit to read instead of the working tree; empty for the working tree. Once "
+    "the session has ended (session_end) there is no working tree, and empty reads the branch "
+    "it was on.")

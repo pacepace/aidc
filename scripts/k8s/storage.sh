@@ -118,7 +118,7 @@ write_last() {
 # say_last: a line when the machine that keeps the key would not send it now.
 say_last() {
     local at="" why=""
-    IFS=$'\t' read -r at why < "$(last_file)" 2>/dev/null || true
+    [ ! -f "$(last_file)" ] || IFS=$'\t' read -r at why < "$(last_file)" || true
     if ! [[ "$at" =~ ^[0-9]+$ ]]; then echo "  it has not looked yet: cron does so each minute"
     elif [ $(($(date +%s) - at)) -gt 600 ]; then echo "  it last looked $((($(date +%s) - at) / 60)) minutes ago: is cron running here?"
     elif [ "$why" != ok ]; then printf '  its last look failed: %s\n' "$why"; fi

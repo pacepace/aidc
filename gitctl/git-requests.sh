@@ -566,6 +566,9 @@ run() {
     case "$Q_action" in
         api)
             local opts=()
+            # Were a variable of this name in the environment, the answer would go into that of every
+            # program started here, and Linux starts none with 128 KiB in one variable.
+            export -n out
             [ -z "$Q_headers" ] || opts+=(--include)
             [ -z "$Q_etag" ] || opts+=(--if-none-match "$Q_etag")
             out=$(printf '%s' "$Q_input" | "$GITCTL" api "$Q_method" "$Q_path" ${opts[@]+"${opts[@]}"} "${ASK[@]}" 2>"work/${id}.err") || rc=$?

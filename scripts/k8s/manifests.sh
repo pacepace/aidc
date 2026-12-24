@@ -1776,7 +1776,7 @@ k8s_scratch() {
     SCRATCH_MOUNTS=$(printf '%s' "$mounts" | jq -r '.[] | "            - " + tojson')$'\n'
     SCRATCH_MOUNTS_REQ=$(printf '%s' "$more" | jq -r '.[] | "            - " + tojson')
     SCRATCH_MOUNTS_REQ="${SCRATCH_MOUNTS_REQ:+${SCRATCH_MOUNTS_REQ}$'\n'}"
-    # shellcheck disable=SC2034  # read by storage-move.sh
+    # shellcheck disable=SC2034  # read by user-move.sh
     SCRATCH_PATCH=$(jq -nc --argjson v "$vol" --argjson i "$init" --argjson m "$mounts" --argjson r "$more" --arg c "$main" '{spec: {template: {spec: {
         volumes: [$v], initContainers: [$i], containers: ([{name: $c, volumeMounts: $m}] + (if $r == [] then [] else [{name: "gitreq", volumeMounts: $r}] end))}}}}')
 }

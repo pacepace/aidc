@@ -789,7 +789,10 @@ issue_gh api repos/o/r/issues/12
 assert_eq "gh api reads an issue at once, in ask mode: GitHub's answer, exit 0" "0|12" "$RC|$(printf '%s' "$OUT" | jq -r .number)"
 assert_has "the holder ran gitctl api for it" "api GET repos/o/r/issues/12 --asked-by" "$(calls)"
 # One argument of a program is at most 128 KiB on Linux: an answer longer than that is not one.
+# Nor may it be a variable of a program's environment, as one the caller exported would make it.
+export out=exported
 issue_gh api 'repos/o/r/issues?per_page=100'
+export -n out
 assert_eq "an answer of half a megabyte comes back whole" "0|100|5000" "$RC|$(printf '%s' "$OUT" | jq -r 'length, (.[99].body | length)' 2>/dev/null | paste -sd'|' -)$([ "$RC" = 0 ] || printf '%s' "$ERR")"
 issue_gh api 'repos/o/r/issues?per_page=99'
 assert_eq "one too long to hand back is an error, never cut short" "1 yes" "$RC $(case "$ERR" in *"smaller per_page"*) echo yes ;; *) printf '%s' "$ERR" | head -c 200 ;; esac)"
@@ -868,7 +871,7 @@ OUT=$(AIDC_GH_WAIT=15 bash "$GH" api repos/o/r/issues/12 2>&1); RC=$?
 assert_eq "and when the first stops, the second takes over" "0|1" "$RC|$(calls | grep -c 'api GET repos/o/r/issues/12')"
 kill "$w2" 2>/dev/null; wait "$w2" 2>/dev/null
 # shellcheck source=lib/linux-only.sh
-. "$(dirname "${BASH_SOURCE[0]}")/lib/linux-only.sh"
+. "$AIDC_ROOT/tests/unit/lib/linux-only.sh"
 if linux_only "the time a call takes (${ms} ms each here; the bound is the image's)"; then
 assert_eq "ten issue calls in a row, against the running watcher: under half a second each (${ms} ms each)" yes "$([ "$ms" -lt 500 ] && echo yes || echo no)"
 fi

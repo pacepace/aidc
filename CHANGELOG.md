@@ -12,6 +12,12 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+
+## [2.0.0-beta.31] - 2026-12-24
+The thirty-first 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): encrypted storage per
+user on a self-run cluster, and what a second orchestrator needs. From a 2.0 beta, `aidc update`, then
+`aidc rebuild` (on a cluster its admin's `aidc k8s build`), then `aidc upgrade --all`. `aidc attach`
+no longer takes a session from someone who is connected (see Changed).
 ### Added
 - **Encrypted storage per user on a self-run cluster with ZFS.** An admin runs `aidc user add <name>
   --encrypted`, and the user `aidc storage setup --cluster`, which makes a key of their own under a
@@ -2687,7 +2693,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.30...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.31...HEAD
+[2.0.0-beta.31]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.30...v2.0.0-beta.31
 [2.0.0-beta.30]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.29...v2.0.0-beta.30
 [2.0.0-beta.29]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.28...v2.0.0-beta.29
 [2.0.0-beta.28]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.27...v2.0.0-beta.28

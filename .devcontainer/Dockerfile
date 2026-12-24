@@ -507,6 +507,8 @@ COPY claude-state-install.sh /usr/local/bin/aidc-claude-state-install.sh
 COPY claude-plugins.sh    /usr/local/bin/aidc-claude-plugins.sh
 COPY dockerd-start.sh      /usr/local/bin/aidc-dockerd-start.sh
 COPY gh-standin.sh         /usr/local/bin/gh
+# Before Docker's own CLI (/usr/bin/docker) on the PATH: gives image builds the proxy settings.
+COPY docker-standin.sh     /usr/local/bin/docker
 COPY git-remote-aidc.sh    /usr/local/bin/git-remote-aidc
 COPY git-credential-aidc.sh /usr/local/bin/git-credential-aidc
 # What a session's Claude is told at start about where it runs (how git reaches GitHub here):
@@ -520,7 +522,7 @@ RUN git config --system --add url.aidc::https://github.com/.pushInsteadOf https:
 # A fetch GitHub wants a login for (a private repository) goes on to fail, since a session holds
 # none, but first git-credential-aidc says what to do instead. Public fetches never ask.
 RUN git config --system --add credential.https://github.com.helper /usr/local/bin/git-credential-aidc
-RUN chmod 0755 /usr/local/bin/gh /usr/local/bin/git-remote-aidc /usr/local/bin/git-credential-aidc \
+RUN chmod 0755 /usr/local/bin/gh /usr/local/bin/docker /usr/local/bin/git-remote-aidc /usr/local/bin/git-credential-aidc \
                 /usr/local/bin/aidc-post-create.sh \
                 /usr/local/bin/aidc-tmux-start.sh \
                 /usr/local/bin/aidc-entrypoint.sh \

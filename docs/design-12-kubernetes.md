@@ -996,7 +996,10 @@ As built, the lockdown carries three details the measurements above did not need
   with an empty malware blocklist until this was fixed;
 - the dev pod's proxy settings carry the proxy Service's address, not the name `aidc-proxy`
   (which only the dev pod's own hosts file knows), so an inner container handed `$HTTPS_PROXY`
-  can use it without DNS;
+  can use it without DNS. Image builds are handed it by the session's `docker`
+  (`.devcontainer/docker-standin.sh`, both backends), which passes the settings as build arguments.
+  Containers that run are not, as `proxies` in Docker's config.json would do: ones that call each
+  other by name would then ask the proxy for each other;
 - under Sysbox, `/sys/class/net` inside the pod lists the NODE's interfaces, so the inner
   dockerd reads its MTU from the kernel (an ioctl in the pod's network namespace), not sysfs.
 

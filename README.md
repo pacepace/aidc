@@ -1185,7 +1185,8 @@ the pod: the dev pod reaches only its own Squid (plus the relays and namespaces 
 has no cluster DNS: its one nameserver, in its proxy pod, answers only the names of its relays
 and `--network` Services and forwards nothing (Squid resolves everything else), so tools must use
 the proxy settings in the environment; Docker runs inside without privileged mode (Sysbox), and
-an inner container reaches the internet only when handed `$HTTPS_PROXY`.
+an inner container reaches the internet only when handed `$HTTPS_PROXY`. Image builds are handed it
+(`docker build`, `docker buildx build` and `docker compose build`, on both backends).
 
 The cluster needs a runtime that runs Docker inside a pod without privileged mode (Sysbox,
 measured with Sysbox 0.7.2 on k3s 1.35) and a storage class whose volumes several pods on one

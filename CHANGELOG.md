@@ -24,6 +24,10 @@ Each release also has full notes on the [GitHub releases page](https://github.co
   `aidc audit trim --older-than` goes by that.
 - **`aidc user move` and `aidc storage lock` say, before they stop a session, that the images and
   volumes of its own Docker are deleted**, as `aidc upgrade` does.
+- **`docker build` inside a session can download packages.** A build step was given no proxy, so nothing it
+  installed could be reached. `docker build`, `docker buildx build` and `docker compose build` now pass the
+  session's proxy settings, on both backends. Containers you run are given none, as before, and
+  `docker compose up --build` and `docker buildx bake` take no such settings. New sessions, and `aidc upgrade`.
 
 ## [2.0.0-beta.31] - 2026-12-24
 The thirty-first 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): encrypted storage per

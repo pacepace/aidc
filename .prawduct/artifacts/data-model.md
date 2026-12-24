@@ -72,12 +72,15 @@ All tables carry `date_created` (immutable) and `date_updated` (`datetimetz`).
 |---|---|---|---|
 | `watermarks` | session, conversation | `session`, `conversation_id` | the Watermark (`<s>__<c>.json`) |
 | `deliveries` | session, conversation, fingerprint | `session`, `conversation_id`, `fingerprint`; unique index `deliveries_by_conversation` (session, conversation, key), which a conversation's ledger is read through on every delivery pass | none: the row is the fact (`<s>__<c>.delivered`) |
+| `reply_openers` | session, conversation, fingerprint | `session`, `conversation_id` | none (new in 2.0): `{"opener"}`, the prompt answered by the first reply with those words, so the same words in answer to another prompt are another reply (MCP-50) |
 | `send_queues` | session | `session` | design 10 S4's queue object (`<s>.send-queue.json`) |
 | `watches` | session | `session` | design 10 D7's watch object (`<s>.watch.json`) |
 | `sent_prompts` | session | `session` | the send record list (`<s>.sent-prompts.json`) |
 | `prompt_origins` | session | `session` | the origin record (`<s>.prompt-origin.json`) |
 | `joined_batches` | session | `session` | the joined-batch list (`<s>.joined-batches.json`) |
 | `pasted_ids` | session | `session` | the pasted prompt ids (`<s>.pasted-prompts.json`) |
+| `request_keys` | session, request key | `session` | none (new in 2.0): `{"prompt_id", "fp", "session_instance", "sent_at", "fate", "at"}`, what became of a prompt sent with a `request_key` once it left the queue (design 10 S11); kept, like the ledger |
+| `made_sessions` | session | `session` | none (new in 2.0): `{"instance", "made_at", "ending", "ended_at"}`, a session `session_create` made; `ending` (repo, git dir, branch, commit, branches, what was uncommitted) from the moment `session_end` removes it (design 10 S12); replaced when the name is created again |
 | `markers` | session, kind | `session`, `kind` | the marker's content (`<s>.working-text-seen`, `<s>.interrupt-reported`) |
 | `channel_outbox` | channel, delivery_id | `channel`, `session`, `conversation_id` | none (new in 2.0): a callback's copy for an extra delivery channel until it is published or dead-lettered (design 10 D5); also a `session_invoke_async` result for the webhook, as the pseudo-channel `webhook` keyed by its `delivery_id`, until the webhook takes it or it is dead-lettered |
 | `dead_letters` | a UUID | `kind` (`reply`, `send`), `session`, `conversation_id`, `reason` | the dead letter as 1.x wrote it (`dead-letter/*.json`). Reasons new in 2.0: `undelivered:<channel>` (a channel's copy given up on: `channel`, `delivery_id`, `body`), `undelivered:async` (a `session_invoke_async` result the webhook never took: `run_id`, `delivery_id`, `body`; kind `reply`) |

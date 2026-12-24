@@ -31,6 +31,7 @@ CALLS = {
     "session_watch": {"conversation_id": "c"},
     "session_resend": {"conversation_id": "c"},
     "session_unwatch": {},
+    "session_end": {},
     "file_get": {"path": "/etc/hostname"},
     "file_put": {"path": "/tmp/x", "content": "x"},
     "audit_get": {},

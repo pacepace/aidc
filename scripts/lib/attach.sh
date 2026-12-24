@@ -9,7 +9,6 @@
 #
 # The question and the attach are one program in the container, so the answer is about the
 # terminals there now and no second trip to a cluster is made.
-
 # shellcheck source=common.sh
 declare -F die >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 

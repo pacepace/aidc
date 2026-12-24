@@ -5,7 +5,6 @@
 # The dispatcher settles it once and exports AIDC_ACT_AS, set only when it is not this machine's
 # own user; scripts/k8s/lib.sh (k8s_act_as) then uses that user's credentials and settings. Docker
 # has no users, so nothing on Docker reads it.
-
 # shellcheck source=config.sh
 declare -F _aidc_global_config_file >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/config.sh"
 

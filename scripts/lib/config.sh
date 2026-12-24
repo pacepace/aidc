@@ -791,6 +791,27 @@ aidc_git_admin_merge() {
     printf '%s' "$out" | tr '\n' ' ' | sed 's/ *$//'
 }
 
+# aidc_git_orchestrator: whether an orchestrator may approve this aidc user's git requests
+# (git.orchestrator_approve, K8S-31): "yes" (unset too) or "no". Returns 1, saying why, for any
+# other value or a config that cannot be read, so a typo never leaves approvals on.
+aidc_git_orchestrator() {
+    local cfg v=""
+    cfg=$(_aidc_global_config_file)
+    if [ -n "$cfg" ]; then
+        if _aidc_has_yq; then
+            v=$(aidc_yq '.git.orchestrator_approve' "$cfg" 2>/dev/null) \
+                || { printf 'git.orchestrator_approve: the config cannot be read\n' >&2; return 1; }
+        else
+            v=$(_aidc_yaml_nested "$cfg" git orchestrator_approve)
+        fi
+    fi
+    case "$v" in
+        ""|null|true) printf yes ;;
+        false) printf no ;;
+        *) printf 'git.orchestrator_approve: %s is not true or false\n' "$v" >&2; return 1 ;;
+    esac
+}
+
 # aidc_claude_broker_config_json: the Claude account broker's settings from the user's config, as
 # one line of JSON ({accounts: [{name, switch_at}], switch}): claude_accounts (the order, each
 # account's switch_at, default 90) and claude_account_switch (auto, the default, or wait). Both

@@ -346,6 +346,15 @@ printf 'git:\n  mode: yolo\n' >> "$HOME/.config/aidc/config.yaml"
 out=$(run git setup)
 assert_has "a bad git.mode is refused in a cluster, naming git.mode" "git.mode 'yolo' is not ask or rules" "$out"
 cp "$SCRATCH/config.bak" "$HOME/.config/aidc/config.yaml"
+printf 'git:\n  orchestrator_approve: false\n' >> "$HOME/.config/aidc/config.yaml"
+out=$(run git setup)
+assert_eq "git.orchestrator_approve: false reaches the cluster's request holder" "orchestrator=no" \
+    "$(q 'select(.kind == "ConfigMap" and .metadata.name == "git-settings") | .data.settings' | jq -r . | grep '^orchestrator=')"
+assert_has "aidc git status shows it" "approve:  only a person, with aidc git approve (git.orchestrator_approve: false)" "$(run git status)"
+cp "$SCRATCH/config.bak" "$HOME/.config/aidc/config.yaml"
+printf 'git:\n  orchestrator_approve: nope\n' >> "$HOME/.config/aidc/config.yaml"
+assert_has "a bad one is refused in a cluster" "git.orchestrator_approve: true or false" "$(run git setup)"
+cp "$SCRATCH/config.bak" "$HOME/.config/aidc/config.yaml"
 printf 'git:\n  admin_merge: [o/r]\n' >> "$HOME/.config/aidc/config.yaml"
 out=$(run git setup)
 assert_has "git.admin_merge reaches the cluster's request holder" "admin_merge=o/r" \
@@ -594,7 +603,7 @@ assert_has "requests lists the waiting ones from the git container" "git-request
 assert_not_has "with control characters a session wrote stripped" $'\033' "$out"
 id=0123456789abcdef0123456789abcdef
 out=$(run git approve "$id"); assert_has "approve <id>, saying the approval is the user's own (admin merge mode takes no other)" "git-requests approve $id --by-user" "$(xl)"
-out=$(run git deny "$id" "not now"); assert_has "deny <id> <why>" "git-requests deny $id not now" "$(xl)"
+out=$(run git deny "$id" "not now"); assert_has "deny <id> <why>" "git-requests deny $id not now --by-user" "$(xl)"
 out=$(run git approve "../x"); assert_has "an id that is not one is refused" "not a request id" "$out"
 out=$(run git login)
 assert_has "login runs gitctl login interactively in the git container" "exec -it git-7d9f-abc -c git -- env TERM=xterm-test gitctl login" "$(xl)"

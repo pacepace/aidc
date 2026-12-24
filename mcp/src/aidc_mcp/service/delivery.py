@@ -603,7 +603,9 @@ async def _drain_once_body(session: str, conversation_id: str, callback_base: st
             delivered_before = ts.load_delivered(state_dir, session, conversation_id)
             undelivered = [t for t in ts.extract_completed_turns(left)
                            if (t.interrupted or not t.is_empty)
-                           and ts.delivery_fingerprint(t) not in delivered_before]
+                           and ts.ledger_fingerprint(
+                               state_dir, session, conversation_id, t,
+                               ts.opener_of(objs, t.terminal_uuid)) not in delivered_before]
             newest = ts.resolve_active_transcript(Path(transcripts_base) / session)
             if undelivered:
                 mark.last_delivered_uuid = anchor
@@ -702,15 +704,15 @@ async def _drain_once_body(session: str, conversation_id: str, callback_base: st
         async def post_fn(turn, attempt):  # noqa: E306
             return await cbk.post_turn(callback_base, conversation_id, turn,
                                        attempt=attempt, session=session)
-    # The durable delivery ledger is the STRUCTURAL exactly-once guarantee: a
-    # content fingerprint in it was already confirmed delivered to this
-    # conversation, so it must never be POSTed again — no matter how it re-surfaced
-    # (a watermark rewind, a torn-read replay, a rotation flap, a reconnect
-    # catch-up). It is independent of the watermark on purpose: the watermark is a
-    # best-effort resume hint and has many ways to be wrong; the ledger is the
-    # backstop that turns every such bug into a wasted disk read instead of a
-    # duplicate that poisons the orchestrated agent's context. Loaded once per
-    # pass (under the per-key drain lock) and updated in place so multiple new
+    # The durable delivery ledger is the STRUCTURAL exactly-once guarantee: a reply's
+    # fingerprint in it (its words, and the prompt they answer: ts.ledger_fingerprint)
+    # was already confirmed delivered to this conversation, so it must never be POSTed
+    # again — no matter how it re-surfaced (a watermark rewind, a torn-read replay, a
+    # rotation flap, a reconnect catch-up). It is independent of the watermark on
+    # purpose: the watermark is a best-effort resume hint and has many ways to be wrong;
+    # the ledger is the backstop that turns every such bug into a wasted disk read
+    # instead of a duplicate that poisons the orchestrated agent's context. Loaded once
+    # per pass (under the per-key drain lock) and updated in place so multiple new
     # turns in the same pass also dedup against each other.
     delivered_fps = ts.load_delivered(state_dir, session, conversation_id)
     for turn in new:
@@ -722,7 +724,7 @@ async def _drain_once_body(session: str, conversation_id: str, callback_base: st
         # terminal and are prepended to the delivered content so the reply reads
         # in context. Resolved for EVERY turn (empty ones too) so each injected
         # prompt consumes its record entry exactly once. The ledger fingerprint
-        # stays on the bare reply (turn.text): a re-surfaced turn must dedup even
+        # is of the bare reply (turn.text): a re-surfaced turn must dedup even
         # though its record entry is gone by then and its framing would differ —
         # and a re-surfaced turn is NOT attributed at all, or its (already consumed)
         # prompt would eat a fresh record entry meant for the next identical send.
@@ -737,7 +739,9 @@ async def _drain_once_body(session: str, conversation_id: str, callback_base: st
             deliverable = False
             audit.log_event("transcript_history_filler_skipped", session=session,
                       conversation_id=conversation_id, turn_uuid=turn.terminal_uuid)
-        fingerprint = ts.delivery_fingerprint(turn) if deliverable else ""
+        fingerprint = (ts.ledger_fingerprint(state_dir, session, conversation_id, turn,
+                                             ts.opener_of(objs, turn.terminal_uuid), claim=True)
+                       if deliverable else "")
         already_delivered = bool(fingerprint) and fingerprint in delivered_fps
         # The extra channels (the mesh subject, TRS-24) this turn has not reached yet: each
         # has its own ledger entry, so a delivery cut short on one is finished there alone
@@ -805,7 +809,7 @@ async def _drain_once_body(session: str, conversation_id: str, callback_base: st
                       conversation_id=conversation_id, turn_uuid=turn.terminal_uuid)
         else:
             if already_delivered:
-                # Already delivered this exact content to this conversation. A
+                # Already delivered this reply to this conversation. A
                 # watermark bug re-surfaced it; drop it at the door. This is NOT a
                 # loop-guard event (it is a re-read, not a fresh echo) and is never
                 # re-POSTed — only the watermark advances past it below.
@@ -934,6 +938,7 @@ async def resend_reply(session: str, conversation_id: str, callback_base: str, *
     # reply went missing (joint test scenario 10, 2026-09-17).
     target = None
     source = ""
+    opener = ts.Opener()
     for path in ts.session_transcripts(Path(transcripts_base) / session,
                                        prefer_session_id=prefer):
         try:
@@ -945,7 +950,8 @@ async def resend_reply(session: str, conversation_id: str, callback_base: str, *
             continue
         # Only non-empty (deliverable) turns can be resent — an empty tool-only turn
         # was never a reply to the orchestrator in the first place.
-        deliverable = [t for t in ts.extract_completed_turns(ts.parse_jsonl(data))
+        objs = ts.parse_jsonl(data)
+        deliverable = [t for t in ts.extract_completed_turns(objs)
                        if t.interrupted or not t.is_empty]
         if not deliverable:
             continue
@@ -955,6 +961,7 @@ async def resend_reply(session: str, conversation_id: str, callback_base: str, *
             target = deliverable[-1]
         if target is not None:
             source = path.stem
+            opener = ts.opener_of(objs, target.terminal_uuid)
             break
     if target is None:
         return ("no_reply", None)
@@ -962,7 +969,8 @@ async def resend_reply(session: str, conversation_id: str, callback_base: str, *
     # The ledger holds fingerprints CONFIRMED delivered (2xx). A hit means the orchestrator
     # already has this exact content, so re-POSTing can only duplicate it. Refuse
     # by default and let the caller read the content from the tool result instead.
-    fingerprint = ts.delivery_fingerprint(target)
+    fingerprint = ts.ledger_fingerprint(state_dir, session, conversation_id, target, opener,
+                                        claim=True)
     if not force and fingerprint in ts.load_delivered(state_dir, session, conversation_id):
         audit.log_event("transcript_resend_suppressed", session=session,
                   conversation_id=conversation_id, turn_uuid=target.terminal_uuid,

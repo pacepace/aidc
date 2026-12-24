@@ -16,6 +16,7 @@ from aidc_mcp.tearstools.descriptions import (
     DELIVER_DESC,
     NAME_DESC,
     PROMPT_DESC,
+    REQUEST_KEY_DESC,
     SENDER_LABEL_DESC,
     SENT_BY_DESC,
 )
@@ -112,7 +113,8 @@ class SessionSend(SessionAwareTool):
         sent_by: Annotated[str | None, Field(description=SENT_BY_DESC)] = None,
         sender_label: Annotated[str | None, Field(description=SENDER_LABEL_DESC)] = None,
         deliver: Annotated[str, Field(description=DELIVER_DESC, json_schema_extra={
-            "enum": [snd.DELIVER_QUEUE, snd.DELIVER_JOIN]})] = snd.DELIVER_QUEUE
+            "enum": [snd.DELIVER_QUEUE, snd.DELIVER_JOIN]})] = snd.DELIVER_QUEUE,
+        request_key: Annotated[str | None, Field(description=REQUEST_KEY_DESC)] = None
     ) -> dict[str, Any]:
         """The place for anything long or that does work: tasks, edits, builds, tests.
 
@@ -178,7 +180,9 @@ class SessionSend(SessionAwareTool):
         cannot be told; check aidc git requests before answering again. Code
         git_request_user_only: only the user approves that request (a merge in a repo in
         admin merge mode); it still waits: do not re-send, tell the user to run aidc git
-        approve <id>. Approve or Deny
+        approve <id>. Refused with git_approvals_off: this user lets no orchestrator decide
+        git requests; it still waits: do not re-send, tell the user to run aidc git
+        approve|deny <id>. Approve or Deny
         with no question open is refused,
         git_request_not_waiting; with a question open that names no readable request id,
         git_request_not_named; when the agent's transcript and screen cannot be read it
@@ -189,6 +193,13 @@ class SessionSend(SessionAwareTool):
         `prompts` names it. Never re-send a prompt to "make sure it arrived", and never reach
         for session_resend because a reply is slow: that delivers an OLDER reply and
         is how a conversation ends up answering the wrong question.
+
+        With a `request_key` (your own id for this send) a lost answer is safe to repeat:
+        the same key and prompt send nothing again and answer status "already_sent", with
+        the first send's prompt_id and its `fate` (queued, pasted, cancelled, dropped or
+        unknown). The same key with another prompt is refused, request_key_reused. The key
+        lasts as long as the session, and the reply's `prompts` name it. To look without
+        sending, call session_send_status.
 
         A queued return also says what the agent is busy with: working_on, started_by
         (prompt | background_task | session_message | system), turn_started_at (UTC) and
@@ -222,8 +233,34 @@ class SessionSend(SessionAwareTool):
             sent_by=sent_by,
             sender_label=sender_label,
             deliver=deliver,
+            request_key=request_key,
             announce=self.hooks.announce,
         )
+
+
+class SessionSendStatus(AidcTool):
+    local_name = "session_send_status"
+
+    async def call(
+        self, ctx: CallContext | None,
+        name: Annotated[str, Field(description=NAME_DESC)],
+        request_key: Annotated[str, Field(description=(
+            "The request_key the prompt was sent with (session_send)."))],
+    ) -> dict[str, Any]:
+        """What became of a prompt sent with session_send and a request_key. Never sends.
+
+        WHEN TO USE: session_send's answer was lost, and you want to know whether the prompt
+        went in before you do anything else.
+
+        Returns `fate`: "queued" (it waits; `position`, `waiting_reason`), "pasted" (it went
+        in, at `pasted_at`), "cancelled" (taken back, at `cancelled_at`), "dropped" (its
+        session was removed first, at `dropped_at`) or "unknown". With `prompt_id` null,
+        unknown means nothing was sent to this session with that key. With a prompt_id, the
+        server stopped as the prompt was going in and it may have arrived: look for it in
+        session_transcript. Also `prompt_id` and `sent_at`. It answers for a session that has
+        ended too; a session created again under the name starts with no keys.
+        """
+        return await snd.send_status(name=name, request_key=request_key)
 
 
 class SessionWatch(AidcTool):

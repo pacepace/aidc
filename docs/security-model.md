@@ -250,6 +250,23 @@ copies. Its network reaches public addresses only. What remains, by design or no
   added-repos list. `aidc git protect` offers a ruleset; a fine-grained token without admin
   scope limits what a mistake can reach, and refuses the override.
 
+- **An ended session's repository is read by the git container** (`session_end`, MCP-48), as its
+  agent, which holds no login, through `gitctl/git-read.sh`: reading commands only, committed
+  content only, and none of the repo's own settings can run a program (hooks, filters, diff and
+  signature programs, a remote that is a command). The session chose where its git dir points, so a
+  hostile one can have another repo that the git container can already read answer in its place; the
+  server's token can read every session's repo anyway.
+- **An orchestrator removes only what it made.** `session_end` checks the session's instance against
+  the one `session_create` recorded, so a person's session is never its to end, nor is one of the
+  same name made later. Tainted, or with a taint that cannot be read, a session waits for a person.
+
+- **Whether an orchestrator may decide git requests** (`git.orchestrator_approve`, K8S-31) is
+  enforced by the request holder, from settings mounted read-only in the git container, not by the
+  MCP server: a decision that does not say it is the user's own is refused, and the server never
+  says so. What this does not stop: the server reaches the holder by exec (that is how it carries
+  an answer out), so one that was itself taken over could claim to be the user. It limits what an
+  orchestrator holding the server's token can ask for, not what a compromised server can do.
+
 ### Claude logins in a cluster: the account broker (K8S-16, K8S-17)
 
 A cluster user's Claude accounts are held by their account broker, one pod in their namespace

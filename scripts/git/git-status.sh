@@ -38,6 +38,8 @@ if [ "$GB_UP" = 1 ]; then
         # Only a list that printed its header counts; grep -c exits 1 on zero rows.
         if l=$(git-requests list 2>&1); then echo "waiting=$(printf "%s\n" "$l" | tail -n +2 | grep -c . || true)"
         else echo "requests-error=$(printf "%s\n" "$l" | grep -v "^$" | tail -n1)"; fi
+        f=/etc/aidc/git-settings/settings
+        [ ! -r "$f" ] || echo "orchestrator=$(sed -n "s/^orchestrator=//p" "$f")"
         gitctl storage 2>/dev/null | sed "s/^/storage-/"' 2>/dev/null | aidc_printable || true)
     case "$(printf '%s\n' "$out" | sed -n 's/^github=//p')" in
         yes) github="logged in" ;;
@@ -52,6 +54,15 @@ if [ "$GB_UP" = 1 ]; then
         *) [ -z "$why" ] || waiting="NOT TAKEN: the request watcher cannot use its request folder: ${why#git-requests: } (aidc git start makes it again)" ;;
     esac
 fi
+# Who may approve a request (K8S-31): the config's answer, and the running container's where that
+# still differs (it takes the config's at aidc git start).
+approve="you, and an orchestrator (git.orchestrator_approve)"
+[ "$GB_ORCHESTRATOR" = yes ] || approve="only a person, with aidc git approve (git.orchestrator_approve: false)"
+if live=$(printf '%s\n' "$out" | grep '^orchestrator='); then
+    live="${live#orchestrator=}"
+    [ "${live:-yes}" = "$GB_ORCHESTRATOR" ] \
+        || approve="${approve}; NOT YET: the running container still $([ "${live:-yes}" = yes ] && echo lets || echo refuses) an orchestrator (aidc git start applies it)"
+fi
 copies=$(printf '%s\n' "$out" | sed -n 's/^storage-copies //p')
 bundles=$(printf '%s\n' "$out" | sed -n 's/^storage-bundles //p')
 if [ "$GB_UP" = 1 ] && printf '%s' "$copies" | grep -E '^[0-9]+$' >/dev/null; then
@@ -64,6 +75,7 @@ if [ "$GB_UP" = 1 ] && printf '%s' "$copies" | grep -E '^[0-9]+$' >/dev/null; th
 fi
 row github "$github"
 row mode "${GB_MODE} (${GB_MODE_KEY}: ask approves each session request, rules lets gitctl decide; aidc git mode for one session)"
+row approve "$approve"
 row requests "$waiting"
 row storage "$storage"
 gb_status_tail

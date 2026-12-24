@@ -26,7 +26,7 @@ from aidc_mcp.service import callbacks as cbk
 from aidc_mcp.service import common as com
 from aidc_mcp.service import config as orc
 from aidc_mcp.service import delivery as dlv
-from aidc_mcp.service import gitapprove
+from aidc_mcp.service import gitapprove, made
 from aidc_mcp.service import state as ss
 from aidc_mcp.service import tmux as tmx
 from aidc_mcp.service import turns as tn
@@ -262,6 +262,7 @@ def write_send_dead_letter(session: str, queued: ts.QueuedPrompt, reason: str) -
              "prompt_id": queued.prompt_id,
              "enqueued_at": queued.enqueued_at,
              "paste_attempts": queued.paste_attempts,
+             **({"request_key": queued.request_key} if queued.request_key else {}),
              "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
     except Exception as exc:  # prawduct:allow prawduct/broad-except -- logged, never lost silently
         audit.log_event("session_send_dead_letter_failed", session=session, reason=reason,
@@ -291,6 +292,133 @@ def _record_sent(name: str, text: str, sent_by: str = "",
                   error_type=type(exc).__name__, error=repr(exc))
 
 
+#: What became of a prompt sent with a request_key (MCP-49), as session_send's answer to a
+#: repeat and session_send_status give it.
+FATE_QUEUED = "queued"
+FATE_PASTED = "pasted"
+FATE_CANCELLED = "cancelled"
+FATE_DROPPED = "dropped"
+FATE_UNKNOWN = "unknown"
+
+REQUEST_KEY_MAX = 200
+
+
+def _record_fates(name: str, prompts: Sequence[ts.QueuedPrompt], fate: str,
+                  at: str = "") -> None:
+    """Keep what became of each of `prompts` that has a request_key. A failed write leaves
+    the key's fate unknown, never the prompt undone."""
+    for q in prompts:
+        if not q.request_key:
+            continue
+        try:
+            ts.record_request(ss.WATCHER_STATE_DIR, name, q, fate, at or ts.now_iso())
+        except OSError as exc:
+            audit.log_event("session_send_request_key_failed", session=name, fate=fate,
+                      prompt_id=q.prompt_id, error_type=type(exc).__name__, error=repr(exc))
+
+
+def _request_key_refusal(request_key: str) -> dict[str, Any] | None:
+    if len(request_key) <= REQUEST_KEY_MAX and request_key.isprintable():
+        return None
+    return com.envelope_err(
+        f"request_key must be at most {REQUEST_KEY_MAX} printable characters",
+        code="invalid_argument")
+
+
+def _key_fate(name: str, request_key: str, instance: str) -> dict[str, Any] | None:
+    """What became of the prompt sent to this session (`instance`, "" when it is gone or
+    cannot be told) with `request_key`, and that prompt's fingerprint ("fp"); None when the
+    key was never sent to it. Reads only: a queue not loaded yet is read where it is saved,
+    since loading it starts the drainer. Called under the session's send lock, so a send
+    with the key that is under way has been settled."""
+    def ours(of: str) -> bool:
+        return not (of and instance and of != instance)
+
+    row = ts.load_request(ss.WATCHER_STATE_DIR, name, request_key)
+    if row is not None and not ours(str(row.get("session_instance", ""))):
+        row = None
+    queue = list(ss.pending_sends.get(name) or [])
+    if row is not None and row.get("fate"):
+        queue = []   # it left the queue, whatever a queue saved before a restart still holds
+    elif name not in ss.queue_loaded:
+        queue = ts.load_send_queues(ss.WATCHER_STATE_DIR)[0].get(name, []) + queue
+    for i, q in enumerate(queue):
+        if q.request_key == request_key and ours(q.session_instance):
+            return {"fate": FATE_QUEUED, "prompt_id": q.prompt_id, "sent_at": q.enqueued_at,
+                    "position": i + 1, "waiting_reason": q.waiting_reason,
+                    "fp": ts.prompt_fingerprint(q.text)}
+    if row is None:
+        return None
+    fate = str(row.get("fate") or FATE_UNKNOWN)
+    return {"fate": fate, "prompt_id": str(row.get("prompt_id", "")),
+            "sent_at": str(row.get("sent_at", "")),
+            **({f"{fate}_at": str(row.get("at", ""))} if fate != FATE_UNKNOWN else {}),
+            "fp": str(row.get("fp", ""))}
+
+
+_FATE_NOTES = {
+    FATE_QUEUED: "it still waits, and goes in when the session is free",
+    FATE_PASTED: "it went into the session; its reply comes, or came, over the webhook",
+    FATE_CANCELLED: "it was taken back with session_queue_cancel, and never went in",
+    FATE_DROPPED: "the session was removed before it went in",
+    FATE_UNKNOWN: ("aidc-mcp stopped as it was going in, so whether the agent got it cannot "
+                   "be told: look for it in session_transcript"),
+}
+
+
+def _repeat_of(name: str, request_key: str, prompt: str,
+               instance: str) -> dict[str, Any] | None:
+    """session_send's answer when `request_key` was sent to this session before: the first
+    send's prompt and fate, or a refusal when the prompt is another one. None when the key
+    is new. Nothing is sent either way."""
+    known = _key_fate(name, request_key, instance)
+    if known is None:
+        return None
+    if known.pop("fp") != ts.prompt_fingerprint(_sanitized(prompt)):
+        audit.log_event("tool_call", tool="session_send_failed", session=name,
+                  prompt_len=len(prompt), reason="request_key_reused",
+                  prompt_id=known["prompt_id"])
+        return com.envelope_err(
+            f"request_key {request_key!r} was already sent to '{name}' with another prompt "
+            f"({known['prompt_id']}). Nothing was sent: give a new send a key of its own.",
+            {"request_key": request_key, "prompt_id": known["prompt_id"],
+             "fate": known["fate"]}, code="request_key_reused")
+    audit.log_event("tool_call", tool="session_send_repeat", session=name,
+              prompt_id=known["prompt_id"], fate=known["fate"])
+    return com.envelope_ok({
+        "status": "already_sent", "session": name, "request_key": request_key, **known,
+        "delivery": (f"Already sent with this request_key: {_FATE_NOTES[known['fate']]}. "
+                     "Nothing was sent now.")})
+
+
+async def send_status(name: str, request_key: str) -> dict[str, Any]:
+    """The session_send_status tool's work: a key's fate. It never sends, and starts
+    nothing that could."""
+    request_key = request_key.strip()
+    if not request_key:
+        return com.envelope_err("request_key is empty", code="invalid_argument")
+    refusal = _request_key_refusal(request_key)
+    if refusal is not None:
+        return refusal
+    _, instance = await tn.session_instance(name)
+    async with ss.session_send_locks.setdefault(name, asyncio.Lock()):
+        known = _key_fate(name, request_key, instance)
+    fate = known["fate"] if known else FATE_UNKNOWN
+    audit.log_event("tool_call", tool="session_send_status", session=name, fate=fate)
+    if known is None:
+        return com.envelope_ok({
+            "session": name, "request_key": request_key, "fate": fate, "prompt_id": None,
+            "note": "nothing was sent to this session with this request_key"})
+    known.pop("fp")
+    return com.envelope_ok({"session": name, "request_key": request_key, **known,
+                            "note": _FATE_NOTES[fate]})
+
+
+def _sanitized(prompt: str) -> str:
+    """A prompt as one line: a newline in the paste would submit what came before it."""
+    return prompt.replace("\n", " ").strip()
+
+
 async def inject(container: str, text: str, window: str, *, session: str,
                   sent_by: str = "", prompts: Sequence[ts.QueuedPrompt] = ()) -> bool:
     """Paste one message into the window and press Enter. True when it went in.
@@ -316,6 +444,11 @@ async def inject(container: str, text: str, window: str, *, session: str,
         audit.log_event("session_send_late_paste_submitted", session=session,
                   prompt_len=len(text))
     else:
+        # Its keys are on record before the first keystroke: a server stopped from here on
+        # cannot say the prompt never went in, so the same key must not send it again.
+        for q in prompts:
+            if q.request_key:
+                ts.record_request(ss.WATCHER_STATE_DIR, session, q, "", ts.now_iso())
         if not await tmx.load_and_paste(container, text, window):
             return False
         if screen is not None and screen.agent_pointed and not await _paste_in_box(
@@ -338,10 +471,12 @@ async def inject(container: str, text: str, window: str, *, session: str,
         audit.log_event("session_send_refused_held_elsewhere", session=session,
                   prompt_len=len(text), holder=_holder(session))
         return False
-    batch = ({"pasted_at": ts.now_iso(),
+    pasted_at = ts.now_iso()
+    batch = ({"pasted_at": pasted_at,
               "prompts": [q.batch_entry() for q in prompts]}
              if prompts else None)
     _record_sent(session, text, sent_by, batch)
+    _record_fates(session, prompts, FATE_PASTED, at=pasted_at)
     # Until the transcript shows this prompt, a follow-up's free check must read the
     # session as busy: the mirrored transcript lags the paste by a couple of seconds,
     # and in that gap it still shows the previous, finished turn.
@@ -451,7 +586,7 @@ async def _drop_prompts_of_removed_session(container: str, name: str) -> None:
         ss.pending_sends[name] = kept
     else:
         ss.pending_sends.pop(name, None)
-    _abandon_queue(name, dropped)
+    abandon_queue(name, dropped)
     persist_queue(name)
 
 
@@ -908,13 +1043,14 @@ _DROPPED_NOTE = ("[Not delivered: the session '{session}' was removed before thi
                  "could be pasted. It was never seen by the agent.]")
 
 
-def _abandon_queue(name: str, prompts: list[ts.QueuedPrompt]) -> None:
+def abandon_queue(name: str, prompts: list[ts.QueuedPrompt]) -> None:
     """The session these prompts were accepted for is gone. Keep each as a send dead
     letter, tell each prompt's conversation it was not delivered (never
     silence: the orchestrator was promised it would go in), and forget the session's
     send-path state."""
     for q in prompts:
         write_send_dead_letter(name, q, "session_killed")
+    _record_fates(name, prompts, FATE_DROPPED)
     com.fire(_notify_prompts(name, [(q, _DROPPED_NOTE.format(session=name)) for q in prompts],
                           "prompt_dropped"))
     ss.forget_session_send_state(name)
@@ -1044,11 +1180,14 @@ async def _load_persisted_queue_once(container: str, name: str) -> None:
         store.delete("send_queues", name)
         audit.log_event("session_send_queue_unreadable", session=name, kept_as="dead_letter")
         return
-    saved = queues.get(name, [])
+    # One pasted and recorded just before the server stopped is still in the saved queue:
+    # it went in, and is not pasted a second time.
+    saved = [q for q in queues.get(name, [])
+             if not ts.pasted_at_of(ss.WATCHER_STATE_DIR, name, q.prompt_id)]
     if not saved:
         return
     if (await tn.session_instance(name))[0] == tn.SESSION_GONE:
-        _abandon_queue(name, saved)
+        abandon_queue(name, saved)
         persist_queue(name)
         return
     ss.pending_sends[name] = saved + ss.pending_sends.get(name, [])
@@ -1126,6 +1265,7 @@ async def send(
     sent_by: str | None = None,
     sender_label: str | None = None,
     deliver: str = DELIVER_QUEUE,
+    request_key: str | None = None,
     *,
     announce: Callable[[], Awaitable[None]],
 ) -> dict[str, Any]:
@@ -1143,8 +1283,13 @@ async def send(
         return com.envelope_err(
             f'deliver must be "{DELIVER_QUEUE}" or "{DELIVER_JOIN}", '
             f"not {deliver!r}", code="invalid_argument")
+    request_key = (request_key or "").strip()
+    refusal = _request_key_refusal(request_key)
+    if refusal is not None:
+        return refusal
     container = backend.target(name)
-    if (await tn.session_instance(name))[0] == tn.SESSION_GONE:
+    exists, instance = await tn.session_instance(name)
+    if exists == tn.SESSION_GONE or made.just_ended(name, instance):
         # Checked before anything else, so a send to a session that does not exist
         # neither opens a webhook nor leaves one persisted. Audit every refusal:
         # these paths used to return silently, so the ONLY trace of a dropped send
@@ -1157,6 +1302,12 @@ async def send(
             f"There is no session named '{name}'. "
             "Check session_list.", code="no_such_session"
         )
+    if request_key:
+        # Before the git answer below: "Approve" sent twice must not decide the next request.
+        async with ss.session_send_locks.setdefault(name, asyncio.Lock()):
+            repeat = _repeat_of(name, request_key, prompt, instance)
+        if repeat is not None:
+            return repeat
     if await tn.session_outdated(container, name):
         # Its Claude reports no hook events (it predates aidc 2.0), so whether it is free
         # cannot be told; refused at the door rather than queued behind a guess (MCP-47).
@@ -1183,21 +1334,27 @@ async def send(
             return _answer_in_progress(name, answer.decision)
         claimed.add(answer.decision.request_id)
         try:
+            keyed = (ts.QueuedPrompt(text=_sanitized(prompt), enqueued_at=ts.now_iso(),
+                                     session_instance=instance, request_key=request_key)
+                     if request_key else None)
             return await _decide_git_answer(name, conversation_id, container,
-                                            answer.decision, announce)
+                                            answer.decision, announce, keyed)
         finally:
             claimed.discard(answer.decision.request_id)
             if not claimed:
                 ss.git_answers_claimed.pop(name, None)
     return await _send_accepted(name, prompt, conversation_id, sent_by, sender_label,
-                                deliver, container, announce)
+                                deliver, container, announce, request_key, instance)
 
 
 async def _decide_git_answer(name: str, conversation_id: str | None, container: str,
                              decision: gitapprove.Decision,
-                             announce: Callable[[], Awaitable[None]]) -> dict[str, Any]:
+                             announce: Callable[[], Awaitable[None]],
+                             keyed: ts.QueuedPrompt | None = None) -> dict[str, Any]:
     """Carry out an answer to the git agent's question and put it to the menu, one answer at
-    a time."""
+    a time. `keyed`: the answer, when it was sent with a request_key. Its fate is "pasted"
+    once its request is decided; an answer that decided nothing leaves its key unused, since
+    the caller is told to send it again."""
     no_watch_reason = await _ensure_watcher(name, conversation_id, announce)
     # One answer at a time, from the holder's decision to the menu: two answers sent
     # together (from two orchestrator sessions) would otherwise both find the question
@@ -1211,9 +1368,19 @@ async def _decide_git_answer(name: str, conversation_id: str | None, container: 
     # (_MENU_EXEC_TIMEOUT_S), with a fixed number of polls between them.
     git_lock = ss.git_answer_locks.setdefault(name, asyncio.Lock())
     async with git_lock:
+        if keyed is not None:
+            ts.record_request(ss.WATCHER_STATE_DIR, name, keyed, "", ts.now_iso())
         decided = await gitapprove.carry_out(decision)
-        return await _answer_git_question(name, conversation_id, container,
-                                          decision, decided, no_watch_reason)
+        if keyed is not None:
+            if decided.get("done") or decided.get("already_decided") or decided.get("failed"):
+                _record_fates(name, [keyed], FATE_PASTED)
+            elif decided.get("code") != "git_request_outcome_unknown":
+                ts.forget_request(ss.WATCHER_STATE_DIR, name, keyed.request_key)
+        result = await _answer_git_question(name, conversation_id, container,
+                                            decision, decided, no_watch_reason)
+        if keyed is not None:
+            result["data"].update(prompt_id=keyed.prompt_id, request_key=keyed.request_key)
+        return result
 
 
 def _answer_in_progress(name: str, decision: gitapprove.Decision) -> dict[str, Any]:
@@ -1541,6 +1708,14 @@ _GIT_ANSWER_OUTCOMES: dict[str, _GitAnswerOutcome] = {
                   "answer again (it changes nothing): tell the user to run aidc git approve "
                   "{request_id} on their own machine."),
         failed_menu=_NOT_ANSWERED_MENU),
+    "approvals_off": _GitAnswerOutcome(
+        status="question_open", answered=False, reports_why_not=True,
+        delivery=("The {option} was NOT carried out (git_request.code git_approvals_off): the "
+                  "git container says \"{holder_said}\". Git request {request_id} still waits, "
+                  "and the git agent's question is left open. Nothing was typed into the "
+                  "session. Do NOT send the answer again (it changes nothing): a person "
+                  "decides, with aidc git approve|deny {request_id}."),
+        failed_menu=_NOT_ANSWERED_MENU),
     "request_not_decided": _GitAnswerOutcome(
         status="question_open", answered=False, reports_why_not=True,
         delivery=("The {option} was NOT carried out (git_request.code "
@@ -1589,6 +1764,8 @@ async def _answer_git_question(name: str, conversation_id: str | None, container
         why_not = "outcome_unknown"
     elif decided.get("code") == "git_request_user_only":
         why_not = "user_only"
+    elif decided.get("code") == "git_approvals_off":
+        why_not = "approvals_off"
     else:
         why_not = "request_not_decided"
     outcome = _GIT_ANSWER_OUTCOMES.get(why_not, _GIT_ANSWER_NOT_ANSWERED)
@@ -1634,7 +1811,8 @@ async def _answer_git_question(name: str, conversation_id: str | None, container
 
 async def _send_accepted(name: str, prompt: str, conversation_id: str | None, sent_by: str,
                          sender_label: str | None, deliver: str, container: str,
-                         announce: Callable[[], Awaitable[None]]) -> dict[str, Any]:
+                         announce: Callable[[], Awaitable[None]], request_key: str,
+                         instance: str) -> dict[str, Any]:
     """session_send past its door checks: open the webhook, then paste or queue."""
     # Auto-register the transcript watcher if one isn't already running.
     # Capture WHY when we can't: both gates fail silently, and a send with no
@@ -1649,7 +1827,7 @@ async def _send_accepted(name: str, prompt: str, conversation_id: str | None, se
     lock = ss.session_send_locks.setdefault(name, asyncio.Lock())
 
     queued_depth = 0
-    sanitized = prompt.replace("\n", " ").strip()
+    sanitized = _sanitized(prompt)
     # The prompt as one queue entry, whether it goes in now or waits (then this
     # object is what is queued): its id is what this call returns, what
     # session_queue_cancel takes and what the reply's `prompts` names.
@@ -1663,7 +1841,8 @@ async def _send_accepted(name: str, prompt: str, conversation_id: str | None, se
     label = ts.clean_sender_label(sender_label)
     this_prompt = ts.QueuedPrompt(
         text=sanitized, enqueued_at=ts.now_iso(), conversation_id=prompt_conversation,
-        sent_by=sent_by, sender_label=label,
+        sent_by=sent_by, sender_label=label, request_key=request_key,
+        session_instance=instance,
         paste_text=ts.frame_prompt(sanitized, sender_label=label, sent_by=sent_by,
                                    conversation_id=conversation_id or ""))
     wait_reason = ""
@@ -1672,6 +1851,12 @@ async def _send_accepted(name: str, prompt: str, conversation_id: str | None, se
         # A queue saved before a restart goes first, even if this send arrives
         # before startup has resumed it.
         await load_persisted_queue(container, name)
+
+        if request_key:
+            # Again under the lock: the first send with this key may have been under way.
+            repeat = _repeat_of(name, request_key, prompt, instance)
+            if repeat is not None:
+                return repeat
 
         # Inject only when free so we never paste into a turn already in flight
         # or on top of a person's unsent text. A busy session does not cost the
@@ -1815,6 +2000,7 @@ async def _send_accepted(name: str, prompt: str, conversation_id: str | None, se
             else tv.NO_TURN if status != "sent" else {})
     return com.envelope_ok(
         {"status": status, "session": name, "prompt_id": this_prompt.prompt_id,
+         **({"request_key": request_key} if request_key else {}),
          "reply_goes": reply_goes,
          "queued_behind": max(0, queued_depth - 1),
          **({"waiting_reason": wait_reason} if queued_depth else {}),
@@ -1885,6 +2071,7 @@ async def queue_cancel(
             persist_queue(name)
             for _, q in taken:
                 write_send_dead_letter(name, q, "cancelled")
+            _record_fates(name, [q for _, q in taken], FATE_CANCELLED)
     state = await tn.session_state(container, name)
     working = state.claude_running and state.turn == tn.TURN_RUNNING
     objs, _, _ = tn.session_transcript(name)

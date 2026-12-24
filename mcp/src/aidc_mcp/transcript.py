@@ -1548,11 +1548,8 @@ def content_fingerprint(text: str) -> str:
 
     Content — not uuid — is the key so a turn re-emitted under a DIFFERENT uuid
     (coalescing picking a new terminal, a re-extraction after a rewind) is still
-    recognized as the same message. The guarantee is literally "the same message
-    content is delivered to a conversation at most once, ever". The only thing
-    this suppresses that could be legitimate is the agent emitting byte-identical
-    text in two genuinely distinct turns — which, in an unattended orchestration
-    loop, is the runaway pathology, so dropping the duplicate is correct.
+    recognized as the same message. The same words said again in answer to another
+    prompt are another reply: ledger_fingerprint tells the two apart.
     """
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -1568,6 +1565,76 @@ def delivery_fingerprint(turn: Turn) -> str:
     if turn.interrupted:
         return content_fingerprint(f"interrupted\n{turn.terminal_uuid}\n{turn.text}")
     return content_fingerprint(turn.text)
+
+
+@dataclass(frozen=True)
+class Opener:
+    """The prompt a turn answers: `key` names it ("" when the transcript shows none), `at` is
+    when it was written (epoch seconds, None when the line does not say)."""
+
+    key: str = ""
+    at: float | None = None
+
+
+def opener_of(objs: list[dict], terminal_uuid: str) -> Opener:
+    """The prompt the turn ending on line `terminal_uuid` answers: the last one written before
+    that line, by a person or by the MCP. `objs` is the whole transcript, never the unread tail:
+    a turn read again from another place, or with another last line, still has the same one. A
+    background task's notification, hook feedback or a local command is not a prompt, so a turn
+    one of them opened answers the prompt before it.
+
+    The key is the line's time and words, which a copy of it in another transcript keeps; its
+    uuid when it has no time."""
+    end = next((i for i in range(len(objs) - 1, -1, -1)
+                if _uuid_of(objs[i]) == terminal_uuid), None)
+    for index in range(-1 if end is None else end, -1, -1):
+        obj = objs[index]
+        if obj.get("type") != "user" or _is_skippable(obj):
+            continue
+        words = human_prompt_text(obj) or queued_prompt_text(obj)
+        if not words or _ends_without_reply(objs, index):
+            continue
+        at = wall_time(obj)
+        named = str(obj["timestamp"]) if at is not None else _uuid_of(obj)
+        return Opener(content_fingerprint(f"{named}\n{normalize_prompt(words)}"), at)
+    return Opener()
+
+
+#: how much later than a ledger entry of the old form (which names no prompt) a prompt must have
+#: been written to be another one: the two times come from two clocks. Within it the reply counts
+#: as delivered, as it did before.
+_OLD_ENTRY_SLACK_S = 30.0
+
+
+def ledger_fingerprint(base_dir: Path, session: str, conversation_id: str, turn: Turn,
+                       opener: Opener, *, claim: bool = False) -> str:
+    """The delivery ledger's key for `turn` in this conversation (MCP-50).
+
+    The first reply with some words is keyed on the words alone (delivery_fingerprint), as
+    every entry was before, and the prompt it answers is kept beside it (`reply_openers`). The
+    same words in answer to another prompt are another reply, keyed on both; in answer to the
+    same prompt they are the same reply, read again. An entry of the old form names no prompt:
+    a reply is another one only when its prompt was written after the entry was.
+
+    `claim` keeps the prompt for words nobody has used yet: set just before the first attempt
+    to deliver, so the key, and the delivery_id made from it, stay this reply's own even when
+    that attempt fails."""
+    words = delivery_fingerprint(turn)
+    if turn.interrupted or not opener.key:
+        return words
+    store = state_store.for_dir(base_dir)
+    row = state_store.key_of(session, conversation_id, words)
+    kept = store.get("reply_openers", row)
+    if isinstance(kept, dict) and isinstance(kept.get("opener"), str):
+        same = kept["opener"] == opener.key
+    else:
+        entered = store.ledger_entered_at(session, conversation_id, words)
+        same = (entered is None or opener.at is None
+                or opener.at <= entered + _OLD_ENTRY_SLACK_S)
+        if entered is None and claim:
+            store.put("reply_openers", row, {"opener": opener.key}, session=session,
+                      conversation_id=conversation_id)
+    return words if same else content_fingerprint(f"{words}\n{opener.key}")
 
 
 def load_delivered(base_dir: Path, session: str, conversation_id: str) -> set[str]:
@@ -1664,8 +1731,9 @@ BATCH_PROMPT_KEYS = ("prompt_id", "sent_by", "conversation_id")
 
 def _valid_batch(raw: object) -> dict | None:
     """A send record's or origin record's ``batch`` as ``{"pasted_at": str,
-    "prompts": [{"prompt_id", "sent_by", "conversation_id"}]}``, or None when it is
-    missing or not that shape (an entry written before batches existed)."""
+    "prompts": [{"prompt_id", "sent_by", "conversation_id"}]}`` (and a prompt's
+    "request_key" when its sender gave one), or None when it is missing or not that shape
+    (an entry written before batches existed)."""
     if not isinstance(raw, dict) or not isinstance(raw.get("pasted_at"), str):
         return None
     prompts = raw.get("prompts")
@@ -1675,8 +1743,10 @@ def _valid_batch(raw: object) -> dict | None:
     for p in prompts:
         if not (isinstance(p, dict) and isinstance(p.get("prompt_id"), str)):
             return None
-        clean.append({k: p[k] if isinstance(p.get(k), str) else ""
-                      for k in BATCH_PROMPT_KEYS})
+        entry = {k: p[k] if isinstance(p.get(k), str) else "" for k in BATCH_PROMPT_KEYS}
+        if isinstance(p.get("request_key"), str) and p["request_key"]:
+            entry["request_key"] = p["request_key"]
+        clean.append(entry)
     return {"pasted_at": raw["pasted_at"], "prompts": clean}
 
 
@@ -1812,6 +1882,9 @@ class QueuedPrompt:
     # restart, the batch is still the session's: the drainer submits it as it is, and a
     # cancel of it is "already pasted" rather than taking back text left in the box.
     in_box: bool = False
+    # session_send's ``request_key``: the caller's own name for this send, so the same
+    # one sent again runs nothing ("" when it gave none).
+    request_key: str = ""
 
     def paste(self) -> str:
         """The text that goes into the pane, and that the send record, the echo hold
@@ -1820,9 +1893,10 @@ class QueuedPrompt:
 
     def batch_entry(self) -> dict[str, str]:
         """What a batch records about this prompt, and the reply callback's
-        ``prompts`` carries (BATCH_PROMPT_KEYS)."""
+        ``prompts`` carries (BATCH_PROMPT_KEYS, and its request_key when it has one)."""
         return {"prompt_id": self.prompt_id, "sent_by": self.sent_by,
-                "conversation_id": self.conversation_id}
+                "conversation_id": self.conversation_id,
+                **({"request_key": self.request_key} if self.request_key else {})}
 
 
 def new_prompt_id() -> str:
@@ -1879,7 +1953,8 @@ def load_send_queues(base_dir: Path) -> tuple[dict[str, list[QueuedPrompt]], lis
                                     sender_label=str(e.get("sender_label", "")),
                                     paste_text=_persisted_paste_text(e),
                                     prompt_id=str(e.get("prompt_id") or new_prompt_id()),
-                                    in_box=e.get("in_box") is True)
+                                    in_box=e.get("in_box") is True,
+                                    request_key=str(e.get("request_key", "")))
                        for e in data["prompts"]]
             if not isinstance(session, str) or not session:
                 raise ValueError("no session")
@@ -2077,6 +2152,39 @@ def pasted_at_of(base_dir: Path, session: str, prompt_id: str) -> str:
         if e["id"] == prompt_id:
             return e["at"]
     return ""
+
+
+# --- request keys (MCP-49) --------------------------------------------------------
+#
+# What became of each prompt sent with a request_key, so the same key sent again runs
+# nothing and session_send_status can answer, across a restart too. A prompt still
+# waiting is told by the queue, which holds its key; a row is written once the prompt
+# leaves it. One row per key, kept like the delivery ledger; a row names its session's
+# instance, so a session created again under the name starts with none.
+
+def record_request(base_dir: Path, session: str, prompt: QueuedPrompt, fate: str,
+                   at: str) -> None:
+    """What became of ``prompt``, sent with a request_key: "pasted", "cancelled" or
+    "dropped" at ``at``; "" when it is about to go in, so a server that stops there
+    leaves "it may have gone in" on record rather than nothing."""
+    state_store.for_dir(base_dir).put(
+        "request_keys", state_store.key_of(session, prompt.request_key),
+        {"prompt_id": prompt.prompt_id, "fp": prompt_fingerprint(prompt.text),
+         "session_instance": prompt.session_instance, "sent_at": prompt.enqueued_at,
+         "fate": fate, "at": at}, session=session)
+
+
+def load_request(base_dir: Path, session: str, request_key: str) -> dict | None:
+    """The row record_request wrote for this key, or None."""
+    row = state_store.for_dir(base_dir).get("request_keys",
+                                            state_store.key_of(session, request_key))
+    return row if isinstance(row, dict) else None
+
+
+def forget_request(base_dir: Path, session: str, request_key: str) -> None:
+    """Take the key back: its prompt did nothing, and may be sent again under it."""
+    state_store.for_dir(base_dir).delete("request_keys",
+                                         state_store.key_of(session, request_key))
 
 
 def consume_sent_prompt(base_dir: Path, session: str, text: str, *,

@@ -269,7 +269,8 @@ watermark is corrupted and re-surfaces a delivered turn, the ledger drops it at 
 boundary. A watermark bug degrades from "double-deliver and poison the agent's context" to
 "waste a disk read". Fingerprinting on content (not uuid) also catches a turn re-emitted under
 a new uuid (coalescing, re-extraction) — the guarantee is "the same message content is
-delivered to a conversation at most once, ever". The ledger is a sibling file of the watermark:
+delivered to a conversation at most once, ever" (until 2.0: the same words in answer to another
+prompt are now another reply, MCP-50, design-10 D5). The ledger is a sibling file of the watermark:
 `.../watcher-state/<session>__<conversation_id>.delivered`.
 
 **Persistence location.** A JSON file per `(session, conversation_id)` under the

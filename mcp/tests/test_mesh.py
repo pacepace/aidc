@@ -326,6 +326,7 @@ _SAME = [
     ("file_get", {"name": "ghost-session", "path": "../etc/passwd"}),
     ("session_watch", {"name": "proj"}),
     ("session_unwatch", {"name": "proj"}),
+    ("session_end", {"name": "proj"}),
     ("session_queue_cancel", {"name": "proj", "prompt_id": "p-none"}),
 ]
 

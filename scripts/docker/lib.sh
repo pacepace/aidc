@@ -117,6 +117,8 @@ dk_git_settings() {
     AIDC_DK_GIT_MODE="${m:-ask}"
     # shellcheck disable=SC2034  # written into the git container's settings (dk_git_start)
     AIDC_DK_GIT_ADMIN_MERGE=$(aidc_git_admin_merge) || die "fix git.admin_merge in your config"
+    # shellcheck disable=SC2034  # as above, and read by git-status.sh
+    AIDC_DK_GIT_ORCHESTRATOR=$(aidc_git_orchestrator) || die "fix git.orchestrator_approve in your config"
     # shellcheck disable=SC2034  # read by git-status.sh
     AIDC_DK_GIT_STORAGE_WARN="${w:-1Gi}"
     case "$AIDC_DK_GIT_MODE" in ask|rules) ;; *) die "git.mode '${AIDC_DK_GIT_MODE}' is not ask or rules" ;; esac
@@ -160,7 +162,7 @@ dk_git_repos() {
 # running container reads.
 dk_git_added_dir() { printf '%s/.config/aidc/git-added' "$(aidc_host_home)"; }
 # The request holder's settings (git-requests.sh: requests, disk, mode), written here at every
-# start (requests, disk, mode, admin_merge) and mounted read-only at /etc/aidc/git-settings: sudo drops the environment, and nothing
+# start (requests, disk, mode, admin_merge, orchestrator) and mounted read-only at /etc/aidc/git-settings: sudo drops the environment, and nothing
 # in the container may change the user's mode.
 dk_git_settings_dir() { printf '%s/.config/aidc/git-settings' "$(aidc_host_home)"; }
 dk_git_added() {
@@ -371,6 +373,7 @@ dk_git_start() {
     settings=$(dk_git_settings_dir)
     { mkdir -p "$settings" \
         && printf 'requests=%s\ndisk=%s\nmode=%s\nadmin_merge=%s\n' "$DK_GIT_REQUESTS" "$disk" "$AIDC_DK_GIT_MODE" "$AIDC_DK_GIT_ADMIN_MERGE" > "$settings/settings.tmp" \
+        && { [ "$AIDC_DK_GIT_ORCHESTRATOR" = yes ] || printf 'orchestrator=no\n' >> "$settings/settings.tmp"; } \
         && mv -f "$settings/settings.tmp" "$settings/settings"; } || die "cannot write ${settings}/settings"
     while IFS= read -r p; do
         [ -n "$p" ] || continue
@@ -437,10 +440,10 @@ gb_repo_arg() { dk_git_repo_arg "$1"; }
 gb_repos() { dk_git_repos; }
 gb_repo_ok() { dk_git_path_ok "$1"; }
 # shellcheck disable=SC2034  # GB_* are read by scripts/git/git-*.sh
-# gb_settings: GB_MODE / GB_MODE_KEY, GB_STORAGE_WARN / GB_STORAGE_KEY (dies on a bad mode).
+# gb_settings: GB_MODE / GB_MODE_KEY, GB_ORCHESTRATOR (yes or no), GB_STORAGE_WARN / GB_STORAGE_KEY (dies on a bad mode).
 gb_settings() {
     dk_git_settings
-    GB_MODE="$AIDC_DK_GIT_MODE" GB_MODE_KEY=git.mode
+    GB_MODE="$AIDC_DK_GIT_MODE" GB_MODE_KEY=git.mode GB_ORCHESTRATOR="$AIDC_DK_GIT_ORCHESTRATOR"
     # shellcheck disable=SC2034  # read by scripts/git/git-status.sh
     GB_STORAGE_WARN="$AIDC_DK_GIT_STORAGE_WARN" GB_STORAGE_KEY=git.storage_warn
 }

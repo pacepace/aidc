@@ -12,6 +12,37 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Added
+- **`git.orchestrator_approve: false`** keeps git approvals to people: an approval or denial an
+  orchestrator sends through the MCP server is refused (`git_approvals_off`), and `aidc git
+  approve|deny` works as before. Unset, an orchestrator may, as until now. `aidc git start` applies
+  it and `aidc git status` shows it, on Docker and Kubernetes.
+- Every reply posted to an orchestrator carries **`turn_uuid`**, the id `session_transcript` gives
+  that turn.
+- **`request_key`** on `session_send`: an orchestrator that lost the answer can send the same key and
+  prompt again, and the prompt still runs once. The new **`session_send_status`** says what became of
+  it (queued, pasted, cancelled, dropped or unknown) and never sends.
+- **`session_end`**: an orchestrator can remove a session it made with `session_create`, and no other.
+  It is refused while the session is tainted, working, has prompts waiting (`stop_work` ends it
+  anyway) or has uncommitted changes (`discard_changes`). The audit trail and the repository stay,
+  and the answer lists the branches not on GitHub yet. The repo and file tools go on reading them
+  through your git container: run `aidc rebuild` and `aidc git start` once for that (on Kubernetes
+  `aidc k8s build`, then `aidc git start`), and on Docker add the repo with `aidc repo add`.
+- `file_get`, `file_list` and `file_search` take a **`ref`**, to read a branch or commit instead of the
+  working tree.
+### Security
+- **A repo's settings can no longer make the git container's own git run a command.** A session could
+  turn its working copy into a partial clone whose remote is a command (`ext::`), with an object
+  missing. The git container's next read of it, as when it looks at a request, ran that command
+  there, as the git agent's user (on Docker, for some reads, as yours). That user holds no GitHub
+  login. Its git now fetches nothing from a remote a working copy names. Rebuild the git image and
+  run `aidc git start`.
+### Fixed
+- A queued prompt that went in just as the MCP server stopped was pasted again when it started.
+### Changed
+- **A reply with the same words as an earlier one is delivered when it answers another prompt.** It
+  used to be dropped, so a second "Done." never arrived. A reply read again (a restart, a rewound
+  transcript) is still delivered once.
 
 ## [2.0.0-beta.30] - 2026-12-23
 The thirtieth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10), a security fix alone.

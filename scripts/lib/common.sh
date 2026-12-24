@@ -312,6 +312,13 @@ aidc/broker:${AIDC_VERSION_TAG}|${AIDC_ROOT}/broker|${AIDC_ROOT}/broker/Dockerfi
 EOF
 }
 
+# aidc_cluster_image_inventory: the same rows with the images only a cluster runs (the storage
+# node's pod, storage/zfs-keys.sh), which no Docker machine builds.
+aidc_cluster_image_inventory() {
+    aidc_image_inventory
+    echo "aidc/storage:${AIDC_VERSION_TAG}|${AIDC_ROOT}/storage|${AIDC_ROOT}/storage/Dockerfile"
+}
+
 # The label every aidc image build gives the image (aidc rebuild, ensure_image, aidc k8s build):
 # org.aidc.image=<role> (squid, mcp, dev-base, ...). A rebuild under the same version leaves the
 # old image untagged, and the label is how `aidc images prune` tells such an image is aidc's.

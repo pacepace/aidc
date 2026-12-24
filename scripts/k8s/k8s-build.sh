@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # aidc k8s build: build aidc's images inside the cluster and keep them in its registry.
 #
-# The same images and build contexts as `aidc rebuild` (aidc_image_inventory), built by
+# The same images and build contexts as `aidc rebuild` (aidc_cluster_image_inventory), built by
 # Docker in a privileged builder pod (owner ruling 2026-11-24: the squid image's base needs
 # UIDs no user namespace has), from this aidc install's own files streamed in as tar. Each image is tagged with this aidc version and pushed to the
 # in-cluster registry; an image already there for this version is skipped unless --force.
@@ -27,7 +27,7 @@ while [ $# -gt 0 ]; do
 aidc k8s build [--force] [--only ROLE]
 
 Builds aidc's images (squid, refresher, policy, audit, forwarder, mcp, dev-base, the git
-container's gitctl and the Claude account broker's broker) in the cluster of the `kubernetes:` config and pushes them to the
+container's gitctl, the Claude account broker's broker and the storage node's storage) in the cluster of the `kubernetes:` config and pushes them to the
 registry `aidc k8s setup` made. Images already there for this aidc version are skipped;
 --force builds them again (and fetches the current Claude Code release into dev-base,
 gitctl and broker, as `aidc rebuild` does for dev-base, and testament's newest release into dev-base
@@ -81,10 +81,10 @@ bexec()    { k8s_kubectl -n "$ns" exec "$BUILDER" -c docker -- "$@" </dev/null; 
 bexec_in() { k8s_kubectl -n "$ns" exec -i "$BUILDER" -c docker -- "$@"; }
 
 # Each row is "<registry path>|<context dir>|<dockerfile>" for one role.
-rows=$(aidc_image_inventory)
+rows=$(aidc_cluster_image_inventory)
 if [ -n "$ONLY" ]; then
     rows=$(printf '%s\n' "$rows" | grep -E "^aidc/${ONLY}:" || true)
-    [ -n "$rows" ] || die "unknown role '${ONLY}' (one of: squid, refresher, policy, audit, forwarder, mcp, dev-base, gitctl, broker)"
+    [ -n "$rows" ] || die "unknown role '${ONLY}' (one of: squid, refresher, policy, audit, forwarder, mcp, dev-base, gitctl, broker, storage)"
 fi
 
 info "starting builder pod ${BUILDER} in ${ns}"

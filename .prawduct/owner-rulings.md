@@ -724,3 +724,8 @@ The owner, on being told what "comes later": "you should do all this work and ge
 - The AWS step is parked until the owner sets up its test.
 - The owner's own disk on the self-run cluster is the first real one encrypted; the cluster's other two users follow, later. Stopping their live sessions for the move is still arranged with the owner when it is ready.
 - Confirmed the same day: "home directory" means their disk on the self-run cluster. "we can convert the mac and [the Linux machine] to storing their conversation/aidc stuff on the crypt too when we're ready and we're sure we have space": both machines' `aidc storage move` wait for the owner, after a check of the free space on each.
+
+## 2026-12-24 (evening): the move of the owner's storage
+
+- The owner's two cluster sessions may be stopped at any time: their upgrades and the storage move need no further yes.
+- The owner sets the storage passphrase once back at the machine ("i am remote so when i am back"). Don't ask again before then.

@@ -708,3 +708,11 @@ like any user" above: "as long as [the other owner] and I can do it and there is
 allow [it] to do it I'm good". So: one setting, per aidc user, says whether an orchestrator may
 approve that user's git requests; unset, it may, as today (K8S-06). It is off for the second
 orchestrator, and each person who shares that aidc user can approve with their own login.
+
+## 2026-12-24: all the open work gets done, encryption on the cluster first
+
+The owner, on being told what "comes later": "you should do all this work and get it done please. The most important thing in encryption is that it is on the cluster because that opens up using it for work so yeah, let's get this all done please."
+
+- Nothing on the list is parked: encryption per user on the cluster and then on AWS, second-orchestrator parts 3 to 8, issue 131, the two gaps an orchestrator reported, and the older open issues.
+- Encryption on the cluster comes first. Parts 5 to 8 before 3 and 4 was asked and not answered separately.
+- Changes to the live cluster, merges and releases are still asked for as they come up.

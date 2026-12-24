@@ -298,6 +298,7 @@ storage_lock() {
     [ "$R_HELD" != yes ] || die "aidc holds your key and would open it again: aidc storage keys release${ME} first"
     if [ "$YES" != 1 ]; then
         [ -t 0 ] || die "this stops every session of ${AIDC_K8S_USER} on the cluster, their git container and MCP server: --yes says so"
+        printf '%s\n' "$K8S_INNER_DOCKER_GOES" >&2
         printf 'This stops every session of %s on the cluster, their git container and MCP server, until you unlock.\nWork Claude is in the middle of is cut off. Type yes: ' "$AIDC_K8S_USER" >&2
         read -r a || a=""; [ "$a" = yes ] || die "nothing was stopped"
     fi

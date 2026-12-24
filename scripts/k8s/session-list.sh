@@ -16,12 +16,13 @@ cluster_down() {
     [ -z "$docker_rows" ] || { header; printf '%s\n' "$docker_rows"; }
     die "the cluster did not answer; its sessions are unknown (${ns})"
 }
-# A cluster that does not answer is not a cluster with no sessions.
+# A cluster that does not answer is not a cluster with no sessions. The fields are kept apart by a
+# "|": read takes two tabs for one, and a session that is not ready has no readyReplicas.
 rows=$(k8s_kubectl -n "$ns" get statefulset -l app=dev --request-timeout=10s \
-    -o jsonpath='{range .items[*]}{.metadata.labels.aidc/session}{"\t"}{.status.readyReplicas}{"\t"}{.metadata.annotations.aidc/profile}{"\t"}{.metadata.creationTimestamp}{"\n"}{end}') \
+    -o jsonpath='{range .items[*]}{.metadata.labels.aidc/session}{"|"}{.status.readyReplicas}{"|"}{.metadata.annotations.aidc/profile}{"|"}{.metadata.creationTimestamp}{"\n"}{end}') \
     || cluster_down
 git=$(k8s_kubectl -n "$ns" get deployment -l "app=git,aidc/session=${K8S_GIT_SESSION}" --request-timeout=10s \
-    -o jsonpath='{range .items[*]}{.status.readyReplicas}{"\t"}{.metadata.creationTimestamp}{"\n"}{end}') \
+    -o jsonpath='{range .items[*]}{.status.readyReplicas}{"|"}{.metadata.creationTimestamp}{"\n"}{end}') \
     || cluster_down
 if [ -z "$rows" ] && [ -z "$git" ] && [ -z "$docker_rows" ]; then
     if [ -n "${AIDC_LIST_DOCKER_ROWS+set}" ]; then
@@ -33,17 +34,17 @@ if [ -z "$rows" ] && [ -z "$git" ] && [ -z "$docker_rows" ]; then
 fi
 header
 [ -z "$docker_rows" ] || printf '%s\n' "$docker_rows"
-printf '%s\n' "$rows" | while IFS="$(printf '\t')" read -r s ready profile started; do
+printf '%s\n' "$rows" | while IFS='|' read -r s ready profile started; do
     [ -n "$s" ] || continue
     case "${ready:-0}" in 0|'') st="starting" ;; *) st="running" ;; esac
     printf '%-20s %-15s %-10s %-25s %-9s %s\n' "$s" "$st" "${profile:-?}" "$started" \
         "$(k8s_session_taint "$ns" "$s" | cut -d' ' -f1)" "cluster"
 done
 # Nothing starts while the user's storage is locked: say so, not only "starting".
-case "$(printf '%s\n' "$rows" | cut -f2 | sed 's/^$/0/' | sort -u) $(printf '%s' "$git" | cut -f1)" in *0*|*" ") k8s_settle_storage "$ns" || true ;; esac
+case "$(printf '%s\n' "$rows" | cut -d'|' -f2 | sed 's/^$/0/' | sort -u) $(printf '%s' "$git" | cut -d'|' -f1)" in *0*|*" ") k8s_settle_storage "$ns" || true ;; esac
 # The git agent: trusted (no proxy, no sandbox, so no taint to read), managed by aidc git start.
 if [ -n "$git" ]; then
-    IFS="$(printf '\t')" read -r ready started <<<"$git"
+    IFS='|' read -r ready started <<<"$git"
     case "${ready:-0}" in 0|'') st="starting" ;; *) st="running" ;; esac
     printf '%-20s %-15s %-10s %-25s %-9s %s\n' "$K8S_GIT_SESSION" "$st" "git-agent" "$started" "-" "cluster"
 fi

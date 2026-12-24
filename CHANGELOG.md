@@ -16,6 +16,13 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 - **`aidc repo add` and `aidc create --repo` take a repo not added before, on a cluster whose storage is
   not shown to be encrypted.** The git container was asked whether the repo requires encryption before
   it had a copy, and refused to say. `aidc k8s build`, then `aidc upgrade git`.
+- **`aidc list` says "starting" for a cluster session or git container that is not ready yet**, and no
+  longer "running" with the columns after it shifted.
+- **An audit trail of a tainted Docker session that was never closed is not taken for a finished one.**
+  Its taint time was read as its kill time, so with Docker down `aidc audit trim` could remove it.
+- **After `aidc user move`, `aidc audit list` still shows when each trail began**, not when it was moved.
+- **`aidc user move` and `aidc storage lock` say, before they stop a session, that the images and
+  volumes of its own Docker are deleted**, as `aidc upgrade` does.
 
 ## [2.0.0-beta.31] - 2026-12-24
 The thirty-first 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): encrypted storage per

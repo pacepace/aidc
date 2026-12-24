@@ -49,7 +49,7 @@ case "$*" in
             '{kind: "Deployment", metadata: {name: $n, annotations: (if $s == "" then {} else {"aidc/stopped-for-lock": $s} end)}, spec: {replicas: $r}}'; done | jq -s '{items: .}' ;;
     *" patch deployment "*) n=$(sed 's/.* patch deployment \([^ ]*\) .*/\1/' <<<"$*"); p=$(sed 's/.* -p //' <<<"$*")
         jq -r '.spec.replicas, (.metadata.annotations["aidc/stopped-for-lock"] // "")' <<<"$p" > "$T/w/$n" ;;
-    *"get statefulset -l app=dev "*) printf 'proj\t\tdefault\t2026-12-24T00:00:00Z\n' ;;
+    *"get statefulset -l app=dev "*) printf 'proj||default|2026-12-24T00:00:00Z\n' ;;
     *"get deployment,statefulset -l aidc/session=proj,"*) echo statefulset.apps/proj-dev ;;
     *"get pod proj-dev-0"*phase*) printf Pending ;;
     *"wait --for=jsonpath"*disk-init*) echo Bound > "$T/diskphase" ;;

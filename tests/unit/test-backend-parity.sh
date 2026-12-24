@@ -94,8 +94,8 @@ case "$*" in
     *"get deployment,statefulset -l aidc/session=demo,"*) echo "statefulset.apps/demo-dev" ;;
     *"get deployment,statefulset -l aidc/session=git,"*) [ "${K_GIT:-}" = 1 ] && echo "deployment.apps/git" ;;
     *"get deployment,statefulset -l"*) : ;;
-    *"get statefulset -l app=dev"*"jsonpath"*) printf 'demo\t1\tmulti\t2026-12-01T01:00:00Z\n' ;;
-    *"get deployment -l app=git,aidc/session=git"*) [ "${K_GIT:-}" = 1 ] && printf '1\t2026-11-24T03:00:00Z\n' ;;
+    *"get statefulset -l app=dev"*"jsonpath"*) printf 'demo|1|multi|2026-12-01T01:00:00Z\n' ;;
+    *"get deployment -l app=git,aidc/session=git"*) [ "${K_GIT:-}" = 1 ] && printf '1|2026-11-24T03:00:00Z\n' ;;
     *"get statefulset -l app=dev -o name"*) echo "statefulset.apps/demo-dev" ;;
     *"get configmap demo-audit-seed"*) [ "${K_NO_SNAP:-}" = 1 ] || printf 'profile: multi\ntaint_response: freeze\n' ;;
     *"get namespace -o "*) printf 'default\nkube-system\n'

@@ -150,6 +150,9 @@ k8s_settle_storage() {
     k8s_storage_open "$ns" && K8S_SETTLED="$ns"
 }
 
+# Said before a session's pod is stopped for its storage: the inner Docker is made anew with the pod.
+# shellcheck disable=SC2034  # read by storage.sh and user-move.sh
+K8S_INNER_DOCKER_GOES="The images and volumes of each session's own Docker are DELETED (a database kept in one: dump it to the repo folder or the session home first)."
 # k8s_storage_open <namespace>: whether AIDC_K8S_USER's encrypted storage is open, by what the storage
 # pod last said. Returns 1, saying what to do, when it is not or cannot be told.
 k8s_storage_open() {

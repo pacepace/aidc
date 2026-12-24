@@ -27,7 +27,8 @@ aidc user move <name> --delete-old [--yes]
 
 Moves what <name> has on the cluster onto their encrypted storage. It stops their sessions, git
 container and MCP server while it copies and compares, and starts them again; Claude resumes each
-conversation. The old volumes stay on the unencrypted disk until --delete-old.
+conversation. The images and volumes of a session's own Docker are deleted. The old volumes stay on
+the unencrypted disk until --delete-old.
 EOT
 }
 USER_NAME="" YES=0 DELETE_OLD=0
@@ -146,6 +147,7 @@ else
     fi
     running=$(_k8s_workloads "$ns" | jq -r '[.items[] | select((.spec.replicas // 1) > 0) | .metadata.name] | join(" ")') || die "the cluster did not answer; nothing done"
     printf 'Stopped until it is done, some minutes: %s\n' "${running:-nothing is running}" >&2
+    printf '%s\n' "$K8S_INNER_DOCKER_GOES" >&2
     confirm "Work Claude is in the middle of is cut off. Move them now?"
 fi
 

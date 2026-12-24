@@ -52,6 +52,8 @@ $(k8s_kubectl -n "$NS" get pod --request-timeout=10s \
     fi
     jq -rn --arg ns "$NS" --arg running "$running" --slurpfile pvcs "$tmp/pvcs" \
         --slurpfile pvs "$tmp/pvs" '
+        # When the trail began, by its name: aidc user move makes its claim again.
+        def made($name; $claimed): (try ($name | capture("-audit-(?<t>[0-9]{14})$").t | strptime("%Y%m%d%H%M%S") | todate) catch null) // $claimed;
         ($pvcs[0]) as $pvcs | ($pvs[0]) as $pvs
         | ($running | split("\n") | map(select(. != ""))) as $running
         | ($pvs.items | map({key: .metadata.name, value: .}) | from_entries) as $pv
@@ -61,7 +63,7 @@ $(k8s_kubectl -n "$NS" get pod --request-timeout=10s \
             | ($pv[$c.spec.volumeName // ""] // null) as $v
             | ["kubernetes", $c.metadata.name,
                ($c.metadata.labels["aidc/session"] // ($c.metadata.name | sub("-audit-[0-9]+$"; ""))),
-               $c.metadata.creationTimestamp,
+               made($c.metadata.name; $c.metadata.creationTimestamp),
                ($a["aidc/killed-at"] // "-"),
                ($a["aidc/tainted"] // "?"),
                ($a["aidc/size-bytes"] // "?"),
@@ -78,7 +80,7 @@ $(k8s_kubectl -n "$NS" get pod --request-timeout=10s \
                 and (.status.phase == "Released" or .status.phase == "Failed")
                 and (.spec.claimRef.name as $cn | $claims | index($cn) | not))
             | ["kubernetes", .metadata.name, (.spec.claimRef.name | sub("-audit-[0-9]+$"; "")),
-               .metadata.creationTimestamp, "-", "?", "?", "released",
+               made(.spec.claimRef.name; .metadata.creationTimestamp), "-", "?", "?", "released",
                ("volume " + .metadata.name + " (claim " + .spec.claimRef.name + " gone, "
                  + .spec.persistentVolumeReclaimPolicy + ", " + .status.phase + ")")])
         | @tsv'

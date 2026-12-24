@@ -62,7 +62,7 @@ fresh_trails() {
     trail old-20260101T000000Z old 2026-01-01T00:00:00Z ',"killed_at":"2026-01-02T00:00:00Z"' 300000
     trail old-20260201T000000Z old 2026-02-01T00:00:00Z ',"killed_at":"2026-02-02T00:00:00Z","tainted_at":"2026-02-01T05:00:00Z"'
     trail live-20260101T000000Z live 2026-01-01T00:00:00Z
-    trail gone-20260301T000000Z gone 2026-03-01T00:00:00Z
+    trail gone-20260301T000000Z gone 2026-03-01T00:00:00Z ',"tainted_at":"2026-03-01T05:00:00Z"'
     trail new-20991231T000000Z new 2099-12-31T00:00:00Z ',"killed_at":"2099-12-31T01:00:00Z"'
 }
 run() { : > "$D_LOG"; : > "$K_LOG"; "$AIDC_ROOT/scripts/aidc" "$@" 2>&1; echo "exit=$?"; }
@@ -95,6 +95,8 @@ assert_eq "a trail never closed whose session is gone has ended" "ended" \
     "$(printf '%s\n' "$out" | awk '$1 == "gone-20260301T000000Z" { print $(NF-1) }')"
 assert_eq "a taint recorded in meta.json shows" "yes" \
     "$(printf '%s\n' "$out" | awk '$1 == "old-20260201T000000Z" { print $7 }')"
+assert_eq "...of one never closed too, which has no kill time" "- yes" \
+    "$(printf '%s\n' "$out" | awk '$1 == "gone-20260301T000000Z" { print $5, $6 }')"
 # du's figure, which counts the filesystem's blocks: 300 KB on one, 304 KB on another.
 old_k=$(du -sk "$AUDIT/old-20260101T000000Z" | awk '{print $1}')
 assert_eq "...about the 300 KB written" "yes" "$([ "$old_k" -ge 290 ] && [ "$old_k" -le 340 ] && echo yes || echo "no: ${old_k} KB")"
@@ -226,7 +228,7 @@ fi
 #   demo-audit-20260101000000   killed, measured (2 MB), volume pv-demo (Retain)
 #   run-audit-20260101000000    named by a running session's StatefulSet
 #   mnt-audit-20260101000000    mounted by a pod
-#   old-audit-20260101000000    killed before sizes were recorded, volume pv-old
+#   old-audit-20260101000000    killed before sizes were recorded, volume pv-old; its claim made again since
 # and the cluster a released volume pv-orphan, whose claim orph-audit-20260101000000 is gone.
 #   K_DOWN=1      the cluster does not answer
 #   K_NO_PV=1     volumes cannot be read
@@ -249,7 +251,7 @@ case "$*" in
             "$(claim demo-audit-20260101000000 2026-01-01T00:00:00Z '{"aidc/killed-at":"2026-01-02T00:00:00Z","aidc/size-bytes":"2097152","aidc/tainted":"no"}' pv-demo)" \
             "$(claim run-audit-20260101000000 2026-01-01T00:00:00Z '{}' pv-run)" \
             "$(claim mnt-audit-20260101000000 2026-01-01T00:00:00Z '{}' pv-mnt)" \
-            "$(claim old-audit-20260101000000 2026-01-01T00:00:00Z '{"aidc/killed-at":"2026-01-03T00:00:00Z"}' pv-old)" ;;
+            "$(claim old-audit-20260101000000 2026-06-06T00:00:00Z '{"aidc/killed-at":"2026-01-03T00:00:00Z"}' pv-old)" ;;
     *"get statefulset"*"jsonpath"*) printf 'run-audit-20260101000000\n' ;;
     *"get pod"*"jsonpath"*) printf 'run-home\nmnt-audit-20260101000000\n' ;;
     *"get pv -o json"*) [ "${K_NO_PV:-}" = 1 ] && { echo 'forbidden' >&2; exit 1; }
@@ -290,6 +292,8 @@ assert_eq "a claim a pod mounts is running" "running" \
     "$(printf '%s\n' "$out" | awk '$1 == "mnt-audit-20260101000000" { print $(NF-1) }')"
 assert_eq "a claim no session uses is kept, even with no kill time recorded" "kept" \
     "$(printf '%s\n' "$out" | awk '$1 == "old-audit-20260101000000" { print $(NF-1) }')"
+assert_eq "...from when it began, though its claim was made again since (aidc user move)" "2026-01-01" \
+    "$(printf '%s\n' "$out" | awk '$1 == "old-audit-20260101000000" { print $3 }')"
 assert_eq "a released audit volume whose claim is gone is listed" "released" \
     "$(printf '%s\n' "$out" | awk '$1 == "pv-orphan" { print $(NF-1) }')"
 assert_not_has "a released volume that is not an audit trail is not" "pv-other" "$out"

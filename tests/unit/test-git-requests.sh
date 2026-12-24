@@ -52,6 +52,8 @@ case "$1" in
         cat > "$d/api.in"
         issue='{"number":12,"title":"Fix it","body":"B","state":"open","state_reason":null,"html_url":"https://github.com/o/r/issues/12","labels":[{"name":"bug"}],"assignees":[],"user":{"login":"u"},"milestone":null,"created_at":"c","updated_at":"u","closed_at":null}'
         case "$2 $3 $4" in
+            "GET repos/o/r/issues?per_page=100 "*) jq -nc '[range(100) | {number: ., title: "T", body: ("b" * 5000)}]' ;;
+            "GET repos/o/r/issues?per_page=99 "*) head -c 8400000 /dev/zero | tr '\0' x ;;
             "GET repos/o/r/issues/404 "*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
             "GET repos/o/r/issues?"*" --include"*)
                 printf 'HTTP/2.0 304 Not Modified\nEtag: "e1"\n\n'; exit 1 ;;
@@ -780,6 +782,11 @@ reset_calls
 issue_gh api repos/o/r/issues/12
 assert_eq "gh api reads an issue at once, in ask mode: GitHub's answer, exit 0" "0|12" "$RC|$(printf '%s' "$OUT" | jq -r .number)"
 assert_has "the holder ran gitctl api for it" "api GET repos/o/r/issues/12 --asked-by" "$(calls)"
+# One argument of a program is at most 128 KiB on Linux: an answer longer than that is not one.
+issue_gh api 'repos/o/r/issues?per_page=100'
+assert_eq "an answer of half a megabyte comes back whole" "0|100|5000" "$RC|$(printf '%s' "$OUT" | jq -r 'length, (.[99].body | length)' 2>/dev/null | paste -sd'|' -)"
+issue_gh api 'repos/o/r/issues?per_page=99'
+assert_eq "one too long to hand back is an error, never cut short" "1 yes" "$RC $(case "$ERR" in *"smaller per_page"*) echo yes ;; *) printf '%s' "$ERR" | head -c 200 ;; esac)"
 issue_gh api repos/o/r/issues --method POST --input - <<<'{"title":"New","body":"Text.","labels":["bug"]}'
 assert_eq "an issue write runs at once too (no approval), its answer printed" "0|14" "$RC|$(printf '%s' "$OUT" | jq -r .number)"
 assert_eq "the body reached gitctl as checked JSON" '{"title":"New","body":"Text.","labels":["bug"]}' "$(cat "$S/bin/api.in")"

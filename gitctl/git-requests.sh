@@ -232,13 +232,15 @@ enter() {
 # An api request's answer is GitHub's as gh gave it: its stdout, its messages and its exit
 # status (R_STDOUT, R_STDERR, R_EXIT), so the session's gh prints the same and exits the same.
 R_ACTION="" R_OUTPUT="" R_URL="" R_BRANCH="" R_SHA="" R_PROTECTION="" R_MODE="" R_STDOUT="" R_STDERR="" R_EXIT=""
+# GitHub's answer goes to jq as a file: one argument of a program is at most 128 KiB on Linux, and
+# a result that could not be written left the session waiting for it.
 result() {
     local id="$1" tmp
     tmp=$(mktemp "results/.${id}.XXXXXX") || return 1
     if ! jq -n --arg id "$id" --arg state "$2" --arg message "$3" --arg action "$R_ACTION" \
         --arg output "$R_OUTPUT" --arg url "$R_URL" --arg branch "$R_BRANCH" --arg sha "$R_SHA" \
         --arg protection "$R_PROTECTION" --arg updated "$(now)" --arg mode "${R_MODE:-$MODE}" \
-        --arg stdout "$R_STDOUT" --arg stderr "$R_STDERR" --arg exit "$R_EXIT" \
+        --rawfile stdout <(printf '%s' "$R_STDOUT") --arg stderr "$R_STDERR" --arg exit "$R_EXIT" \
         '{id: $id, state: $state, action: $action, message: $message, mode: $mode, updated: $updated}
          + (if $url != "" then {url: $url} else {} end)
          + (if $sha != "" then {pushed: {branch: $branch, sha: $sha}} else {} end)
@@ -567,8 +569,11 @@ run() {
             [ -z "$Q_headers" ] || opts+=(--include)
             [ -z "$Q_etag" ] || opts+=(--if-none-match "$Q_etag")
             out=$(printf '%s' "$Q_input" | "$GITCTL" api "$Q_method" "$Q_path" ${opts[@]+"${opts[@]}"} "${ASK[@]}" 2>"work/${id}.err") || rc=$?
-            R_STDOUT=$(printf '%s' "$out" | printable "$MAX_API_BYTES")
             R_STDERR=$(printable 4096 < "work/${id}.err" 2>/dev/null)
+            if [ "$(printf '%s' "$out" | wc -c)" -le "$MAX_API_BYTES" ]; then R_STDOUT=$(printf '%s' "$out" | printable "$MAX_API_BYTES")
+            else   # cut short it would be no JSON, or worse, look whole
+                rc=1; R_STDERR="GitHub's answer is larger than $((MAX_API_BYTES / 1048576)) MiB: ask for less at a time (a smaller per_page)"
+            fi
             R_EXIT="$rc"
             rm -f -- "work/${id}.err"
             out="$R_STDERR" ;;

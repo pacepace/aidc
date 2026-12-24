@@ -302,7 +302,10 @@ gitctl_api_etag() {
 # group may have written (gitctl's `ag`, and the request watcher's reads). It runs as the agent,
 # never as gitrun, so the copy's config cannot reach the login; still, the settings that run a
 # program on the steps gitctl takes (hooks, fsmonitor, auto gc) are pinned off, and no
-# transport is allowed: bundles are imported with `bundle unbundle`, never fetched. A filter
+# transport is allowed: bundles are imported with `bundle unbundle`, never fetched. That is the
+# environment's to say: a copy's own protocol.<name>.allow outranks `-c protocol.allow=never`, and
+# a read of an object the copy lacks would fetch it from the remote it names (a partial clone),
+# which with ext:: runs a command. A filter
 # driver the copy's config names runs its clean or smudge command on files git reads or writes
 # (status, worktree remove, reset), so every driver named there is overridden for the call
 # (clean and smudge `cat`, no process). The names are read from the config just before the
@@ -325,7 +328,7 @@ gitctl_agent_git() {
     done < <(env -i HOME="${HOME:-/}" PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null \
         "$git" -C "$dir" config --name-only --get-regexp '^filter\..*\.(clean|smudge|process)$' 2>/dev/null)
     env -i HOME="${HOME:-/}" PATH=/usr/bin:/bin LANG=C.UTF-8 GIT_CONFIG_GLOBAL=/dev/null \
-        GIT_TERMINAL_PROMPT=0 GIT_NO_REPLACE_OBJECTS=1 GIT_CONFIG_COUNT="$n" ${envs[@]+"${envs[@]}"} \
+        GIT_ALLOW_PROTOCOL=none GIT_NO_LAZY_FETCH=1 GIT_TERMINAL_PROMPT=0 GIT_NO_REPLACE_OBJECTS=1 GIT_CONFIG_COUNT="$n" ${envs[@]+"${envs[@]}"} \
         "$git" -c core.hooksPath=/dev/null -c core.fsmonitor=false -c gc.auto=0 \
         -c maintenance.auto=false -c protocol.allow=never -c credential.helper= "$@"
 }

@@ -140,6 +140,176 @@ spec:
 EOF
 }
 
+# Encrypted storage per user on a self-run cluster (docs/design-14-encrypted-storage.md): the names
+# the storage node's pod (storage/zfs-keys.sh) and its callers share.
+K8S_STORAGE_SA=aidc-storage
+K8S_STORAGE_PUBLIC=storage-public-key
+K8S_STORAGE_REQUEST=storage-request
+# shellcheck disable=SC2034  # read by the scripts that source this
+K8S_STORAGE_STATE=storage-state
+
+# k8s_render_storage <node-selector-json> <pool/dataset>: the pod that makes, opens and locks each
+# user's dataset under that one, on the node that has the pool, and its rights. Privileged, with
+# the node's own zfs, since loading a key needs root there; nothing may connect to it. Its rights
+# in a user's namespace are given per user (k8s_render_storage_access).
+k8s_render_storage() {
+    local sel="$1" parent="$2" ns
+    ns=$(k8s_system_ns)
+    cat <<EOF
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: ${K8S_STORAGE_SA}, namespace: ${ns}, labels: {${K8S_MANAGED_BY}}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: ${K8S_STORAGE_SA}, namespace: ${ns}, labels: {${K8S_MANAGED_BY}}}
+rules:
+  - {apiGroups: [""], resources: [configmaps], verbs: [create, patch]}
+  # The keys users asked aidc to hold.
+  - {apiGroups: [""], resources: [secrets], verbs: [get, create, patch, delete]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: ${K8S_STORAGE_SA}, namespace: ${ns}, labels: {${K8S_MANAGED_BY}}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: ${K8S_STORAGE_SA}}
+subjects: [{kind: ServiceAccount, name: ${K8S_STORAGE_SA}, namespace: ${ns}}]
+---
+# Which namespaces are encrypted users'.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: ${AIDC_K8S_PREFIX}-storage, labels: {${K8S_MANAGED_BY}}}
+rules:
+  - {apiGroups: [""], resources: [namespaces], verbs: [list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: ${AIDC_K8S_PREFIX}-storage, labels: {${K8S_MANAGED_BY}}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: ${AIDC_K8S_PREFIX}-storage}
+subjects: [{kind: ServiceAccount, name: ${K8S_STORAGE_SA}, namespace: ${ns}}]
+---
+# The public key users seal theirs to. Read here, never from their own namespace, where their MCP
+# server could put another in its place.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: ${K8S_STORAGE_PUBLIC}, namespace: ${ns}, labels: {${K8S_MANAGED_BY}}}
+rules:
+  - {apiGroups: [""], resources: [configmaps], resourceNames: [${K8S_STORAGE_PUBLIC}], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: ${K8S_STORAGE_PUBLIC}, namespace: ${ns}, labels: {${K8S_MANAGED_BY}}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: ${K8S_STORAGE_PUBLIC}}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "system:authenticated"}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: storage-takes-no-connections, namespace: ${ns}, labels: {${K8S_MANAGED_BY}}}
+spec:
+  podSelector: {matchLabels: {app: storage}}
+  policyTypes: [Ingress]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: storage, namespace: ${ns}, labels: {${K8S_MANAGED_BY}, app: storage}}
+spec:
+  replicas: 1
+  # One at a time: two would publish two public keys.
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: storage}}
+  template:
+    metadata: {labels: {${K8S_MANAGED_BY}, app: storage}}
+    spec:
+      serviceAccountName: ${K8S_STORAGE_SA}
+      enableServiceLinks: false
+      nodeSelector: ${sel}
+      tolerations: ${AIDC_K8S_TOLERATIONS}
+      containers:
+        - name: storage
+          image: ${AIDC_K8S_REGISTRY_PULL}/aidc/storage:${AIDC_VERSION_TAG}
+          imagePullPolicy: Always
+          securityContext: {privileged: true}
+          resources: {requests: {cpu: 10m, memory: 32Mi}}
+          # A loop that no longer goes round (zfs hangs) says nothing and opens nothing.
+          livenessProbe:
+            exec: {command: [sh, -c, 'test \$((\$(date +%s) - \$(cat /run/keys/alive))) -lt 600']}
+            initialDelaySeconds: 60
+            periodSeconds: 60
+          env:
+            - {name: AIDC_SYSTEM_NAMESPACE, value: "${ns}"}
+            - {name: AIDC_USER_NAMESPACE_PREFIX, value: "${AIDC_K8S_PREFIX}-u-"}
+            - {name: AIDC_ZFS_PARENT, value: "${parent}"}
+            - {name: AIDC_HOST_ROOT, value: /host}
+          volumeMounts:
+            - {name: host, mountPath: /host}
+            - {name: keys, mountPath: /run/keys}
+      volumes:
+        - {name: host, hostPath: {path: /, type: Directory}}
+        - {name: keys, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
+EOF
+}
+
+# k8s_render_storage_guard: in an encrypted user's namespace every claim is on one of their own two
+# classes, whoever makes it: a machine with an older aidc or another config would otherwise put a
+# volume on the bare disk, and nobody would see it.
+k8s_storage_guard() { printf '%s-encrypted-claims' "$AIDC_K8S_PREFIX"; }
+k8s_render_storage_guard() {
+    cat <<EOF
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: $(k8s_storage_guard), labels: {${K8S_MANAGED_BY}}}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector: {matchLabels: {aidc/encrypted: "true"}}
+    resourceRules:
+      - {apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [persistentvolumeclaims]}
+  validations:
+    - expression: "has(object.spec.storageClassName) && object.spec.storageClassName in [request.namespace, request.namespace + '-session']"
+      message: "this aidc user's storage is encrypted: a claim here is on their own storage class, or it would be on the bare disk (is this aidc older than the cluster's?)"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: $(k8s_storage_guard), labels: {${K8S_MANAGED_BY}}}
+spec:
+  policyName: $(k8s_storage_guard)
+  validationActions: [Deny]
+EOF
+}
+
+# k8s_render_storage_access <user> <pool/dataset> <class to copy, JSON>: what makes a user an
+# encrypted one: the storage pod's rights in their namespace, and two classes on their dataset,
+# which are the cluster's own class (its driver, node and parameters) with another poolname: what
+# is kept when its claim goes, and what goes with it.
+k8s_render_storage_access() {
+    local user="$1" parent="$2" base="$3" ns
+    ns=$(k8s_user_ns "$user")
+    cat <<EOF
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: ${K8S_STORAGE_SA}, namespace: ${ns}, labels: {${K8S_MANAGED_BY}}}
+rules:
+  - {apiGroups: [""], resources: [configmaps], resourceNames: [${K8S_STORAGE_REQUEST}], verbs: [get, delete]}
+  - {apiGroups: [""], resources: [configmaps], resourceNames: [${K8S_STORAGE_STATE}], verbs: [patch]}
+  # A name cannot narrow a create.
+  - {apiGroups: [""], resources: [configmaps], verbs: [create]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: ${K8S_STORAGE_SA}, namespace: ${ns}, labels: {${K8S_MANAGED_BY}}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: ${K8S_STORAGE_SA}}
+subjects: [{kind: ServiceAccount, name: ${K8S_STORAGE_SA}, namespace: $(k8s_system_ns)}]
+EOF
+    printf '%s' "$base" | jq -r --arg kept "$(k8s_user_storage_class "$user")" --arg session "$(k8s_user_session_class "$user")" \
+        --arg pool "${parent}/u-${user}" --arg user "$user" '
+        . as $b | ([$kept, "Retain"], [$session, "Delete"]) as [$name, $policy]
+        | "---", ({apiVersion: "storage.k8s.io/v1", kind: "StorageClass",
+            metadata: {name: $name, labels: {"app.kubernetes.io/managed-by": "aidc", "aidc/user": $user},
+                annotations: {"aidc/encrypted": "true"}},
+            provisioner: $b.provisioner, parameters: ($b.parameters + {poolname: $pool}),
+            reclaimPolicy: $policy, volumeBindingMode: "WaitForFirstConsumer", allowVolumeExpansion: true}
+            + (if $b.allowedTopologies then {allowedTopologies: $b.allowedTopologies} else {} end) | tojson)'
+}
+
 # k8s_render_builder <name> <node-selector-json>: a privileged pod running Docker for
 # `aidc k8s build`, trusting the in-cluster registry over plain HTTP. Privileged because the
 # squid image's base owns files as UID 584792, beyond any user namespace's range (owner
@@ -192,8 +362,12 @@ EOF
 # the session user (uid 1000), since sessions write their repos there. The disk is mounted at
 # /home/<user> in sessions, so a repo sits at the same path as on the user's Linux machines and
 # its Claude history folder has the same name everywhere.
+# With a third argument the user is an encrypted one (label aidc/encrypted): "true", when their
+# disk is on their own class, and nothing else may be made there (k8s_render_storage_guard);
+# "moving", while what they have is still on the cluster's class.
 k8s_render_user() {
-    local user="$1" sel="$2" ns
+    local user="$1" sel="$2" enc="${3:+    aidc/encrypted: \"$3\"
+}" ns
     ns=$(k8s_user_ns "$user")
     cat <<EOF
 apiVersion: v1
@@ -204,7 +378,7 @@ metadata:
     ${K8S_MANAGED_BY}
     aidc/role: user
     aidc/user: ${user}
-    # Pod Security "baseline" (docs/design-12-kubernetes.md, "Users and credentials"): no
+${enc}    # Pod Security "baseline" (docs/design-12-kubernetes.md, "Users and credentials"): no
     # privileged pod, no host namespaces, ports or paths, only the default capabilities. It
     # admits every pod aidc makes here (Sysbox session pods with hostUsers: false, the proxy,
     # the git container with SETUID/SETGID/AUDIT_WRITE, the disk and repo folder steps);
@@ -403,6 +577,9 @@ K8S_GIT_HOME_DEFAULT=4Gi
 # cannot be asked or does not take it.
 k8s_ensure_claim() {
     local rc=0
+    # Before the claim is looked at: what is rendered after this depends on it too, also when every
+    # claim is there already.
+    k8s_settle_storage "$1" || return 1
     k8s_claim_missing "$1" "$2" "$3" || rc=$?
     case "$rc" in 1) return 0 ;; 2) return 1 ;; esac
     "$4" | k8s_kubectl apply -f - >/dev/null && return 0
@@ -542,7 +719,7 @@ spec:
         - {name: accounts, persistentVolumeClaim: {claimName: ${K8S_CLAUDE_ACCOUNTS_CLAIM}}}
         - {name: claude-config, persistentVolumeClaim: {claimName: ${K8S_CLAUDE_CONFIG_CLAIM}}}
         - {name: config, configMap: {name: ${K8S_BROKER_CONFIG}}}
-        - {name: tmp, emptyDir: {}}
+        - {name: tmp, emptyDir: ${K8S_TMP_DIR}}
 EOF
 }
 
@@ -784,7 +961,7 @@ spec:
         - {name: config, persistentVolumeClaim: {claimName: ${K8S_SYNC_CLAIM}}}
         - {name: settings, configMap: {name: ${K8S_SYNC_CONFIG}}}
         - {name: disk, persistentVolumeClaim: {claimName: disk}}
-        - {name: tmp, emptyDir: {}}
+        - {name: tmp, emptyDir: ${K8S_TMP_DIR}}
 EOF
 }
 
@@ -1228,6 +1405,7 @@ k8s_render_session() {
       ports: [{protocol: TCP, port: ${K8S_MCP_TAINT_PORT}}]
 "
     fi
+    k8s_scratch dev "${img}/dev-base:${AIDC_VERSION_TAG}"
     cat <<EOF
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -1492,7 +1670,7 @@ spec:
             - {name: claude-config, mountPath: /claude-config-own, subPath: ${session}}
             - {name: disk, mountPath: /shared-claude, subPath: ${K8S_DISK_SHARED}, readOnly: true}
             - {name: claude-state-seed, mountPath: ${K8S_CLAUDE_STATE_SEED_DIR}, readOnly: true}
-        # The repo folder, made as the session user when it is not on the disk yet, group-writable
+${SCRATCH_INIT}        # The repo folder, made as the session user when it is not on the disk yet, group-writable
         # like everything sessions make on the disk (the git container tidies there).
         - name: repo-dir
           image: ${img}/dev-base:${AIDC_VERSION_TAG}
@@ -1558,14 +1736,49 @@ $(_k8s_claude_token_env "$session")            # Sysbox gives the inner Docker a
             # The user's shared Claude files, which come from their machines, read-only over the
             # disk: no session writes what a Claude on the user's machines loads.
             - {name: disk, mountPath: "/home/${AIDC_K8S_USER}/${K8S_DISK_SHARED}", subPath: ${K8S_DISK_SHARED}, readOnly: true}
-      volumes:
-        - {name: disk, persistentVolumeClaim: {claimName: disk}}
+${SCRATCH_MOUNTS}      volumes:
+${SCRATCH_VOLUME}        - {name: disk, persistentVolumeClaim: {claimName: disk}}
         - {name: home, persistentVolumeClaim: {claimName: ${session}-home}}
         - {name: transcripts, persistentVolumeClaim: {claimName: ${K8S_TRANSCRIPTS_CLAIM}}}
         - {name: claude-config, persistentVolumeClaim: {claimName: ${K8S_CLAUDE_CONFIG_CLAIM}}}
         # Optional: a session made before the seed was there has no such key.
         - {name: claude-state-seed, configMap: {name: ${session}-audit-seed, optional: true, items: [{key: ${K8S_CLAUDE_STATE_SEED}, path: ${K8S_CLAUDE_STATE_SEED}}]}}
 EOF
+}
+
+# k8s_scratch <dev|git> <image>: for a user with encrypted storage of their own (SEC-12), what else
+# their pod needs so that its temporary files, and a session's inner Docker with the images built
+# from the repo, are not on the node's own disk: a volume on the user's storage that is made and
+# deleted with the pod, as the node's was. Sets SCRATCH_INIT, SCRATCH_VOLUME and SCRATCH_MOUNTS,
+# lines for the manifests, and SCRATCH_PATCH, the same as a patch of a workload that has none
+# (aidc user move). All empty for anyone else.
+k8s_scratch() {
+    local kind="$1" img="$2" init vol mounts dirs='/scratch/tmp /scratch/vartmp' main=dev more='[]'
+    SCRATCH_INIT="" SCRATCH_VOLUME="" SCRATCH_MOUNTS="" SCRATCH_MOUNTS_REQ="" SCRATCH_PATCH="{}"
+    [ "${AIDC_K8S_OWN_STORAGE:-}" = true ] || return 0
+    vol=$(jq -nc --arg c "$AIDC_K8S_SESSION_STORAGE_CLASS" --arg z "$AIDC_K8S_SCRATCH_SIZE" '{name: "scratch", ephemeral: {volumeClaimTemplate:
+        {spec: {storageClassName: $c, accessModes: ["ReadWriteOnce"], resources: {requests: {storage: $z}}}}}}')
+    mounts='[{"name":"scratch","mountPath":"/tmp","subPath":"tmp"},{"name":"scratch","mountPath":"/var/tmp","subPath":"vartmp"}'
+    if [ "$kind" = dev ]; then
+        mounts="${mounts},{\"name\":\"scratch\",\"mountPath\":\"/var/lib/docker\",\"subPath\":\"docker\"}]"
+    else
+        # The request holder's apart from the agent's, as they are without it.
+        main=git dirs="${dirs} /scratch/req-tmp"; mounts="${mounts}]"
+        more='[{"name":"scratch","mountPath":"/tmp","subPath":"req-tmp"}]'
+    fi
+    init=$(jq -nc --arg i "$img" --arg d "$dirs" --arg k "$kind" '{name: "scratch-dirs", image: $i, imagePullPolicy: "Always",
+        command: ["sh", "-c", ("mkdir -p " + $d + (if $k == "dev" then " /scratch/docker && chmod 0710 /scratch/docker" else "" end) + " && chmod 1777 " + $d)],
+        volumeMounts: [{name: "scratch", mountPath: "/scratch"}]}
+        + (if $k == "git" then {securityContext: {runAsUser: 0, runAsGroup: 0, allowPrivilegeEscalation: false,
+            capabilities: {drop: ["ALL"], add: ["CHOWN", "FOWNER", "DAC_OVERRIDE"]}}} else {} end)')
+    SCRATCH_INIT="        - ${init}"$'\n'
+    SCRATCH_VOLUME="        - ${vol}"$'\n'
+    SCRATCH_MOUNTS=$(printf '%s' "$mounts" | jq -r '.[] | "            - " + tojson')$'\n'
+    SCRATCH_MOUNTS_REQ=$(printf '%s' "$more" | jq -r '.[] | "            - " + tojson')
+    SCRATCH_MOUNTS_REQ="${SCRATCH_MOUNTS_REQ:+${SCRATCH_MOUNTS_REQ}$'\n'}"
+    # shellcheck disable=SC2034  # read by user-move.sh
+    SCRATCH_PATCH=$(jq -nc --argjson v "$vol" --argjson i "$init" --argjson m "$mounts" --argjson r "$more" --arg c "$main" '{spec: {template: {spec: {
+        volumes: [$v], initContainers: [$i], containers: ([{name: $c, volumeMounts: $m}] + (if $r == [] then [] else [{name: "gitreq", volumeMounts: $r}] end))}}}}')
 }
 
 # k8s_render_git <node-selector-json>: the user's git container (docs/design-12-kubernetes.md,
@@ -1601,6 +1814,7 @@ k8s_render_git() {
     # Deployment and pod carry the session label, so aidc's lookup finds it like any session.
     # Not in the selector: a Deployment's selector cannot change, and app: git stays its key.
     local session="aidc/session: ${K8S_GIT_SESSION}"
+    k8s_scratch git "$img"
     cat <<EOF2
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -1628,7 +1842,7 @@ data:
     requests=$(k8s_git_requests_path)
     disk=/home/${AIDC_K8S_USER}
     mode=${AIDC_K8S_GIT_MODE:-ask}
-    admin_merge=${AIDC_K8S_GIT_ADMIN_MERGE:-}
+    admin_merge=${AIDC_K8S_GIT_ADMIN_MERGE:-}$([ "${AIDC_K8S_GIT_ORCHESTRATOR:-yes}" = yes ] || printf '\n    orchestrator=no')
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -1708,7 +1922,7 @@ spec:
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
           volumeMounts: [{name: home, mountPath: /seed}]
-        # The agent's Claude config dir, its folder of claude-config (group 1000, of which the
+${SCRATCH_INIT}        # The agent's Claude config dir, its folder of claude-config (group 1000, of which the
         # git user is a member: the broker writes its credentials there), filled once from the
         # one its home had, its own history included.
         - name: claude-seed
@@ -1757,7 +1971,7 @@ spec:
             - {name: transcripts, mountPath: ${K8S_TRANSCRIPT_OUT}, subPath: ${K8S_GIT_SESSION}}
             # Its Claude config dir (the account broker writes its credentials there).
             - {name: claude-config, mountPath: /home/git/.claude, subPath: ${K8S_GIT_SESSION}}
-        # The request holder (gitreq): takes the sessions' requests, holds them in ask mode,
+${SCRATCH_MOUNTS}        # The request holder (gitreq): takes the sessions' requests, holds them in ask mode,
         # and alone runs the gitctl verbs that change GitHub, out of the agent's reach (owner
         # ruling 2026-11-26). A container of its own: kubectl exec cannot choose a user, so the
         # user's aidc git approve|deny|mode (and the MCP server carrying out an orchestrator's
@@ -1785,8 +1999,8 @@ spec:
             - {name: run-store, mountPath: /var/lib/gitctl/gitrun}
             - {name: repos, mountPath: /etc/aidc/git-repos, readOnly: true}
             - {name: settings, mountPath: /etc/aidc/git-settings, readOnly: true}
-      volumes:
-        - {name: disk, persistentVolumeClaim: {claimName: disk}}
+${SCRATCH_MOUNTS_REQ}      volumes:
+${SCRATCH_VOLUME}        - {name: disk, persistentVolumeClaim: {claimName: disk}}
         - {name: home, persistentVolumeClaim: {claimName: git-home}}
         - {name: cred, persistentVolumeClaim: {claimName: git-cred}}
         - {name: run-store, persistentVolumeClaim: {claimName: git-run}}
@@ -2035,6 +2249,14 @@ k8s_mcp_config() {
     if [ -z "$cfg" ]; then
         printf '[aidc] error: no config to give the MCP server\n' >&2
         return 1
+    fi
+    # Another user's server (CLI-32) is not told what is this machine's own.
+    if [ -n "${AIDC_ACT_AS:-}" ]; then
+        yq -o=json '.' "$cfg" | jq --argjson keys "$K8S_SETTINGS_KEYS" \
+            'with_entries(select(.key == "kubernetes" or (.key | IN($keys[])))) | .backend = "kubernetes"
+             | del(.kubernetes.kubeconfig, .kubernetes.context)' | yq -p=json -P '.' \
+            || { printf '[aidc] error: cannot read %s\n' "$cfg" >&2; return 1; }
+        return 0
     fi
     AIDC_K8S_USER="$AIDC_K8S_USER" yq '.backend = "kubernetes"
         | .kubernetes.user = strenv(AIDC_K8S_USER)
@@ -2342,8 +2564,8 @@ ${key_dsn_mounts}      volumes:
               - configMap: {name: ${K8S_MCP_CONFIG}, items: [{key: config.yaml, path: config.yaml}, {key: kubeconfig, path: kubeconfig}]}
         - {name: state, persistentVolumeClaim: {claimName: ${K8S_MCP_STATE_CLAIM}}}
         - {name: transcripts, persistentVolumeClaim: {claimName: ${K8S_TRANSCRIPTS_CLAIM}}}
-        - {name: home, emptyDir: {}}
-        - {name: tmp, emptyDir: {}}
+        - {name: home, emptyDir: ${K8S_TMP_DIR}}
+        - {name: tmp, emptyDir: ${K8S_TMP_DIR}}
 ${key_dsn_volumes%
 }
 EOF

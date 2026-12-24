@@ -33,6 +33,10 @@ Strict, because an approval pushes to GitHub:
   moved: exit 1, the request now failed) is a failure, `git_request_not_decided` with the
   holder's reason and `failed: true`; the option is still chosen, so the agent goes on and
   reports the failed request. Sending the answer again decides nothing.
+- The user may keep decisions from an orchestrator altogether (git.orchestrator_approve: false,
+  K8S-31). The holder has that setting, not this server, and refuses for it
+  (EXIT_ORCHESTRATOR_OFF): `git_approvals_off`, nothing is sent or chosen in the question, and
+  the request still waits for a person's aidc git approve|deny.
 - An answer sent while the agent has no question open answers nothing: no request waits for
   it, so it is refused, `git_request_not_waiting`, and nothing is sent (live 2026-11-27: pasted
   as a prompt, "Approve" left the agent with nothing to act on). When neither its screen nor
@@ -72,6 +76,9 @@ EXIT_NOT_WAITING = 3
 #: theirs: decided nothing, it still waits (gitctl/git-requests.sh EXIT_USER_ONLY). Sending the
 #: answer again changes nothing; the user approves it with aidc git approve <id>.
 EXIT_USER_ONLY = 4
+#: git-requests' exit status when the user lets no orchestrator decide
+#: (git.orchestrator_approve: false, gitctl/git-requests.sh EXIT_ORCHESTRATOR_OFF)
+EXIT_ORCHESTRATOR_OFF = 5
 
 _ANSWER = re.compile(r"\s*(approve|deny)\b(.*)\Z", re.IGNORECASE | re.DOTALL)
 #: what may follow Approve: punctuation only (no condition, no second thought)
@@ -187,7 +194,17 @@ async def answer_in(name: str, prompt: str, container: str) -> Answer:
         audit.log_event("git_request_answer_refused", session=name, reason="not_an_option",
                         request_id=request_id, decision=verb)
         return _unclear(f"the question offers no {verb.capitalize()} option")
-    waiting = await waiting_requests()
+    try:
+        waiting = await waiting_requests(answering=True)
+    except ApprovalsOff:
+        audit.log_event("git_request_answer_refused", session=name, reason="approvals_off",
+                        request_id=request_id, decision=verb)
+        return Answer(refusal=com.envelope_err(
+            "An orchestrator may not approve or deny this user's git requests "
+            "(git.orchestrator_approve is false). Nothing was approved or denied, nothing was "
+            f"sent, and git request {request_id} still waits. Do NOT send the answer again: "
+            f"a person decides, with aidc git approve|deny {request_id}.",
+            {"request_id": request_id}, code="git_approvals_off"))
     if waiting is None:
         audit.log_event("git_request_answer_refused", session=name, reason="list_failed",
                         request_id=request_id)
@@ -214,9 +231,17 @@ async def _holder(argv: list[str], timeout: float) -> tuple[int, str]:
     return proc.returncode or 0, out.decode("utf-8", "replace").strip()
 
 
-async def waiting_requests() -> set[str] | None:
-    """The ids of the requests waiting for a decision, or None when they cannot be read."""
-    rc, out = await _holder(["list"], LIST_TIMEOUT_S)
+class ApprovalsOff(Exception):
+    """The holder takes no orchestrator's decision (EXIT_ORCHESTRATOR_OFF)."""
+
+
+async def waiting_requests(answering: bool = False) -> set[str] | None:
+    """The ids of the requests waiting for a decision, or None when they cannot be read.
+    `answering` asks as an orchestrator about to decide one: ApprovalsOff when none may."""
+    rc, out = await _holder(["list", *(["--orchestrator"] if answering else [])],
+                            LIST_TIMEOUT_S)
+    if answering and rc == EXIT_ORCHESTRATOR_OFF:
+        raise ApprovalsOff
     if rc != 0:
         audit.log_event("git_requests_list_failed", exit=rc, output=out[-300:])
         return None
@@ -250,8 +275,9 @@ async def carry_out(decision: Decision) -> dict[str, Any]:
     that reached the holder first (a race the holder lets only one side win, and reports by
     its exit status EXIT_NOT_WAITING). An approval only the user may give (a merge in a repo in
     admin merge mode, EXIT_USER_ONLY) is `code` git_request_user_only: it still waits, for the
-    user's aidc git approve, and the same answer sent again changes nothing. Any other refusal
-    is `code` git_request_not_decided
+    user's aidc git approve, and the same answer sent again changes nothing. So is
+    git_approvals_off, when the user lets no orchestrator decide (EXIT_ORCHESTRATOR_OFF).
+    Any other refusal is `code` git_request_not_decided
     with the holder's message; `failed` adds that the holder ran it and it failed (it is no
     longer waiting), rather than not reaching it (still waiting, so it can be sent again).
     `code` git_request_outcome_unknown: the holder did not say it was done, and neither the
@@ -275,6 +301,9 @@ async def carry_out(decision: Decision) -> dict[str, Any]:
         elif rc == EXIT_USER_ONLY and decision.verb == APPROVE:
             # The user's alone to approve (admin merge mode): it still waits for them.
             outcome["code"] = "git_request_user_only"
+        elif rc == EXIT_ORCHESTRATOR_OFF:
+            # Turned off since the list was read: it still waits for a person.
+            outcome["code"] = "git_approvals_off"
         elif rc != 0:
             # The holder ran it and it failed (it writes `failed` with the reason before exit
             # 1, so it no longer waits), or the holder could not be reached (still waiting).

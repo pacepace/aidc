@@ -34,7 +34,8 @@
 #                     read, the watcher's lock
 #
 # Settings, installed: /etc/aidc/git-settings/settings (lines key=value: requests, disk, mode,
-# admin_merge: the repos in admin merge mode, owner/name, space-separated),
+# admin_merge: the repos in admin merge mode, owner/name, space-separated, and orchestrator=no
+# when an orchestrator may decide nothing),
 # written only from the user's machine and mounted read-only (on Docker a file under
 # ~/.config/aidc, on Kubernetes the git-settings ConfigMap). sudo drops the environment, and
 # nothing in the container can change the mode. Run from a checkout (the tests): from
@@ -88,19 +89,26 @@
 #
 #   git-requests watch                take requests as they come (one at a time: state/watch.lock)
 #   git-requests once                 one pass: take new requests, expire old ones
-#   git-requests list                 the requests waiting for approval
+#   git-requests list [--orchestrator]
+#                                     the requests waiting for approval; --orchestrator: asked
+#                                     to carry out an orchestrator's answer (the MCP server),
+#                                     so refused when none may decide (EXIT_ORCHESTRATOR_OFF)
 #   git-requests show <id>            one request, its state and result, its texts made printable
 #   git-requests approve <id> [--by-user]
 #                                     run a waiting request (the user's, or the MCP server's);
 #                                     --by-user: the user's own (aidc git approve), the only
 #                                     approval of a merge in a repo in admin merge mode
-#   git-requests deny <id> [reason]   refuse it (the user's, or the MCP server's)
+#   git-requests deny <id> [reason] [--by-user]
+#                                     refuse it (the user's, which says --by-user, or the MCP
+#                                     server's)
 #     approve and deny exit 0 when they did it; 1 when they ran it and it failed (the result
 #     says failed, and why: a push refused, no GitHub login, the working copy moved); 3 when
 #     they decided nothing because the request was not waiting (decided or gone already, or
 #     another answer holds it or got there first). EXIT_NOT_WAITING below. approve exits 4
 #     when the request is a merge in a repo in admin merge mode and the approval is not the
-#     user's own: decided nothing, it still waits (EXIT_USER_ONLY).
+#     user's own: decided nothing, it still waits (EXIT_USER_ONLY). Both exit 5 when the
+#     decision is not the user's own and the user turned an orchestrator's off
+#     (git.orchestrator_approve: false): it still waits (EXIT_ORCHESTRATOR_OFF).
 #   git-requests prompt <id>          the text the git agent is given for a waiting request
 #   git-requests handoff              the waiting request to hand to the git agent now, if any
 #   git-requests handed <id>          that request was typed into the git agent's terminal
@@ -128,6 +136,7 @@ if [ "$GITCTL_LIB" = /opt/aidc/lib/gitctl ]; then
     # real uid and drops the rest of the environment, so a caller cannot choose it.
     ME=$(id -un) VIA_SUDO="${SUDO_USER:-}"
     AIDC_GIT_REQUESTS=$(setting requests) MODE=$(setting mode) ADMIN_MERGE=$(setting admin_merge)
+    ORCHESTRATOR=$(setting orchestrator)
     # The user's disk: /home/<user> on Kubernetes; on Docker the user's home on their machine,
     # where only the repos they added are mounted.
     DISK_ROOT=$(setting disk) SESSION_GID=1000
@@ -141,6 +150,7 @@ else
     INSTALLED=0 GITCTL="${AIDC_GITREQ_GITCTL:-$GITCTL_LIB/gitctl.sh}" REAL_GIT=$(command -v git)
     ME="${AIDC_GITREQ_TEST_USER:-gitreq}" VIA_SUDO="${AIDC_GITREQ_TEST_SUDO_USER:-}"
     MODE="${AIDC_GIT_MODE:-ask}" ADMIN_MERGE="${AIDC_GIT_ADMIN_MERGE:-}"
+    ORCHESTRATOR="${AIDC_GIT_ORCHESTRATOR:-}"
     DISK_ROOT="${AIDC_GITREQ_DISK_ROOT:-/nonexistent}" SESSION_GID=""
     TEST_FORGE="${AIDC_GITCTL_TEST_FORGE:-}"
 fi
@@ -168,6 +178,16 @@ BY_USER=0
 # carrying out an orchestrator's answer) tells this from a run that failed (exit 1).
 EXIT_NOT_WAITING=3
 not_waiting() { printf 'git-requests: %s\n' "$1" >&2; exit "$EXIT_NOT_WAITING"; }
+# The user turned an orchestrator's decisions off (git.orchestrator_approve: false, written into
+# the settings as orchestrator=no; owner ruling 2026-12-23): only one that says it is the user's
+# own (--by-user) counts, so the MCP server's is refused here, whatever the server thinks.
+EXIT_ORCHESTRATOR_OFF=5
+orchestrator_off() { [ -n "$ORCHESTRATOR" ] && [ "$ORCHESTRATOR" != yes ]; }
+refuse_orchestrator() {
+    orchestrator_off || return 0
+    printf 'git-requests: an orchestrator may not approve or deny git requests here (git.orchestrator_approve is false): a person decides, with aidc git approve|deny <id> (nothing was decided)\n' >&2
+    exit "$EXIT_ORCHESTRATOR_OFF"
+}
 # approve decided nothing because only the user approves this request (admin merge mode), and
 # this approval is not theirs: it still waits.
 EXIT_USER_ONLY=4
@@ -212,13 +232,15 @@ enter() {
 # An api request's answer is GitHub's as gh gave it: its stdout, its messages and its exit
 # status (R_STDOUT, R_STDERR, R_EXIT), so the session's gh prints the same and exits the same.
 R_ACTION="" R_OUTPUT="" R_URL="" R_BRANCH="" R_SHA="" R_PROTECTION="" R_MODE="" R_STDOUT="" R_STDERR="" R_EXIT=""
+# GitHub's answer goes to jq as a file: one argument of a program is at most 128 KiB on Linux, and
+# a result that could not be written left the session waiting for it.
 result() {
     local id="$1" tmp
     tmp=$(mktemp "results/.${id}.XXXXXX") || return 1
     if ! jq -n --arg id "$id" --arg state "$2" --arg message "$3" --arg action "$R_ACTION" \
         --arg output "$R_OUTPUT" --arg url "$R_URL" --arg branch "$R_BRANCH" --arg sha "$R_SHA" \
         --arg protection "$R_PROTECTION" --arg updated "$(now)" --arg mode "${R_MODE:-$MODE}" \
-        --arg stdout "$R_STDOUT" --arg stderr "$R_STDERR" --arg exit "$R_EXIT" \
+        --rawfile stdout <(printf '%s' "$R_STDOUT") --arg stderr "$R_STDERR" --arg exit "$R_EXIT" \
         '{id: $id, state: $state, action: $action, message: $message, mode: $mode, updated: $updated}
          + (if $url != "" then {url: $url} else {} end)
          + (if $sha != "" then {pushed: {branch: $branch, sha: $sha}} else {} end)
@@ -544,11 +566,17 @@ run() {
     case "$Q_action" in
         api)
             local opts=()
+            # Were a variable of this name in the environment, the answer would go into that of every
+            # program started here, and Linux starts none with 128 KiB in one variable.
+            export -n out
             [ -z "$Q_headers" ] || opts+=(--include)
             [ -z "$Q_etag" ] || opts+=(--if-none-match "$Q_etag")
             out=$(printf '%s' "$Q_input" | "$GITCTL" api "$Q_method" "$Q_path" ${opts[@]+"${opts[@]}"} "${ASK[@]}" 2>"work/${id}.err") || rc=$?
-            R_STDOUT=$(printf '%s' "$out" | printable "$MAX_API_BYTES")
             R_STDERR=$(printable 4096 < "work/${id}.err" 2>/dev/null)
+            if [ "$(printf '%s' "$out" | wc -c)" -le "$MAX_API_BYTES" ]; then R_STDOUT=$(printf '%s' "$out" | printable "$MAX_API_BYTES")
+            else   # cut short it would be no JSON, or worse, look whole
+                rc=1; R_STDERR="GitHub's answer is larger than $((MAX_API_BYTES / 1048576)) MiB: ask for less at a time (a smaller per_page)"
+            fi
             R_EXIT="$rc"
             rm -f -- "work/${id}.err"
             out="$R_STDERR" ;;
@@ -851,6 +879,7 @@ case "$cmd" in
     once) once ;;
     list)
         enter
+        [ "${1:-}" != --orchestrator ] || refuse_orchestrator
         printf '%-32s  %-20s  %-16s  %-9s  %-24s  %s\n' ID RECEIVED SESSION ACTION REPO "BRANCH@COMMIT / #PR: TITLE"
         for f in work/*.json; do
             [ -f "$f" ] || continue
@@ -877,6 +906,7 @@ case "$cmd" in
     approve)
         id_ok "${1:-}"; enter
         case "${2:-}" in "") ;; --by-user) BY_USER=1 ;; *) die "usage: git-requests approve <id> [--by-user]" ;; esac
+        [ "$BY_USER" = 1 ] || refuse_orchestrator
         waiting "$1" || not_waiting "request ${1} is not waiting for approval ($(result_state "$1" || true))"
         # A merge in a repo in admin merge mode is the user's alone to approve: left waiting.
         if [ "$BY_USER" != 1 ] && load "$1" 2>/dev/null && [ "$Q_action" = pr-merge ] && admin_merge "$Q_slug"; then
@@ -891,6 +921,8 @@ case "$cmd" in
         exit "$rc" ;;
     deny)
         id_ok "${1:-}"; enter
+        # The flag is the third argument only: a reason is an orchestrator's text.
+        case "${3:-}" in "") refuse_orchestrator ;; --by-user) ;; *) die "usage: git-requests deny <id> [reason] [--by-user]" ;; esac
         # Under the request's lock, as approve runs it: a request being approved or run cannot
         # be denied as well, and a denied one is never run.
         test_hook BEFORE_LOCK "$1"
@@ -918,6 +950,8 @@ case "$cmd" in
         mode_line="Mode: ask, so the user decides."
         if [ "$Q_action" = pr-merge ] && admin_merge "$Q_slug"; then
             mode_line="Admin merge: ${Q_slug} is in the user's admin merge mode, so only the user approves this merge, with aidc git approve on their own machine (an orchestrator's Approve is refused), and it then runs past the branch's protection. Say so in your question."
+        elif orchestrator_off; then
+            mode_line="${mode_line} An orchestrator may not decide it (an Approve or Deny from one is refused): a person does, with aidc git approve|deny ${1} on their own machine. Say so in your question."
         fi
         cat <<EOF
 Session ${Q_session} asks you to ${Q_action} on GitHub repo ${Q_slug}${Q_number:+, pull request ${Q_number}}${Q_sha:+, ${what} ${Q_sha}} (git request ${1}).

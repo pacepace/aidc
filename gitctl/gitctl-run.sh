@@ -156,7 +156,7 @@ run_push() {
         [ -n "$sha" ] || continue
         raw=$(g cat-file commit "$sha") || die "cannot read commit ${sha:0:12}"
         gitctl_check_text "$raw" "commit ${sha:0:12}" || die "$GITCTL_REASON; reword it before pushing"
-        ids=$(printf '%s\n' "$raw" | sed -n '/^$/q; /^\(author\|committer\) /p')
+        ids=$(printf '%s\n' "$raw" | sed -n '1,/^$/ { /^\(author\|committer\) /p; }')
         gitctl_ai_identity "$ids" && die "commit ${sha:0:12} is authored or committed as an AI tool or bot"
         # No attribution in code or docs either: the lines this commit adds, checked by shape (a
         # trailer, a "Generated with" footer), so a file may state the policy. They go to a file

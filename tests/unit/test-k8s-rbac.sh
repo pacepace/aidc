@@ -126,7 +126,7 @@ CLUSTER = {"nodes", "persistentvolumes", "runtimeclasses", "storageclasses", "in
 
 # Calls only an admin makes (they set up the cluster, users and the system namespace), or that
 # go to the system namespace and degrade to a note without the right (aidc k8s check).
-ADMIN_FILES = {"k8s/user-add.sh", "k8s/user-remove.sh", "k8s/k8s-setup.sh", "k8s/k8s-build.sh",
+ADMIN_FILES = {"k8s/user-add.sh", "k8s/user-remove.sh", "k8s/user-move.sh", "k8s/k8s-setup.sh", "k8s/k8s-build.sh",
                "k8s/k8s-teardown.sh",
                "k8s/user-allow-network.sh",
                "k8s/images-prune.sh"}   # the system namespace's registry, every namespace's workloads
@@ -139,6 +139,13 @@ DECLARED = {
     # user may not list (NOT_GRANTED) and the check skips.
     ("k8s/expose.sh", "k8s_kubectl $scope get ingress"): [("ingresses", "list")],
     ("k8s/lib.sh", 'k8s_kubectl "$verb" -f -'): [("configmaps", "create"), ("configmaps", "update")],
+    ("k8s/config-settings.sh", 'k8s_kubectl "$verb" -f -'): [("configmaps", "create"), ("configmaps", "update")],
+    # The request to the storage pod and the user's own key, both ConfigMaps; a lock's workloads; and
+    # the one pod of k8s_render_user that binds the disk.
+    ("k8s/storage.sh", 'data: {id: $id, verb: $verb, sealed: $sealed}'): [("configmaps", "get"), ("configmaps", "create"), ("configmaps", "patch")],
+    ("k8s/storage.sh", 'data: ({key: $k}'): [("configmaps", "get"), ("configmaps", "create"), ("configmaps", "patch")],
+    ("k8s/lib.sh", 'patch "$kind" "$name"'): [("deployments", "get"), ("deployments", "patch"), ("statefulsets", "get"), ("statefulsets", "patch")],
+    ("k8s/storage.sh", 'k8s_render_user "$AIDC_K8S_USER"'): [("pods", "get"), ("pods", "create")],
     ("k8s/session-kill.sh", 'annotate "$audit"'): [("persistentvolumeclaims", "get"), ("persistentvolumeclaims", "patch")],
     ("k8s/session-logs.sh", 'logs ${FOLLOW[@]+"${FOLLOW[@]}"} "$target"'): [("pods", "get"), ("pods/log", "get")],
 }
@@ -214,17 +221,17 @@ def res_of(word):
 needs, other_needs, problems, calls = {}, {}, [], 0
 other = False
 # The user's MCP server runs the CLI under its own ServiceAccount (K8S_MCP_RULES) for
-# session_create, session_list and session_status (and their resources): `aidc create|list|
-# status --backend kubernetes`, with no --port or --expose (its config has no ports:). Every
+# session_create, session_end, session_list and session_status (and their resources): `aidc
+# create|kill|list|status --backend kubernetes`, with no --port or --expose (its config has no ports:). Every
 # call those reach must be within the MCP's rules: the scripts of those verbs, minus their
 # page and tunnel lines, and the helpers they call in the libraries.
-MCP_SCRIPTS = {"k8s/session-create.sh", "k8s/session-list.sh", "k8s/session-status.sh",
+MCP_SCRIPTS = {"k8s/session-create.sh", "k8s/session-kill.sh", "k8s/session-list.sh", "k8s/session-status.sh",
                "k8s/session-where.sh"}
 # The helpers in scope are every function those scripts call, and every function those call
 # in turn: read from the scripts, not listed by hand, so a helper a verb starts calling is held
 # to the MCP's rules too. Left out: the functions that make pages and tunnels (defined in
 # expose.sh and tunnel.sh, which the server never asks for: no --expose, no ports:), but not
-# their readers, which every status runs. The dispatcher's own cluster call for these verbs
+# their readers, which every status runs, nor what a kill takes them away with. The dispatcher's own cluster call for these verbs
 # (the audit size warning) is in scope as well.
 def _functions():
     bodies, where = {}, {}
@@ -245,12 +252,15 @@ def _called(text):
     """The functions `text` calls: its words outside comments that name a function."""
     code = "\n".join("" if l.lstrip().startswith("#") else l.split(" #")[0] for l in text.split("\n"))
     return {fn for fn in _bodies if re.search(r"(^|[^\w-])" + re.escape(fn) + r"\b", code)}
-MCP_READERS = {"k8s_exposed", "k8s_tunnels", "k8s_expose_host", "k8s_port_ok", "k8s_port_spec"}
+MCP_READERS = {"k8s_expose_remove", "k8s_tunnels_stop_all", "k8s_exposed", "k8s_tunnels", "k8s_expose_host", "k8s_port_ok", "k8s_port_spec"}
 MCP_USER_ONLY_FUNCS = {fn for fn, f in _defined_in.items()
                        if f in ("k8s/expose.sh", "k8s/tunnel.sh") and fn not in MCP_READERS}
 # The long-lived Claude token is a file on the user's own machine (aidc claude-token); the
 # server's CLI never hands one on: session-create.sh skips it under the server (AIDC_MCP_BACKEND).
 MCP_USER_ONLY_FUNCS |= {"k8s_claude_token_secret"}
+# Refused to the server on purpose (no bare pods): with no account broker running, a kill removes
+# the session's Claude config dir with a one-shot pod. The server's kill says it could not.
+MCP_REFUSED = ("k8s_render_claude_forget",)
 def _user_only(line):
     return bool(_called(line) & MCP_USER_ONLY_FUNCS)
 _seed = set(["aidc_audit_warn_k8s"])
@@ -294,7 +304,8 @@ for root, _, files in os.walk(scripts):
             fm = re.match(r"^(\w+)\(\)\s*\{", line)
             if fm: func = fm.group(1)
             elif line.startswith("}"): func = None
-            mcp_scope = ((rel in MCP_SCRIPTS and not _user_only(line)) or func in MCP_FUNCS)
+            mcp_scope = ((rel in MCP_SCRIPTS and not _user_only(line)) or func in MCP_FUNCS) \
+                and not any(s in line for s in MCP_REFUSED)
             code = line.split(" #")[0] if not line.lstrip().startswith("#") else ""
             direct = re.search(r"(^\s*|\$\(\s*|[|;&]\s*|\b(then|do|else|if|!)\s+)kubectl\s", code)
             if direct and rel != "k8s/lib.sh" and code[:direct.start()].count('"') % 2 == 0:

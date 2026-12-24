@@ -1,6 +1,6 @@
 # Design 14: encrypted storage
 
-Status: **agreed 2026-12-23; the first two steps (see Order) are built, the rest is not.** Owner rulings: `.prawduct/owner-rulings.md`, 2026-12-22
+Status: **agreed 2026-12-23; the first three steps (see Order) are built, AWS waits for its test.** Owner rulings: `.prawduct/owner-rulings.md`, 2026-12-22
 "Encrypted storage" and 2026-12-23. Each point below is marked *ruled*, *proposed* or *to test*.
 
 ## What it is for
@@ -53,8 +53,9 @@ machine and says to run it there: one machine cannot see another's disks.
 - One user's locked storage holds up nobody else's.
 - *Ruled,* for a self-run cluster: a list of machines supplies the key; with no list, or none that
   answers, it waits for the passphrase.
-- *Proposed:* a listed machine **sends** the key when it sees the storage locked; the server does not
-  fetch it. So no machine opens a port, and the server holds nothing that could fetch the key.
+- *Built:* a listed machine (`aidc storage keys keep` on it) **sends** the key when it sees the
+  storage locked, looking each minute from the user's crontab; the server does not fetch it. Storage
+  its user locked by hand is left locked. So no machine opens a port, and the server holds nothing that could fetch the key.
 - *Proposed:* the real key is random. The server keeps one copy of it, encrypted with the user's
   passphrase, so a passphrase can be changed without re-encrypting (on AWS this copy stays with the
   user, and the secret goes to KMS). A key aidc holds is kept off the
@@ -102,14 +103,26 @@ Measured 2026-12-22 on ZFS 2.4.1 with the OpenEBS ZFS driver 2.11.2, on a throwa
 - a key in use cannot be unloaded; with it unloaded a pod waits; a wrong key is refused; 12 s after
   the right one the pod started by itself with its data intact.
 
-*To test:* a real restart of the server; reads from disk; two users' datasets, one locked.
+Measured 2026-12-24 with aidc's own storage pod: a session's inner Docker works with its storage on
+an encrypted volume; with two users, one locked, the other's sessions went on; a held key opened a
+dataset the pod found locked. *To test:* a real restart of the server.
 
-- **Loading a key needs root on the node.** *Proposed:* one small privileged pod, installed by the
-  cluster's admin, that does only this: load or unload the key of the asking user's own dataset.
-- **The node's own disk** holds `/tmp` and container layers, outside the user's dataset. *Proposed:*
-  a session that requires encryption gets `/tmp` and `/var/tmp` on its own encrypted volume. What it
-  writes elsewhere in the container is still on the node's disk: `check` says so unless the admin
-  has encrypted that too.
+- **Loading a key needs root on the node.** *Built* (SEC-12): one small privileged pod
+  (`storage/zfs-keys.sh`), installed by `aidc user add --encrypted`, that makes, opens and locks the
+  asking user's own dataset. A user asks with a ConfigMap in their namespace, and the namespace says
+  whose dataset it is. A key in it is sealed to the pod's public key for that namespace, request and
+  verb; the pod's key pair is replaced after each, and its private half is only in its memory, so
+  what the cluster keeps of a request opens nothing.
+- *Built:* the user's own key is made on their machine. The cluster keeps it encrypted with their
+  passphrase, and they are shown it once, as the recovery key.
+- *Built:* a user is an encrypted one when their disk is on their own storage class. aidc then puts
+  every claim of theirs on it, whatever a machine's config says, and the cluster refuses any other.
+- **The node's own disk** holds `/tmp` and container layers, outside the user's dataset. *Built:*
+  every session of a user with encrypted storage has `/tmp`, `/var/tmp` and its inner Docker on an
+  encrypted volume made and deleted with its pod (`kubernetes.scratch_size`), and the git container
+  its `/tmp`. What a session writes elsewhere in the container, the addresses it asked for and what
+  its containers print are still on the node's disk: `check` says so unless the admin has encrypted
+  that too.
 - `zfs send` of encrypted datasets has had corruption bugs. Nothing is sent today; look again before
   any backup is built on it (*ruled*).
 
@@ -154,15 +167,15 @@ otherwise the team keeps the image and its start-up script itself; not possible 
 a LUKS storage driver (none found that is tested on EBS); encrypting files inside the session (slow for
 git, and needs extra privileges in the sandbox).
 
-## Commands (names proposed)
+## Commands
 
 | | |
 |---|---|
 | `aidc storage check` | what is encrypted, what is not, and what aidc cannot tell; changes nothing |
-| `aidc storage setup` | makes the encrypted folder or dataset and its keys |
+| `aidc storage setup` | makes the encrypted folder or, with `--cluster`, the dataset and its key |
 | `aidc storage unlock`, `lock` | opens it from the list, else asks; locks it |
-| `aidc storage move` | copies existing data in and compares; removes the original only on a yes |
-| `aidc storage keys` | adds or removes a machine, holds or stops holding the key, changes the passphrase |
+| `aidc storage move`; on a cluster `aidc user move <name>`, by an admin, since only an admin may give a volume to another claim | copies existing data in and compares; removes the original only on a yes |
+| `aidc storage keys` | adds or removes a machine, holds or stops holding the key, changes the passphrase, replaces the key |
 
 aidc never formats or partitions a disk. LUKS is an encrypted file it makes, or a mount that exists.
 

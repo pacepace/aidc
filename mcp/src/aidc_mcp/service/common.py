@@ -108,6 +108,21 @@ def envelope_ok(data: Any = None) -> dict[str, Any]:
 # client's documentation of the codes says the same as this table.
 ERROR_CODE_DESCRIPTIONS: dict[str, str] = {
     "no_such_session": "the session's container does not exist",
+    "request_key_reused": ("session_send: this request_key was already sent to the session "
+                           "with another prompt; nothing was sent"),
+    "not_created_here": ("session_end: this server's session_create did not make the session; "
+                         "only a person ends it"),
+    "taint_unknown": "session_end: whether the session is tainted could not be read",
+    "turn_running": ("session_end: the session is working on a turn or a headless run, or "
+                     "whether it is could not be told; stop_work ends it anyway"),
+    "prompts_waiting": ("session_end: prompts sent to the session still wait to go in; "
+                        "stop_work drops them"),
+    "uncommitted_changes": ("session_end: the session has changes it has not committed; "
+                            "discard_changes ends it anyway"),
+    "session_unknown": ("session_end: whether the session exists could not be told, or whether "
+                        "it left work behind; nothing was removed"),
+    "branches_unreadable": ("a repository tool, once the session has ended: the user's git "
+                            "container could not read the session's repository"),
     "queue_full": "too many prompts already waiting; the session is wedged",
     "out_of_scope": "a scoped server refusing another session",
     "create_not_allowed": "session_create on a scoped server",
@@ -136,6 +151,9 @@ ERROR_CODE_DESCRIPTIONS: dict[str, str] = {
     "git_request_not_named": ("session_send to the git agent: the text is a git answer "
                               "(Approve or Deny) and the agent's open question names no git "
                               "request id that could be read; nothing was approved or sent"),
+    "git_approvals_off": ("session_send to the git agent: the user lets no orchestrator decide "
+                          "git requests (git.orchestrator_approve is false); a person decides "
+                          "it, and nothing was approved, denied or sent"),
     "git_requests_unreadable": ("session_send to the git agent: its waiting git requests "
                                 "could not be read; nothing was approved or sent"),
     "git_transcript_unreadable": ("session_send to the git agent: the text is a git answer, "
@@ -146,10 +164,12 @@ ERROR_CODE_DESCRIPTIONS: dict[str, str] = {
 ERROR_CODES = frozenset(ERROR_CODE_DESCRIPTIONS)
 
 # The codes whose call, made again unchanged, can succeed later (design-10 D6's Retryable
-# column): an aidc CLI call that failed is transient, a headless run that is busy ends, and
+# column): an aidc CLI call that failed is transient, a headless run that is busy ends, a
+# session's state or taint that could not be read is read again, and
 # the git container's request list, or the git agent's transcript, read again can answer.
 # Every other code meets the same refusal until something changes.
-RETRYABLE_ERROR_CODES = frozenset({"cli_failed", "invoke_busy", "git_requests_unreadable",
+RETRYABLE_ERROR_CODES = frozenset({"cli_failed", "invoke_busy", "session_unknown",
+                                   "taint_unknown", "git_requests_unreadable",
                                    "git_transcript_unreadable"})
 
 

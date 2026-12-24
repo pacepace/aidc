@@ -52,6 +52,8 @@ case "$1" in
         cat > "$d/api.in"
         issue='{"number":12,"title":"Fix it","body":"B","state":"open","state_reason":null,"html_url":"https://github.com/o/r/issues/12","labels":[{"name":"bug"}],"assignees":[],"user":{"login":"u"},"milestone":null,"created_at":"c","updated_at":"u","closed_at":null}'
         case "$2 $3 $4" in
+            "GET repos/o/r/issues?per_page=100 "*) jq -nc '[range(100) | {number: ., title: "T", body: ("b" * 5000)}]' ;;
+            "GET repos/o/r/issues?per_page=99 "*) head -c 8400000 /dev/zero | tr '\0' x ;;
             "GET repos/o/r/issues/404 "*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
             "GET repos/o/r/issues?"*" --include"*)
                 printf 'HTTP/2.0 304 Not Modified\nEtag: "e1"\n\n'; exit 1 ;;
@@ -220,6 +222,27 @@ reset_calls; id=$(newid); put "$id" "$(req "$id" pr-merge '{"number":"12"}')"; g
 reset_calls; gr approve "$id" --by-user
 assert_eq "a repo not listed: the user's approval merges as ever, with no override" \
     "done|pr-merge $P 12 --expect-repo o/r --expect-head $HEADSHA --asked-by $id " "$(state "$id")|$(calls | grep pr-merge)"
+
+echo ""
+echo "=== git.orchestrator_approve: false: only a person decides (K8S-31) ==="
+id=$(newid); put "$id" "$(req "$id" pr-create)"; gr once; reset_calls
+gr list --orchestrator
+assert_eq "unset, an orchestrator may ask to decide, and gets the list" "0|1" "$RC|$(printf '%s\n' "$OUT" | grep -c "^$id")"
+export AIDC_GIT_ORCHESTRATOR=no
+gr list --orchestrator
+assert_eq "off, that is refused with its own status (EXIT_ORCHESTRATOR_OFF)" 5 "$RC"
+assert_has "...saying who decides" "a person decides, with aidc git approve|deny <id>" "$OUT"
+gr list; assert_eq "the list itself is still read" "0|1" "$RC|$(printf '%s\n' "$OUT" | grep -c "^$id")"
+gr approve "$id"; assert_eq "an approval that does not say it is a person's is refused, and nothing ran" "5|pending|" "$RC|$(state "$id")|$(calls)"
+gr deny "$id" "--by-user"; assert_eq "so is a denial, whatever its reason says" "5|pending" "$RC|$(state "$id")"
+gr deny "$id" no --by-someone; assert_has "deny takes --by-user and nothing else" "usage: git-requests deny <id> [reason] [--by-user]" "$OUT"
+gr prompt "$id"
+assert_has "the agent is told, for its question" "An orchestrator may not decide it" "$OUT"
+gr approve "$id" --by-user; assert_eq "a person's approval runs it" "0|done" "$RC|$(state "$id")"
+id=$(newid); put "$id" "$(req "$id" pr-create)"; gr once
+gr deny "$id" "not now" --by-user; assert_eq "a person's denial denies it, with the reason" "0|denied|denied by the user: not now" "$RC|$(state "$id")|$(jq -r .message "$REQ/results/$id.json")"
+AIDC_GIT_ORCHESTRATOR=nonsense; gr list --orchestrator; assert_eq "a value nobody wrote reads as off" 5 "$RC"
+unset AIDC_GIT_ORCHESTRATOR
 
 echo ""
 echo "=== the git agent (uid git) cannot decide: only the user, from outside, can ==="
@@ -550,7 +573,9 @@ assert_eq "the request log is trimmed to its last 2000 lines once it passes 1 Mi
     "$([ "$(wc -l < "$REQ/work/requests.log")" -le 2000 ] && [ "$(stat -c %s "$REQ/work/requests.log")" -lt 300000 ] && echo yes || echo no)"
 jq '.state = "running"' "$REQ/results/$fresh.json" > "$S/r.json" && cp "$S/r.json" "$REQ/results/$fresh.json"
 reset_calls
-timeout 4 bash "$GR" watch >/dev/null 2>&1
+bash "$GR" watch >/dev/null 2>&1 & W=$!
+for _ in $(seq 300); do [ "$(jq -r .state "$REQ/results/$fresh.json" 2>/dev/null)" != running ] && break; sleep 0.1; done
+sleep 1; kill "$W" 2>/dev/null; wait "$W" 2>/dev/null
 assert_eq "a request left running when the watcher stopped is failed as interrupted, not run again" \
     "failed|interrupted (the git container restarted); ask again|" \
     "$(state "$fresh")|$(jq -r .message "$REQ/results/$fresh.json")|$(calls)"
@@ -754,11 +779,23 @@ echo "=== GitHub issues through the git container (GIT-07): gh api and gh issue 
 # requests the holder checks and runs at once, in every mode (owner ruling 2026-11-26, Q-G1).
 # watching N: the watcher takes requests for N passes, in the background, as gitctl-main runs it.
 watching() { ( for _ in $(seq "${1:-8}"); do bash "$GR" once >/dev/null 2>&1; sleep 0.5; done ) & }
-issue_gh() { watching "${W_PASSES:-8}"; OUT=$(AIDC_GH_WAIT=15 bash "$GH" "$@" 2>"$S/gh.err"); RC=$?; ERR=$(cat "$S/gh.err"); wait; }
+# issue_gh: takes requests until gh has its answer, however busy the machine is.
+issue_gh() {
+    rm -f "$S/answered"; ( until [ -e "$S/answered" ]; do bash "$GR" once >/dev/null 2>&1; sleep 0.2; done ) &
+    OUT=$(AIDC_GH_WAIT=60 bash "$GH" "$@" 2>"$S/gh.err"); RC=$?; ERR=$(cat "$S/gh.err"); : > "$S/answered"; wait
+}
 reset_calls
 issue_gh api repos/o/r/issues/12
 assert_eq "gh api reads an issue at once, in ask mode: GitHub's answer, exit 0" "0|12" "$RC|$(printf '%s' "$OUT" | jq -r .number)"
 assert_has "the holder ran gitctl api for it" "api GET repos/o/r/issues/12 --asked-by" "$(calls)"
+# One argument of a program is at most 128 KiB on Linux: an answer longer than that is not one.
+# Nor may it be a variable of a program's environment, as one the caller exported would make it.
+export out=exported
+issue_gh api 'repos/o/r/issues?per_page=100'
+export -n out
+assert_eq "an answer of half a megabyte comes back whole" "0|100|5000" "$RC|$(printf '%s' "$OUT" | jq -r 'length, (.[99].body | length)' 2>/dev/null | paste -sd'|' -)$([ "$RC" = 0 ] || printf '%s' "$ERR")"
+issue_gh api 'repos/o/r/issues?per_page=99'
+assert_eq "one too long to hand back is an error, never cut short" "1 yes" "$RC $(case "$ERR" in *"smaller per_page"*) echo yes ;; *) printf '%s' "$ERR" | head -c 200 ;; esac)"
 issue_gh api repos/o/r/issues --method POST --input - <<<'{"title":"New","body":"Text.","labels":["bug"]}'
 assert_eq "an issue write runs at once too (no approval), its answer printed" "0|14" "$RC|$(printf '%s' "$OUT" | jq -r .number)"
 assert_eq "the body reached gitctl as checked JSON" '{"title":"New","body":"Text.","labels":["bug"]}' "$(cat "$S/bin/api.in")"
@@ -834,7 +871,7 @@ OUT=$(AIDC_GH_WAIT=15 bash "$GH" api repos/o/r/issues/12 2>&1); RC=$?
 assert_eq "and when the first stops, the second takes over" "0|1" "$RC|$(calls | grep -c 'api GET repos/o/r/issues/12')"
 kill "$w2" 2>/dev/null; wait "$w2" 2>/dev/null
 # shellcheck source=lib/linux-only.sh
-. "$(dirname "${BASH_SOURCE[0]}")/lib/linux-only.sh"
+. "$AIDC_ROOT/tests/unit/lib/linux-only.sh"
 if linux_only "the time a call takes (${ms} ms each here; the bound is the image's)"; then
 assert_eq "ten issue calls in a row, against the running watcher: under half a second each (${ms} ms each)" yes "$([ "$ms" -lt 500 ] && echo yes || echo no)"
 fi

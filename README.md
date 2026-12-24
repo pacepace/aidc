@@ -532,7 +532,7 @@ PATH) and `uv venv` are covered.
 
 | Key chord | Action |
 |---|---|
-| Ctrl-b d | detach — claude keeps running. Reattach later with `aidc attach <name>` |
+| Ctrl-b d | detach — claude keeps running. Reattach later with `aidc attach <name>` (`--take-over` if a terminal you left behind is still connected) |
 | Ctrl-b 0 / 1 / 2 | switch to window 0 / 1 / 2 |
 | Ctrl-b n / p | next / previous window |
 | Ctrl-b w | window picker (interactive) |
@@ -652,7 +652,39 @@ in its container (a package it installs) and its containers' logs stay in Docker
 `require_encryption` still refuses there until Docker's own storage is on an encrypted disk. On a Mac, and with Docker
 Desktop, volumes are in the VM's disk file: put that on an encrypted disk.
 
-On a cluster, a storage class shows EBS's own encryption. For any other encrypted storage, and for the
+**On your own cluster, with ZFS** (the OpenEBS ZFS driver), each user can have encrypted storage under
+a key only they have. An admin gives it, once this version's images are built (`aidc k8s build`):
+
+```bash
+aidc user add alice --encrypted      # the admin: storage of alice's own, and what opens it
+aidc storage setup --cluster         # alice: makes the key under a passphrase, shows a recovery key once
+aidc user move alice                 # the admin, when alice had data there already: copies and compares it
+aidc user move alice --delete-old    # later, when all is well: deletes the unencrypted originals
+```
+
+`move` stops alice's sessions and services while it copies, and starts them again; Claude resumes each
+conversation. Stopped halfway, run it again.
+
+After a restart of the server the storage is locked and alice's sessions wait, nobody else's. It is
+opened in one of three ways, and the sessions then start by themselves:
+
+```bash
+aidc storage unlock                  # alice types the passphrase, from any of their machines
+aidc storage keys keep               # or: this machine keeps the key and sends it, each time it is needed
+aidc storage keys hold               # or: aidc keeps it on the cluster, where an admin can read it
+```
+
+`aidc storage lock` stops the sessions and closes it. `aidc storage keys` says who has the key;
+`keys passphrase` changes the passphrase, and `keys replace` makes a new key when one may have been
+seen, or a machine that kept it is lost. With the passphrase, the recovery key and every kept copy
+gone, the data is gone.
+
+This keeps the data from whoever has the disk or a copy of it, and, unless the key is held there,
+from everyone while it is locked. While it is open, an admin of the cluster can read it. What a
+session installs outside your folders, the addresses it asks for and what its containers print stay
+on the server's own disk.
+
+On any cluster, a storage class shows EBS's own encryption. For any other encrypted storage, and for the
 nodes' own disks, an admin declares it, and aidc takes their word:
 
 ```bash
@@ -700,7 +732,7 @@ The MCP server is built for an orchestrating agent that runs somewhere else on y
 1. The orchestrator injects the current `conversation_id` into its agent's system prompt; the agent passes it through and never has to invent it.
 2. The agent calls `session_send(name, prompt)` (below), or `session_invoke_async(name, prompt, conversation_id)` for a short single-shot question. The call returns immediately.
 3. aidc hands the prompt to the session's agent (`session_send`), or runs the question in the named session container (`session_invoke_async` runs a fresh `aidc-claude --print <prompt>`, stopped after 30 minutes).
-4. When it finishes, aidc POSTs to `{callback_url}/api/v1/internal/callback/{conversation_id}` with `Authorization: Bearer <mcp-token>`. `session_invoke_async` sends `{"content": "...", "ok": true|false}`; the session watcher behind `session_send` sends `{"content", "ok", "source": "agent_watch", "session": "<name>", "prompt_origin": "terminal"|"person"|"orchestrator"|"", "interrupted": true|false}` (plus `"sent_by"` with a `"person"` origin: whoever `session_send`'s `sent_by` named) (plus `"prompts"`, the `session_send` prompts the reply answers as `{prompt_id, sent_by, conversation_id}` in paste order, and `"pasted_at"`, when their batch was pasted) (plus `"speaker": "human"|"agent"` with `orchestrator.send_speaker: true`). Two callbacks are notices rather than replies and carry `error_code`: `"prompt_dropped"` for a queued prompt whose session was removed before it could be pasted, and `"prompt_waiting"`, sent once, for a queued prompt that has waited 10 minutes (every field is described in [design 10, D5](docs/design-10-turn-state-and-sending.md#d5-the-callback-payload-contract)).
+4. When it finishes, aidc POSTs to `{callback_url}/api/v1/internal/callback/{conversation_id}` with `Authorization: Bearer <mcp-token>`. `session_invoke_async` sends `{"content": "...", "ok": true|false}`; the session watcher behind `session_send` sends `{"content", "ok", "source": "agent_watch", "session": "<name>", "prompt_origin": "terminal"|"person"|"orchestrator"|"", "interrupted": true|false, "turn_uuid"}` (`turn_uuid` is the id `session_transcript` gives that turn) (plus `"sent_by"` with a `"person"` origin: whoever `session_send`'s `sent_by` named) (plus `"prompts"`, the `session_send` prompts the reply answers as `{prompt_id, sent_by, conversation_id}` in paste order, and `"pasted_at"`, when their batch was pasted) (plus `"speaker": "human"|"agent"` with `orchestrator.send_speaker: true`). Two callbacks are notices rather than replies and carry `error_code`: `"prompt_dropped"` for a queued prompt whose session was removed before it could be pasted, and `"prompt_waiting"`, sent once, for a queued prompt that has waited 10 minutes (every field is described in [design 10, D5](docs/design-10-turn-state-and-sending.md#d5-the-callback-payload-contract)).
 5. The orchestrator verifies the bearer, injects the content into the conversation, and wakes its agent.
 
 **Setup (one time):**
@@ -730,6 +762,12 @@ orchestrator:
 `session_invoke` and `session_invoke_async` run a fresh `claude --print` — headless, no UI, result as text — and are only for short, single-shot questions. For any task, anything long, work that builds a conversation thread, needs visible progress, or spans many turns: use the session tools.
 
 **`session_send(name, prompt)`** — injects a prompt into an interactive Claude session in the named container and returns immediately with a send-confirmation. An orchestrator relaying a person's message sets `sent_by` to name them, and the reply comes back with `prompt_origin: "person"` and that `sent_by`. Claude's reply is delivered back into the orchestrator's conversation by the transcript watcher (auto-started on first send) when the turn finishes — non-blocking, so the conversation stays free while the session works. The reply arrives via the webhook callback, not in the tool's return value. For a multi-turn sequence, call it repeatedly. If the session cannot take it yet (Claude is mid-turn, someone has unsent text in Claude's input box, Claude is restarting, or the paste did not land), the prompt is queued and pasted as soon as the session is free; the return says `queued` with a `waiting_reason` and what the agent is busy with (`working_on`, `started_by`, `turn_started_at`, `last_activity`, as `session_status` shows them), and `session_status` lists what is still waiting and why. Every prompt waiting when the session frees up goes in together, as one message in send order with `" [next message] "` between prompts, whoever sent each; the one reply names them all (`prompts`) with `pasted_at`. Every return carries a stable `prompt_id`; `session_queue_cancel(name, prompt_id)` takes back that prompt alone while it waits and answers `cancelled`, `already_pasted` (too late, with `pasted_at`) or `unknown`. With `deliver: "join"` a prompt for the work in flight is pasted into the running turn instead (`status: "joined_turn"`); its answer comes in that turn's reply. A join never jumps a prompt already queued, and holds off whenever a plain send would (a dialog, unsent text, Claude not running), saying why in `join_declined`. A queued prompt is never dropped: it survives an `aidc-mcp` restart and leaves the queue only when pasted or when the session is killed or re-created (then it is kept in the MCP's dead-letter dir, and the conversation that sent it gets a `prompt_dropped` callback). The webhook survives a restart too: a reply written while the MCP was down still arrives, once. While a prompt waits on someone's unsent text, the session's tmux status line says so.
+
+A caller that may lose an answer gives each send its own `request_key`: the same key and prompt sent again run nothing and answer `already_sent`, with the first send's `prompt_id` and `fate`; with another prompt it is refused (`request_key_reused`). The key comes back in the reply's `prompts` and lasts as long as the session.
+
+**`session_send_status(name, request_key)`** — what became of that send: `queued`, `pasted`, `cancelled`, `dropped` or `unknown`. It never sends.
+
+**`session_end(name)`** — removes a session this server's `session_create` made, and no other. Its containers, home and inner Docker data go; its audit trail and its repository stay. It is refused, with a code for each case, when the session is tainted or its taint cannot be read, while it is working or prompts wait (`stop_work: true` ends it anyway, and each waiting prompt gets a `prompt_dropped` callback), and when it has uncommitted changes (`discard_changes: true`; files in the repository's folder are left as they are). The answer lists the branches with commits not on GitHub, and a repeat answers `already_ended` with the same list. After it, `file_get`, `file_list`, `file_search` and the `repo_` tools go on answering for that name, by commit, through your git container (`aidc git start`; on Docker the repo must be added with `aidc repo add`).
 
 **`session_resend(name)`** — re-delivers the session's most recent reply when a callback was lost (a dropped POST, an MCP restart at the wrong moment). It refuses to re-post a reply the orchestrator already acknowledged and returns the content to the caller instead, so it can never inject a duplicate.
 
@@ -855,6 +893,16 @@ server is refused, and the request keeps waiting. Your GitHub login needs admin 
 repo for GitHub to take the override. The alternative is to require your CI checks on the
 branch instead of a review, which keeps GitHub enforcing them.
 
+**Who may approve.** An orchestrator that drives your MCP server may approve and deny your git
+requests by answering the git agent's question. To keep that to people, set
+`git.orchestrator_approve: false` and run `aidc git start`: the git container then refuses every
+decision that comes through the MCP server (`git_approvals_off`), the request keeps waiting, and
+`aidc git approve|deny` works as before for you and for everyone with a login to that aidc user.
+The question still reaches the orchestrator, so it can tell you. `aidc git status` shows the
+setting. With `--user <name>` it is one of that user's settings kept on the cluster (`aidc config
+global edit --user <name>`). It holds for the MCP server aidc runs; the server can run programs in
+the git container, so it is no barrier against a server that has itself been taken over.
+
 **Modes.** `rules` lets gitctl's rules decide at once. Your mode is `git.mode` in the global
 config, on Docker and in a cluster alike (applied by `aidc git start`; a cluster still reads the
 2.0 betas' `kubernetes.git_mode` when `git.mode` is not set).
@@ -907,7 +955,7 @@ with `aidc git approve|deny`.
 | `aidc create <name> [--profile P] [--repo PATH] [--workspace PATH] [--port H:C ...] [--dns IP ...] [--network NET ...] [--egress-tcp HOST:PORT ...] [--egress proxied\|direct] [--trust-repo-config] [--cpu N] [--memory Q] [--cpu-limit N] [--memory-limit Q] [--gpu]` | Start a session. ~30s. `--port` declares published ports baked into compose. `--dns` overrides Quad9 for sessions needing overlay-network resolution (applies to both container and squid). `--network` attaches the dev container to an existing docker bridge so it can reach another stack's services; repeatable, merges with the `networks:` config list. `--egress-tcp` lets the session reach one TCP destination the host can reach (see "Reaching a database on another network"). `--egress direct` disables enforced egress (see "Egress is enforced"). `--trust-repo-config` applies the sandbox-widening settings in the repo's own `.aidc/config.yaml` (see "Config"). `--cpu`/`--memory` reserve, and `--cpu-limit`/`--memory-limit` cap, the dev container (the cluster's quantities: `2`, `1.5`, `500m`; `8Gi`, `512Mi`; the CPU request is the session's CPU weight, its share when CPUs are contended, since Docker keeps no CPU reservation outside swarm; the memory request a compose reservation, which Docker makes a soft limit; the limits compose limits); a request above its limit is refused; without them, no reservation and no limit. `--gpu` gives it one NVIDIA GPU (the host needs the NVIDIA Container Toolkit, or the session does not start). |
 | `aidc list` | All sessions, Docker's and the cluster's in one table: status, taint flag, and WHERE each runs (`this machine` or `cluster`). |
 | `aidc status [<name>]` | No name: every session on both backends, as `aidc list`, with one count saying how many are on this machine and how many in the cluster. With a name: component health, taint, the malware feeds (a feed lost at 0 entries, a failed refresh, a list older than twice the refresh interval), declared + adhoc ports, TCP egress relays, attached networks, audit dir path. |
-| `aidc attach <name>` | Into the session's tmux as `vscode`: `docker exec` on Docker, `kubectl exec` in a cluster (found where it lives). |
+| `aidc attach <name> [--share\|--watch\|--take-over]` | Into the session's tmux as `vscode`. It never disconnects anyone unasked: when someone is connected it says so and stops, and you choose to join them (`--share`), only look (`--watch`) or disconnect them (`--take-over`). Runs `docker exec` on Docker, `kubectl exec` in a cluster (found where it lives). |
 | `aidc proxy <name> {add\|rm\|ls\|clear}` | Manage adhoc host->container port forwards (not persisted across restart/kill). On Kubernetes: tunnels to this machine, which come back after a restart; `up` starts the declared ones here. |
 | `aidc network <name> {add\|rm\|ls}` | Attach a running session's dev container to another docker bridge so it can reach that stack's services by name. Survives `restart`, not `upgrade`/`kill` — use `create --network` for permanent. Widens the sandbox: see "Reaching another stack's services". |
 | `aidc egress <name> {add\|rm\|ls\|clear}` | Let a running session reach a TCP `host:port` the host can reach (a database over ZeroTier), directly or through its proxy; `'*.domain:port'` relays a domain and every name under it. Survives `restart` and `upgrade`, not `kill`; use `create --egress-tcp` or `egress_tcp:` for permanent. |
@@ -928,10 +976,12 @@ with `aidc git approve|deny`.
 | `aidc config [global\|<name>]` | Show / edit config. `<name>`: the session's frozen config snapshot, on Docker or in the cluster (where the session lives). |
 | `aidc mcp <verb>` | Control-plane lifecycle (see "Driving from another machine" above). |
 | `aidc k8s {check\|setup\|build\|teardown}` | Check the cluster in the `kubernetes:` config, make its registry, build aidc's images in it, and remove what setup made once no user remains (see "Kubernetes backend"). |
-| `aidc user {add\|creds\|remove} <name>` | Kubernetes backend: make a user's namespace, disk and own credentials (a kubeconfig), renew or revoke the kubeconfig, remove the user and everything made for them (see "Admins and users"). |
+| `aidc user use [<name>\|--own]`, `--user <name>` on any command | Kubernetes backend: work as another aidc user, from now on or for one command (see "Working as another user"). |
+| `aidc user {add\|creds\|move\|remove} <name>` | Kubernetes backend: make a user's namespace, disk and own credentials (a kubeconfig), renew or revoke the kubeconfig, move what they have onto encrypted storage, remove the user and everything made for them (see "Admins and users"). |
 | `aidc git {start\|stop\|login\|logout\|attach\|status\|push\|pr\|merge\|tidy\|protect\|requests\|approve\|deny\|mode}` | Your git container (Docker or Kubernetes), which holds your GitHub login and pushes, opens and merges PRs for you and your sessions (see "The git container"). |
 | `aidc repo {add\|list\|remove}` | The repos your git container works on: your own working copies on Docker, clones on your disk in a cluster. |
 | `aidc storage check [<repo>]` | Whether each place that holds a repo's content is on an encrypted disk, here and on your cluster (see "Encrypted storage" above). Changes nothing. |
+| `aidc storage {setup --cluster\|unlock\|lock\|keys}` | Your encrypted storage on a cluster: make its key, open it, close it, say who keeps the key (see "Encrypted storage" above). |
 | `aidc storage {setup [<folder>]\|move}` | Make a folder in your encrypted disk ready for what aidc and Claude keep on this machine, and move what is here into it (see "Encrypted storage" above). |
 
 ### Profiles
@@ -962,7 +1012,7 @@ why. On a cluster:
   there; nothing goes to a public registry. The builder pod is privileged for the length of a
   build (the squid image's base owns files as a UID no user namespace has), takes no
   connections, and is deleted afterwards. Its namespace is the only one aidc labels to allow
-  privileged pods.
+  privileged pods. When users have encrypted storage, it also moves the storage pod onto the image it built.
 - `aidc k8s teardown --yes [--dry-run]`: undoes `aidc k8s setup`: deletes the `<prefix>-system`
   namespace, the registry and the images on its volume (set to Delete first, so a retaining
   class keeps nothing). Setup makes nothing outside that namespace. Refuses while any user
@@ -1156,6 +1206,8 @@ kubernetes:
                                  # (default: storage_class); like storage_class, several pods on
                                  # a node must be able to mount one volume (the audit sidecar reads
                                  # the home), and it should delete its volumes when released
+  scratch_size: 100Gi            # with encrypted storage of your own: the most each session's
+                                 # temporary files and inner Docker take, deleted with its pod
   mcp_state_size: 5Gi            # your MCP server's state and access log (aidc mcp start)
   api_endpoints: []              # where your MCP server reaches the API server, ["<ipv4>:<port>"]
                                  # (default: your kubeconfig's server, resolved here)
@@ -1280,6 +1332,27 @@ With it they run every session, git and repo command and `aidc audit`; `aidc k8s
 what their credentials may and may not do (the registry is the admin's, so it shows as a note).
 They renew before the token expires with `aidc user creds alice` (their kubeconfig is renewed
 in place). A user may bring their own kubeconfig instead; the check says what it lacks.
+
+**Working as another user.** One aidc user can be shared, say by the people who look after an
+orchestrator that has a user of its own. `--user <name>` on a command makes it about that user's
+sessions, repos, git, Claude accounts and MCP server; `aidc user use <name>` keeps the choice for
+the commands after it, and `aidc user use --own` goes back. The switch wins over the kept choice, and
+the kept choice over `kubernetes.user`. Such a command says `[aidc] as <name>`. It uses
+`~/.config/aidc/users/<name>.kubeconfig` when this machine has one, else your own credentials.
+
+```bash
+aidc list --user team                  # their sessions
+aidc user use team                     # from now on
+aidc config global edit                # their settings, kept on the cluster
+aidc user use --own
+```
+
+A shared user's settings (`orchestrator`, `mcp`, `git`, `claude_accounts` and the rest) are kept in
+that user's namespace for everyone who works as them, so nobody's own config replaces them. What
+belongs to a machine stays in your own config: `backend`, `kubernetes`, `storage`, `sync`, `ports`,
+`testament` and `audit_dir`. A session made for another user gets none of your own Claude state or login token, and
+`aidc sync` and this machine's own `aidc storage` commands stay about you; `aidc storage unlock`, `lock`,
+`keys` and `setup --cluster` are about that user's storage. Docker has no users.
 
 **testament** (optional): when your config names its repo, sessions on both backends come with
 testament (a distributed test runner) at its newest release. The repo is private for now, so this is opt-in and uses
@@ -1410,6 +1483,8 @@ git:
   storage_warn: 1Gi                   # `aidc git status` warns when its private copies take more
   admin_merge: []                     # owner/name repos whose merges you approve past the base
                                       # branch's protection (see "Admin merge"); none by default
+  orchestrator_approve: true          # false: only a person approves (aidc git approve), never an
+                                      # orchestrator through the MCP server (see "Who may approve")
 
 # Only relevant if you use `aidc mcp`:
 mcp:
@@ -1490,10 +1565,10 @@ against 1.x keeps working through every 1.x upgrade.
 
 When `aidc mcp` is running, an external AI orchestrator on your overlay network gets:
 
-**Tools** (function calls): `session_create` (only with `mcp.session_create: true`, see the config above), `session_list`, `session_status`, `session_transcript`, `session_exec`, `session_invoke`, `session_invoke_async`, `session_send`, `session_watch`, `session_unwatch`, `session_resend`, `session_interrupt`, `session_queue_cancel`, `session_mcp_set`, `repo_status`, `repo_diff`, `repo_log`, `repo_branches`, `file_get`, `file_list`, `file_search`, `file_put`, `audit_get`. (`session_kill` and `session_run` exist as CLI/wrapper capabilities but are deliberately not exposed over MCP; `taint_mark` is gone: the policy sidecar writes the taint flag.) Every tool's name, its name on a 3tears mesh (`mesh_name`), its description and input schema are published in [`mcp/published-tools.json`](mcp/published-tools.json), generated from the code and held to it by a test. The server is 3tears-mcp's (design 13): every result is the envelope `{ok, data}` / `{ok: false, error, error_code}`, and a failure is also `isError` with its code under `_meta["threetears.mcp/error"]`.
+**Tools** (function calls): `session_create` (only with `mcp.session_create: true`, see the config above), `session_end`, `session_list`, `session_status`, `session_transcript`, `session_exec`, `session_invoke`, `session_invoke_async`, `session_send`, `session_send_status`, `session_watch`, `session_unwatch`, `session_resend`, `session_interrupt`, `session_queue_cancel`, `session_mcp_set`, `repo_status`, `repo_diff`, `repo_log`, `repo_branches`, `file_get`, `file_list`, `file_search`, `file_put`, `audit_get`. (`session_kill` and `session_run` exist as CLI/wrapper capabilities but are deliberately not exposed over MCP: `session_end` removes only sessions the server itself made; `taint_mark` is gone: the policy sidecar writes the taint flag.) Every tool's name, its name on a 3tears mesh (`mesh_name`), its description and input schema are published in [`mcp/published-tools.json`](mcp/published-tools.json), generated from the code and held to it by a test. The server is 3tears-mcp's (design 13): every result is the envelope `{ok, data}` / `{ok: false, error, error_code}`, and a failure is also `isError` with its code under `_meta["threetears.mcp/error"]`.
 
 - **What a session is doing.** `session_status` and each `session_list` record say whether the coding agent is `working`, on what (`working_on`), its `repo` and `branch`, when it last replied, where its replies go, and its taint as a typed field (`tainted: {at, trigger, domain}` or null). `session_transcript` returns its completed turns as prompt and reply text only, never tool calls or their results, with known secret shapes redacted and every part capped.
-- **Reading the repository.** `repo_status`, `repo_diff`, `repo_log`, `repo_branches`, `file_list`, `file_search` and `file_get` are read-only and run inside the session's dev container as its user, with fixed argument lists (`--end-of-options` before every ref, the repository's fsmonitor, pager, diff drivers and textconv off), a timeout and a byte cap. Paths stay inside the repository: one outside it, or a symlink pointing out, is refused with `outside_repo`.
+- **Reading the repository.** `repo_status`, `repo_diff`, `repo_log`, `repo_branches`, `file_list`, `file_search` and `file_get` are read-only and run inside the session's dev container as its user, with fixed argument lists (`--end-of-options` before every ref, the repository's fsmonitor, pager, diff drivers and textconv off), a timeout and a byte cap. `file_list`, `file_search` and `file_get` take a `ref` to read a branch or commit instead of the working tree. Paths stay inside the repository: one outside it, or a symlink pointing out, is refused with `outside_repo`.
 - **A tainted session takes no more work.** `session_send`, `session_resend`, `session_invoke`, `session_invoke_async`, `session_exec` and `file_put` refuse it with `error_code: "tainted"`, and a prompt queued before the taint is never pasted (`waiting_reason: session_tainted`).
 - **Stopping work.** `session_interrupt` sends Esc to a session whose agent is working and says what it was doing and the state of the working tree; `session_queue_cancel` takes back sent prompts that have not been pasted: by `prompt_id` (the one `session_send` returned), by `position`, or all of them.
 

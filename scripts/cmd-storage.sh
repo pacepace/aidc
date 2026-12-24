@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# desc: Keep what aidc stores on encrypted disks: check, setup, move.
+# desc: Keep what aidc stores on encrypted disks: check, setup, move, unlock, lock, keys.
 #
-# Usage: aidc storage check [<repo path>] | setup [<folder>] | move [--yes]
+# Usage: aidc storage check [<repo path>] | setup [<folder>|--cluster] | move [--yes] | unlock | lock | keys
 
 set -euo pipefail
 
@@ -20,6 +20,11 @@ usage() {
 aidc storage check [<repo path>]
 aidc storage setup [<folder>]
 aidc storage move [--yes]
+aidc storage setup --cluster
+aidc storage unlock [--recovery] | lock [--yes]
+aidc storage keys [keep|forget|hold|release|passphrase|replace] [--recovery]
+
+On this machine:
 
 setup: make a folder inside your encrypted disk ready (~/crypt/aidc, say) and name it in your
 config (storage.encrypted_dir). From then on aidc refuses to run while it is locked, and new
@@ -44,10 +49,36 @@ Claude keep on this machine. While it is locked aidc refuses what would write he
 
 The machines your conversations sync to are named, not checked: run it on each.
 
+Your encrypted storage on the cluster, once an admin has given you it (aidc user add <you>
+--encrypted; a self-run cluster with ZFS):
+
+setup --cluster: makes its key, under a passphrase of yours, and the storage. It shows a recovery
+key once: with that and the passphrase both lost, your data is lost.
+
+unlock: opens it, after a restart of the server or a lock, and starts what a lock stopped. With
+--recovery it takes the recovery key instead of the passphrase.
+
+lock: stops all your sessions there, your git container and MCP server, and closes it.
+
+keys: says who has your key. keep: this machine does from now on, and sends it by itself, from your
+crontab, when it finds the storage locked after a restart; forget: it stops. hold: aidc does, on
+the cluster itself, and your storage opens with no machine of yours on (an admin of the cluster can
+then read the key at any time); release: it stops. With neither, it waits for you.
+passphrase: changes it. replace: a new key and recovery key, when one may have been seen.
+
 Exits 0 when every place seen from here is encrypted, 1 when one is not or cannot be told.
 EOT
 }
 
+case "${1:-}" in
+    setup) for a in "$@"; do case "$a" in --cluster) CLUSTER=1 ;; -h|--help) usage; exit 0 ;; esac; done ;;
+    unlock|lock|keys) for a in "$@"; do case "$a" in -h|--help) usage; exit 0 ;; esac; done; CLUSTER=1 ;;
+esac
+case " $* " in " move "*" --cluster "*) die "a user's storage on the cluster is moved by its admin: aidc user move <user>" ;; esac
+if [ "${CLUSTER:-0}" = 1 ]; then
+    [ "${AIDC_BACKEND_FLAG:-}" != docker ] || die "aidc storage $1 is about your storage on the cluster: drop --backend docker"
+    exec bash "$AIDC_SCRIPTS/k8s/storage.sh" "$@"
+fi
 case "${1:-}" in
     -h|--help) usage; exit 0 ;;
     check) shift ;;
@@ -86,6 +117,7 @@ say() { # <what> <path> <"state why">
     local word
     case "$3" in
         yes*) word="encrypted:" ;;
+        note) printf '%-15s %s%s %s\n' "note:" "$1" "${2:+ ($2)}" "${3#* }"; return 0 ;;
         no*) word="NOT encrypted:"; BAD=$((BAD + 1)) ;;
         *) word="cannot tell:"; BAD=$((BAD + 1)) ;;
     esac

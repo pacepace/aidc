@@ -11,7 +11,8 @@ printf '%s' "$1" | grep -E '^[0-9a-f]{32}$' >/dev/null || die "${1}: not a reque
 gb_require
 gb_target
 # --by-user: this approval is the user's own, from their machine. Only it approves a merge in a
-# repo in admin merge mode (git.admin_merge); an orchestrator's answer, which the MCP server
+# repo in admin merge mode (git.admin_merge), or any request when an orchestrator may decide none
+# (git.orchestrator_approve: false); an orchestrator's answer, which the MCP server
 # carries out, does not say it.
 gb_exec_req git-requests approve "$1" --by-user 2>&1 | aidc_printable
 exit "${PIPESTATUS[0]}"

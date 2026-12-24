@@ -1427,8 +1427,8 @@ class TestStalePinRotation:
 
 
 class TestDeliveryLedgerNeverReplays:
-    """The structural guarantee: the same message CONTENT is delivered to a
-    conversation at most once, EVER — independent of the watermark.
+    """The structural guarantee: a reply is delivered to a conversation at most
+    once, EVER — independent of the watermark.
 
     Every prior replay incident (mtime-flap rotation, torn-read rewind, reconnect
     catch-up, retry storm) was a different watermark bug that re-surfaced an
@@ -1531,10 +1531,10 @@ class TestDeliveryLedgerNeverReplays:
         await _drain(base, state, rec, conv="conv2")
         assert rec.delivered == ["a2"]
 
-    async def test_identical_content_in_distinct_turns_is_deduped(self, tmp_path):
-        """The literal 'never the same message again' semantic: two DISTINCT turns
-        (different uuids) carrying byte-identical text — the second is suppressed.
-        In an unattended loop, an identical repeated message IS the pathology."""
+    async def test_identical_content_in_answer_to_two_prompts_is_delivered(self, tmp_path):
+        """MCP-50 (owner ruling 2026-12-23, which replaced "the same words are never sent
+        twice"): two prompts answered with the same words are two replies, and both arrive.
+        Each is still delivered once, however often it is read again."""
         base = tmp_path / "t"; state = tmp_path / "s"
         _mk_transcript(base, "sess", "sid1", [_user("u0", "seed"), _assistant("a0", "SEED")])
         rec = Recorder()
@@ -1542,10 +1542,172 @@ class TestDeliveryLedgerNeverReplays:
         _mk_transcript(base, "sess", "sid1", [
             _user("u0", "seed"), _assistant("a0", "SEED"),
             _user("u1", "a"), _assistant("a1", "on it"),
-            _user("u2", "b"), _assistant("a2", "on it"),     # same text, new uuid
+            _user("u2", "b"), _assistant("a2", "on it"),     # same text, another prompt
         ])
         await _drain(base, state, rec)
-        assert rec.delivered == ["a1"]                       # a2 (identical) suppressed
+        assert rec.delivered == ["a1", "a2"]
+        for anchor in ("a0", "a1"):
+            await _rewound(base, state, rec, anchor)
+            assert rec.delivered == ["a1", "a2"]
+
+
+async def _rewound(base, state, rec, anchor):
+    """A drain whose resume anchor a watermark bug moved back to line `anchor`."""
+    mark = ts.load_watermark(state, "sess", "conv")
+    mark.last_delivered_uuid = anchor
+    ts.save_watermark(state, mark)
+    await _drain(base, state, rec)
+
+
+def _at(obj, when):
+    return {**obj, "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(when))}
+
+
+class Bodies(Recorder):
+    """The callback bodies a webhook was sent, a failed attempt's included."""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.bodies = []
+
+    async def __call__(self, turn, attempt):
+        self.bodies.append(cbk.callback_body(turn, "sess"))
+        return await super().__call__(turn, attempt)
+
+
+class TestTheSameWordsToAnotherPrompt:
+    """MCP-50: a reply is told by its prompt and its words. Same words, another prompt: another
+    reply. Same prompt, same words: the same reply read again, whatever re-surfaced it."""
+
+    SEED = [_user("u0", "seed"), _assistant("a0", "SEED")]
+
+    async def _start(self, tmp_path, rec=None):
+        base = tmp_path / "t"; state = tmp_path / "s"
+        _mk_transcript(base, "sess", "sid1", self.SEED)
+        await _drain(base, state, rec or Recorder())
+        return base, state
+
+    async def test_the_same_prompt_sent_twice_and_answered_alike_gives_two_replies(self, tmp_path):
+        base, state = await self._start(tmp_path)
+        rec = Recorder()
+        lines = [*self.SEED, _user("u1", "continue"), _assistant("a1", "Done.")]
+        _mk_transcript(base, "sess", "sid1", lines)
+        await _drain(base, state, rec)
+        _mk_transcript(base, "sess", "sid1", [*lines, _user("u2", "continue"),
+                                              _assistant("a2", "Done.")])
+        await _drain(base, state, rec)
+        assert rec.delivered == ["a1", "a2"]
+
+    async def test_each_has_its_turn_uuid_and_a_delivery_id_of_its_own(self, tmp_path):
+        base, state = await self._start(tmp_path)
+        rec = Bodies()
+        _mk_transcript(base, "sess", "sid1", [
+            *self.SEED, _user("u1", "a"), _assistant("a1", "Done."),
+            _user("u2", "b"), _assistant("a2", "Done.")])
+        await _drain(base, state, rec)
+        assert [b["turn_uuid"] for b in rec.bodies] == ["a1", "a2"]
+        assert len({b["delivery_id"] for b in rec.bodies}) == 2
+
+    async def test_a_reply_that_never_arrived_does_not_lend_its_delivery_id_to_the_next(
+            self, tmp_path):
+        """The webhook may have taken the first one and its answer been lost: with one id for
+        both, a consumer would drop the second as a repeat."""
+        base, state = await self._start(tmp_path)
+        lines = [*self.SEED, _user("u1", "a"), _assistant("a1", "Done.")]
+        _mk_transcript(base, "sess", "sid1", lines)
+        lost = Bodies(always_fail=True)
+        await _drain(base, state, lost)
+        _mk_transcript(base, "sess", "sid1", [*lines, _user("u2", "b"), _assistant("a2", "Done.")])
+        rec = Bodies()
+        await _drain(base, state, rec)
+        assert rec.delivered == ["a2"]
+        assert rec.bodies[0]["delivery_id"] != lost.bodies[0]["delivery_id"]
+        # ... and the first, read again, keeps its own
+        again = Bodies()
+        await _rewound(base, state, again, "a0")
+        assert again.delivered == ["a1"]
+        assert again.bodies[0]["delivery_id"] == lost.bodies[0]["delivery_id"]
+
+    async def test_a_turn_that_only_grew_or_was_reopened_is_not_another_reply(self, tmp_path):
+        """No prompt of its own (a task notification after the reply): the prompt before it is
+        the one it answers, and the same words are the reply already delivered."""
+        base, state = await self._start(tmp_path)
+        rec = Recorder()
+        lines = [*self.SEED, _user("u1", "a"), _assistant("a1", "Waiting.")]
+        _mk_transcript(base, "sess", "sid1", lines)
+        await _drain(base, state, rec)
+        note = {**_user("n1", "<task-notification>done</task-notification>"),
+                "promptSource": "system", "origin": {"kind": "task-notification"}}
+        _mk_transcript(base, "sess", "sid1", [*lines, note, _assistant("a2", "Waiting.")])
+        await _drain(base, state, rec)
+        assert rec.delivered == ["a1"]
+
+    async def test_a_copy_in_a_new_transcript_with_new_ids_is_the_same_reply(self, tmp_path):
+        """Claude restarted onto a new file that carries the old lines over, under new uuids:
+        told by the prompt's time and words, not by its uuid."""
+        base, state = await self._start(tmp_path)
+        now = time.time()
+        rec = Recorder()
+        _mk_transcript(base, "sess", "sid1", [*self.SEED, _at(_user("u1", "a"), now),
+                                              _at(_assistant("a1", "Done."), now + 1)])
+        await _drain(base, state, rec)
+        _mk_transcript(base, "sess", "sid2", [
+            _at(_user("x0", "older"), now - 60), _at(_user("x1", "a"), now),
+            _at(_assistant("y1", "Done."), now + 1), _at(_user("x2", "b"), now + 5),
+            _at(_assistant("y2", "Done."), now + 6)])
+        mark = ts.load_watermark(state, "sess", "conv")
+        mark.session_id = "sid2"; mark.last_delivered_uuid = "x0"
+        ts.save_watermark(state, mark)
+        await _drain(base, state, rec)
+        assert rec.delivered == ["a1", "y2"]
+
+    @pytest.mark.parametrize("asked_after, delivered", [
+        (-3600.0, []), (3600.0, ["a1"])])
+    async def test_a_ledger_entry_of_the_old_form_is_told_by_when_the_prompt_was_written(
+            self, tmp_path, asked_after, delivered):
+        """An upgrade: the entry names no prompt. A prompt written before the entry is the one
+        it was made for; one written after it is another."""
+        base, state = await self._start(tmp_path)
+        ts.record_delivered(state, "sess", "conv", ts.content_fingerprint("Done."))
+        asked = time.time() + asked_after
+        rec = Recorder()
+        _mk_transcript(base, "sess", "sid1", [*self.SEED, _at(_user("u1", "a"), asked),
+                                              _at(_assistant("a1", "Done."), asked + 1)])
+        await _drain(base, state, rec)
+        assert rec.delivered == delivered
+        await _rewound(base, state, rec, "a0")
+        assert rec.delivered == delivered
+
+    async def test_an_old_entry_and_a_prompt_with_no_time_count_as_delivered(self, tmp_path):
+        base, state = await self._start(tmp_path)
+        ts.record_delivered(state, "sess", "conv", ts.content_fingerprint("Done."))
+        rec = Recorder()
+        _mk_transcript(base, "sess", "sid1", [*self.SEED, _user("u1", "a"),
+                                              _assistant("a1", "Done.")])
+        await _drain(base, state, rec)
+        assert rec.delivered == []
+
+    async def test_a_resend_knows_the_two_apart(self, tmp_path):
+        base, state = await self._start(tmp_path)
+        lines = [*self.SEED, _user("u1", "a"), _assistant("a1", "Done.")]
+        _mk_transcript(base, "sess", "sid1", lines)
+        await _drain(base, state, Recorder())
+        _mk_transcript(base, "sess", "sid1", [*lines, _user("u2", "b"), _assistant("a2", "Done.")])
+        await _drain(base, state, Recorder(always_fail=True))
+        rec = Recorder()
+
+        async def resend(uuid):
+            return (await dlv.resend_reply("sess", "conv", "http://cb", turn_uuid=uuid,
+                                           transcripts_base=base, state_dir=state, post_fn=rec,
+                                           sleep_fn=_nosleep))[0]
+        assert await resend("a1") == "already_delivered"
+        assert await resend("a2") == "resent"
+        assert await resend("a2") == "already_delivered"
+        assert rec.delivered == ["a2"]
+
+    def test_a_notice_about_a_prompt_has_no_turn_uuid(self):
+        body = cbk.callback_body(ts.Turn("p-1", "x", ok=False, error_code="prompt_dropped"), "s")
+        assert "turn_uuid" not in body
 
 
 class TestExactlyOnceUnderConcurrentPasses:

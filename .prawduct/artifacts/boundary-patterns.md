@@ -25,7 +25,7 @@ that ships separately.
 - **Producer**: `post_turn` in `mcp/src/aidc_mcp/service/callbacks.py`.
 - **Consumer**: the orchestrator's callback endpoint, `POST {callback_url}/api/v1/internal/callback/{conversation_id}`.
 - **Contract**: the payload table in design 10 D5 — `content`, `ok`, `source`, `session`,
-  `prompt_origin`, `interrupted`, plus `error_code` on the two callbacks that are notices rather
+  `prompt_origin`, `interrupted`, `turn_uuid` (replies only), plus `error_code` on the two callbacks that are notices rather
   than replies, and `speaker` only when `orchestrator.send_speaker` is on.
 - **Rule**: fields are added, never repurposed; a receiver that ignores an added field must still
   read the payload correctly. Changes are agreed with the orchestrator before they are built —
@@ -40,6 +40,20 @@ that ships separately.
 - **Rule**: a mount and its reachability entry come from one list (`aidc_mcp_mount_pairs`), which
   produces both the `docker run -v` flags (`mcp_mount_args`) and `AIDC_MCP_MOUNTS` — they were
   written twice once, and a mount was granted that the CLI then called unreachable.
+
+### The CLI ↔ the storage pod (SEC-12)
+- **Producer**: `scripts/k8s/storage.sh` on each user's machine, of whatever version that machine has.
+- **Consumer**: `storage/zfs-keys.sh` in the `aidc/storage` image, one pod for the cluster, on the version the
+  admin last built. Its answers go back to every CLI (`k8s_storage_open`, `send_kept`).
+- **Contract**: ConfigMaps in the user's namespace, `storage-request` (`id`, `verb`, `sealed`) and
+  `storage-state` (`id`, `result`, `code`, `text`, `key`, `held`, `at`), and `storage-public-key` in aidc's. The
+  sealed text is `aidc1 <namespace> <id> <verb> <key>[ <new key>]`, RSA-OAEP with SHA-256. The CLI acts on
+  `key` (`open`, `locked`, `missing`), on `at` (older than five minutes is no answer) and on the codes
+  `not-sealed-for-this` (asks again) and `wrong-key` (a machine gives up the key it keeps, so it is
+  said only when zfs says so).
+- **Rule**: verbs, codes and fields are added, never repurposed: an older pod answers `bad-request` to a verb
+  it does not know, and the CLI says so. Another sealed text gets another first word. `aidc k8s build` moves
+  the pod onto the version it built; build before users update.
 
 ### The dev container ↔ the watcher
 - **Producer**: the in-container transcript mirror (`.devcontainer/transcript-mirror.sh`), running
@@ -139,6 +153,16 @@ that ships separately.
 - **Rule**: a machine may run an older aidc than the cluster image, so a change to the lease's
   fields is additive and both readers must accept the other's; the folder ids and directions are
   fixed (`scripts/lib/claude-sync.sh`) and changed only with an upgrade note.
+
+### The MCP server ↔ the git container's reader
+- **Producer**: aidc-mcp's `repo.py`, for a session `session_end` removed (`EndedRepo`).
+- **Consumer**: `gitctl/git-read.sh <git dir> <git command> [<arguments>]`, run as the agent (git).
+- **Contract**: the git dir is an absolute path with no symlink in it, the same path in the session
+  and in the git container (on Docker only for a repo added with `aidc repo add`). Commands: `diff`,
+  `log`, `grep`, `cat-file`, `for-each-ref`, `ls-tree`, `rev-parse`. git's own exit and output, or
+  exit 10 with a `git-read: ` line when the repo cannot be read there. No working tree: only commits.
+- **Rule**: a git image from before it has no such program (126 or 127), which the server reports as
+  `branches_unreadable`, like a git container that is not running.
 
 ### The MCP server ↔ the git container's request holder
 - **Producer**: aidc-mcp's `service/gitapprove.py`, carrying out an orchestrator's answer to the

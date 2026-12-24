@@ -39,6 +39,8 @@ printf '%s\n' "$rows" | while IFS="$(printf '\t')" read -r s ready profile start
     printf '%-20s %-15s %-10s %-25s %-9s %s\n' "$s" "$st" "${profile:-?}" "$started" \
         "$(k8s_session_taint "$ns" "$s" | cut -d' ' -f1)" "cluster"
 done
+# Nothing starts while the user's storage is locked: say so, not only "starting".
+case "$(printf '%s\n' "$rows" | cut -f2 | sed 's/^$/0/' | sort -u) $(printf '%s' "$git" | cut -f1)" in *0*|*" ") k8s_settle_storage "$ns" || true ;; esac
 # The git agent: trusted (no proxy, no sandbox, so no taint to read), managed by aidc git start.
 if [ -n "$git" ]; then
     IFS="$(printf '\t')" read -r ready started <<<"$git"

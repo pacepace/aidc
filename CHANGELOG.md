@@ -13,6 +13,66 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.31] - 2026-12-24
+The thirty-first 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): encrypted storage per
+user on a self-run cluster, and what a second orchestrator needs. From a 2.0 beta, `aidc update`, then
+`aidc rebuild` (on a cluster its admin's `aidc k8s build`), then `aidc upgrade --all`. `aidc attach`
+no longer takes a session from someone who is connected (see Changed).
+### Added
+- **Encrypted storage per user on a self-run cluster with ZFS.** An admin runs `aidc user add <name>
+  --encrypted`, and the user `aidc storage setup --cluster`, which makes a key of their own under a
+  passphrase and shows a recovery key once. `aidc storage unlock` opens the storage after a restart
+  of the server and `aidc storage lock` stops the user's sessions and closes it; `aidc storage keys`
+  has a machine of theirs keep the key and send it after a restart, or aidc hold it, so that the
+  storage opens by itself; it also changes the passphrase and replaces the key. One
+  user's locked storage holds up nobody else's. `aidc user move <name>` moves what a user already has:
+  it stops their work, copies, compares and starts it again, and keeps the originals until
+  `--delete-old`. Their sessions' temporary files and inner Docker are on it too, so
+  `require_encryption` accepts the cluster. Build the new image first: `aidc k8s build`.
+- **Work as another aidc user of the cluster.** `--user <name>` on a command, or `aidc user use <name>` for
+  the ones after it, is about that user's sessions, repos, git, Claude accounts and MCP server, and
+  says so. Their settings are kept on the cluster for everyone who works as them (`aidc config
+  global edit --user <name>`).
+- **`git.orchestrator_approve: false`** keeps git approvals to people: an approval or denial an
+  orchestrator sends through the MCP server is refused (`git_approvals_off`), and `aidc git
+  approve|deny` works as before. Unset, an orchestrator may, as until now. `aidc git start` applies
+  it and `aidc git status` shows it, on Docker and Kubernetes.
+- Every reply posted to an orchestrator carries **`turn_uuid`**, the id `session_transcript` gives
+  that turn.
+- **`request_key`** on `session_send`: an orchestrator that lost the answer can send the same key and
+  prompt again, and the prompt still runs once. The new **`session_send_status`** says what became of
+  it (queued, pasted, cancelled, dropped or unknown) and never sends.
+- **`session_end`**: an orchestrator can remove a session it made with `session_create`, and no other.
+  It is refused while the session is tainted, working, has prompts waiting (`stop_work` ends it
+  anyway) or has uncommitted changes (`discard_changes`). The audit trail and the repository stay,
+  and the answer lists the branches not on GitHub yet. The repo and file tools go on reading them
+  through your git container: run `aidc rebuild` and `aidc git start` once for that (on Kubernetes
+  `aidc k8s build`, then `aidc git start`), and on Docker add the repo with `aidc repo add`.
+- `file_get`, `file_list` and `file_search` take a **`ref`**, to read a branch or commit instead of the
+  working tree.
+### Security
+- **A repo's settings can no longer make the git container's own git run a command.** A session could
+  turn its working copy into a partial clone whose remote is a command (`ext::`), with an object
+  missing. The git container's next read of it, as when it looks at a request, ran that command
+  there, as the git agent's user (on Docker, for some reads, as yours). That user holds no GitHub
+  login. Its git now fetches nothing from a remote a working copy names. Rebuild the git image and
+  run `aidc git start`.
+### Fixed
+- **A long answer from GitHub reaches the session.** One over 128 KiB (a page of 30 or more issues)
+  never did, and `gh` in the session timed out. Up to 8 MiB now comes back whole, and a longer one is
+  an error. `aidc rebuild` or `aidc k8s build`, then `aidc git start`.
+- A queued prompt that went in just as the MCP server stopped was pasted again when it started.
+- `aidc mcp start` and `aidc create` could stop without a word on a busy machine, and a repo's
+  `require_encryption` could then be read as not set.
+### Changed
+- **`aidc attach` and `aidc git attach` no longer disconnect whoever is connected.** They stop and exit
+  3, and say how long ago the other terminal was used: `--take-over` does what they did before,
+  `--share` joins, and `--watch` only looks.
+- `aidc k8s build` also moves the storage pod onto the version it built.
+- **A reply with the same words as an earlier one is delivered when it answers another prompt.** It
+  used to be dropped, so a second "Done." never arrived. A reply read again (a restart, a rewound
+  transcript) is still delivered once.
+
 ## [2.0.0-beta.30] - 2026-12-23
 The thirtieth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10), a security fix alone.
 `aidc update` is enough for the sessions you create yourself. If you let the MCP server create
@@ -1176,6 +1236,32 @@ default is the MCP endpoint alone.
   (they are no longer on dev-home, where it reads them for other sessions).
 - **`sender_label` on `session_send`**: optional, names the sender in the header (one line,
   brackets removed, at most 120 characters). Declared in the input schema.
+
+## [1.9.11] - 2026-12-23
+
+A security fix alone.
+
+### Upgrading
+- **`aidc update` is enough for the sessions you create yourself.** If the MCP server creates
+  sessions (`mcp.session_create`), also run `aidc rebuild`, then `aidc mcp stop` and
+  `aidc mcp start`. Existing sessions keep the compose file they were created with; make a session
+  again (`aidc kill`, `aidc create`) if you do not trust the repo config it was created from.
+- **Run `aidc config` after the update.** It names a value in your own config that is now refused,
+  such as an `audit_dir` with an apostrophe or a dollar sign in it.
+
+### Security
+- **A repo can no longer add to what `aidc create` makes.** Two files a session can write were
+  copied unchecked into the compose file of the next session created from that repo, where a quote
+  and lines of their own could add a service: `claude_mode` and `claude_resume` in the repo's
+  `.aidc/config.yaml`, and `user.name` and `user.email` in its `.git/config`. Every setting a
+  repo's config is read for now has to have the form its key takes, there and in your own config:
+  a value that does not stops the command, naming the file and the key, before anything is made.
+  The git name and email are escaped, and not used at all with a line break in them. 2.0.0-beta.30
+  has the same protection.
+
+### Changed
+- The MCP server's dated exception for `certifi` is gone: the release it let in early is past the
+  14-day wait. The installed versions are the same.
 
 ## [1.9.10] - 2026-10-25
 
@@ -2607,7 +2693,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.30...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.31...HEAD
+[2.0.0-beta.31]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.30...v2.0.0-beta.31
 [2.0.0-beta.30]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.29...v2.0.0-beta.30
 [2.0.0-beta.29]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.28...v2.0.0-beta.29
 [2.0.0-beta.28]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.27...v2.0.0-beta.28
@@ -2638,6 +2725,7 @@ A broad v1.0.0-readiness spring-clean.
 [2.0.0-beta.3]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.2...v2.0.0-beta.3
 [2.0.0-beta.2]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.1...v2.0.0-beta.2
 [2.0.0-beta.1]: https://github.com/pacepace/aidc/compare/v1.9.10...v2.0.0-beta.1
+[1.9.11]: https://github.com/pacepace/aidc/compare/v1.9.10...v1.9.11
 [1.9.10]: https://github.com/pacepace/aidc/compare/v1.9.9...v1.9.10
 [1.9.9]: https://github.com/pacepace/aidc/compare/v1.9.8...v1.9.9
 [1.9.8]: https://github.com/pacepace/aidc/compare/v1.9.7...v1.9.8

@@ -48,6 +48,7 @@ printf 'pods:\n'
 k8s_kubectl -n "$ns" get pods -l "aidc/session=${NAME}" --request-timeout=10s \
     -o custom-columns='  NAME:.metadata.name,READY:.status.containerStatuses[*].ready,STATUS:.status.phase,NODE:.spec.nodeName,STARTED:.status.startTime' 2>/dev/null \
     || printf '  unknown (the cluster did not answer)\n'
+[ "$(printf '%s' "$sts" | yq -p=json '.status.readyReplicas // 0')" != 0 ] || k8s_settle_storage "$ns" || true
 taint=$(k8s_session_taint "$ns" "$NAME")
 case "$taint" in
     yes*) printf 'taint:    TAINTED %s\n' "${taint#yes }" ;;
@@ -77,7 +78,7 @@ fi
 # cannot be asked is unknown, never fine.
 if ! proxy=$(k8s_get "$ns" pod -l "aidc/session=${NAME},app=proxy" -o name); then
     printf 'feeds:    unknown: the cluster did not answer (%s)\n' "$proxy"
-elif proxy=$(printf '%s\n' "$proxy" | head -n1) && [ -n "$proxy" ] && fstate=$(k8s_kubectl -n "$ns" exec "$proxy" -c refresher --request-timeout=10s -- \
+elif proxy="${proxy%%$'\n'*}" && [ -n "$proxy" ] && fstate=$(k8s_kubectl -n "$ns" exec "$proxy" -c refresher --request-timeout=10s -- \
         sh -c 'cat /etc/squid/aidc-feeds.state 2>/dev/null; true' </dev/null 2>/dev/null); then
     aidc_feeds_describe "$fstate" "$(date +%s)" | sed '1s/^/feeds:    /; 2,$s/^/          /' || true
 else

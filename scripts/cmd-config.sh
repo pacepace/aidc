@@ -21,6 +21,17 @@ set -euo pipefail
 GLOBAL_CFG="${HOME}/.config/aidc/config.yaml"
 PROJECT_CFG=".aidc/config.yaml"
 
+# Another aidc user's settings are kept on the cluster (CLI-32).
+if [ -n "${AIDC_ACT_AS:-}" ] && [ "${AIDC_BACKEND_FLAG:-}" != docker ]; then
+    case "${1:-}" in
+        global) shift; exec bash "$AIDC_SCRIPTS/k8s/config-settings.sh" "$@" ;;
+        "")
+            # shellcheck source=k8s/lib.sh
+            . "$AIDC_SCRIPTS/k8s/lib.sh"
+            k8s_require || exit 1 ;;   # the merged config below starts from theirs
+    esac
+fi
+
 editor_open() {
     local target="$1"
     local dir
@@ -47,6 +58,9 @@ aidc config <session>        Show a session's frozen config-snapshot.yaml, on Do
                              the configured cluster (where the session lives; --backend to say).
 aidc config edit             Edit per-project config (creates if missing).
 aidc config global edit      Edit global config (creates if missing).
+aidc config global [edit] --user <name>
+                             Show or edit the settings of another aidc user, kept on the cluster
+                             for everyone who works as them.
 EOF
         exit 0 ;;
     "")

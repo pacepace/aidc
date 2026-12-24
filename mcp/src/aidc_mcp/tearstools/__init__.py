@@ -20,6 +20,7 @@ from aidc_mcp.tearstools.base import (
 #: the operator turned it on (MCP-38), which the face decides
 TOOL_CLASSES: tuple[type[AidcTool], ...] = (
     sessions.SessionCreate,
+    sessions.SessionEnd,
     sessions.SessionMcpSet,
     sessions.SessionList,
     sessions.SessionStatus,
@@ -27,6 +28,7 @@ TOOL_CLASSES: tuple[type[AidcTool], ...] = (
     talk.SessionInvoke,
     talk.SessionInvokeAsync,
     talk.SessionSend,
+    talk.SessionSendStatus,
     talk.SessionWatch,
     talk.SessionResend,
     talk.SessionUnwatch,

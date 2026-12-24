@@ -654,3 +654,73 @@ Asked whether `aidc update` may keep an old aidc version on disk while the Docke
 
 ## 2026-12-23 Encrypted storage: the second piece starts
 Owner: "1. yes", to "Should I start building the second part of encryption now?", told that aidc would keep what it stores on this machine inside the user's encrypted folder, configurable, that building it moves nothing, and that the builder would show exactly what would move and ask before touching the owner's real files. Landed as CLI-30 and `.prawduct/artifacts/build-plan-encrypted-folder.md`.
+
+## 2026-12-23: A second orchestrator drives aidc directly, as an aidc user of its own
+
+Asked whether another product should drive aidc's control server itself, as its own aidc user on
+the cluster, instead of through the orchestrator already in use: "1. yes". aidc therefore serves
+more than one orchestrator by giving each its own user: its own namespace, control server, token
+and callback address. One server still serves one orchestrator.
+
+Not decided here: who approves git requests for that user's sessions, whose Claude account they
+use, who writes the changes to aidc, and which changes are made.
+
+Then, "1 yes", to building three changes in this repo, with the other product's owner agreeing the
+design first: a tool that ends a session, never a tainted one; the caller's own key on a send, so
+a retry does not deliver twice; and a turn id on every reply, with a reply no longer dropped for
+having the same words as an earlier one. The design is shown to the owner before it is posted.
+
+## 2026-12-23: A second orchestrator approves its own git requests; develop needs a review
+Offered a person approving every push, PR and merge from its sessions, the owner chose otherwise:
+"I think [it] approves like any user, but it can make PRs, but we should prevent merged into
+develop without a review." So its token approves its sessions' pushes and PRs as any user's
+orchestrator does (K8S-06), and nothing merges into `develop` without a review.
+
+Asked whether to require one approving review on this repo's `develop` on GitHub, with only the
+owner able to override: "1. no". The setting stays as it is. Only the owner has write access
+here, so nobody else can merge; ask again before anyone else, person or product, is given it.
+
+## 2026-12-23: The second orchestrator's sessions use Claude accounts from both owners
+Asked whose Claude account they run on, the owner: "I think we're both going to want to give
+tokens to this effort." Read as: each signs an account of their own into that aidc user's account
+broker, which already uses several accounts in turn (K8S-17).
+
+Then "1. yes" to an optional hard limit per Claude account, which no session takes it past
+(sessions pause there, say why, and go on when its week resets or another account has room).
+
+## 2026-12-23: Several people on one aidc user, and attach never takes over unasked
+"1. yes, but it should also not take over the session if someone is connected, you should have to
+use a switch to take it over or use share. There should be a way to set which user you want to
+use in addition to having the cli switch to tell it." So:
+
+- `aidc attach` to a session someone is connected to refuses and says so; a switch takes it over
+  (today's behaviour), another joins it, and one only watches. The same on Docker and Kubernetes.
+- Each person gets a login of their own to an aidc user's area, removed without touching others'.
+- The aidc user to act as can be set and kept, and a switch on a command overrides it.
+
+## 2026-12-23: A shared aidc user's settings live on the cluster
+Asked whether the settings of an aidc user that two people share should live on the cluster with
+that user, rather than on each person's machine: "1. yes".
+
+## 2026-12-23: An orchestrator's git approvals can be turned off, and people approve instead
+The other product's owner asked that its token be refused git approvals. The owner, amending "approves
+like any user" above: "as long as [the other owner] and I can do it and there is an [easy] setting to
+allow [it] to do it I'm good". So: one setting, per aidc user, says whether an orchestrator may
+approve that user's git requests; unset, it may, as today (K8S-06). It is off for the second
+orchestrator, and each person who shares that aidc user can approve with their own login.
+
+## 2026-12-24: all the open work gets done, encryption on the cluster first
+
+The owner, on being told what "comes later": "you should do all this work and get it done please. The most important thing in encryption is that it is on the cluster because that opens up using it for work so yeah, let's get this all done please."
+
+- Nothing on the list is parked: encryption per user on the cluster and then on AWS, second-orchestrator parts 3 to 8, issue 131, the two gaps an orchestrator reported, and the older open issues.
+- Encryption on the cluster comes first. Parts 5 to 8 before 3 and 4 was asked and not answered separately.
+- Changes to the live cluster, merges and releases are still asked for as they come up.
+
+## 2026-12-24: AWS encryption waits, and the owner's own cluster storage is encrypted first
+
+"we'll have to wait on the aws test, not in the mood to set that up right now, but I do want my home directory encrypted, so we can make me the test subject, eventually it will be installed on [the cluster's other two users] too". Said when asked to try the encryption on the real storage node with throwaway users.
+
+- The AWS step is parked until the owner sets up its test.
+- The owner's own disk on the self-run cluster is the first real one encrypted; the cluster's other two users follow, later. Stopping their live sessions for the move is still arranged with the owner when it is ready.
+- Confirmed the same day: "home directory" means their disk on the self-run cluster. "we can convert the mac and [the Linux machine] to storing their conversation/aidc stuff on the crypt too when we're ready and we're sure we have space": both machines' `aidc storage move` wait for the owner, after a check of the free space on each.

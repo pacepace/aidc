@@ -184,7 +184,9 @@ requires_encryption() {
     cred_get "repos/${1}" >/dev/null || die "cannot read ${1} on GitHub (a private repo needs the login: gitctl status)"
     cfg=$(cred_get "repos/${1}/contents/.aidc/config.yaml") || rc=$?
     case "$rc" in 0) ;; 1) echo no; return 0 ;; *) die "cannot read ${1}'s .aidc/config.yaml on GitHub" ;; esac
-    v=$(printf '%s\n' "$cfg" | grep -m1 -E "^[[:space:]]*[\"']?require_encryption[\"']?[[:space:]]*:") || { echo no; return 0; }
+    # grep reads all of it: stopping at the first match can fail the pipe, which would read as "no".
+    v=$(printf '%s\n' "$cfg" | grep -E "^[[:space:]]*[\"']?require_encryption[\"']?[[:space:]]*:") || { echo no; return 0; }
+    v="${v%%$'\n'*}"
     v=$(printf '%s' "${v#*:}" | sed 's/#.*//' | tr -d "[:space:]\"'" | tr '[:upper:]' '[:lower:]')
     if [ "$v" = false ]; then echo no; else echo yes; fi
 }

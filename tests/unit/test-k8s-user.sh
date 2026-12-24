@@ -50,6 +50,8 @@ assert_has() {
 #   get rolebinding -A   the namespaces of the user's network grants: "$K_NETS"
 #   get statefulset -l aidc/session   "$K_SESSIONS";  get pv -o json: "$K_PVS" (default none)
 #   get clusterrolebinding   "$K_CRBS"
+#   get storageclass   "$K_CLASS" as JSON;  its aidc/user label, and the namespace's aidc/encrypted:
+#                    "$K_OWN" and "$K_ENC";  the disk's class: "$K_DISK_CLASS"
 cat > "$SCRATCH/bin/kubectl" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$*" >> "$K_LOG"
@@ -64,6 +66,11 @@ case "$*" in
     *"config view"*) echo '{"clusters":[{"name":"c","cluster":{"server":"https://k.example:6443","certificate-authority-data":"Q0EtREFUQQ=="}}]}' ;;
     *"config current-context"*) echo "${K_CTX:-admin}" ;;
     *"get namespace -l aidc/role=user"*) printf '%s' "${K_USERS_LEFT:-}" ;;
+    *"get namespace "*"aidc/encrypted"*) printf '%s' "${K_ENC:-}" ;;
+    *"get storageclass"*"labels.aidc/user"*) printf '%s' "${K_OWN:-}" ;;
+    *"get storageclass"*) printf '%s' "${K_CLASS:-}" ;;
+    *"get pvc disk"*storageClassName*) printf '%s' "${K_DISK_CLASS:-}" ;;
+    *"exec deployment/storage"*) [ "${K_DATASET_BUSY:-}" != 1 ] || { echo "filesystem has children" >&2; exit 1; } ;;
     *"get namespace "*) [ "${K_NO_NS:-}" = 1 ] && exit 0
         names=$(printf '%s\n' "$*" | sed 's/.* get namespace //' | tr ' ' '\n' | sed '/^-/,$d')
         for n in $names; do case " ${K_MISSING_NS:-} " in *" $n "*) ;; *) echo "namespace/$n" ;; esac; done ;;
@@ -128,6 +135,28 @@ out=$(K_PVC_PHASE=Bound add alice)
 assert_has "says the disk is set up already" "already set up" "$out"
 assert_eq "no init pod touches a disk already bound" "0" \
     "$(yq -N ea 'select(.kind == "Pod")' "$K_APPLIED" | grep -c . || true)"
+
+echo "=== encrypted storage of their own (SEC-12) ==="
+ZFS='{"provisioner":"zfs.csi.openebs.io","parameters":{"fstype":"zfs","poolname":"tank/aidc"}}'
+label() { k 'select(.kind == "Namespace" and .metadata.labels["aidc/role"] == "user") | .metadata.labels["aidc/encrypted"]'; }
+diskclass() { k 'select(.kind == "PersistentVolumeClaim" and .metadata.name == "disk") | .spec.storageClassName'; }
+out=$(K_CLASS="$ZFS" add alice --encrypted)
+assert_eq "a new user: their disk is on their own class, and only that is let in" '"true" "aidc-u-alice"' "$(label) $(diskclass)"
+assert_eq "...on their own dataset" '"tank/aidc/u-alice"' "$(k '[select(.kind == "StorageClass") | .parameters.poolname] | unique | .[0]' | sort -u)"
+assert_eq "...it waits for their key, so nothing tries to use it" "0" "$(k 'select(.kind == "Pod")' | grep -c . || true)"
+assert_has "...which they are told to make" "aidc storage setup --cluster" "$out"
+assert_eq "the storage pod and the guard are there" 'Deployment/storage ValidatingAdmissionPolicy/aidc-encrypted-claims' \
+    "$(for kind in Deployment ValidatingAdmissionPolicy; do KIND="$kind" yq -N ea 'select(.kind == strenv(KIND)) | .metadata.name' "$K_APPLIED" | grep -xE 'storage|aidc-encrypted-claims' | sed "s|^|$kind/|"; done | paste -sd' ' -)"
+out=$(K_CLASS="$ZFS" K_PVC_PHASE=Bound K_DISK_CLASS=shared-disk add alice --encrypted)
+assert_eq "one who has a disk: it stays where it is until it is moved" '"moving" "shared-disk"' "$(label) $(diskclass)"
+assert_has "...and they are told so" "aidc user move alice" "$out"
+out=$(K_CLASS="$ZFS" K_PVC_PHASE=Bound K_ENC=true K_DISK_CLASS=aidc-u-alice add alice)
+assert_eq "run again without the switch, it is not taken away" '"true" "aidc-u-alice"' "$(label) $(diskclass)"
+out=$(K_CLASS='{"provisioner":"driver.longhorn.io","parameters":{}}' add alice --encrypted)
+assert_has "another kind of storage: refused" "needs a storage class of the OpenEBS ZFS driver" "$out"
+assert_eq "...before anything is made" "" "$(tr -d '\n-' < "$K_APPLIED")"
+out=$(add alice)
+assert_eq "without it, nothing of it is made" "null 0" "$(label) $(k 'select(.kind == "StorageClass" or .kind == "Deployment")' | grep -c . || true)"
 
 echo "=== failures ==="
 out=$(K_NEVER_BINDS=1 add alice)
@@ -444,11 +473,23 @@ out=$(K_PVS="$PVS" K_NETS='shop
 assert_has "the user's network grants in other namespaces are listed" "rolebinding aidc-u-alice-network in shop (aidc user allow-network)" "$out"
 assert_has "  and go" "-n shop delete rolebinding aidc-u-alice-network --ignore-not-found" "$(cat "$K_LOG")"
 assert_eq "the shared ClusterRoles stay while another user is left" "0" "$(grep -c 'delete clusterrole ' "$K_LOG" || true)"
-: > "$KC"
+: > "$KC"; echo alice > "$HOME/.config/aidc/user"; echo t > "$HOME/.config/aidc/users/alice.mcp-token"
 out=$(K_PVS="$PVS" K_USERS_LEFT='' remove alice --yes)
 assert_has "with the last user, the shared ClusterRoles go" "delete clusterrole aidc-user aidc-mcp aidc-network --ignore-not-found" "$(cat "$K_LOG")"
 assert_has "and the admission policies" "delete validatingadmissionpolicybinding,validatingadmissionpolicy aidc-user-volumes aidc-user-ingresses aidc-user-services aidc-user-secrets aidc-user-middlewares" "$(cat "$K_LOG")"
+assert_eq "...and what else was kept here to work as them" "absent absent" \
+    "$([ -e "$HOME/.config/aidc/user" ] && echo present || echo absent) $([ -e "$HOME/.config/aidc/users/alice.mcp-token" ] && echo present || echo absent)"
 assert_eq "the user's kubeconfig on this machine is removed" "absent" "$([ -e "$KC" ] && echo present || echo absent)"
+out=$(K_PVS="$PVS" K_OWN=alice K_USERS_LEFT=namespace/aidc-u-bob remove alice --yes)
+assert_has "encrypted storage goes with its user" "delete storageclass aidc-u-alice aidc-u-alice-session" "$(cat "$K_LOG")"
+assert_has "...its dataset first" "aidc-zfs-keys remove alice" "$(sed '/delete storageclass/,$d' "$K_LOG")"
+out=$(K_PVS="$PVS" K_OWN=alice K_DATASET_BUSY=1 K_USERS_LEFT=namespace/aidc-u-bob remove alice --yes)
+assert_has "...one that cannot be removed is said" "encrypted storage is still there" "$out"
+assert_eq "...and its classes stay, so that it is found again" 0 "$(grep -c 'delete storageclass' "$K_LOG")"
+out=$(K_PVS="$PVS" K_OWN=alice K_DATASET_BUSY=1 remove alice --yes)
+assert_eq "...nor, for the last user, the pod that running it again needs" 0 "$(grep -c 'delete deployment storage' "$K_LOG")"
+out=$(K_PVS="$PVS" K_OWN=alice remove alice --yes)
+assert_has "...which goes once it is removed" "delete deployment storage" "$(cat "$K_LOG")"
 out=$(K_NO_NS=1 remove alice --yes)
 assert_has "nothing left: says so" "nothing of alice is in the cluster" "$out"
 

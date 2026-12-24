@@ -198,7 +198,7 @@ aidc_audit_warn_docker() {
 
 # aidc_audit_k8s_cache_file: where the Kubernetes total is kept between cluster commands.
 aidc_audit_k8s_cache_file() {
-    printf '%s/aidc/audit-k8s-size' "${XDG_CACHE_HOME:-$HOME/.cache}"
+    printf '%s/aidc/audit-k8s-size%s' "${XDG_CACHE_HOME:-$HOME/.cache}" "${AIDC_ACT_AS:+-${AIDC_ACT_AS}}"
 }
 
 # aidc_audit_k8s_cache_fresh: 0 when the cache exists, is younger than a day, and is newer

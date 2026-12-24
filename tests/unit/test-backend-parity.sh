@@ -169,7 +169,7 @@ assert_has "a named session on the cluster still gets its report (no cluster con
 echo "=== --backend on user, k8s, claude-token, config, update, help ==="
 cluster_config
 out=$(run user --backend kubernetes)
-assert_has "aidc user --backend kubernetes: its usage, not a refusal" "aidc user <add|creds|allow-network|remove>" "$out"
+assert_has "aidc user --backend kubernetes: its usage, not a refusal" "aidc user <use|add|creds|allow-network|move|remove>" "$out"
 assert_not_has "...never 'not available on the kubernetes backend'" "not available" "$out"
 out=$(run user nonesuch alice --backend k8s)
 assert_has "--backend k8s reaches aidc user too" "unknown user subcommand: nonesuch" "$out"

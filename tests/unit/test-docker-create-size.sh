@@ -106,6 +106,14 @@ printf 'claude_mode: plan\n' > "$HOME/code/proj/.aidc/config.yaml"
 out=$(run); assert_eq "an ordinary value still applies" '"plan"' "$(dev '.environment.AIDC_CLAUDE_MODE')"
 rm -rf "$HOME/code/proj/.aidc"
 
+echo "=== the git name arrives, on macOS too ==="
+# With macOS's wc, which pads its count: a check comparing it as text dropped every name there.
+printf '#!/bin/sh\nprintf "%%8s\\n" "$(%s "$@")"\n' "$(command -v wc)" > "$SCRATCH/bin/wc"; chmod +x "$SCRATCH/bin/wc"
+out=$(GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0="Zoë O'Neil" GIT_CONFIG_KEY_1=user.email GIT_CONFIG_VALUE_1=z@example.com run)
+rm -f "$SCRATCH/bin/wc"
+assert_eq "as written" "\"Zoë O'Neil\"" "$(dev '.environment.AIDC_GIT_USER_NAME')"
+assert_has "...and create says so" "git identity: Zoë O'Neil" "$out"
+
 echo "=== --conversation: the conversation the session takes up first ==="
 out=$(run)
 assert_eq "without it none is named" "" "$(dev '.environment.AIDC_CLAUDE_CONVERSATION' | tr -d '"')"

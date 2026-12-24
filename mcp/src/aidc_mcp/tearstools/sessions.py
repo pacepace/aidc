@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 from pydantic import Field
 
 from aidc_mcp import turns_view as tv
+from aidc_mcp.service import ending as edg
 from aidc_mcp.service import invoke as inv
 from aidc_mcp.service import sessions as ses
 from aidc_mcp.tearstools.base import AidcTool, progress_of
@@ -59,6 +60,43 @@ class SessionCreate(AidcTool):
             mcp_bearer=mcp_bearer,
             progress=progress_of(ctx),
         )
+
+
+class SessionEnd(AidcTool):
+    local_name = "session_end"
+
+    async def call(
+        self, ctx: CallContext | None,
+        name: Annotated[str, Field(description=NAME_DESC)],
+        stop_work: Annotated[bool, Field(description=(
+            "End it although it is working or prompts wait: the work stops, and each waiting "
+            "prompt is dropped and reported."))] = False,
+        discard_changes: Annotated[bool, Field(description=(
+            "End it although it has changes it has not committed."))] = False,
+    ) -> dict[str, Any]:
+        """End a session this server's session_create made. Permanent.
+
+        Its containers, home and inner Docker data are deleted. Its audit trail stays, and so
+        does its repository with every commit in it, on the user's disk.
+
+        Refused, with nothing removed, and error_code saying why: not_created_here (it was
+        made any other way), tainted or taint_unknown: only a person ends these, with
+        `aidc kill <name>`. turn_running (it is working, or that cannot be told) and
+        prompts_waiting (prompts have not gone in yet): ask the person, then call again with
+        stop_work=true. uncommitted_changes (`uncommitted` lists them by working tree): have
+        it commit them, or call again with discard_changes=true. session_unknown: try again.
+
+        Returns status ("ended", or "already_ended" for a repeat, with what the first call
+        found), ended_at, repo, branch (the one it was on), branches (each branch of the
+        repository with commits not on GitHub, as last fetched: name, commits, commit,
+        subject; other sessions' in the same repository are among them), uncommitted,
+        was_working and dropped (the prompts dropped: each also gets a prompt_dropped
+        callback). file_get, file_list, file_search, repo_status, repo_diff, repo_log and
+        repo_branches go on answering for `name`, by commit: pass a branch as `ref`. When
+        branches_readable is false, branches_note says what the user must do first.
+        """
+        return await edg.end(name, stop_work=stop_work, discard_changes=discard_changes,
+                             announce=self.hooks.announce)
 
 
 class SessionMcpSet(AidcTool):

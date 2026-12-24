@@ -170,6 +170,16 @@ for want in lib/common.sh lib/claude-front.sh k8s/lib.sh k8s/manifests.sh docker
 done
 check "$AIDC_ROOT/scripts" ""
 
+echo "=== no value is cut to its first line through a pipe that pipefail can fail ==="
+# bash writes a value of several lines one at a time; a reader that leaves after the first (head,
+# grep -q, grep -m) then ends the writer, now and then, and the whole pipe has failed.
+early="printf '%s(\\\\n)?' \"\\\$\\{?[A-Za-z_]+\\}?\" *\\| *(head|grep -[a-zA-Z]*[qm])"
+cut() { grep -rnE "(=\"?\\\$\\(|^ *|(if|while|&&|\\|\\||!) +)${early}" "$@" --include='*.sh'; }
+mkdir -p "$SCRATCH/early"; printf '%s\n' 'x=$(printf '"'%s\\n'"' "$y" | head -n1)' > "$SCRATCH/early/a.sh"
+[ -n "$(cut "$SCRATCH/early")" ] && pass "one is found" || fail "one is not found"
+got=$(cut "$AIDC_ROOT/scripts" "$AIDC_ROOT/gitctl" "$AIDC_ROOT/storage" "$AIDC_ROOT/broker" "$AIDC_ROOT/.devcontainer")
+[ -z "$got" ] && pass "none is there" || fail "use \${x%%\$'\\n'*}, or let grep read it all: ${got}"
+
 echo
 echo "libraries: ${PASS} passed, ${FAIL} failed"
 [ "$FAIL" -eq 0 ]

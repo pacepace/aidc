@@ -56,6 +56,7 @@ k8s_is_git_session "$NAME" \
     && die "git is your git agent (the git container), not a session: aidc upgrade git is scripts/part-upgrade.sh"
 ns=$(k8s_user_ns "$AIDC_K8S_USER")
 k8s_require_session "$ns" "$NAME"
+k8s_settle_storage "$ns" || die "nothing changed"
 # A tainted session gets nothing new (SEC-06): it is looked at, then killed. Not knowing is never
 # clean (k8s_session_taint).
 taint=$(k8s_session_taint "$ns" "$NAME")
@@ -119,6 +120,8 @@ printf '  - the proxy first: the session has no network for the seconds it takes
 printf '    flag, the names it serves) is kept, and its settings stay the ones it was made with\n' >&2
 printf '  - an in-flight Claude turn is interrupted; Claude resumes the conversation (--continue)\n' >&2
 printf '  - processes started in the dev pod and its inner Docker containers stop\n' >&2
+printf '  - its inner Docker is made anew: its images and volumes are DELETED (a database kept in one:\n' >&2
+printf '    dump it to the repo folder or the session home first)\n' >&2
 printf '  - the session home, your disk and the audit trail are kept\n' >&2
 printf '  current proxy: %s\n' "${proxy_cur:-unknown}" >&2
 printf '  current image: %s\n  new image:     %s (pulled again)\n\n' "${cur:-unknown}" "$img" >&2

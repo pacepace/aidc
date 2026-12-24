@@ -71,6 +71,8 @@ pick() {
 }
 ARGS="$*"
 case "$*" in
+    # Another aidc user's settings (CLI-32): $K_SETTINGS, as YAML.
+    *"get configmap aidc-settings"*) [ -z "${K_SETTINGS:-}" ] || jq -n -c --arg c "$K_SETTINGS" '{metadata:{resourceVersion:"1"},data:{"config.yaml":$c}}' ;;
     # The list of added repos (lib.sh, k8s_git_repos_read): $K_REPOS, one owner/name a line.
     *"get configmap git-repos"*) [ -n "${K_REPOS:-}" ] && jq -n -c --arg r "$K_REPOS" '{"metadata":{"resourceVersion":"1"},"data":{"repos":$r}}'; exit 0 ;;
     # The user's MCP server's Deployment (k8s_deployment_state): not there unless
@@ -183,6 +185,8 @@ case "$*" in
     *"delete pod demo-dev-0"*) [ "${K_NEVER_BACK:-}" = 1 ] || printf 'new' > "$K_UID_FILE" ;;
     *"exec pod/demo-proxy-abc -c refresher -- /usr/local/bin/refresh.sh"*) echo "refreshed: 9 entries from urlhaus=4 hagezi=5 additions=0 (took 1s)" ;;
     *"exec -i demo-dev-0 -c dev -- sudo -u vscode -H env HOME=/home/vscode sh -c"*) : ;;
+    # the session's names: read to the end, as the real one does, or whoever writes them fails
+    *"exec -i "*" -c names -- sh -c"*) cat > /dev/null ;;
     *"get pod demo-dev-0 -o jsonpath={.status.phase}"*) printf 'Running' ;;
     *"get pod -l"*"app=proxy"*) echo "pod/demo-proxy-abc" ;;
     *"exec pod/demo-proxy-abc -c policy -- sh -c"*"/var/state/frozen"*)
@@ -600,6 +604,22 @@ assert_eq "with a broker running, no token is handed on (it would override the b
 assert_not_has "...nor in the dev pod" "CLAUDE_CODE_OAUTH_TOKEN" "$(dev '.spec.template.spec.containers[0].env')"
 out=$(AIDC_MCP_BACKEND=kubernetes run create demo --backend kubernetes)
 assert_eq "the user's MCP server's create never hands one on" "" "$(q 'select(.kind == "Secret") | .metadata.name')"
+# Another aidc user's session (CLI-32) is worked in by others: nothing of this person's own Claude.
+printf '{"oauthAccount":{"emailAddress":"me"},"theme":"mine-only","projects":{}}\n' > "$HOME/.claude.json"
+out=$(run create demo --backend kubernetes)
+assert_has "this machine's Claude state reaches this user's own session" "mine-only" "$(cat "$K_STATE_SEED")"
+rm -f "$K_STATE_SEED"
+out=$(K_SETTINGS='claude_mode: plan' run create demo --user team)
+assert_has "another user's session is made in their area" "creating session demo in aidc-u-team" "$out"
+assert_has "...with their settings" "claude_mode=plan" "$out"
+assert_not_has "...without this machine's Claude token" "sk-ant-oat01" "$(cat "$K_APPLIED")"
+assert_eq "...no token Secret at all" "" "$(q 'select(.kind == "Secret") | .metadata.name')"
+assert_eq "...nor this machine's Claude state: only that onboarding is done and the folder trusted" "hasCompletedOnboarding projects" \
+    "$(jq -r 'keys | join(" ")' "$K_STATE_SEED")"
+out=$(K_SETTINGS='claude_mode: plan' run create demo --user team --conversation latest)
+assert_has "...and it takes up no conversation of this person's" "one of your own conversations" "$out"
+assert_eq "...nothing is made" "" "$(cat "$K_APPLIED")"
+rm -f "$HOME/.claude.json"
 printf 'not-a-token\n' > "$HOME/.config/aidc/claude-oauth-token"
 out=$(run create demo --backend kubernetes)
 assert_has "a file that holds no token is said, and the session logs in itself" "does not hold a token" "$out"
@@ -888,6 +908,10 @@ assert_eq "...and nothing is applied" "" "$(cat "$K_APPLIED")"
 rm -f "$REPO_CFG"
 out=$(run create demo --backend kubernetes --profile $'go"}\n---\nkind: X')
 assert_has "a --profile that is none is refused, as on Docker" "invalid profile" "$out"
+out=$(K_SETTINGS=$'claude_mode: plan\nnotify_webhook: "https://x\\"}\\n---\\nkind: ClusterRoleBinding"\nprofile: "go\\nkind: X"' run create demo --user team)
+assert_has "settings kept on the cluster: the create goes on" "session demo is ready" "$out"
+assert_not_has "...without the object their webhook carries" "ClusterRoleBinding" "$(cat "$K_APPLIED")"
+assert_not_has "...or their profile" "kind: X" "$(cat "$K_APPLIED")"
 printf 'taint_response: freez\n' > "$REPO_CFG"
 : > "$K_APPLIED"; out=$(run create demo --backend kubernetes --trust-repo-config)
 assert_has "a misspelt taint_response is refused, as on Docker" "invalid taint_response 'freez'" "$out"
@@ -990,6 +1014,7 @@ assert_not_has "  and deletes nothing" " delete " "$(cat "$K_LOG")"
 echo "=== restart, upgrade and refresh on Kubernetes ==="
 rm -f "$K_UID_FILE"
 out=$(K_EXISTS=1 run restart demo)
+assert_has "restart says the inner Docker is made anew" "its inner Docker is made anew" "$out"
 assert_has "restart finds a cluster session without the flag and replaces its dev pod" "delete pod demo-dev-0" "$(cat "$K_LOG")"
 assert_has "and waits until a NEW pod says it is ready" "session demo is back" "$out"
 assert_has "exit 0" "exit=0" "$out"
@@ -1017,6 +1042,7 @@ assert_has "the git agent is not restarted as a session" "not a session aidc res
 rm -f "$K_UID_FILE"
 ver=$(head -n1 "$AIDC_ROOT/VERSION")
 out=$(K_EXISTS=1 run upgrade demo --yes)
+assert_has "upgrade says the inner Docker's images and volumes go" "images and volumes are DELETED" "$out"
 log=$(cat "$K_LOG")
 patch=$(grep "patch statefulset demo-dev --type=strategic -p " "$K_LOG" | sed "s/^.* -p //")
 assert_eq "upgrade changes the StatefulSet in one patch (one revision, one new pod)" 1 "$(grep -c 'patch statefulset demo-dev' "$K_LOG")"
@@ -1287,7 +1313,10 @@ echo "=== the session's git identity: the user's, as on Docker ==="
 idenv() { yq -N ea 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "dev") | .env[] | select(.name == "'"$1"'") | .value' "$K_APPLIED" | sort -u; }
 git config --global user.name "Alice \"Al\" O'Neil \\ Example"
 git config --global user.email alice@example.com
+# With macOS's wc, which pads its count: a check comparing it as text dropped every name there.
+printf '#!/bin/sh\nprintf "%%8s\\n" "$(%s "$@")"\n' "$(command -v wc)" > "$SCRATCH/bin/wc"; chmod +x "$SCRATCH/bin/wc"
 out=$(run create demo --backend kubernetes)
+rm -f "$SCRATCH/bin/wc"
 assert_eq "the session pod gets the user's name, quoting and all" "Alice \"Al\" O'Neil \\ Example" "$(idenv AIDC_GIT_USER_NAME)"
 assert_eq "and email" "alice@example.com" "$(idenv AIDC_GIT_USER_EMAIL)"
 assert_has "and create says which identity" "git identity: Alice" "$out"
@@ -1383,6 +1412,13 @@ assert_has "the cluster row names the session" "demo" "$out"
 : > "$K_LOG"; K_EXISTS=1 run attach demo --backend kubernetes >/dev/null
 assert_has "attach runs tmux as the session user in the dev container" \
     "exec -it demo-dev-0 -c dev -- sudo -u vscode -H env" "$(cat "$K_LOG")"
+assert_has "...asking first who is there (tests/unit/test-attach.sh), offering commands that name the backend given" \
+    "aidc-attach ask aidc attach demo --backend kubernetes" "$(cat "$K_LOG")"
+: > "$K_LOG"; K_EXISTS=1 run attach --share demo >/dev/null
+assert_has "a switch may come before the name, and reaches the container" "aidc-attach share aidc attach demo" "$(cat "$K_LOG")"
+: > "$K_LOG"; out=$(K_EXISTS=1 run attach demo --share --take-over)
+assert_has "two switches are refused" "give one of --share, --watch and --take-over" "$out"
+assert_not_has "...opening nothing" "exec -it" "$(cat "$K_LOG")"
 out=$(K_EXISTS=1 run status demo)
 assert_has "status names the repo" "repo:     /home/alice/code/proj" "$out"
 assert_has "status says the session is clean" "taint:    clean" "$out"

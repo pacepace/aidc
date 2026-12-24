@@ -27,6 +27,13 @@ V1 = json.loads((pathlib.Path(__file__).parent / "fixtures" / "published-tools-1
 V1_BY_NAME = {t["name"]: t for t in V1}
 
 
+# What 2.0 adds to the 1.x list, by name (MCP-48, MCP-49): everything else stays as it was, and the
+# tests below hold it there. An added parameter is optional, so a 1.x caller is unchanged.
+ADDED_TOOLS = {"session_send_status", "session_end"}
+ADDED_PARAMETERS = {"session_send": {"request_key"}, "file_get": {"ref"}, "file_list": {"ref"},
+                    "file_search": {"ref"}}
+
+
 def _tool(name, hooks=None):
     return next(t for t in build_tools(hooks) if t.local_name == name)
 
@@ -40,7 +47,7 @@ def _envelope(result):
 
 def test_every_published_tool_has_exactly_one_tears_tool():
     names = [t.local_name for t in build_tools()]
-    assert sorted(names) == sorted(V1_BY_NAME)
+    assert sorted(names) == sorted({*V1_BY_NAME, *ADDED_TOOLS})
     assert len(names) == len(set(names))
     assert all(isinstance(t, TearsTool) for t in build_tools())
 
@@ -48,7 +55,7 @@ def test_every_published_tool_has_exactly_one_tears_tool():
 def test_session_create_is_left_out_when_the_face_does_not_offer_it():
     # MCP-38: the face decides; the tool set without it is the rest unchanged
     names = {t.local_name for t in build_tools(include_create=False)}
-    assert names == set(V1_BY_NAME) - {"session_create"}
+    assert names == {*V1_BY_NAME, *ADDED_TOOLS} - {"session_create"}
 
 
 def test_the_withdrawn_tools_have_no_tears_tool():
@@ -156,6 +163,20 @@ EXTENDED_IN_2_0 = {
          "git_request_not_named; when the agent's transcript and screen cannot be read it\n"
          "is git_transcript_unreadable, retryable.\n\n"
          "Every return carries `prompt_id`, stable for this prompt:"),
+        # K8S-31: an orchestrator whose approvals are off must send the user to aidc git
+        ("approve <id>. Approve or Deny\n",
+         "approve <id>. Refused with git_approvals_off: this user lets no orchestrator decide\n"
+         "git requests; it still waits: do not re-send, tell the user to run aidc git\n"
+         "approve|deny <id>. Approve or Deny\n"),
+        # MCP-49: an orchestrator that lost an answer must know repeating it is safe, and how
+        ("A queued return also says what",
+         "With a `request_key` (your own id for this send) a lost answer is safe to repeat:\n"
+         "the same key and prompt send nothing again and answer status \"already_sent\", with\n"
+         "the first send's prompt_id and its `fate` (queued, pasted, cancelled, dropped or\n"
+         "unknown). The same key with another prompt is refused, request_key_reused. The key\n"
+         "lasts as long as the session, and the reply's `prompts` name it. To look without\n"
+         "sending, call session_send_status.\n\n"
+         "A queued return also says what"),
     ],
 }
 
@@ -174,7 +195,7 @@ def test_the_description_is_the_1x_description_word_for_word(name):
 def test_every_parameter_description_is_the_1x_one_word_for_word(name):
     ours = _tool(name).mcp_schema().input_schema["properties"]
     theirs = V1_BY_NAME[name]["input_schema"]["properties"]
-    assert set(ours) == set(theirs)
+    assert set(ours) == set(theirs) | ADDED_PARAMETERS.get(name, set())
     for param, spec in theirs.items():
         assert ours[param].get("description") == spec.get("description"), param
 
@@ -191,7 +212,12 @@ def test_the_schema_is_the_1x_schema_made_self_contained(name):
     expected = self_contained_input_schema(v1, tool_name=name)
     for param in _nullable_in_1x(v1):
         expected["properties"][param]["type"] = [expected["properties"][param]["type"], "null"]
-    assert _tool(name).mcp_schema().input_schema == expected
+    ours = _tool(name).mcp_schema().input_schema
+    added = ADDED_PARAMETERS.get(name, set())
+    assert not added & set(ours["required"])
+    assert all(ours["properties"][p].get("description") for p in added)
+    assert {**ours, "properties": {p: spec for p, spec in ours["properties"].items()
+                                   if p not in added}} == expected
 
 
 def test_every_argument_1x_let_be_null_may_still_be_null():
@@ -202,7 +228,8 @@ def test_every_argument_1x_let_be_null_may_still_be_null():
         ours = _tool(name).mcp_schema().input_schema["properties"]
         for param, spec in ours.items():
             nullable = isinstance(spec.get("type"), list) and "null" in spec["type"]
-            assert nullable is (param in _nullable_in_1x(tool["input_schema"])), (name, param)
+            if param not in ADDED_PARAMETERS.get(name, set()):
+                assert nullable is (param in _nullable_in_1x(tool["input_schema"])), (name, param)
             seen += nullable
     assert seen >= 10
 
@@ -423,7 +450,7 @@ async def test_file_put_takes_a_path_with_quotes_spaces_and_semicolons_as_data(m
 
 
 def test_the_package_exports_the_tool_set():
-    assert len(tearstools.TOOL_CLASSES) == len(V1)
+    assert len(tearstools.TOOL_CLASSES) == len(V1) + len(ADDED_TOOLS)
 
 
 def test_file_put_does_not_write_with_install():

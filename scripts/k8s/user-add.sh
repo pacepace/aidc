@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# aidc user add <name> [--out FILE] [--duration D]: the user's namespace (Pod Security
+# aidc user add <name> [--encrypted] [--out FILE] [--duration D]: the user's namespace (Pod Security
 # "baseline"), disk, credentials (ServiceAccounts, Roles and bindings for the user and their MCP
 # server) and a kubeconfig for them. An admin runs it. Idempotent: `kubectl apply` leaves what
 # is already right alone, a disk already set up is only checked, and the kubeconfig is issued
@@ -13,14 +13,15 @@ set -euo pipefail
 # shellcheck source=manifests.sh
 . "$AIDC_SCRIPTS/k8s/manifests.sh"
 
-USER_NAME="" CREDS_ARGS=()
+USER_NAME="" CREDS_ARGS=() WANT_ENC=0
 while [ $# -gt 0 ]; do
     case "$1" in
         -h|--help) exec bash "$AIDC_SCRIPTS/cmd-user.sh" --help ;;
+        --encrypted) WANT_ENC=1; shift ;;
         --out|--duration)
             [ $# -ge 2 ] || die "$1 needs a value"
             CREDS_ARGS+=("$1" "$2"); shift 2 ;;
-        -*) die "unknown option: $1 (aidc user add <name> [--out FILE] [--duration D])" ;;
+        -*) die "unknown option: $1 (aidc user add <name> [--encrypted] [--out FILE] [--duration D])" ;;
         *)
             [ -z "$USER_NAME" ] || die "aidc user add takes one name (got: ${USER_NAME} $1)"
             USER_NAME="$1"; shift ;;
@@ -62,9 +63,37 @@ for o in $others; do
     case "$o" in "$USER_NAME"-*) die "user '${o}' starts with ${USER_NAME}-: their login Middleware names would overlap (Traefik's ${AIDC_K8S_PREFIX}-u-${USER_NAME}-<name>); pick another name" ;; esac
 done
 
+# Encrypted storage of their own (SEC-12): asked for now, or theirs already (the namespace says so,
+# and running this again must not take it away). ENC is what the namespace's label becomes.
+ENC=$(k8s_kubectl get namespace "$ns" --ignore-not-found -o 'jsonpath={.metadata.labels.aidc/encrypted}' --request-timeout=10s) \
+    || die "the cluster did not answer; nothing was made"
+case "$ENC" in true|moving) ;; *) ENC="" ;; esac
+DISK_CLASS=$(k8s_get "$ns" pvc disk -o 'jsonpath={.spec.storageClassName}') || die "the cluster did not answer (${DISK_CLASS}); nothing was made"
+if [ "$WANT_ENC" = 1 ] || [ -n "$ENC" ]; then
+    base=$(k8s_kubectl get storageclass "$AIDC_K8S_STORAGE_CLASS" -o json --request-timeout=10s) \
+        || die "cannot read storage class ${AIDC_K8S_STORAGE_CLASS}; nothing was made"
+    prov=$(printf '%s' "$base" | jq -r .provisioner); parent=$(printf '%s' "$base" | jq -r '.parameters.poolname // ""')
+    [ "$prov" = zfs.csi.openebs.io ] && [ "$(printf '%s' "$base" | jq -r '.parameters.fstype // ""')" = zfs ] && [ -n "$parent" ] \
+        || die "--encrypted needs a storage class of the OpenEBS ZFS driver with fstype zfs, and ${AIDC_K8S_STORAGE_CLASS} is ${prov}; nothing was made"
+    ENC=true
+    if [ -n "$DISK_CLASS" ] && [ "$DISK_CLASS" != "$(k8s_user_storage_class "$USER_NAME")" ]; then ENC=moving; fi
+    info "applying the storage pod, which makes and opens encrypted storage on the node (${parent})"
+    { k8s_render_storage "$sel" "$parent"; echo ---; k8s_render_storage_guard; } | k8s_kubectl apply -f - >&2
+    k8s_kubectl -n "$(k8s_system_ns)" rollout status deployment/storage --timeout=180s >&2 \
+        || die "the storage pod did not start (is its image built? aidc k8s build --only storage)"
+fi
+case "$ENC" in
+    true) AIDC_K8S_STORAGE_CLASS=$(k8s_user_storage_class "$USER_NAME") ;;
+    moving) AIDC_K8S_STORAGE_CLASS="$DISK_CLASS" ;;
+esac
+
 info "applying ${ns} and ${USER_NAME}'s disk (${AIDC_K8S_USER_DISK_SIZE} on ${AIDC_K8S_STORAGE_CLASS})"
 k8s_render_user_shared | k8s_kubectl apply -f - >&2
-if [ "$(k8s_kubectl -n "$ns" get pvc disk -o jsonpath='{.status.phase}' 2>/dev/null || true)" = "Bound" ]; then
+phase=$(k8s_kubectl -n "$ns" get pvc disk -o jsonpath='{.status.phase}' 2>/dev/null || true)
+if [ -n "$ENC" ]; then
+    k8s_render_user "$USER_NAME" "$sel" "$ENC" | yq ea 'select(.kind != "Pod")' - | k8s_kubectl apply -f - >&2
+    k8s_render_storage_access "$USER_NAME" "$parent" "$base" | k8s_kubectl apply -f - >&2
+elif [ "$phase" = "Bound" ]; then
     k8s_render_user "$USER_NAME" "$sel" | yq ea 'select(.kind != "Pod")' - | k8s_kubectl apply -f - >&2
     info "${USER_NAME}'s disk is already set up"
 else
@@ -76,13 +105,18 @@ else
     fi
     k8s_kubectl -n "$ns" delete pod disk-init --wait=false >/dev/null 2>&1 || true
 fi
-phase=$(k8s_kubectl -n "$ns" get pvc disk -o jsonpath='{.status.phase}' 2>/dev/null || true)
-[ "$phase" = "Bound" ] || die "${USER_NAME}'s disk is ${phase:-missing}, not Bound"
+[ -n "$ENC" ] || phase=$(k8s_kubectl -n "$ns" get pvc disk -o jsonpath='{.status.phase}' 2>/dev/null || true)
+[ "$phase" = "Bound" ] || [ -n "$ENC" ] || die "${USER_NAME}'s disk is ${phase:-missing}, not Bound"
 
 info "applying ${USER_NAME}'s credentials: ServiceAccount ${K8S_USER_SA} (the user) and ${K8S_MCP_SA} (their MCP server), each with its Role in ${ns}"
 k8s_render_user_access "$USER_NAME" | k8s_kubectl apply -f - >&2
 info "${USER_NAME} is set up in ${ns}. They add their own GitHub login (aidc git login) and Claude accounts."
 
 bash "$AIDC_SCRIPTS/k8s/user-creds.sh" "$USER_NAME" ${CREDS_ARGS[@]+"${CREDS_ARGS[@]}"}
+case "$ENC:$phase" in
+    moving:*) info "next: ${USER_NAME} runs \`aidc storage setup --cluster\` for their key, then you move what they have onto it (aidc user move ${USER_NAME})" ;;
+    true:Bound) ;;
+    true:*) info "next: ${USER_NAME} runs \`aidc storage setup --cluster\`, which makes their key and with it their disk" ;;
+esac
 # Optional: a user who never pushes from the cluster needs no git container.
 info "next, for pushes and PRs: ${USER_NAME} runs \`aidc git start\` (with kubernetes.user: ${USER_NAME}), then \`aidc git attach\` to log in"

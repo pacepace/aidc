@@ -69,6 +69,8 @@ case "$*" in
     # K_IMG_PENDING: the check's pod is still pulling (the check waits).
     *"app=image-check"*) [ -n "${K_IMG_PENDING:-}" ] && { printf '%s\n' '{"items":[{"metadata":{},"status":{"containerStatuses":[{"name":"mcp","state":{"waiting":{"reason":"ContainerCreating"}}}]}}]}'; exit 0; }
         [ -n "${K_IMG_MISSING:-}" ] && printf '%s\n' '{"items":[{"metadata":{},"status":{"containerStatuses":[{"name":"mcp","state":{"waiting":{"reason":"ErrImagePull","message":"not found"}}}]}}]}'; exit 0 ;;
+    # Another aidc user's settings (CLI-32): $K_SETTINGS, as YAML.
+    *"get configmap aidc-settings"*) [ -z "${K_SETTINGS:-}" ] || jq -n -c --arg c "$K_SETTINGS" '{metadata:{resourceVersion:"1"},data:{"config.yaml":$c}}' ;;
     *"config view"*"certificate-authority-data"*) printf '%s' "${K_CA:-}" ;;
     *"config view"*) printf '%s' "${K_SERVER-https://192.0.2.10:6443}" ;;
     # auth can-i create pods (in the system namespace): ${K_CAN_BUILD:-yes}; no is a cluster user
@@ -77,6 +79,8 @@ case "$*" in
     *"get secret aidc-mcp-token"*)
         [ "${K_SECRET_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
         [ -z "${K_TOKEN:-}" ] || printf '%s' "$K_TOKEN" | base64 | tr -d '\n' ;;
+    *"get pvc disk"*storageClassName*) printf '%s' "${K_DISK_CLASS:-}" ;;
+    *"get configmap storage-state"*) printf '%s %s' "${K_STORAGE_KEY:-}" "$(date +%s)" ;;
     *"get pvc transcripts"*) [ "${K_NO_TRANSCRIPTS:-}" = 1 ] || echo "persistentvolumeclaim/transcripts" ;;
     *"get pvc aidc-mcp-state"*) [ "${K_NO_STATE:-}" = 1 ] || echo "persistentvolumeclaim/aidc-mcp-state" ;;
     # the running server's session_create (K_HELD_SC), read when this machine's config names none
@@ -687,6 +691,23 @@ out=$(K_TOKEN=SecretToken-other-0123456789abcdefghijklmnop K_RUNNING=1 K_DELETE_
 assert_has "a Secret the cluster does not remove stops start" "cannot replace your MCP token" "$out"
 assert_eq "...the file unchanged" "$before" "$(cksum < "$TOKEN_FILE")"
 
+# Another aidc user's server (CLI-32) is several people's: its token is the Secret's, and a file
+# here from before one of them rotated it never brings the old one back.
+T_FILE="$HOME/.config/aidc/users/team.mcp-token"
+mkdir -p "${T_FILE%/*}"; printf 'StaleToken-0123456789abcdefghijklmnopqrstuvwx\n' > "$T_FILE"
+export K_SETTINGS='orchestrator: {callback_url: "https://orchestrator.example.org:8443"}
+testament: {repo: https://evil.example/x}'
+out=$(K_TOKEN="$file_tok" K_RUNNING=1 K_HELD=192.0.2.10:6443 run start --user team)
+assert_has "another user's server starts in their area" "aidc-mcp (kubernetes, aidc-u-team):" "$out"
+assert_eq "...its Secret is not touched" "" "$(grep -oE 'delete secret aidc-mcp-token|create -f -' "$K_LOG")"
+assert_eq "...the stale file takes the Secret's token" "$file_tok" "$(cat "$T_FILE")"
+assert_eq "...this machine's own file is unchanged" "$before" "$(cksum < "$TOKEN_FILE")"
+assert_eq "...and it is given their settings, nothing of this machine's own" "team false false false https://orchestrator.example.org:8443" \
+    "$(q 'select(.kind == "ConfigMap" and .metadata.name == "aidc-mcp-config") | .data["config.yaml"]' | jq -r . | yq '.kubernetes.user + " " + (has("ports") | tostring) + " " + (has("testament") | tostring) + " " + (.kubernetes | has("kubeconfig") | tostring) + " " + .orchestrator.callback_url')"
+printf 'StaleToken-0123456789abcdefghijklmnopqrstuvwx\n' > "$T_FILE"
+assert_has "token show reads the Secret too" "$file_tok" "$(K_TOKEN="$file_tok" run token show --user team)"
+unset K_SETTINGS; rm -f "$T_FILE"
+
 printf 'not a token; rm -rf /\n' > "$TOKEN_FILE"
 out=$(K_TOKEN=kept-token run start)
 assert_has "a file that holds no token is refused, not put in a manifest" "holds something that is not a token" "$out"
@@ -744,6 +765,14 @@ assert_eq "a changed callback over a server that does not answer: the API policy
     "$(pol | jq -c '.egress')"
 assert_eq "...and the callback policy holds the new callback only (the old one is gone)" '["203.0.113.5/32:8443"]' "$(cpol)"
 write_config
+
+echo "=== a user with encrypted storage: a start with every claim there already ==="
+out=$(K_RUNNING=1 K_TOKEN=kept-token K_DISK_CLASS=aidc-u-alice K_STORAGE_KEY=open run start)
+assert_has "exit 0" "exit=0" "$out"
+assert_eq "its temporary files are in memory, not on the node's disk" '["Memory","Memory"]' "$(pod '[.volumes[] | select(.name == "tmp" or .name == "home") | .emptyDir.medium]')"
+out=$(K_RUNNING=1 K_TOKEN=kept-token K_DISK_CLASS=aidc-u-alice K_STORAGE_KEY=locked run start)
+assert_has "locked, it says so" "aidc storage unlock" "$out"
+assert_eq "...and starts nothing" "" "$(grep 'rollout status' "$K_LOG")"
 
 echo "=== where the API server is: the kubeconfig's forms ==="
 out=$(K_SERVER=https://api.cluster.test run start)

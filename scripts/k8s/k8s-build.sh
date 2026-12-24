@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # aidc k8s build: build aidc's images inside the cluster and keep them in its registry.
 #
-# The same images and build contexts as `aidc rebuild` (aidc_image_inventory), built by
+# The same images and build contexts as `aidc rebuild` (aidc_cluster_image_inventory), built by
 # Docker in a privileged builder pod (owner ruling 2026-11-24: the squid image's base needs
 # UIDs no user namespace has), from this aidc install's own files streamed in as tar. Each image is tagged with this aidc version and pushed to the
 # in-cluster registry; an image already there for this version is skipped unless --force.
@@ -27,7 +27,7 @@ while [ $# -gt 0 ]; do
 aidc k8s build [--force] [--only ROLE]
 
 Builds aidc's images (squid, refresher, policy, audit, forwarder, mcp, dev-base, the git
-container's gitctl and the Claude account broker's broker) in the cluster of the `kubernetes:` config and pushes them to the
+container's gitctl, the Claude account broker's broker and the storage node's storage) in the cluster of the `kubernetes:` config and pushes them to the
 registry `aidc k8s setup` made. Images already there for this aidc version are skipped;
 --force builds them again (and fetches the current Claude Code release into dev-base,
 gitctl and broker, as `aidc rebuild` does for dev-base, and testament's newest release into dev-base
@@ -81,10 +81,10 @@ bexec()    { k8s_kubectl -n "$ns" exec "$BUILDER" -c docker -- "$@" </dev/null; 
 bexec_in() { k8s_kubectl -n "$ns" exec -i "$BUILDER" -c docker -- "$@"; }
 
 # Each row is "<registry path>|<context dir>|<dockerfile>" for one role.
-rows=$(aidc_image_inventory)
+rows=$(aidc_cluster_image_inventory)
 if [ -n "$ONLY" ]; then
     rows=$(printf '%s\n' "$rows" | grep -E "^aidc/${ONLY}:" || true)
-    [ -n "$rows" ] || die "unknown role '${ONLY}' (one of: squid, refresher, policy, audit, forwarder, mcp, dev-base, gitctl, broker)"
+    [ -n "$rows" ] || die "unknown role '${ONLY}' (one of: squid, refresher, policy, audit, forwarder, mcp, dev-base, gitctl, broker, storage)"
 fi
 
 info "starting builder pod ${BUILDER} in ${ns}"
@@ -98,7 +98,7 @@ for _ in $(seq 60); do
 done
 bexec docker info >/dev/null 2>&1 || die "Docker did not start in the builder pod"
 
-built=0 skipped=0
+built=0 skipped=0 storage_built=0
 # The names of the cluster the digests are recorded under (its API server URL and its CA: lib.sh,
 # k8s_cluster_ids); none recorded when the kubeconfig says neither.
 server=$(k8s_cluster_ids)
@@ -150,6 +150,7 @@ while IFS='|' read -r tag context dockerfile; do
         k8s_image_digest_set "$server" "$tag" "" || true
     fi
     built=$((built + 1))
+    case "$tag" in aidc/storage:*) storage_built=1 ;; esac
 done <<EOF
 $rows
 EOF
@@ -158,4 +159,17 @@ want=$(printf '%s\n' "$rows" | grep -c . || true)
 if [ $((built + skipped)) -ne "$want" ]; then
     die "accounted for $((built + skipped)) of ${want} images: the build loop ended early"
 fi
+# The storage pod is the admin's part, as these images are, so it is moved onto this version here.
+# Storage stays open or locked while it restarts, and no session notices.
+case "$rows" in *aidc/storage:*)
+    have=$(k8s_kubectl -n "$ns" get deployment storage --ignore-not-found -o json --request-timeout=20s) || die "cannot read the storage pod: run this again"
+    if [ -n "$have" ] && { [ "$storage_built" = 1 ] || [ "$(printf '%s' "$have" | jq -r '.spec.template.spec.containers[0].image')" != "${AIDC_K8S_REGISTRY_PULL}/aidc/storage:${AIDC_VERSION_TAG}" ]; }; then
+        info "putting the storage pod on this version's image"
+        k8s_render_storage "$(printf '%s' "$have" | jq -c '.spec.template.spec.nodeSelector // {}')" \
+            "$(printf '%s' "$have" | jq -r '.spec.template.spec.containers[0].env[] | select(.name == "AIDC_ZFS_PARENT") | .value')" \
+            | k8s_kubectl apply -f - >/dev/null && k8s_kubectl -n "$ns" rollout restart deployment/storage >/dev/null \
+            && k8s_kubectl -n "$ns" rollout status deployment/storage --timeout=180s >&2 \
+            || die "the storage pod is not on this version yet: run this again"
+    fi ;;
+esac
 info "built ${built}, already present ${skipped}, in ${AIDC_K8S_REGISTRY_PUSH} at ${AIDC_VERSION_TAG}"

@@ -36,6 +36,7 @@ in `.prawduct/owner-rulings.md`; each open item says what will settle it, and it
 cluster (the session node)
 ├─ namespace <prefix>-system                aidc's own: the image registry, builds
 │   ├─ registry                             loopback host port for pulls; pushes from builders only
+│   ├─ storage (once a user is --encrypted) privileged, stays; opens users' ZFS datasets (design 14)
 │   └─ builder (during `aidc k8s build`)    privileged, deleted after (see "Images")
 └─ namespace <prefix>-u-<user>              one per user; default-deny NetworkPolicy; Pod Security baseline
     ├─ ServiceAccounts aidc-user, aidc-mcp  the user's and their MCP's credentials ("Users and credentials")
@@ -790,7 +791,9 @@ false`, root init steps with default capabilities), the proxy pod, the git conta
 steps (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `FSETID`). Pod Security does not restrict the runtime
 class. `restricted` would refuse them (they start as root, and the git container allows
 privilege escalation for its user switch), so baseline is the narrowest standard level; no
-exemption is needed. The system namespace stays `privileged` for the builder alone ("Images").
+exemption is needed. The system namespace stays `privileged` for two pods: the builder, during
+builds ("Images"), and, once a user has encrypted storage, the storage pod, which stays
+(`docs/security-model.md`, "Encrypted storage on a cluster").
 
 **The kubeconfig.** A TokenRequest token for `aidc-user` (`kubectl create token`), lifetime
 `kubernetes.user_token_ttl` (default 720h; the API server may cap it, and aidc prints the real
@@ -806,6 +809,26 @@ there that is not a kubeconfig is refused, never replaced); `--revoke` (admin) r
 invalidates every token issued before. Tradeoff accepted: a stolen kubeconfig can renew itself
 until it is revoked. A user may instead bring their own kubeconfig; `aidc k8s check` says what
 it may and may not do.
+
+**Acting as another user** (CLI-32). The dispatcher settles who once (`--user`, else the kept
+`~/.config/aidc/user`, else `kubernetes.user`) and exports `AIDC_ACT_AS` only when it is not this
+machine's own user; a value in the caller's environment is dropped. `k8s_act_as`
+(scripts/k8s/lib.sh) then reads that user's settings from ConfigMap `aidc-settings` in their
+namespace and writes the config the command uses: theirs for the settings in `K8S_SETTINGS_KEYS`,
+this machine's for every other (the kept ones are written by others and by their MCP server's
+ServiceAccount, so none may make this machine run a program or use its owner's logins, as
+`testament.repo` would). `aidc config global edit --user <name>` writes it at
+the version it read, so two people's edits never overwrite each other.
+- `aidc mcp start`, `git start` and `claude broker start` send settings to the cluster, so they
+  refuse when the user acted as keeps none, and when this machine's own config would replace kept ones.
+- A kept text may not hold a quote, a line break, a backslash, a backtick or a dollar sign: it is
+  written into manifests applied with the login of whoever ran the command (SEC-11).
+- A kept setting may not name a file (`mcp.*_file`): the file read and sent would be that of
+  whoever ran the command. The edit refuses one, and one written another way is dropped.
+- `aidc upgrade` leaves their Syncthing alone: it would get this machine's `sync.peers`.
+- The MCP token's source is the Secret, not a file, since any of them may rotate it.
+- `aidc create` gives such a session neither this person's `~/.claude.json` state nor their
+  long-lived Claude token.
 
 **`aidc k8s check`** asks the cluster what the credentials in use may do (one
 SelfSubjectRulesReview, which everyone may make) and compares it with the tables: missing

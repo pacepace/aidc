@@ -89,6 +89,8 @@ case "$*" in
         fi ;;
     *"get runtimeclass"*"-o json"*)
         echo '{"handler":"sysbox-runc","scheduling":{"nodeSelector":{"kubernetes.io/hostname":"n1"}}}' ;;
+    *"get deployment storage"*) [ -z "${K_STORAGE:-}" ] || jq -n --arg i "$K_STORAGE" '{spec: {template: {spec: {nodeSelector: {n: "s1"},
+        containers: [{image: $i, env: [{name: "AIDC_ZFS_PARENT", value: "tank/aidc"}]}]}}}}' ;;
     *"get deployment registry"*)
         [ -n "${K_REGISTRY_READY-1}" ] || { echo 'not found' >&2; exit 1; }
         printf '%s' "${K_REGISTRY_READY-1}" ;;
@@ -198,7 +200,7 @@ log=$(cat "$K_LOG")
 b() { yq -N ea "select(.kind == \"Pod\") | $1" -o=json -I=0 "$K_APPLIED"; }
 assert_eq "a full build exits 0" "0" "$rc"
 assert_has "images already in the registry for this version are skipped" "present: aidc/squid:${VERSION_TAG}" "$out"
-assert_has "the rest are built, the git container's and the account broker's images among them" "built 7, already present 2" "$out"
+assert_has "the rest are built, the git container's, the account broker's and the storage node's images among them" "built 8, already present 2" "$out"
 assert_has "the git container's image is pushed with the others" \
     "docker push -q registry.aidc-system.svc.cluster.local:5050/aidc/gitctl:${VERSION_TAG}" "$log"
 assert_has "gitctl refreshes Claude Code too (its Claude runs the git rules)" \
@@ -213,7 +215,7 @@ assert_not_has "a skipped image is not built" "aidc/squid:${VERSION_TAG} -f" "$l
 assert_has "dev-base refreshes Claude Code, as aidc rebuild does" "--build-arg CLAUDE_CODE_REFRESH=" "$log"
 assert_has "each build carries aidc's label naming its role, as aidc rebuild's do" \
     "--label org.aidc.image=dev-base -t registry.aidc-system.svc.cluster.local:5050/aidc/dev-base:${VERSION_TAG}" "$log"
-assert_eq "...every one of them" "7" "$(grep 'docker build' "$K_LOG" | grep -cE -- '--label org\.aidc\.image=([a-z-]+) -t [^ ]+/aidc/\1:')"
+assert_eq "...every one of them" "8" "$(grep 'docker build' "$K_LOG" | grep -cE -- '--label org\.aidc\.image=([a-z-]+) -t [^ ]+/aidc/\1:')"
 assert_has "the Dockerfile path is the image's own, inside its streamed context" \
     "-f /build/dev-base/Dockerfile /build/dev-base" "$log"
 assert_has "the builder pod is deleted when the build ends" "delete pod builder-" "$log"
@@ -244,15 +246,15 @@ want_digest() { printf 'sha256:%s' "$(printf '%s%s' "registry.aidc-system.svc.cl
 rec() { awk -v s="$1" -v t="$2" '$1 == s && $2 == t { print $3 }' "$RECORD"; }
 assert_eq "the full build above recorded each image it pushed, under the cluster's API server" \
     "$(want_digest "aidc/mcp:${VERSION_TAG}")" "$(rec https://192.0.2.10:6443 "aidc/mcp:${VERSION_TAG}")"
-assert_eq "...one line per image built: the full build's 7 and the forced squid (refresher, skipped, has none)" \
-    "8 0" "$(grep -c . "$RECORD") $(grep -c " aidc/refresher:" "$RECORD")"
+assert_eq "...one line per image built: the full build's 8 and the forced squid (refresher, skipped, has none)" \
+    "9 0" "$(grep -c . "$RECORD") $(grep -c " aidc/refresher:" "$RECORD")"
 printf '%s\n' "https://192.0.2.99:6443 aidc/mcp:${VERSION_TAG} sha256:$(printf '0%.0s' $(seq 64))" >> "$RECORD"
 out=$(K_SALT=again "$AIDC_ROOT/scripts/aidc" k8s build --force --only mcp 2>&1 </dev/null); rc=$?
 assert_eq "a rebuild exits 0" 0 "$rc"
 assert_eq "a rebuild under the same tag replaces the image's line with the new digest" \
     "$(want_digest "aidc/mcp:${VERSION_TAG}" again)" "$(rec https://192.0.2.10:6443 "aidc/mcp:${VERSION_TAG}")"
 assert_has "...and says it" "pushed aidc/mcp:${VERSION_TAG} as $(want_digest "aidc/mcp:${VERSION_TAG}" again)" "$out"
-assert_eq "...and leaves the other images' lines and another cluster's alone" "9 1" \
+assert_eq "...and leaves the other images' lines and another cluster's alone" "10 1" \
     "$(grep -c . "$RECORD") $(grep -c '^https://192.0.2.99:6443 ' "$RECORD")"
 out=$(K_NO_DIGEST=1 "$AIDC_ROOT/scripts/aidc" k8s build --force --only mcp 2>&1 </dev/null); rc=$?
 assert_eq "a pushed image whose digest cannot be read does not fail the build" 0 "$rc"
@@ -285,19 +287,31 @@ out=$(K_PRESENT="aidc/squid/manifests/${VERSION_TAG} aidc/refresher/manifests/${
 assert_eq "aidc rebuild --backend kubernetes exits 0" 0 "$rc"
 assert_has "it says it is the cluster build" "rebuilding the cluster's images: aidc k8s build --force" "$out"
 assert_has "every image is built again, those already present too (--force: the current Claude Code)" \
-    "built 9, already present 0" "$out"
+    "built 10, already present 0" "$out"
 assert_has "dev-base fetches the current Claude Code" "--build-arg CLAUDE_CODE_REFRESH=" \
     "$(grep 'docker build' "$K_LOG" | grep 'aidc/dev-base')"
 cp "$HOME/.config/aidc/config.yaml" "$SCRATCH/config.bak"
 printf 'backend: kubernetes\n' >> "$HOME/.config/aidc/config.yaml"
 out=$("$AIDC_ROOT/scripts/aidc" rebuild 2>&1 </dev/null); rc=$?
-assert_has "with backend: kubernetes in the config, plain aidc rebuild is the cluster's" "built 9, already present 0" "$out"
+assert_has "with backend: kubernetes in the config, plain aidc rebuild is the cluster's" "built 10, already present 0" "$out"
 out=$("$AIDC_ROOT/scripts/aidc" rebuild --backend docker 2>&1 </dev/null); rc=$?
 assert_has "--backend docker still rebuilds the Docker images (this test's docker answers nothing)" "docker daemon not reachable" "$out"
 assert_not_has "...not the cluster's" "aidc k8s build" "$out"
 cp "$SCRATCH/config.bak" "$HOME/.config/aidc/config.yaml"
 
-echo "=== failure paths ==="
+echo "=== the storage pod is moved onto what was built ==="
+: > "$K_LOG"; : > "$K_APPLIED"
+"$AIDC_ROOT/scripts/aidc" k8s build --only storage >/dev/null 2>&1 </dev/null
+assert_not_has "a cluster without one gets none" "deployment/storage" "$(cat "$K_LOG")"
+out=$(K_STORAGE=reg/aidc/storage:v1 "$AIDC_ROOT/scripts/aidc" k8s build --only storage 2>&1 </dev/null); rc=$?
+assert_eq "one that is there is given the new image, on its node and pool" "0 localhost:5050/aidc/storage:${VERSION_TAG} s1 tank/aidc" \
+    "$rc $(dep '.spec.template.spec | select(.serviceAccountName == "aidc-storage" or .containers[0].name == "storage") | .containers[0].image + " " + .nodeSelector.n + " " + (.containers[0].env[] | select(.name == "AIDC_ZFS_PARENT") | .value)' | tr -d '"')"
+assert_has "...also under the same tag" "rollout restart deployment/storage" "$(cat "$K_LOG")"
+: > "$K_LOG"
+K_STORAGE=reg/aidc/storage:v1 "$AIDC_ROOT/scripts/aidc" k8s build --only audit --force >/dev/null 2>&1 </dev/null
+assert_not_has "a build of another image leaves it alone" "deployment/storage" "$(cat "$K_LOG")"
+
+echo "=== failure paths ===" 
 : > "$K_LOG"
 out=$(K_BUILD_FAIL=1 "$AIDC_ROOT/scripts/aidc" k8s build --force --only audit 2>&1 </dev/null); rc=$?
 assert_eq "a failed build exits 1" "1" "$rc"

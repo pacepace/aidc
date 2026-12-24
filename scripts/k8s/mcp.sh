@@ -476,9 +476,16 @@ mcp_start() {
     local image digest running_digest="" K8S_MCP_IMAGE_DIGEST="" local_tok secret_tok tok_set=""
     # A token first: the pod mounts it, and a cluster that does not say whether there is one
     # must not get a second. The file is the source (every machine's start puts it in the Secret).
+    k8s_settings_ready "$ns" "aidc mcp start" || exit 1
     local_tok=$(aidc_mcp_token_file_read) || exit 1
     secret_tok=$(mcp_token_read) || rc=$?
     [ "$rc" = 0 ] || die "cannot read your MCP token in ${ns}: the cluster did not answer"
+    # Several people work as another user (CLI-32), so there the server's token is the one it has:
+    # a file here from before someone rotated it must not bring the old one back.
+    if [ -n "${AIDC_ACT_AS:-}" ] && [ -n "$secret_tok" ] && [ "$secret_tok" != "$local_tok" ]; then
+        aidc_mcp_token_file_write "$secret_tok" || exit 1
+        local_tok="$secret_tok"
+    fi
     tok="${local_tok:-$secret_tok}"
     # The faces (TRS-19, TRS-23): a mesh face it cannot start is refused before anything changes
     mcp_load_settings
@@ -487,7 +494,7 @@ mcp_start() {
     mcp_nats || exit 1
     mcp_state_l3 || exit 1
     eps=$(mcp_api_endpoints) || exit 1
-    api_eps="$eps" first=$(printf '%s\n' "$eps" | head -n1)
+    api_eps="$eps" first="${eps%%$'\n'*}"
     mcp_callback || exit 1
     expose=$(mcp_expose_mode) || exit 1
     # One server, started from any of the user's machines: a setting this machine's config does
@@ -740,7 +747,7 @@ mcp_callback_check() {
     case "$rc" in
         0) info "callback: the server reaches ${where}"; return 0 ;;
         3) err "callback: the server reaches ${where}, but nothing answers there (connection refused): the address is right, and replies cannot be delivered until your orchestrator listens there"; return 0 ;;
-        4) err "callback: the server cannot reach ${where} from the cluster ($(printf '%s\n' "$MCP_PROBE_OUT" | head -n1)): replies to session_send and session_invoke_async will not arrive. Set mcp.kubernetes.callback_address to the address the cluster reaches it at, then aidc mcp start again"; return 0 ;;
+        4) err "callback: the server cannot reach ${where} from the cluster (${MCP_PROBE_OUT%%$'\n'*}): replies to session_send and session_invoke_async will not arrive. Set mcp.kubernetes.callback_address to the address the cluster reaches it at, then aidc mcp start again"; return 0 ;;
     esac
     err "callback: could not ask the server whether it reaches ${K8S_MCP_CALLBACK_IP}:${K8S_MCP_CALLBACK_PORT} ($(printf '%s' "$MCP_PROBE_OUT" | tail -n1))"
     return 0
@@ -879,7 +886,9 @@ mcp_token() {
         show)
             # The token file is the source (a cluster start puts it into the Secret), so it is
             # what callers use; the Secret can lag it until the next start (a file copied in).
-            tok=$(aidc_mcp_token_file_read) || exit 1
+            # (Another user's, CLI-32: the Secret, since anyone who works as them may have rotated it.)
+            tok=""
+            [ -n "${AIDC_ACT_AS:-}" ] || tok=$(aidc_mcp_token_file_read) || exit 1
             if [ -n "$tok" ]; then printf '%s\n' "$tok"; return 0; fi
             tok=$(mcp_token_read) || rc=$?
             [ "$rc" = 0 ] || die "cannot read your MCP token in ${ns}: the cluster did not answer"
@@ -897,6 +906,7 @@ VERB="${1:-}"
 shift || true
 case "$VERB" in ""|help|-h|--help) usage; exit 0 ;; esac
 k8s_require || exit 1
+TOKEN_FILE=$(aidc_mcp_token_file)
 ns=$(k8s_user_ns "$AIDC_K8S_USER")
 case "$VERB" in
     start)  mcp_start "$@" ;;

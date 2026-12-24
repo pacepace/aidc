@@ -737,7 +737,10 @@ _aidc_yaml_nested() {
 # The global config file readable from here: the host's ~/.config/aidc, or, inside
 # the aidc-mcp container (which runs `aidc create` for session_create, with HOME
 # /root), the /aidc-config mount. Echoes nothing when neither exists.
+# AIDC_CONFIG_FILE names the one to use instead, while a command acts as another aidc user (their
+# settings, k8s/lib.sh, k8s_act_as).
 _aidc_global_config_file() {
+    if [ -n "${AIDC_CONFIG_FILE:-}" ]; then printf '%s' "$AIDC_CONFIG_FILE"; return 0; fi
     local host_cfg="${HOME}/.config/aidc/config.yaml"
     local mcp_cfg="${AIDC_MCP_CONFIG_MOUNT:-/aidc-config}/config.yaml"
     if [ -f "$host_cfg" ]; then
@@ -786,6 +789,27 @@ aidc_git_admin_merge() {
         [[ "$r" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { printf 'git.admin_merge: %s is not owner/name\n' "$r" >&2; return 1; }
     done
     printf '%s' "$out" | tr '\n' ' ' | sed 's/ *$//'
+}
+
+# aidc_git_orchestrator: whether an orchestrator may approve this aidc user's git requests
+# (git.orchestrator_approve, K8S-31): "yes" (unset too) or "no". Returns 1, saying why, for any
+# other value or a config that cannot be read, so a typo never leaves approvals on.
+aidc_git_orchestrator() {
+    local cfg v=""
+    cfg=$(_aidc_global_config_file)
+    if [ -n "$cfg" ]; then
+        if _aidc_has_yq; then
+            v=$(aidc_yq '.git.orchestrator_approve' "$cfg" 2>/dev/null) \
+                || { printf 'git.orchestrator_approve: the config cannot be read\n' >&2; return 1; }
+        else
+            v=$(_aidc_yaml_nested "$cfg" git orchestrator_approve)
+        fi
+    fi
+    case "$v" in
+        ""|null|true) printf yes ;;
+        false) printf no ;;
+        *) printf 'git.orchestrator_approve: %s is not true or false\n' "$v" >&2; return 1 ;;
+    esac
 }
 
 # aidc_claude_broker_config_json: the Claude account broker's settings from the user's config, as
@@ -867,10 +891,13 @@ mcp_load_settings() {
         [ "$b" = "null" ] && b=""
         [ "$p" = "null" ] && p=""
         [ "$c" = "null" ] && c=""
+    else
+        # Only without yq: this one takes the key at any depth under mcp:, a line of a multi-line
+        # text included, so it must not answer for a key yq says is not there.
+        b=$(_aidc_yaml_nested "$cfg" "mcp" "bind_address")
+        p=$(_aidc_yaml_nested "$cfg" "mcp" "port")
+        c=$(_aidc_yaml_nested "$cfg" "mcp" "session_create")
     fi
-    if [ -z "$b" ]; then b=$(_aidc_yaml_nested "$cfg" "mcp" "bind_address"); fi
-    if [ -z "$p" ]; then p=$(_aidc_yaml_nested "$cfg" "mcp" "port"); fi
-    if [ -z "$c" ]; then c=$(_aidc_yaml_nested "$cfg" "mcp" "session_create"); fi
     [ -n "$b" ] && AIDC_MCP_BIND_ADDRESS="$b"
     [ -n "$p" ] && AIDC_MCP_PORT="$p"
     [ "$c" = "true" ] && AIDC_MCP_SESSION_CREATE="true"
@@ -881,9 +908,13 @@ mcp_load_settings() {
         if _aidc_has_yq; then
             v=$(aidc_yq ".mcp.${key}" "$cfg" 2>/dev/null || printf '')
             [ "$v" = "null" ] && v=""
+        else
+            v=$(_aidc_yaml_nested "$cfg" "mcp" "$key")
         fi
-        [ -n "$v" ] || v=$(_aidc_yaml_nested "$cfg" "mcp" "$key")
         [ -n "$v" ] || continue
+        # Another user's settings are written by others: they never name a file read here (CLI-32).
+        # Only while theirs is the config read: on Docker it is this machine's own, whoever is kept.
+        case "${AIDC_ACT_AS:+${AIDC_CONFIG_FILE:+acting}}/${key}" in acting/*_file) continue ;; esac
         var="AIDC_MCP_$(printf '%s' "$key" | tr '[:lower:]' '[:upper:]')"
         printf -v "$var" '%s' "$v"
     done

@@ -22,12 +22,15 @@ k8s_require || exit 1
 [ "$AIDC_K8S_USER" != "git" ] || die "kubernetes.user 'git' clashes with the git container's own home (/home/git)"
 
 ns=$(k8s_user_ns "$AIDC_K8S_USER")
+# First: an encrypted user's disk is made by their own aidc storage setup --cluster.
+k8s_settle_storage "$ns" || exit 1
 # The disk comes from `aidc user add`; a cluster that does not answer is not "no disk" (k8s_get
 # keeps kubectl's messages out of the phase, too).
 phase=$(k8s_get "$ns" pvc disk -o jsonpath='{.status.phase}') \
     || die "cannot read ${AIDC_K8S_USER}'s disk in ${ns}: the cluster did not answer: ${phase}"
 [ "$phase" = "Bound" ] || die "${AIDC_K8S_USER} has no disk in ${ns}${phase:+ (it is ${phase})}: run \`aidc user add ${AIDC_K8S_USER}\` first"
 
+k8s_settings_ready "$ns" "aidc git start" || exit 1
 sel=$(k8s_node_selector) || exit 1
 # The list of added repos the pod mounts (lib.sh, k8s_git_repos_*): made empty when there is none,
 # never rewritten here (it is aidc repo add|remove's).

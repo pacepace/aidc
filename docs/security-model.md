@@ -2,7 +2,7 @@
 
 **What this covers.** The end-to-end threat model: what aidc protects against, how each defense works, and the **taint mechanism** that turns "the proxy saw something bad" into "this container is dead, throw it away." This doc is the place to look when asking "is X safe?" or "what happens when Y goes wrong?"
 
-**Requirements implemented:** SEC-01 through SEC-09, and the deliberate holes of NET-13 and NET-15. Cross-references most other design docs.
+**Requirements implemented:** SEC-01 through SEC-12, and the deliberate holes of NET-13 and NET-15. Cross-references most other design docs.
 
 ---
 
@@ -195,6 +195,14 @@ A repo's `.claude/settings.json` can name plugins, and a session installs the on
 (CTR-15). That widens nothing: the hooks in the same file already run in the session as the same
 user, and the lockdown is outside the container. A marketplace given as a path is not added.
 
+Which keys apply is half of it; the other half is what their values may hold (SEC-11). They are
+written into the session's compose file or its manifests, so a value with a quote or a line of its
+own could add a service, a mount or an object there. `load_config` refuses one that does not have
+the form its key takes, and nothing is made. A new key needs its form in `_aidc_config_value_ok`
+when the general one (no quote, line break, backslash, backtick or dollar sign) is too wide for it.
+The git name and email come from the repo's `.git/config` too: they are escaped, and dropped with a
+control character in them.
+
 ### The git container: what a session can ask it to do (K8S-04, K8S-24)
 
 With `aidc git start` (either backend) one trusted container per user holds the GitHub login and
@@ -242,6 +250,23 @@ copies. Its network reaches public addresses only. What remains, by design or no
   added-repos list. `aidc git protect` offers a ruleset; a fine-grained token without admin
   scope limits what a mistake can reach, and refuses the override.
 
+- **An ended session's repository is read by the git container** (`session_end`, MCP-48), as its
+  agent, which holds no login, through `gitctl/git-read.sh`: reading commands only, committed
+  content only, and none of the repo's own settings can run a program (hooks, filters, diff and
+  signature programs, a remote that is a command). The session chose where its git dir points, so a
+  hostile one can have another repo that the git container can already read answer in its place; the
+  server's token can read every session's repo anyway.
+- **An orchestrator removes only what it made.** `session_end` checks the session's instance against
+  the one `session_create` recorded, so a person's session is never its to end, nor is one of the
+  same name made later. Tainted, or with a taint that cannot be read, a session waits for a person.
+
+- **Whether an orchestrator may decide git requests** (`git.orchestrator_approve`, K8S-31) is
+  enforced by the request holder, from settings mounted read-only in the git container, not by the
+  MCP server: a decision that does not say it is the user's own is refused, and the server never
+  says so. What this does not stop: the server reaches the holder by exec (that is how it carries
+  an answer out), so one that was itself taken over could claim to be the user. It limits what an
+  orchestrator holding the server's token can ask for, not what a compromised server can do.
+
 ### Claude logins in a cluster: the account broker (K8S-16, K8S-17)
 
 A cluster user's Claude accounts are held by their account broker, one pod in their namespace
@@ -266,6 +291,40 @@ A cluster user's Claude accounts are held by their account broker, one pod in th
 What it does not: the broker mounts every session's Claude config dir, so whoever controls the
 broker's pod (a compromised Claude Code release, say) can read every session's Claude state and
 every account's login. That is the same trust a laptop gives the Claude Code it runs.
+
+### Encrypted storage on a cluster: the storage pod and the keys (SEC-12)
+
+`aidc user add <name> --encrypted` starts one long-running pod in aidc's own namespace, on the node that
+has the disks. It is **privileged and sees the node's whole file system**, because opening a ZFS dataset
+is the node's own `zfs` talking to the node's kernel. Whoever takes it over has root on that node, and
+every key aidc holds. It is there only once a user is encrypted, and goes with the last one.
+
+What limits it:
+
+- Nothing connects to it: a NetworkPolicy admits no traffic. It reads requests from the Kubernetes API.
+- A request is a ConfigMap in the asking user's namespace, and the namespace alone says whose dataset it is
+  about. A user cannot name another's.
+- A key is sealed to the pod's public key together with the namespace, the request's id and its verb, so a
+  copy of it serves nothing else. That pair is made in the pod's memory and replaced after every use.
+  Users read the public key from aidc's namespace, which none of them can write.
+- No key reaches an argument, a log or a disk of the node.
+- Its cluster rights are: list namespaces; in its own, the public key and the held keys; in an encrypted
+  user's, that request and its answer.
+
+Who can read a user's data:
+
+| | storage locked | storage open |
+|---|---|---|
+| someone with the disk or a copy of it | no | no |
+| an admin of the cluster, or root on the node | no, unless aidc holds the key | yes |
+| another user's session | no | no |
+
+`aidc storage keys hold` puts the key in a Secret in aidc's namespace: an admin can read it at any time, as can
+whoever has the control plane's disk or its backups. `aidc storage keys keep` puts it in a file on the
+user's own machine (mode 0600, inside that machine's encrypted folder when it has one), and `aidc
+storage keys replace` makes such a copy useless. What a session installs outside its folders, the
+addresses it asks for and what its containers print stay on the node's own disk
+(`docs/design-14-encrypted-storage.md`).
 
 ### One Claude history across the cluster and your machines (K8S-18)
 

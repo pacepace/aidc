@@ -310,6 +310,7 @@ unset _repo _top _pre
 # runs in (Linux names on every machine: aidc sync), so it is looked for here by that name.
 AIDC_CLAUDE_CONVERSATION=""
 if [ -n "$CONVERSATION_ARG" ]; then
+    [ -z "${AIDC_ACT_AS:-}" ] || die "--conversation takes up one of your own conversations, and this session is ${AIDC_ACT_AS}'s: your conversations are not on their disk"
     [ "$RESUME_OVERRIDE" != false ] || die "--conversation and --no-resume say opposite things: give one"
     AIDC_CLAUDE_CONVERSATION=$(aidc_conversation_spec \
         "$(aidc_host_home)/.claude/projects/$(aidc_claude_project_name "$REPO_PATH")" \
@@ -362,6 +363,7 @@ for _p in $EXPOSE_PORTS; do
     fi
 done
 
+k8s_settle_storage "$ns" || die "nothing of the session was made"
 # require_encryption (SEC-10): this folder's config or the user's. The repo's own word, on GitHub,
 # is asked where the repo is put on the disk, below.
 if _who=$(aidc_enc_required "$PWD" ""); then
@@ -429,9 +431,7 @@ AIDC_K8S_GIT_TOKEN=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
 # A value with a control character is not taken (it would end up in the session's .gitconfig).
 AIDC_K8S_GIT_USER_NAME=$(git config --get user.name 2>/dev/null || true)
 AIDC_K8S_GIT_USER_EMAIL=$(git config --get user.email 2>/dev/null || true)
-if [ "$(printf '%s%s' "$AIDC_K8S_GIT_USER_NAME" "$AIDC_K8S_GIT_USER_EMAIL" | LC_ALL=C tr -d -c '\000-\037\177' | wc -c)" != 0 ]; then
-    AIDC_K8S_GIT_USER_NAME="" AIDC_K8S_GIT_USER_EMAIL=""
-fi
+case "${AIDC_K8S_GIT_USER_NAME}${AIDC_K8S_GIT_USER_EMAIL}" in *[[:cntrl:]]*) AIDC_K8S_GIT_USER_NAME="" AIDC_K8S_GIT_USER_EMAIL="" ;; esac
 if [ -n "$AIDC_K8S_GIT_USER_NAME" ] && [ -n "$AIDC_K8S_GIT_USER_EMAIL" ]; then
     info "git identity: ${AIDC_K8S_GIT_USER_NAME} <${AIDC_K8S_GIT_USER_EMAIL}>"
 else
@@ -470,7 +470,9 @@ host_state="$(aidc_host_home)/.claude.json"
 host_repo=$(pwd -P) host_logical="${PWD%/}"
 _state_seed_for() { aidc_claude_state_seed "$host_state" "$1" "$1" | aidc_claude_state_rekey "$1" "$REPO_PATH"; }
 state_seed='{}'
-if [ -f "$host_state" ]; then
+# Another aidc user's session (CLI-32) gets nothing of this person's own Claude: not this state,
+# and not the login token below; others work in it.
+if [ -z "${AIDC_ACT_AS:-}" ] && [ -f "$host_state" ]; then
     if state_seed=$(_state_seed_for "$host_repo") && [ -n "$state_seed" ] \
             && { [ "$host_logical" = "$host_repo" ] \
                 || { logical_seed=$(_state_seed_for "$host_logical") && [ -n "$logical_seed" ] \
@@ -533,7 +535,7 @@ fi
 # with no broker, the long-lived token when this machine has one (the stopgap until a broker).
 # The token is a file on the user's own machine: the user's MCP server never hands one on.
 K8S_CLAUDE_QUIET_NONE=1
-{ [ -f "${HOME}/.config/aidc/claude-oauth-token" ] && [ -z "${AIDC_MCP_BACKEND:-}" ]; } || K8S_CLAUDE_QUIET_NONE=0
+{ [ -f "${HOME}/.config/aidc/claude-oauth-token" ] && [ -z "${AIDC_MCP_BACKEND:-}" ] && [ -z "${AIDC_ACT_AS:-}" ]; } || K8S_CLAUDE_QUIET_NONE=0
 k8s_claude_session_ready "$ns" "$NAME" || exit 1
 if [ "$K8S_CLAUDE_VIA" = none ] && [ "$K8S_CLAUDE_QUIET_NONE" = 1 ]; then
     k8s_claude_token_secret "$ns" "$NAME" || exit 1

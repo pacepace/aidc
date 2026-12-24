@@ -40,6 +40,178 @@ _k8s_cfg_json() {
     case "${v:-null}" in null|'') printf '%s' "$2" ;; *) printf '%s' "$v" ;; esac
 }
 
+# Another aidc user than this machine's own (CLI-32; lib/act-as.sh settles which, AIDC_ACT_AS).
+# Their settings (orchestrator, claude_accounts, git, mcp and the rest) are kept on the cluster, in
+# this ConfigMap of their area, for everyone who works as them: sent from whoever ran a command
+# last, they would replace each other's callback address, accounts and token (owner ruling
+# 2026-12-23). How to reach the cluster and what is in it stay this machine's `kubernetes:` block.
+K8S_SETTINGS_CM=aidc-settings
+# K8S_SETTINGS_BAD (jq): the paths in the kept settings that may not be there: a key that names a
+# file, and text with a quote, a line break or another character that could end the value it is
+# written into (a manifest applied with the login of whoever runs the command).
+K8S_SETTINGS_BAD='def bad: test("[\\x00-\\x1f\\x7f\"\\\\`$]");
+    [paths as $p | select(($p[-1] | strings | (endswith("_file") or bad)) // (getpath($p) | strings | bad) // false) | $p]'
+# What may be kept there: what aidc puts in that user's sessions and services. Every other setting
+# is a machine's own and comes from this machine's config: others write the kept ones, so none may
+# make this machine read a file, use a login of its owner's or run a program (testament.repo is
+# cloned and built here). A new setting is a machine's own until it is named here.
+K8S_SETTINGS_KEYS='["profile","claude_mode","claude_resume","taint_response","tld_taints","share_memory","share_plugins","share_scratchpad","egress","require_encryption","notify_webhook","state_actor_tlds","blocklist_additions","container_only_paths","dns_servers","networks","egress_tcp","mcp","orchestrator","git","claude_accounts","claude_account_switch"]'
+k8s_user_kubeconfig() { printf '%s/.config/aidc/users/%s.kubeconfig' "$HOME" "$1"; }
+
+# k8s_act_as: with AIDC_ACT_AS set, writes the settings the command uses (this machine's cluster,
+# that user's everything else, and their kubeconfig when this machine has one) and points
+# AIDC_CONFIG_FILE at them; AIDC_K8S_SETTINGS says whether they keep any ("kept" or "none").
+# Processes it starts inherit both and do not ask again. Returns 1, saying why, when they cannot be read.
+k8s_act_as() {
+    local cfg kc dir f tmp raw="" theirs mine
+    [ -n "${AIDC_ACT_AS:-}" ] && [ -z "${AIDC_CONFIG_FILE:-}" ] || return 0
+    cfg=$(_aidc_global_config_file)
+    [ -n "$cfg" ] && mine=$(aidc_yq '.' -o=json -I=0 "$cfg" 2>/dev/null) || return 0   # k8s_require says it
+    [ "$(printf '%s' "$mine" | jq -r '.kubernetes | type' 2>/dev/null)" = object ] || return 0
+    AIDC_K8S_PREFIX=$(printf '%s' "$mine" | jq -r '.kubernetes.namespace_prefix // "aidc"')
+    AIDC_K8S_CONTEXT=$(printf '%s' "$mine" | jq -r '.kubernetes.context // ""')
+    AIDC_K8S_KUBECONFIG=$(printf '%s' "$mine" | jq -r '.kubernetes.kubeconfig // ""')
+    # shellcheck disable=SC2088  # the literal "~/" a user wrote in the config file
+    case "$AIDC_K8S_KUBECONFIG" in "~/"*) AIDC_K8S_KUBECONFIG="${HOME}/${AIDC_K8S_KUBECONFIG#\~/}" ;; esac
+    kc=$(k8s_user_kubeconfig "$AIDC_ACT_AS")
+    if [ -f "$kc" ]; then
+        AIDC_K8S_KUBECONFIG="$kc" AIDC_K8S_CONTEXT=$(k8s_user_ns "$AIDC_ACT_AS")
+    fi
+    if ! raw=$(k8s_get "$(k8s_user_ns "$AIDC_ACT_AS")" configmap "$K8S_SETTINGS_CM" -o json); then
+        printf '[aidc] error: cannot read the settings of the aidc user %s: %s%s\n' "$AIDC_ACT_AS" "$raw" \
+            "$([ -f "$kc" ] || printf ' (this machine has no login of its own for %s: an admin makes one with aidc user creds %s, for %s)' "$AIDC_ACT_AS" "$AIDC_ACT_AS" "$kc")" >&2
+        return 1
+    fi
+    AIDC_K8S_SETTINGS=none theirs='{}'
+    # No settings: is there such a user at all? A mistyped name must not read as an empty area.
+    if [ -z "$raw" ]; then
+        if ! raw=$(k8s_get "$(k8s_user_ns "$AIDC_ACT_AS")" pvc disk -o name); then
+            printf '[aidc] error: cannot tell whether there is an aidc user %s: %s\n' "$AIDC_ACT_AS" "$raw" >&2; return 1
+        fi
+        [ -n "$raw" ] || { printf '[aidc] error: there is no aidc user %s in the cluster (an admin adds one with aidc user add %s)\n' "$AIDC_ACT_AS" "$AIDC_ACT_AS" >&2; return 1; }
+    else
+        AIDC_K8S_SETTINGS=kept
+        theirs=$(printf '%s' "$raw" | jq -r '.data["config.yaml"] // ""' | aidc_yq '. // {}' -o=json -I=0 2>/dev/null) \
+            && [ "$(printf '%s' "$theirs" | jq -r type 2>/dev/null)" = object ] \
+            || { printf '[aidc] error: the settings of the aidc user %s are not YAML settings (ConfigMap %s in %s)\n' \
+                     "$AIDC_ACT_AS" "$K8S_SETTINGS_CM" "$(k8s_user_ns "$AIDC_ACT_AS")" >&2; return 1; }
+    fi
+    # What may not be kept (K8S_SETTINGS_KEYS, K8S_SETTINGS_BAD) is dropped here too:
+    # aidc config global edit refuses it, but the ConfigMap can be written without that.
+    dir="${XDG_STATE_HOME:-${HOME}/.local/state}/aidc/users" f="${dir}/${AIDC_ACT_AS}.yaml"
+    (umask 077 && mkdir -p "$dir") && tmp=$(umask 077 && mktemp "${f}.XXXXXX") \
+        || { printf '[aidc] error: cannot write %s\n' "$f" >&2; return 1; }
+    if ! printf '%s\n%s\n' "$mine" "$theirs" | jq -s --argjson keys "$K8S_SETTINGS_KEYS" --arg u "$AIDC_ACT_AS" --arg kc "$AIDC_K8S_KUBECONFIG" --arg ctx "$AIDC_K8S_CONTEXT" "def settings_bad: ${K8S_SETTINGS_BAD};"'
+            # Anything but a plain false asks for encryption, on either side (SEC-10).
+            def asks: has("require_encryption") and (.require_encryption | tostring | ascii_downcase) != "false";
+            .[0] as $m | .[1] as $t
+            | ($m | with_entries(select(.key | IN($keys[]) | not)))
+            + ($t | with_entries(select(.key | IN($keys[])))
+                  | delpaths(settings_bad))
+            + ({require_encryption: (if ($m | asks) or ($t | asks) then true else null end),
+                kubernetes: ($m.kubernetes | del(.git_mode, .git_storage_warn)
+                    | .user = $u | .kubeconfig = $kc | .context = $ctx)}
+               | with_entries(select(.value != null)))' | yq -p=json -P '.' > "$tmp"; then
+        rm -f "$tmp"; printf '[aidc] error: cannot put together the settings of the aidc user %s\n' "$AIDC_ACT_AS" >&2; return 1
+    fi
+    mv -f "$tmp" "$f" || return 1
+    AIDC_CONFIG_FILE="$f"
+    export AIDC_CONFIG_FILE AIDC_K8S_SETTINGS
+}
+
+# An encrypted user's two storage classes (docs/design-14-encrypted-storage.md), on a dataset of
+# their own: what is kept when its claim goes, named as the user's namespace is, and what goes with it.
+k8s_user_storage_class() { k8s_user_ns "$1"; }
+k8s_user_session_class() { printf '%s-session' "$(k8s_user_ns "$1")"; }
+
+# shellcheck disable=SC2034  # read by manifests.sh
+K8S_TMP_DIR='{}'   # what the services' own /tmp is: the node's disk, or memory for encrypted storage
+
+# k8s_settle_storage <namespace> [look]: before anything makes a claim for AIDC_K8S_USER, or says
+# where one would go: an encrypted user's claims go to their own classes, whatever this machine's
+# config names, so no machine and no server has to be told. The user is one when their disk is on
+# their class. Returns 1, saying what to do, when it cannot be read or, unless only looking, when
+# their storage is not open: a pod on it would wait and say nothing. Asked once in a command.
+K8S_SETTLED=""
+K8S_STORAGE_STALE=300   # seconds: the storage pod says each minute that what it said still holds
+k8s_settle_storage() {
+    local ns="$1" have
+    [ "$K8S_SETTLED" != "$ns" ] || return 0
+    have=$(k8s_get "$ns" pvc disk -o 'jsonpath={.spec.storageClassName}') \
+        || { err "cannot read ${AIDC_K8S_USER}'s disk in ${ns}: the cluster did not answer: ${have}"; return 1; }
+    [ "$have" = "$(k8s_user_storage_class "$AIDC_K8S_USER")" ] || { K8S_SETTLED="$ns"; return 0; }
+    AIDC_K8S_STORAGE_CLASS="$have"
+    AIDC_K8S_OWN_STORAGE=true
+    # shellcheck disable=SC2034  # read by manifests.sh
+    K8S_TMP_DIR='{medium: Memory}'
+    AIDC_K8S_SESSION_STORAGE_CLASS=$(k8s_user_session_class "$AIDC_K8S_USER")
+    export AIDC_K8S_STORAGE_CLASS AIDC_K8S_SESSION_STORAGE_CLASS AIDC_K8S_OWN_STORAGE
+    [ "${2:-}" != look ] || return 0
+    k8s_storage_open "$ns" && K8S_SETTLED="$ns"
+}
+
+# k8s_storage_open <namespace>: whether AIDC_K8S_USER's encrypted storage is open, by what the storage
+# pod last said. Returns 1, saying what to do, when it is not or cannot be told.
+k8s_storage_open() {
+    local said key at
+    said=$(k8s_get "$1" configmap storage-state -o 'jsonpath={.data.key} {.data.at}') \
+        || { err "cannot read whether ${AIDC_K8S_USER}'s storage is open: the cluster did not answer: ${said}"; return 1; }
+    at="${said#* }" key="${said%% *}"
+    [[ "$at" =~ ^[0-9]+$ ]] || at=0
+    if [ -n "$key" ] && [ $(($(date +%s) - at)) -gt "$K8S_STORAGE_STALE" ]; then
+        err "cannot tell whether ${AIDC_K8S_USER}'s storage is open: the storage pod has said nothing for more than $((K8S_STORAGE_STALE / 60)) minutes. An admin looks at it (kubectl -n $(k8s_system_ns) get pods -l app=storage)"
+        return 1
+    fi
+    case "$key" in
+        open) ;;
+        locked) err "${AIDC_K8S_USER}'s storage on the cluster is locked: aidc storage unlock${AIDC_ACT_AS_SWITCH:-}, then this again"; return 1 ;;
+        *) err "${AIDC_K8S_USER}'s encrypted storage has no key yet: aidc storage setup --cluster${AIDC_ACT_AS_SWITCH:-}, then this again"; return 1 ;;
+    esac
+}
+
+# k8s_stop_workloads <namespace> <annotation>, k8s_start_workloads <namespace> <annotation>: a user's
+# sessions, git container and services all stopped, and started again as they were: how many of each
+# ran is kept on them, in <annotation>. Stopping starts them again, and exits, when one cannot be
+# stopped. Both can be run again.
+_k8s_workloads() { k8s_kubectl -n "$1" get deployments,statefulsets -o json --request-timeout=20s; }
+k8s_stop_workloads() {
+    local ns="$1" ann="$2" all kind name n
+    all=$(_k8s_workloads "$ns") || die "the cluster did not answer; nothing was stopped"
+    while read -r kind name n; do
+        [ -n "$kind" ] || continue
+        k8s_kubectl -n "$ns" patch "$kind" "$name" --type=merge \
+            -p "{\"metadata\":{\"annotations\":{\"${ann}\":\"${n}\"}},\"spec\":{\"replicas\":0}}" >/dev/null \
+            || { k8s_start_workloads "$ns" "$ann"; die "could not stop ${name}; started again what was stopped"; }
+    done <<<"$(printf '%s' "$all" | jq -r '.items[] | select((.spec.replicas // 1) > 0) | "\(.kind | ascii_downcase) \(.metadata.name) \(.spec.replicas // 1)"')"
+    k8s_kubectl -n "$ns" wait --for=delete pod --all --timeout=120s >/dev/null 2>&1 || true
+}
+k8s_start_workloads() {
+    local ns="$1" ann="$2" all kind name n rc=0
+    all=$(_k8s_workloads "$ns") || { err "the cluster did not answer: run this again to start what was stopped"; return 1; }
+    while read -r kind name n; do
+        [ -n "$kind" ] || continue
+        k8s_kubectl -n "$ns" patch "$kind" "$name" --type=merge \
+            -p "{\"metadata\":{\"annotations\":{\"${ann}\":null}},\"spec\":{\"replicas\":${n}}}" >/dev/null || { err "could not start ${name}"; rc=1; }
+    done <<<"$(printf '%s' "$all" | jq -r --arg a "$ann" '.items[] | select(.metadata.annotations[$a] // "" | test("^[0-9]+$")) | "\(.kind | ascii_downcase) \(.metadata.name) \(.metadata.annotations[$a])"')"
+    return "$rc"
+}
+
+# k8s_settings_ready <namespace> <command>: before a command sends settings to the cluster (the MCP
+# server's, the broker's, the git container's): they are the ones that belong there. Returns 1,
+# saying what to run, for a user whose settings are kept on the cluster when this machine's would
+# be sent, or for another user who keeps none (this machine's are not theirs).
+k8s_settings_ready() {
+    local out
+    if [ -n "${AIDC_ACT_AS:-}" ]; then
+        [ "${AIDC_K8S_SETTINGS:-none}" = none ] || return 0
+        err "${AIDC_ACT_AS} keeps no settings on the cluster, so there are none for $2 to use: make them first with aidc config global edit --user ${AIDC_ACT_AS}"
+        return 1
+    fi
+    out=$(k8s_get "$1" configmap "$K8S_SETTINGS_CM" -o name) \
+        || { err "cannot tell whether ${AIDC_K8S_USER}'s settings are kept on the cluster: ${out} (nothing was changed)"; return 1; }
+    [ -z "$out" ] || { err "${AIDC_K8S_USER}'s settings are kept on the cluster, for everyone who works as ${AIDC_K8S_USER}, and this machine's config has kubernetes.user: ${AIDC_K8S_USER}, so $2 would replace them with its own: set kubernetes.user to a name of your own (or remove it), then add --user ${AIDC_K8S_USER}"; return 1; }
+}
+
 # k8s_load_settings: the kubernetes block into AIDC_K8S_* variables, with defaults.
 #   AIDC_K8S_CONFIGURED     "true" when the block exists
 #   AIDC_K8S_CONTEXT        kubeconfig context ("" = kubectl's current context)
@@ -89,8 +261,10 @@ _k8s_cfg_json() {
 #                           _CONTROLLER traefik | ingress-nginx | other (how a login is put in
 #                           front; default from the IngressClass's spec.controller), _CONTROLLER_NS and _CONTROLLER_LABELS
 #                           (JSON) the controller's pods, the only ones let in to an exposed port
+# Returns 1, saying why on stderr, only when the settings of the user acted as cannot be read.
 k8s_load_settings() {
     local cfg
+    k8s_act_as || return 1
     cfg=$(_aidc_global_config_file)
     AIDC_K8S_CONFIGURED="false"
     if [ -n "$cfg" ] && [ "$(aidc_yq '.kubernetes | type' "$cfg" 2>/dev/null)" = "!!map" ]; then
@@ -122,6 +296,8 @@ k8s_load_settings() {
     AIDC_K8S_SESSION_STORAGE_CLASS=$(_k8s_cfg '.kubernetes.session_storage_class')
     AIDC_K8S_SESSION_STORAGE_CLASS="${AIDC_K8S_SESSION_STORAGE_CLASS:-$AIDC_K8S_STORAGE_CLASS}"
     AIDC_K8S_HOME_SIZE=$(_k8s_cfg '.kubernetes.home_size'); AIDC_K8S_HOME_SIZE="${AIDC_K8S_HOME_SIZE:-50Gi}"
+    AIDC_K8S_SCRATCH_SIZE=$(_k8s_cfg '.kubernetes.scratch_size'); AIDC_K8S_SCRATCH_SIZE="${AIDC_K8S_SCRATCH_SIZE:-100Gi}"
+    AIDC_K8S_OWN_STORAGE="" K8S_SETTLED=""   # k8s_settle_storage says when the user's storage is their own
     AIDC_K8S_MCP_STATE_SIZE=$(_k8s_cfg '.kubernetes.mcp_state_size'); AIDC_K8S_MCP_STATE_SIZE="${AIDC_K8S_MCP_STATE_SIZE:-5Gi}"
     AIDC_K8S_TRANSCRIPTS_SIZE=$(_k8s_cfg '.kubernetes.transcripts_size'); AIDC_K8S_TRANSCRIPTS_SIZE="${AIDC_K8S_TRANSCRIPTS_SIZE:-10Gi}"
     AIDC_K8S_CLAUDE_CONFIG_SIZE=$(_k8s_cfg '.kubernetes.claude_config_size'); AIDC_K8S_CLAUDE_CONFIG_SIZE="${AIDC_K8S_CLAUDE_CONFIG_SIZE:-20Gi}"
@@ -142,6 +318,7 @@ k8s_load_settings() {
     fi
     AIDC_K8S_GIT_MODE="${AIDC_K8S_GIT_MODE:-ask}"
     AIDC_K8S_GIT_ADMIN_MERGE=$(aidc_git_admin_merge) || AIDC_K8S_GIT_ADMIN_MERGE="!bad"
+    AIDC_K8S_GIT_ORCHESTRATOR=$(aidc_git_orchestrator) || AIDC_K8S_GIT_ORCHESTRATOR="!bad"
     AIDC_K8S_USER_TOKEN_TTL=$(_k8s_cfg '.kubernetes.user_token_ttl'); AIDC_K8S_USER_TOKEN_TTL="${AIDC_K8S_USER_TOKEN_TTL:-720h}"
     AIDC_K8S_CPU_REQUEST=$(_k8s_cfg '.kubernetes.cpu'); AIDC_K8S_CPU_REQUEST="${AIDC_K8S_CPU_REQUEST:-2}"
     AIDC_K8S_MEMORY_REQUEST=$(_k8s_cfg '.kubernetes.memory'); AIDC_K8S_MEMORY_REQUEST="${AIDC_K8S_MEMORY_REQUEST:-8Gi}"
@@ -164,7 +341,7 @@ k8s_load_settings() {
         AIDC_K8S_RUNTIME_CLASS AIDC_K8S_STORAGE_CLASS AIDC_K8S_NODE_SELECTOR AIDC_K8S_TOLERATIONS \
         AIDC_K8S_REGISTRY_PORT AIDC_K8S_REGISTRY_PUSH AIDC_K8S_REGISTRY_PULL \
         AIDC_K8S_REGISTRY_STORAGE_CLASS AIDC_K8S_REGISTRY_SIZE AIDC_K8S_USER_DISK_SIZE \
-        AIDC_K8S_SESSION_STORAGE_CLASS AIDC_K8S_HOME_SIZE AIDC_K8S_MCP_STATE_SIZE AIDC_K8S_TRANSCRIPTS_SIZE AIDC_K8S_CLAUDE_CONFIG_SIZE AIDC_K8S_GIT_STORE_SIZE AIDC_K8S_GIT_STORAGE_WARN AIDC_K8S_GIT_STORAGE_WARN_KEY AIDC_K8S_GIT_MODE AIDC_K8S_GIT_MODE_KEY AIDC_K8S_GIT_ADMIN_MERGE AIDC_K8S_USER_TOKEN_TTL \
+        AIDC_K8S_SESSION_STORAGE_CLASS AIDC_K8S_HOME_SIZE AIDC_K8S_SCRATCH_SIZE AIDC_K8S_OWN_STORAGE AIDC_K8S_MCP_STATE_SIZE AIDC_K8S_TRANSCRIPTS_SIZE AIDC_K8S_CLAUDE_CONFIG_SIZE AIDC_K8S_GIT_STORE_SIZE AIDC_K8S_GIT_STORAGE_WARN AIDC_K8S_GIT_STORAGE_WARN_KEY AIDC_K8S_GIT_MODE AIDC_K8S_GIT_MODE_KEY AIDC_K8S_GIT_ADMIN_MERGE AIDC_K8S_GIT_ORCHESTRATOR AIDC_K8S_USER_TOKEN_TTL \
         AIDC_K8S_CPU_REQUEST AIDC_K8S_MEMORY_REQUEST \
         AIDC_K8S_CPU_LIMIT AIDC_K8S_MEMORY_LIMIT \
         AIDC_K8S_INGRESS_DOMAIN AIDC_K8S_INGRESS_CLASS AIDC_K8S_INGRESS_TLS_SECRET \
@@ -268,7 +445,7 @@ k8s_require() {
     command -v kubectl >/dev/null 2>&1 || { err "kubectl not found on PATH"; bad=1; }
     _aidc_has_yq || { err "yq not found on PATH (the kubernetes backend reads its settings with it)"; bad=1; }
     [ "$bad" = 0 ] || return 1
-    k8s_load_settings
+    k8s_load_settings || return 1
     if [ "$AIDC_K8S_CONFIGURED" != "true" ]; then
         err "no kubernetes block in $(_aidc_global_config_file || true) (see README, Kubernetes backend)"
         return 1
@@ -278,6 +455,7 @@ k8s_require() {
     [ -n "$AIDC_K8S_STORAGE_CLASS" ] || { err "kubernetes.storage_class is not set"; bad=1; }
     case "$AIDC_K8S_GIT_MODE" in ask|rules) ;; *) err "${AIDC_K8S_GIT_MODE_KEY} '${AIDC_K8S_GIT_MODE}' is not ask or rules"; bad=1 ;; esac
     [ "$AIDC_K8S_GIT_ADMIN_MERGE" != "!bad" ] || { err "git.admin_merge: a list of owner/name"; bad=1; }
+    [ "$AIDC_K8S_GIT_ORCHESTRATOR" != "!bad" ] || { err "git.orchestrator_approve: true or false"; bad=1; }
     [ "$bad" = 0 ]
 }
 
@@ -492,7 +670,7 @@ k8s_session_taint() {
     local ns="$1" s="$2" proxy out
     proxy=$(k8s_get "$ns" pod -l "aidc/session=${s},app=proxy" -o name) \
         || { printf 'unknown (the cluster did not answer: %s)\n' "$proxy"; return 0; }
-    proxy=$(printf '%s\n' "$proxy" | head -n1)
+    proxy="${proxy%%$'\n'*}"
     [ -n "$proxy" ] || { printf 'unknown (no proxy pod)\n'; return 0; }
     if out=$(k8s_kubectl -n "$ns" exec "$proxy" -c policy -- \
             sh -c 'if [ -e /var/state/tainted ]; then printf "yes "; cat /var/state/tainted; else echo no; fi' \
@@ -511,7 +689,7 @@ k8s_session_frozen() {
     local ns="$1" s="$2" proxy out
     proxy=$(k8s_get "$ns" pod -l "aidc/session=${s},app=proxy" -o name) \
         || { printf 'unknown (the cluster did not answer: %s)\n' "$proxy"; return 0; }
-    proxy=$(printf '%s\n' "$proxy" | head -n1)
+    proxy="${proxy%%$'\n'*}"
     [ -n "$proxy" ] || { printf 'unknown (no proxy pod)\n'; return 0; }
     if out=$(k8s_kubectl -n "$ns" exec "$proxy" -c policy -- \
             sh -c 'if [ -e /var/state/frozen ]; then printf "yes "; cat /var/state/frozen; elif [ -e /var/state/freeze-trouble ]; then printf "stalled "; cat /var/state/freeze-trouble; else echo no; fi' \
@@ -703,9 +881,9 @@ K8S_GIT_HOLDER_UID=2003
 K8S_GIT_SESSION="$AIDC_GIT_SESSION"
 k8s_is_git_session() { aidc_is_git_session "$@"; }
 
-# k8s_git_attach: the git agent's tmux (its Claude in window "claude", a shell beside it), as
-# the git user: the container runs as that user, so `kubectl exec` reaches its tmux socket.
-# `aidc attach git` and `aidc git attach` both come here.
+# k8s_git_attach COMMAND...: COMMAND (lib/attach.sh) on the git agent's tmux (its Claude in
+# window "claude", a shell beside it), as the git user: the container runs as that user, so `kubectl exec` reaches its tmux socket.
+# `aidc attach git` comes here.
 k8s_git_attach() {
     local ns pod rc=0
     ns=$(k8s_user_ns "$AIDC_K8S_USER")
@@ -715,7 +893,7 @@ k8s_git_attach() {
         1) die "no running git container in ${ns}: run \`aidc git start\`" ;;
         *) die "cannot reach the git container: the cluster did not answer: ${pod#unknown }" ;;
     esac
-    k8s_kubectl -n "$ns" exec -it "$pod" -c git -- env TERM="${TERM:-xterm-256color}" tmux attach -d -t main
+    k8s_kubectl -n "$ns" exec -it "$pod" -c git -- env TERM="${TERM:-xterm-256color}" "$@"
 }
 
 # k8s_repo_state <namespace> <git-pod> <cluster-path>: what is at the path, asked of the git
@@ -978,7 +1156,7 @@ gb_repos() { bash "$AIDC_SCRIPTS/k8s/repo-list.sh" | tail -n +2 | awk '{ print $
 gb_repo_ok() { k8s_repo_path_ok "$1"; }
 # shellcheck disable=SC2034  # GB_* are read by scripts/git/git-*.sh
 gb_settings() {
-    GB_MODE="$AIDC_K8S_GIT_MODE" GB_MODE_KEY="$AIDC_K8S_GIT_MODE_KEY"
+    GB_MODE="$AIDC_K8S_GIT_MODE" GB_MODE_KEY="$AIDC_K8S_GIT_MODE_KEY" GB_ORCHESTRATOR="$AIDC_K8S_GIT_ORCHESTRATOR"
     # shellcheck disable=SC2034  # read by scripts/git/git-status.sh
     GB_STORAGE_WARN="$AIDC_K8S_GIT_STORAGE_WARN" GB_STORAGE_KEY="$AIDC_K8S_GIT_STORAGE_WARN_KEY"
 }

@@ -225,7 +225,8 @@ copies. Its network reaches public addresses only. What remains, by design or no
   only from your machine by `aidc repo add|remove` (on Kubernetes the `git-repos` ConfigMap, on
   Docker `~/.config/aidc/git-added/repos`), mounted read-only in the git container; no pod there
   holds an API token. gitrun copies no repo off that list and `has-copy`, which gitcred asks
-  before every gh call on a repo, answers no for one, so the agent's own `gitctl clone`, `adopt`
+  before every gh call on a repo, answers no for one (only `requires-encryption`, a read of the repo's
+  own config, checks the list alone: it is asked before there is a copy), so the agent's own `gitctl clone`, `adopt`
   or a direct `sudo -u gitrun gitctl.sh add-copy` adds nothing. On Docker the list sits in your
   `~/.config/aidc`, so a session whose workspace covers that folder could change it, as it could
   the token file beside it. And

@@ -8,7 +8,9 @@
 #                                what to run in the container, on a terminal, as the session's user
 #
 # The question and the attach are one program in the container, so the answer is about the
-# terminals there now and no second trip to a cluster is made. Needs die (lib/common.sh).
+# terminals there now and no second trip to a cluster is made.
+# shellcheck source=common.sh
+declare -F die >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 # shellcheck disable=SC2034  # shown by the callers' --help
 ATTACH_USAGE='  --share      join the people already there: everyone sees and types in the same window

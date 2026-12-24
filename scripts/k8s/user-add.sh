@@ -114,7 +114,7 @@ info "${USER_NAME} is set up in ${ns}. They add their own GitHub login (aidc git
 
 bash "$AIDC_SCRIPTS/k8s/user-creds.sh" "$USER_NAME" ${CREDS_ARGS[@]+"${CREDS_ARGS[@]}"}
 case "$ENC:$phase" in
-    moving:*) info "next: ${USER_NAME} runs \`aidc storage setup --cluster\` for their key, then what they have is moved (aidc storage move --cluster)" ;;
+    moving:*) info "next: ${USER_NAME} runs \`aidc storage setup --cluster\` for their key, then you move what they have onto it (aidc user move ${USER_NAME})" ;;
     true:Bound) ;;
     true:*) info "next: ${USER_NAME} runs \`aidc storage setup --cluster\`, which makes their key and with it their disk" ;;
 esac

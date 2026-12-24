@@ -174,7 +174,7 @@ git, and needs extra privileges in the sandbox).
 | `aidc storage check` | what is encrypted, what is not, and what aidc cannot tell; changes nothing |
 | `aidc storage setup` | makes the encrypted folder or, with `--cluster`, the dataset and its key |
 | `aidc storage unlock`, `lock` | opens it from the list, else asks; locks it |
-| `aidc storage move` | copies existing data in and compares; removes the original only on a yes |
+| `aidc storage move`; on a cluster `aidc user move <name>`, by an admin, since only an admin may give a volume to another claim | copies existing data in and compares; removes the original only on a yes |
 | `aidc storage keys` | adds or removes a machine, holds or stops holding the key, changes the passphrase, replaces the key |
 
 aidc never formats or partitions a disk. LUKS is an encrypted file it makes, or a mount that exists.

@@ -130,6 +130,7 @@ this_machine() { hostname 2>/dev/null | cut -d. -f1 | tr 'A-Z' 'a-z' | tr -cd 'a
 note() { k8s_kubectl -n "$ns" annotate configmap "$K8S_STORAGE_KEY" "$@" --overwrite >/dev/null 2>&1; }
 machines() { k8s_get "$ns" configmap "$K8S_STORAGE_KEY" -o json | jq -r '(.metadata.annotations // {}) | keys[] | select(startswith("aidc/machine.")) | ltrimstr("aidc/machine.")' 2>/dev/null || true; }
 LOCKED_BY_HAND=aidc/locked-by-hand
+STOPPED=aidc/stopped-for-lock
 
 new_passphrase() {
     local a b
@@ -179,31 +180,6 @@ EOT
     local a; printf 'Type yes when you have it: ' >&2; read -r a || a=""; [ "$a" = yes ] || die "$2"
 }
 
-# The user's workloads, so that nothing uses the storage while it is locked. How many of each ran
-# is kept on them; start_all puts it back.
-STOPPED=aidc/stopped-for-lock
-storage_workloads() { k8s_kubectl -n "$ns" get deployments,statefulsets -o json --request-timeout=20s; }
-stop_all() {
-    local all kind name n
-    all=$(storage_workloads) || die "the cluster did not answer; nothing was stopped"
-    while read -r kind name n; do
-        [ -n "$kind" ] || continue
-        k8s_kubectl -n "$ns" patch "$kind" "$name" --type=merge \
-            -p "{\"metadata\":{\"annotations\":{\"${STOPPED}\":\"${n}\"}},\"spec\":{\"replicas\":0}}" >/dev/null || { start_all; die "could not stop ${name}; started again what was stopped"; }
-    done <<<"$(printf '%s' "$all" | jq -r '.items[] | select((.spec.replicas // 1) > 0) | "\(.kind | ascii_downcase) \(.metadata.name) \(.spec.replicas // 1)"')"
-    k8s_kubectl -n "$ns" wait --for=delete pod --all --timeout=120s >/dev/null 2>&1 || true
-}
-start_all() {
-    local all kind name n rc=0
-    all=$(storage_workloads) || { err "the cluster did not answer: run aidc storage unlock${ME} again to start what was stopped"; return 1; }
-    while read -r kind name n; do
-        [ -n "$kind" ] || continue
-        k8s_kubectl -n "$ns" patch "$kind" "$name" --type=merge \
-            -p "{\"metadata\":{\"annotations\":{\"${STOPPED}\":null}},\"spec\":{\"replicas\":${n}}}" >/dev/null || { err "could not start ${name}"; rc=1; }
-    done <<<"$(printf '%s' "$all" | jq -r --arg a "$STOPPED" '.items[] | select(.metadata.annotations[$a] // "" | test("^[0-9]+$")) | "\(.kind | ascii_downcase) \(.metadata.name) \(.metadata.annotations[$a])"')"
-    return "$rc"
-}
-
 storage_setup() {
     [ $# = 0 ] || die "aidc storage setup --cluster takes nothing else (got: $*)"
     local class sel pass key wrapped
@@ -231,7 +207,7 @@ storage_setup() {
         [ "$R_KEY" = open ] || die "it is locked: aidc storage unlock${ME}, then this again"
     fi
     if [ "$class" != "$(k8s_user_storage_class "$AIDC_K8S_USER")" ]; then
-        info "what you have on the cluster is still on its unencrypted disk: aidc storage move --cluster${ME} moves it"
+        info "what you have on the cluster is still on its unencrypted disk: an admin moves it (aidc user move ${AIDC_K8S_USER})"
         return 0
     fi
     [ "$(k8s_get "$ns" pvc disk -o 'jsonpath={.status.phase}')" != Bound ] || return 0
@@ -277,7 +253,7 @@ storage_unlock() {
             info "your storage is open" ;;
     esac
     note "${LOCKED_BY_HAND}-" || true
-    start_all || exit 1
+    k8s_start_workloads "$ns" "$STOPPED" || exit 1
     info "what waited for it starts by itself (aidc list${ME})"
 }
 
@@ -299,9 +275,9 @@ storage_lock() {
     # First, or a machine that keeps the key would open it again within the minute.
     note "${LOCKED_BY_HAND}=yes" || die "could not tell the machines that keep your key to leave it locked; nothing was stopped"
     info "stopping what uses it"
-    stop_all
-    storage_request lock || { note "${LOCKED_BY_HAND}-" || true; start_all; exit 1; }
-    if [ "$R_RESULT" != ok ]; then note "${LOCKED_BY_HAND}-" || true; start_all || true; die "not locked, and what was stopped is started again: ${R_TEXT}"; fi
+    k8s_stop_workloads "$ns" "$STOPPED"
+    storage_request lock || { note "${LOCKED_BY_HAND}-" || true; k8s_start_workloads "$ns" "$STOPPED"; exit 1; }
+    if [ "$R_RESULT" != ok ]; then note "${LOCKED_BY_HAND}-" || true; k8s_start_workloads "$ns" "$STOPPED" || true; die "not locked, and what was stopped is started again: ${R_TEXT}"; fi
     info "locked. aidc storage unlock${ME} opens it and starts everything again"
 }
 

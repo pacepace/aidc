@@ -84,6 +84,6 @@ locked user's commands say so instead of hanging.
 Done when: a session's `/tmp`, `/var/tmp` and Docker storage are on its encrypted claim, `check`
 names what remains, and `require_encryption` accepts the user.
 
-### Chunk 05: `aidc storage move` for a cluster user
+### Chunk 05: `aidc user move`: a cluster user's data onto it
 Done when: a move interrupted at each step loses nothing and can be run again; docs.
 Critic mode: cumulative

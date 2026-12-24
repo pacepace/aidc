@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # desc: Choose, add, credential and remove users on the Kubernetes backend (namespace, disk, kubeconfig).
 #
-# Usage: aidc user <use|add|creds|allow-network|remove> <name> [options]
+# Usage: aidc user <use|add|creds|allow-network|move|remove> <name> [options]
 #
 # Users exist on the Kubernetes backend only (docs/design-12-kubernetes.md, "Users and
 # credentials"): each has a namespace and one disk shared by their sessions, and their own
@@ -13,7 +13,7 @@ set -euo pipefail
 
 usage() {
     cat <<'USAGE'
-aidc user <use|add|creds|allow-network|remove> <name> [options]
+aidc user <use|add|creds|allow-network|move|remove> <name> [options]
 
   use [<name>|--own]
            Work as the aidc user <name> from now on, on this machine: every command about
@@ -34,7 +34,8 @@ aidc user <use|add|creds|allow-network|remove> <name> [options]
            through `aidc git attach`). Safe to run again. Needs a cluster with
            ValidatingAdmissionPolicy (Kubernetes 1.30 or later); add and creds refuse
            without it. --encrypted: storage of their own under a key only they have
-           (a self-run cluster with ZFS; they then run aidc storage setup --cluster). Pages are held to kubernetes.ingress.domain as configured here.
+           (a self-run cluster with ZFS; they then run aidc storage setup --cluster).
+           Pages are held to kubernetes.ingress.domain as configured here.
   creds <name> [--out FILE] [--duration D] [--token] [--revoke]
            Issue <name>'s kubeconfig again: a new token (kubernetes.user_token_ttl, default
            720h, or --duration) and the cluster's server and CA from the credentials in
@@ -49,6 +50,11 @@ aidc user <use|add|creds|allow-network|remove> <name> [options]
            and their MCP server list its Services (the session resolves them by name),
            nothing else, never cluster-wide. aidc's own namespaces and the system ones
            are refused. --remove takes it back; with no namespace, lists the granted ones.
+  move <name> [--yes] | move <name> --delete-old
+           (admin) Move what <name> already has onto their encrypted storage (add --encrypted,
+           then their aidc storage setup --cluster). Their sessions and services stop while
+           it copies and compares, and start again after. The old volumes are kept,
+           unencrypted, until --delete-old. Stopped half way, it loses nothing: run it again.
   remove <name> [--yes]
            (admin) Remove <name> and everything aidc made for them: namespace, disk, kept
            audit trails (their volumes and data too, whatever the class retains),

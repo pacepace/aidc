@@ -18,6 +18,10 @@ title: encrypted storage per user on a self-run cluster
   commands that would wait for a locked session say so.
 - Chunk 04 (`k8s_scratch`): their sessions' temporary files and inner Docker are on their storage, so
   `require_encryption` accepts them; `aidc storage check` names what stays on the node's disk.
+- Chunk 05 (`scripts/k8s/user-move.sh`, `storage/copy-claims.sh`): `aidc user move` puts what a user
+  has onto it; stopped at any step it loses nothing.
+- Also (`result` in `gitctl/git-requests.sh`): an answer over 128 KiB was one argument to jq, which
+  Linux refuses, so the session's `gh` waited for a result that was never written.
 
 ## Consumer note
 

@@ -652,7 +652,39 @@ in its container (a package it installs) and its containers' logs stay in Docker
 `require_encryption` still refuses there until Docker's own storage is on an encrypted disk. On a Mac, and with Docker
 Desktop, volumes are in the VM's disk file: put that on an encrypted disk.
 
-On a cluster, a storage class shows EBS's own encryption. For any other encrypted storage, and for the
+**On your own cluster, with ZFS** (the OpenEBS ZFS driver), each user can have encrypted storage under
+a key only they have. An admin gives it, once this version's images are built (`aidc k8s build`):
+
+```bash
+aidc user add alice --encrypted      # the admin: storage of alice's own, and what opens it
+aidc storage setup --cluster         # alice: makes the key under a passphrase, shows a recovery key once
+aidc user move alice                 # the admin, when alice had data there already: copies and compares it
+aidc user move alice --delete-old    # later, when all is well: deletes the unencrypted originals
+```
+
+`move` stops alice's sessions and services while it copies, and starts them again; Claude resumes each
+conversation. Stopped halfway, run it again.
+
+After a restart of the server the storage is locked and alice's sessions wait, nobody else's. It is
+opened in one of three ways, and the sessions then start by themselves:
+
+```bash
+aidc storage unlock                  # alice types the passphrase, from any of their machines
+aidc storage keys keep               # or: this machine keeps the key and sends it, each time it is needed
+aidc storage keys hold               # or: aidc keeps it on the cluster, where an admin can read it
+```
+
+`aidc storage lock` stops the sessions and closes it. `aidc storage keys` says who has the key;
+`keys passphrase` changes the passphrase, and `keys replace` makes a new key when one may have been
+seen, or a machine that kept it is lost. With the passphrase, the recovery key and every kept copy
+gone, the data is gone.
+
+This keeps the data from whoever has the disk or a copy of it, and, unless the key is held there,
+from everyone while it is locked. While it is open, an admin of the cluster can read it. What a
+session installs outside your folders, the addresses it asks for and what its containers print stay
+on the server's own disk.
+
+On any cluster, a storage class shows EBS's own encryption. For any other encrypted storage, and for the
 nodes' own disks, an admin declares it, and aidc takes their word:
 
 ```bash
@@ -945,10 +977,11 @@ with `aidc git approve|deny`.
 | `aidc mcp <verb>` | Control-plane lifecycle (see "Driving from another machine" above). |
 | `aidc k8s {check\|setup\|build\|teardown}` | Check the cluster in the `kubernetes:` config, make its registry, build aidc's images in it, and remove what setup made once no user remains (see "Kubernetes backend"). |
 | `aidc user use [<name>\|--own]`, `--user <name>` on any command | Kubernetes backend: work as another aidc user, from now on or for one command (see "Working as another user"). |
-| `aidc user {add\|creds\|remove} <name>` | Kubernetes backend: make a user's namespace, disk and own credentials (a kubeconfig), renew or revoke the kubeconfig, remove the user and everything made for them (see "Admins and users"). |
+| `aidc user {add\|creds\|move\|remove} <name>` | Kubernetes backend: make a user's namespace, disk and own credentials (a kubeconfig), renew or revoke the kubeconfig, move what they have onto encrypted storage, remove the user and everything made for them (see "Admins and users"). |
 | `aidc git {start\|stop\|login\|logout\|attach\|status\|push\|pr\|merge\|tidy\|protect\|requests\|approve\|deny\|mode}` | Your git container (Docker or Kubernetes), which holds your GitHub login and pushes, opens and merges PRs for you and your sessions (see "The git container"). |
 | `aidc repo {add\|list\|remove}` | The repos your git container works on: your own working copies on Docker, clones on your disk in a cluster. |
 | `aidc storage check [<repo>]` | Whether each place that holds a repo's content is on an encrypted disk, here and on your cluster (see "Encrypted storage" above). Changes nothing. |
+| `aidc storage {setup --cluster\|unlock\|lock\|keys}` | Your encrypted storage on a cluster: make its key, open it, close it, say who keeps the key (see "Encrypted storage" above). |
 | `aidc storage {setup [<folder>]\|move}` | Make a folder in your encrypted disk ready for what aidc and Claude keep on this machine, and move what is here into it (see "Encrypted storage" above). |
 
 ### Profiles

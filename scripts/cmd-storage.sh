@@ -74,6 +74,7 @@ case "${1:-}" in
     setup) for a in "$@"; do case "$a" in --cluster) CLUSTER=1 ;; -h|--help) usage; exit 0 ;; esac; done ;;
     unlock|lock|keys) for a in "$@"; do case "$a" in -h|--help) usage; exit 0 ;; esac; done; CLUSTER=1 ;;
 esac
+case " $* " in " move "*" --cluster "*) die "a user's storage on the cluster is moved by its admin: aidc user move <user>" ;; esac
 if [ "${CLUSTER:-0}" = 1 ]; then
     [ "${AIDC_BACKEND_FLAG:-}" != docker ] || die "aidc storage $1 is about your storage on the cluster: drop --backend docker"
     exec bash "$AIDC_SCRIPTS/k8s/storage.sh" "$@"

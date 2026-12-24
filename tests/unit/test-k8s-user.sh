@@ -149,7 +149,7 @@ assert_eq "the storage pod and the guard are there" 'Deployment/storage Validati
     "$(for kind in Deployment ValidatingAdmissionPolicy; do KIND="$kind" yq -N ea 'select(.kind == strenv(KIND)) | .metadata.name' "$K_APPLIED" | grep -xE 'storage|aidc-encrypted-claims' | sed "s|^|$kind/|"; done | paste -sd' ' -)"
 out=$(K_CLASS="$ZFS" K_PVC_PHASE=Bound K_DISK_CLASS=shared-disk add alice --encrypted)
 assert_eq "one who has a disk: it stays where it is until it is moved" '"moving" "shared-disk"' "$(label) $(diskclass)"
-assert_has "...and they are told so" "aidc storage move --cluster" "$out"
+assert_has "...and they are told so" "aidc user move alice" "$out"
 out=$(K_CLASS="$ZFS" K_PVC_PHASE=Bound K_ENC=true K_DISK_CLASS=aidc-u-alice add alice)
 assert_eq "run again without the switch, it is not taken away" '"true" "aidc-u-alice"' "$(label) $(diskclass)"
 out=$(K_CLASS='{"provisioner":"driver.longhorn.io","parameters":{}}' add alice --encrypted)

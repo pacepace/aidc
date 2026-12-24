@@ -153,6 +153,33 @@ k8s_settle_storage() {
     esac
 }
 
+# k8s_stop_workloads <namespace> <annotation>, k8s_start_workloads <namespace> <annotation>: a user's
+# sessions, git container and services all stopped, and started again as they were: how many of each
+# ran is kept on them, in <annotation>. Stopping starts them again, and exits, when one cannot be
+# stopped. Both can be run again.
+_k8s_workloads() { k8s_kubectl -n "$1" get deployments,statefulsets -o json --request-timeout=20s; }
+k8s_stop_workloads() {
+    local ns="$1" ann="$2" all kind name n
+    all=$(_k8s_workloads "$ns") || die "the cluster did not answer; nothing was stopped"
+    while read -r kind name n; do
+        [ -n "$kind" ] || continue
+        k8s_kubectl -n "$ns" patch "$kind" "$name" --type=merge \
+            -p "{\"metadata\":{\"annotations\":{\"${ann}\":\"${n}\"}},\"spec\":{\"replicas\":0}}" >/dev/null \
+            || { k8s_start_workloads "$ns" "$ann"; die "could not stop ${name}; started again what was stopped"; }
+    done <<<"$(printf '%s' "$all" | jq -r '.items[] | select((.spec.replicas // 1) > 0) | "\(.kind | ascii_downcase) \(.metadata.name) \(.spec.replicas // 1)"')"
+    k8s_kubectl -n "$ns" wait --for=delete pod --all --timeout=120s >/dev/null 2>&1 || true
+}
+k8s_start_workloads() {
+    local ns="$1" ann="$2" all kind name n rc=0
+    all=$(_k8s_workloads "$ns") || { err "the cluster did not answer: run this again to start what was stopped"; return 1; }
+    while read -r kind name n; do
+        [ -n "$kind" ] || continue
+        k8s_kubectl -n "$ns" patch "$kind" "$name" --type=merge \
+            -p "{\"metadata\":{\"annotations\":{\"${ann}\":null}},\"spec\":{\"replicas\":${n}}}" >/dev/null || { err "could not start ${name}"; rc=1; }
+    done <<<"$(printf '%s' "$all" | jq -r --arg a "$ann" '.items[] | select(.metadata.annotations[$a] // "" | test("^[0-9]+$")) | "\(.kind | ascii_downcase) \(.metadata.name) \(.metadata.annotations[$a])"')"
+    return "$rc"
+}
+
 # k8s_settings_ready <namespace> <command>: before a command sends settings to the cluster (the MCP
 # server's, the broker's, the git container's): they are the ones that belong there. Returns 1,
 # saying what to run, for a user whose settings are kept on the cluster when this machine's would

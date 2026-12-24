@@ -19,7 +19,10 @@ Each release also has full notes on the [GitHub releases page](https://github.co
   of the server and `aidc storage lock` stops the user's sessions and closes it; `aidc storage keys`
   has a machine of theirs keep the key and send it after a restart, or aidc hold it, so that the
   storage opens by itself; it also changes the passphrase and replaces the key. One
-  user's locked storage holds up nobody else's. Build the new image first: `aidc k8s build`.
+  user's locked storage holds up nobody else's. `aidc user move <name>` moves what a user already has:
+  it stops their work, copies, compares and starts it again, and keeps the originals until
+  `--delete-old`. Their sessions' temporary files and inner Docker are on it too, so
+  `require_encryption` accepts the cluster. Build the new image first: `aidc k8s build`.
 - **`git.orchestrator_approve: false`** keeps git approvals to people: an approval or denial an
   orchestrator sends through the MCP server is refused (`git_approvals_off`), and `aidc git
   approve|deny` works as before. Unset, an orchestrator may, as until now. `aidc git start` applies
@@ -45,6 +48,9 @@ Each release also has full notes on the [GitHub releases page](https://github.co
   login. Its git now fetches nothing from a remote a working copy names. Rebuild the git image and
   run `aidc git start`.
 ### Fixed
+- **A long answer from GitHub reaches the session.** One over 128 KiB (a page of 30 or more issues)
+  never did, and `gh` in the session timed out. Up to 8 MiB now comes back whole, and a longer one is
+  an error. `aidc rebuild` or `aidc k8s build`, then `aidc git start`.
 - A queued prompt that went in just as the MCP server stopped was pasted again when it started.
 ### Changed
 - **A reply with the same words as an earlier one is delivered when it answers another prompt.** It

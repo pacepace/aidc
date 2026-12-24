@@ -129,6 +129,16 @@ printf 'aidc-u-alice\naidc-u-bob\nkube-system\n' > "$SCRATCH/namespaces"
 jq -n '{data: {id: "0123456789abcdef0123456789abcdef", verb: "status"}}' > "$SCRATCH/api/_api_v1_namespaces_kube-system_configmaps_storage-request"
 turn; ok "a namespace that is no aidc user's is not served" yes "$([ -e "$SCRATCH/api/_api_v1_namespaces_kube-system_configmaps_storage-request" ] && echo yes)"
 
+echo "PATCH.*storage-public-key" > "$SCRATCH/api-refuses"
+ok "the new pair cannot be published" "refused wrong-key locked" "$(ask alice load "$B")"
+rm "$SCRATCH/api-refuses"; turn
+ok "it is, at the next look" "ok opened open" "$(ask alice load "$A2")"
+ask alice lock >/dev/null
+jq '.data.key = "gone"' "$SCRATCH/api/_api_v1_namespaces_aidc-system_configmaps_storage-public-key" > "$SCRATCH/x"; mv "$SCRATCH/x" "$SCRATCH/api/_api_v1_namespaces_aidc-system_configmaps_storage-public-key"
+put alice "$(openssl rand -hex 16)" load ""; turn
+ok "a public key someone overwrote is put back" "ok opened open" "$(ask alice load "$A2")"
+ask alice lock >/dev/null
+
 echo "== a key aidc holds"
 ok "a wrong one is not kept" "refused wrong-key locked" "$(ask alice hold "$B")"
 ok "the right one is" "ok held locked" "$(ask alice hold "$A2")"
@@ -140,6 +150,10 @@ new_pair >> "$LOG" 2>&1; turn
 ok "after a restart, open" "ok status open" "$(ask alice status)"
 ok "bob's waits for him" "ok status locked" "$(ask bob status)"
 A3=$(openssl rand -hex 32)
+rm "$SCRATCH"/keys/seen.* "$SCRATCH"/keys/held.*; echo "GET.*storage-key" > "$SCRATCH/api-refuses"   # a new pod, and the cluster does not answer
+ok "not known whether one is held: no new key" "refused cluster-failed open" "$(ask alice rekey "$A2" "$A3")"
+ok "...and no lock" "refused cluster-failed open" "$(ask alice lock)"
+rm "$SCRATCH/api-refuses"
 ok "a new key replaces the held one" "ok rekeyed open" "$(ask alice rekey "$A2" "$A3")"
 rm "$SCRATCH/pool/tank_aidc_u-alice/loaded" "$SCRATCH"/keys/*; new_pair >> "$LOG" 2>&1; turn
 ok "which opens it after the next restart" "ok status open" "$(ask alice status)"

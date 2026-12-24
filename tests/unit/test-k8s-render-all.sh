@@ -65,6 +65,8 @@ SEL='{"kubernetes.io/hostname":"n1"}'
 CASES=$(cat <<CASES_RENDER_ALL_r7
 k8s_render_system '$SEL'
 k8s_render_builder builder-1 '$SEL'
+k8s_render_storage '$SEL' tank/aidc
+k8s_render_storage_access alice tank/aidc '{"provisioner":"zfs.csi.openebs.io","parameters":{"poolname":"tank/aidc"}}'
 k8s_render_user alice '$SEL'
 k8s_render_transcripts
 k8s_render_claude_config

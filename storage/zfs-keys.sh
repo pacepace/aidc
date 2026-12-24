@@ -53,17 +53,20 @@ put_object() {
     api PATCH "$1/$2?fieldManager=aidc-zfs-keys&force=true" application/apply-patch+yaml >/dev/null
 }
 
-# new_pair: a fresh key pair, its public half published.
+# new_pair: a fresh key pair, its public half published. One that could not be published is marked,
+# and round publishes it: until then what users seal is to the pair before it.
 new_pair() {
     (umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$KEYS/new.pem" 2>/dev/null) \
         && openssl pkey -in "$KEYS/new.pem" -pubout -out "$KEYS/new.pub" 2>/dev/null \
         && mv "$KEYS/new.pem" "$KEYS/pair.pem" && mv "$KEYS/new.pub" "$KEYS/pair.pub" || return 1
+    : > "$KEYS/unpublished"
     publish_pair
 }
 publish_pair() {
     jq -n --arg ns "$SYSTEM_NS" --rawfile k "$KEYS/pair.pub" '{apiVersion: "v1", kind: "ConfigMap",
         metadata: {name: "storage-public-key", namespace: $ns, labels: {"app.kubernetes.io/managed-by": "aidc"}},
-        data: {key: $k}}' | put_object "/api/v1/namespaces/$SYSTEM_NS/configmaps" storage-public-key
+        data: {key: $k}}' | put_object "/api/v1/namespaces/$SYSTEM_NS/configmaps" storage-public-key \
+        && rm -f "$KEYS/unpublished"
 }
 
 # answer <namespace> <id> <ok|refused> <code> <text>
@@ -126,40 +129,11 @@ held_key() {
 # right_key <dataset> <key>: whether the key opens it; changes nothing.
 right_key() { printf '%s\n' "$2" | zfs_ load-key -n -L prompt "$1" >/dev/null 2>&1; }
 
-# serve_request <namespace> <request JSON>
-serve_request() {
-    local ns="$1" id verb sealed ds status keys="" key new="" out sealed_used=0
-    id=$(printf '%s' "$2" | jq -r '.data.id // ""'); verb=$(printf '%s' "$2" | jq -r '.data.verb // ""')
-    sealed=$(printf '%s' "$2" | jq -r '.data.sealed // ""')
-    ds=$(dataset "$ns"); status=$(key_status "$ds")
-    if ! [[ "$id" =~ ^[0-9a-f]{32}$ ]]; then answer "$ns" "" refused bad-request "the request has no usable id"; return; fi
-    case "$verb" in
-        create|load|hold|rekey)
-            sealed_used=1
-            if ! keys=$(unseal "$ns" "$id" "$verb" "$sealed"); then
-                answer "$ns" "$id" refused not-sealed-for-this "the key was sealed for another request or to a public key since replaced: ask again"
-                return
-            fi ;;
-    esac
-    key="${keys%% *}"; [ "$key" = "$keys" ] || new="${keys#* }"
-    case "$verb:$status" in
-        *:unknown) answer "$ns" "$id" refused zfs-failed "zfs does not answer on the node" ;;
-        status:*) answer "$ns" "$id" ok status "" ;;
-        create:missing)
-            if out=$(printf '%s\n%s\n' "$key" "$key" | zfs_ create -o encryption=aes-256-gcm -o keyformat=hex -o keylocation=prompt \
-                    -o mountpoint=none -o canmount=off "$ds" 2>&1); then answer "$ns" "$id" ok created ""
-            else answer "$ns" "$id" refused zfs-failed "${out//$key/<key>}"; fi ;;
-        create:*) answer "$ns" "$id" refused exists "this user has a dataset already" ;;
-        *:missing) answer "$ns" "$id" refused no-dataset "this user has no encrypted storage" ;;
-        *:unencrypted) answer "$ns" "$id" refused unencrypted "the dataset is there and has no key of its own" ;;
-        load:open) if right_key "$ds" "$key"; then answer "$ns" "$id" ok already-open ""; else answer "$ns" "$id" refused wrong-key "that key does not open this storage"; fi ;;
-        load:locked)
-            if printf '%s\n' "$key" | zfs_ load-key -L prompt "$ds" >/dev/null 2>&1; then answer "$ns" "$id" ok opened ""
-            else answer "$ns" "$id" refused wrong-key "that key does not open this storage"; fi ;;
-        hold:*)
-            if ! right_key "$ds" "$key"; then answer "$ns" "$id" refused wrong-key "that key does not open this storage"
-            elif hold "$ns" "$key"; then answer "$ns" "$id" ok held ""
-            else answer "$ns" "$id" refused cluster-failed "the key could not be kept"; fi ;;
+# serve_known <namespace> <id> <verb:status> <dataset> <key> <new key>: the verbs that depend on
+# whether aidc holds the key.
+serve_known() {
+    local ns="$1" id="$2" ds="$4" key="$5" new="$6" out
+    case "$3" in
         rekey:open)
             if [ -z "$new" ]; then answer "$ns" "$id" refused bad-request "no new key"
             elif ! right_key "$ds" "$key"; then answer "$ns" "$id" refused wrong-key "that key does not open this storage"
@@ -177,6 +151,47 @@ serve_request() {
             if [ -s "$KEYS/held.$ns" ]; then answer "$ns" "$id" refused held "aidc holds this key and would open it again: stop holding it first"
             elif out=$(zfs_ unload-key -r "$ds" 2>&1 </dev/null); then answer "$ns" "$id" ok locked ""
             else answer "$ns" "$id" refused in-use "something still uses this storage: ${out}"; fi ;;
+    esac
+}
+
+# serve_request <namespace> <request JSON>
+serve_request() {
+    local ns="$1" id verb sealed ds status keys="" key new="" out sealed_used=0
+    id=$(printf '%s' "$2" | jq -r '.data.id // ""'); verb=$(printf '%s' "$2" | jq -r '.data.verb // ""')
+    sealed=$(printf '%s' "$2" | jq -r '.data.sealed // ""')
+    ds=$(dataset "$ns"); status=$(key_status "$ds")
+    if ! [[ "$id" =~ ^[0-9a-f]{32}$ ]]; then answer "$ns" "" refused bad-request "the request has no usable id"; return; fi
+    case "$verb" in
+        create|load|hold|rekey)
+            sealed_used=1
+            if ! keys=$(unseal "$ns" "$id" "$verb" "$sealed"); then
+                # Published again, so that asking again works whatever became of the last one.
+                publish_pair || : > "$KEYS/unpublished"
+                answer "$ns" "$id" refused not-sealed-for-this "the key was sealed for another request or to a public key since replaced: ask again"
+                return
+            fi ;;
+    esac
+    key="${keys%% *}"; [ "$key" = "$keys" ] || new="${keys#* }"
+    case "$verb:$status" in
+        *:unknown) answer "$ns" "$id" refused zfs-failed "zfs does not answer on the node" ;;
+        status:*) answer "$ns" "$id" ok status "" ;;
+        create:missing)
+            if out=$(printf '%s\n%s\n' "$key" "$key" | zfs_ create -o encryption=aes-256-gcm -o keyformat=hex -o keylocation=prompt \
+                    -o mountpoint=none -o canmount=off "$ds" 2>&1); then answer "$ns" "$id" ok created ""
+            else answer "$ns" "$id" refused zfs-failed "${out//$key/<key>}"; fi ;;
+        create:*) answer "$ns" "$id" refused exists "this user has a dataset already" ;;
+        *:missing) answer "$ns" "$id" refused no-dataset "this user has no encrypted storage" ;;
+        *:unencrypted) answer "$ns" "$id" refused unencrypted "the dataset is there and has no key of its own" ;;
+        # A key may be held that this pod has not read yet: neither may pass it by.
+        rekey:*|lock:open) if [ ! -e "$KEYS/seen.$ns" ]; then answer "$ns" "$id" refused cluster-failed "cannot tell yet whether aidc holds this key: try again"; else serve_known "$ns" "$id" "$verb:$status" "$ds" "$key" "$new"; fi ;;
+        load:open) if right_key "$ds" "$key"; then answer "$ns" "$id" ok already-open ""; else answer "$ns" "$id" refused wrong-key "that key does not open this storage"; fi ;;
+        load:locked)
+            if printf '%s\n' "$key" | zfs_ load-key -L prompt "$ds" >/dev/null 2>&1; then answer "$ns" "$id" ok opened ""
+            else answer "$ns" "$id" refused wrong-key "that key does not open this storage"; fi ;;
+        hold:*)
+            if ! right_key "$ds" "$key"; then answer "$ns" "$id" refused wrong-key "that key does not open this storage"
+            elif hold "$ns" "$key"; then answer "$ns" "$id" ok held ""
+            else answer "$ns" "$id" refused cluster-failed "the key could not be kept"; fi ;;
         unhold:*)
             local rc=0
             api DELETE "/api/v1/namespaces/$SYSTEM_NS/secrets/storage-key-$ns" >/dev/null || rc=$?
@@ -208,6 +223,7 @@ open_held() {
 # round: one look at every encrypted user's namespace.
 round() {
     local list ns req path rc
+    [ ! -e "$KEYS/unpublished" ] || publish_pair || return 1
     list=$(api GET "/api/v1/namespaces?labelSelector=aidc%2Frole%3Duser%2Caidc%2Fencrypted%3Dtrue") || return 1
     for ns in $(printf '%s' "$list" | jq -r '.items[].metadata.name'); do
         case "$ns" in "$USER_NS_PREFIX"?*) ;; *) continue ;; esac
@@ -224,7 +240,7 @@ round() {
 
 main() {
     mkdir -p "$KEYS" && chmod 0700 "$KEYS" || exit 1
-    until new_pair; do log "cannot publish the public key; trying again"; sleep "$POLL"; done
+    until [ -s "$KEYS/pair.pem" ] || new_pair || [ -s "$KEYS/pair.pem" ]; do log "cannot make a key pair; trying again"; sleep "$POLL"; done
     log "ready: users' datasets are in $PARENT"
     while :; do
         round || log "the cluster did not answer"

@@ -31,29 +31,44 @@ case "$*" in
     *"get pvc disk"*storageClassName*) cat "$T/diskclass" ;;
     *"get pvc disk"*) cat "$T/diskphase" ;;
     *"get configmap "*) n=$(sed 's/.*get configmap \([^ ]*\).*/\1/' <<<"$*"); f="$T/api/_api_v1_namespaces_${ns}_configmaps_$n"
+        case "$*" in *"get configmap storage-state storage-key "*)
+            for x in state key; do f="$T/api/_api_v1_namespaces_${ns}_configmaps_storage-$x"; [ ! -e "$f" ] || cat "$f"; done | jq -s '{items: .}'; exit 0 ;; esac
         [ -e "$f" ] || exit 0
         case "$*" in *".data.key"*) jq -j .data.key "$f" ;; *) cat "$f" ;; esac ;;
     *"apply "*) doc=$(cat); echo "$doc" >> "$T/applied"
         n=$(printf '%s' "$doc" | jq -r 'select(.kind == "ConfigMap") | .metadata.name' 2>/dev/null) || n=""
         [ -n "$n" ] || exit 0
-        printf '%s' "$doc" > "$T/api/_api_v1_namespaces_${ns}_configmaps_$n"
+        # As the cluster: what an apply does not name of the annotations stays.
+        f="$T/api/_api_v1_namespaces_${ns}_configmaps_$n"; ann=null; [ ! -e "$f" ] || ann=$(jq -c .metadata.annotations "$f")
+        printf '%s' "$doc" | jq --argjson a "$ann" 'if $a then .metadata.annotations = $a else . end' > "$f.new"; mv "$f.new" "$f"
         [ "$n" != storage-request ] || [ -e "$T/pod-gone" ] || bash -c '. "$1"; round' _ "$T/zfs-keys.sh" >> "$T/podlog" 2>&1 ;;
+    *" annotate configmap storage-key "*) a=$(sed 's/.* annotate configmap storage-key \([^ ]*\) .*/\1/' <<<"$*"); f="$T/api/_api_v1_namespaces_${ns}_configmaps_storage-key"
+        case "$a" in *=*) jq --arg k "${a%%=*}" --arg v "${a#*=}" '.metadata.annotations[$k] = $v' "$f" ;; *) jq --arg k "${a%-}" 'del(.metadata.annotations[$k])' "$f" ;; esac > "$f.new" && mv "$f.new" "$f" ;;
     *"get deployments,statefulsets"*) for f in "$T"/w/*; do jq -n --arg n "$(basename "$f")" --argjson r "$(sed -n 1p "$f")" --arg s "$(sed -n 2p "$f")" \
             '{kind: "Deployment", metadata: {name: $n, annotations: (if $s == "" then {} else {"aidc/stopped-for-lock": $s} end)}, spec: {replicas: $r}}'; done | jq -s '{items: .}' ;;
     *" patch deployment "*) n=$(sed 's/.* patch deployment \([^ ]*\) .*/\1/' <<<"$*"); p=$(sed 's/.* -p //' <<<"$*")
         jq -r '.spec.replicas, (.metadata.annotations["aidc/stopped-for-lock"] // "")' <<<"$p" > "$T/w/$n" ;;
+    *"get statefulset -l app=dev "*) printf 'proj\t\tdefault\t2026-12-24T00:00:00Z\n' ;;
+    *"get deployment,statefulset -l aidc/session=proj,"*) echo statefulset.apps/proj-dev ;;
+    *"get pod proj-dev-0"*phase*) printf Pending ;;
     *"wait --for=jsonpath"*disk-init*) echo Bound > "$T/diskphase" ;;
 esac
 exit 0
 STUB
-chmod +x "$SCRATCH/bin/kubectl"; cp "$AIDC_ROOT/storage/zfs-keys.sh" "$SCRATCH/zfs-keys.sh"
+# crontab: the user's, a file.
+cat > "$SCRATCH/bin/crontab" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in -l) [ ! -e "$T/crontab-refuses" ] || { echo "you are not allowed to use this program" >&2; exit 1; }; [ -e "$T/crontab" ] || { echo "no crontab for you" >&2; exit 1; }; cat "$T/crontab" ;; -) cat > "$T/crontab.new" && mv "$T/crontab.new" "$T/crontab" ;; esac
+STUB
+printf '#!/bin/sh\nexit 0\n' > "$SCRATCH/bin/pgrep"
+chmod +x "$SCRATCH/bin/kubectl" "$SCRATCH/bin/crontab" "$SCRATCH/bin/pgrep"; cp "$AIDC_ROOT/storage/zfs-keys.sh" "$SCRATCH/zfs-keys.sh"
 export T="$SCRATCH" HOME="$SCRATCH/home" PATH="$SCRATCH/bin:$PATH" TMPDIR="$SCRATCH"
 # shellcheck source=lib/stub-tools.sh
 . "$SCRIPT_DIR/lib/stub-tools.sh"
 stub_tools "$SCRATCH/bin"
 export AIDC_SYSTEM_NAMESPACE=aidc-system AIDC_USER_NAMESPACE_PREFIX=aidc-u- AIDC_ZFS_PARENT=tank/aidc \
     AIDC_KEYS_DIR="$SCRATCH/keys" AIDC_SA_DIR="$SCRATCH/sa" AIDC_STORAGE_POLL=0 AIDC_STORAGE_WAIT=2
-unset AIDC_HOST_ROOT
+unset AIDC_HOST_ROOT XDG_STATE_HOME AIDC_HOST_HOME
 echo aidc-u-alice > "$SCRATCH/namespaces"
 printf 'kubernetes:\n  user: alice\n  storage_class: shared\n' > "$HOME/.config/aidc/config.yaml"
 printf aidc-u-alice > "$SCRATCH/diskclass"; printf Pending > "$SCRATCH/diskphase"
@@ -139,6 +154,43 @@ st "$P\n" keys replace
 ok "...from there another replacement" "0 yes" "$RC $([ "$(cat "$DS/key")" != "$NEW" ] && echo yes)"
 rm "$DS/loaded"; st "$P\n" unlock; ok "...opens" "0 open" "$RC $(is)"
 
+echo "=== a machine that keeps the key ==="
+FILE="$HOME/.local/state/aidc/storage-keys/aidc-u-alice"
+printf '5 4 * * * mine\n' > "$SCRATCH/crontab"
+# As cron runs it: sh, with nothing of this shell's.
+cron() { tail -n1 "$SCRATCH/crontab" | sed 's/^\* \* \* \* \* //; s|>/dev/null 2>&1.*||' > "$SCRATCH/line"
+    env -i HOME="$HOME" T="$T" TMPDIR="$TMPDIR" AIDC_SYSTEM_NAMESPACE="$AIDC_SYSTEM_NAMESPACE" AIDC_USER_NAMESPACE_PREFIX="$AIDC_USER_NAMESPACE_PREFIX" \
+        AIDC_ZFS_PARENT="$AIDC_ZFS_PARENT" AIDC_KEYS_DIR="$AIDC_KEYS_DIR" AIDC_SA_DIR="$AIDC_SA_DIR" AIDC_STORAGE_POLL=0 AIDC_STORAGE_WAIT=2 /bin/sh "$SCRATCH/line" >/dev/null 2>&1; }
+restart() { rm -f "$DS/loaded"; bash -c '. "$1"; round' _ "$SCRATCH/zfs-keys.sh" >/dev/null 2>&1; }
+st "wrong passphrase\n" keys keep
+ok "not without the passphrase" "1 no" "$RC $([ -e "$FILE" ] && echo yes || echo no)"
+: > "$SCRATCH/crontab-refuses"; st "$P\n" keys keep; rm "$SCRATCH/crontab-refuses"
+ok "a crontab that cannot be read is not written over, and no key is kept" "1 no 5 4 * * * mine" "$RC $([ -e "$FILE" ] && echo yes || echo no) $(cat "$SCRATCH/crontab")"
+st "$P\n" keys keep; st "$P\n" keys keep
+ok "kept, for this user only" "0 $(cat "$DS/key") 600" "$RC $(cat "$FILE") $(stat -c %a "$FILE")"
+ok "one line of cron, beside what was there" "2 mine" "$(grep -c . "$SCRATCH/crontab") $(sed -n '1s/.* //p' "$SCRATCH/crontab")"
+st "" keys; has "it is seen" "machines that keep it: $(hostname | cut -d. -f1 | tr A-Z a-z)" "$OUT"
+restart; ok "after a restart of the server it is locked" locked "$(is)"
+cron; ok "...and the machine opens it" open "$(is)"
+: > "$SCRATCH/argv"; cron
+ok "open, it asks the cluster once and no more" "1" "$(grep -c '^kubectl' "$SCRATCH/argv")"
+st "" lock --yes; cron
+ok "locked by its user, it stays locked" locked "$(is)"
+st "" unlock
+ok "unlocked by hand there, nothing is asked" "0 open" "$RC $(is)"
+restart; cron; ok "...and it sends again" open "$(is)"
+restart; st "" lock; cron
+ok "a lock of what a restart locked is kept too" "0 locked" "$RC $(is)"
+st "" unlock
+st "$P\n" keys replace; restart; cron
+ok "a new key made on this machine is the one it keeps" "0 open" "$RC $(is)"
+printf '%064d\n' 7 > "$FILE"; restart; cron
+ok "one replaced elsewhere is not sent again" "locked no 1" "$(is) $([ -e "$FILE" ] && echo yes || echo no) $(grep -c . "$SCRATCH/crontab")"
+st "" keys; has "...and it says so" "has since been replaced" "$OUT"
+st "$P\n" unlock; st "$P\n" keys keep; st "" keys forget
+ok "forgotten: no key, no line, the other line stays" "0 no 5 4 * * * mine" "$RC $([ -e "$FILE" ] && echo yes || echo no) $(cat "$SCRATCH/crontab")"
+st "" keys; has "...and it is not named" "machines that keep it: none" "$OUT"
+
 echo "=== who has none, and a pod that is gone ==="
 : > "$SCRATCH/pod-gone"; st "" unlock; rm "$SCRATCH/pod-gone"
 ok "no answer is an error" 1 "$RC"
@@ -152,11 +204,16 @@ ok "an encrypted user's: their own classes" "aidc-u-alice aidc-u-alice-session" 
 rm "$DS/loaded"; bash -c '. "$1"; round' _ "$SCRATCH/zfs-keys.sh" >/dev/null 2>&1
 has "locked: refused, with the way out" "aidc storage unlock" "$(settle)"
 ok "...but not to one who only looks" "aidc-u-alice aidc-u-alice-session" "$(settle look)"
+aidc() { "$AIDC_ROOT/scripts/aidc" "$@" --backend kubernetes </dev/null 2>&1; echo "rc=$?"; }
+has "aidc list says it, beside sessions that do not start" "storage on the cluster is locked" "$(aidc list)"
+out=$(aidc restart proj); has "aidc restart does not wait for what cannot start" "nothing changed" "$out"
+has "...and says why" "aidc storage unlock" "$out"
+has "aidc attach says it" "storage on the cluster is locked" "$(aidc attach proj)"
 printf shared > "$SCRATCH/diskclass"
 ok "anyone else's: the config's" "shared shared" "$(settle)"
 
 echo "=== nothing left to read ==="
-found=0; for k in "$REC" "$REC2" "$NEW" "$P" "$P2"; do grep -rqF "$k" "$SCRATCH/argv" "$SCRATCH/api" "$SCRATCH/applied" "$SCRATCH/podlog" "$HOME" && found=1; done
+found=0; for k in "$REC" "$REC2" "$NEW" "$(cat "$DS/key")" "$P" "$P2"; do grep -rqF "$k" "$SCRATCH/argv" "$SCRATCH/api" "$SCRATCH/applied" "$SCRATCH/podlog" "$HOME" && found=1; done
 ok "no key or passphrase in an argument, an object or a log" 0 "$found"
 
 echo "k8s storage user: ${PASS} passed, ${FAIL} failed"

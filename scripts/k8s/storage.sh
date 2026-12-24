@@ -16,6 +16,8 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/k8s/lib.sh"
 # shellcheck source=manifests.sh
 . "$AIDC_SCRIPTS/k8s/manifests.sh"
+# shellcheck source=../lib/encryption.sh
+. "$AIDC_SCRIPTS/lib/encryption.sh"
 
 K8S_STORAGE_KEY=storage-key
 ME="${AIDC_ACT_AS_SWITCH:-}"
@@ -89,6 +91,46 @@ write_wrapped() { # <key, wrapped> [<next, wrapped>]
         metadata: {name: $n, labels: {"app.kubernetes.io/managed-by": "aidc"}}, data: ({key: $k} + (if $x != "" then {next: $x} else {} end))}' \
         | k8s_kubectl -n "$ns" apply --validate=false -f - >/dev/null
 }
+# The key kept on this machine, which sends it when it finds the storage locked (aidc storage keys
+# keep): inside the machine's encrypted folder when there is one, so that a machine whose own disk
+# is locked has nothing to send.
+kept_file() {
+    local d
+    d=$(aidc_storage_dir)
+    printf '%s/storage-keys/%s' "${d:-${XDG_STATE_HOME:-$HOME/.local/state}/aidc}" "$ns"
+}
+kept_key() { # sets KEPT
+    KEPT=""
+    aidc_storage_require 2>/dev/null || return 0
+    KEPT=$(cat "$(kept_file)" 2>/dev/null) || KEPT=""
+    is_key "$KEPT" || KEPT=""
+}
+write_kept() {
+    local f; f=$(kept_file)
+    mkdir -p "${f%/*}" && chmod 700 "${f%/*}" && (umask 077; printf '%s\n' "$1" > "${f}.new") && mv -f "${f}.new" "$f"
+}
+# The line in this user's crontab: cron is on Linux and on a Mac, and runs with nobody logged in.
+quoted() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+cron_set() { # on|off
+    local all bin line="" mark="# aidc-storage-unlock:${ns}"
+    # What is there is written back: a crontab that could not be read must not be taken for none.
+    all=$(crontab -l 2>&1) || case "$all" in *"no crontab"*) all="" ;; *) err "cannot read your crontab: ${all}"; return 1 ;; esac
+    all=$(printf '%s\n' "$all" | awk -v m="$mark" 'substr($0, length($0) - length(m) + 1) != m')
+    if [ "$1" = on ]; then
+        # The installed command by its own name, which an update of aidc keeps.
+        bin=$(command -v aidc 2>/dev/null) || bin=""
+        [ -n "$bin" ] && [ "$bin" -ef "${AIDC_SCRIPTS}/aidc" ] || bin="${AIDC_SCRIPTS}/aidc"
+        case "${bin}${PATH}${KUBECONFIG:-}" in *%*|*$'\n'*) err "cron cannot run a path with % in it"; return 1 ;; esac
+        line="* * * * * PATH=$(quoted "$PATH")${KUBECONFIG:+ KUBECONFIG=$(quoted "$KUBECONFIG")} $(quoted "$bin") storage unlock --kept${ME} >/dev/null 2>&1 ${mark}"
+    fi
+    printf '%s\n' "$all" ${line:+"$line"} | crontab -
+}
+# Machines that keep the key, named on the user's own ConfigMap so that a forgotten one is seen.
+this_machine() { hostname 2>/dev/null | cut -d. -f1 | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9-' | sed 's/^-*//; s/-*$//' | cut -c1-40; }
+note() { k8s_kubectl -n "$ns" annotate configmap "$K8S_STORAGE_KEY" "$@" --overwrite >/dev/null 2>&1; }
+machines() { k8s_get "$ns" configmap "$K8S_STORAGE_KEY" -o json | jq -r '(.metadata.annotations // {}) | keys[] | select(startswith("aidc/machine.")) | ltrimstr("aidc/machine.")' 2>/dev/null || true; }
+LOCKED_BY_HAND=aidc/locked-by-hand
+
 new_passphrase() {
     local a b
     a=$(ask_secret "A passphrase for your storage (12 characters or more)")
@@ -203,15 +245,38 @@ storage_setup() {
     info "your disk is ready"
 }
 
+# send_kept: what cron runs each minute on a machine that keeps the key. Quiet, and only one read
+# of the cluster unless there is something to open. Storage its user locked stays locked.
+send_kept() {
+    local out f
+    kept_key; [ -n "$KEPT" ] || exit 0
+    out=$(k8s_kubectl -n "$ns" get configmap "$K8S_STORAGE_STATE" "$K8S_STORAGE_KEY" --ignore-not-found -o json --request-timeout=20s) || exit 1
+    [ "$(printf '%s' "$out" | jq -r --arg s "$K8S_STORAGE_STATE" --arg h "$LOCKED_BY_HAND" '
+        [(.items[] | select(.metadata.name == $s) | .data.key), (.items[] | .metadata.annotations[$h] // empty)] | join(" ")')" = locked ] || exit 0
+    storage_request load "$KEPT" || exit 1
+    if [ "$R_CODE" = wrong-key ]; then
+        # The key was replaced elsewhere: this one opens nothing, and asking each minute would not help.
+        f=$(kept_file); mv -f "$f" "${f}.refused"; cron_set off
+        die "the key this machine keeps is not the storage's any more: aidc storage keys keep${ME}"
+    fi
+    storage_must "still locked"
+    info "opened with the key this machine keeps"
+}
+
 storage_unlock() {
+    [ "$SEND_KEPT" = 0 ] || { send_kept; return 0; }
     storage_request status || exit 1
     case "$R_KEY" in
         open) info "your storage is already open" ;;
         missing) die "${AIDC_K8S_USER} has no encrypted storage yet: aidc storage setup --cluster${ME}" ;;
         *)
-            open_with_key "still locked"
+            kept_key
+            R_RESULT=""
+            if [ -n "$KEPT" ] && [ "$RECOVERY" = 0 ]; then storage_request load "$KEPT" || exit 1; fi
+            [ "$R_RESULT" = ok ] || open_with_key "still locked"
             info "your storage is open" ;;
     esac
+    note "${LOCKED_BY_HAND}-" || true
     start_all || exit 1
     info "what waited for it starts by itself (aidc list${ME})"
 }
@@ -220,7 +285,9 @@ storage_lock() {
     local a
     storage_request status || exit 1
     case "$R_KEY" in
-        locked) info "your storage is already locked"; return 0 ;;
+        locked)
+            note "${LOCKED_BY_HAND}=yes" || die "could not tell the machines that keep your key to leave it locked"
+            info "your storage is already locked, and stays so until you unlock it"; return 0 ;;
         missing) die "${AIDC_K8S_USER} has no encrypted storage" ;;
     esac
     [ "$R_HELD" != yes ] || die "aidc holds your key and would open it again: aidc storage keys release${ME} first"
@@ -229,19 +296,42 @@ storage_lock() {
         printf 'This stops every session of %s on the cluster, their git container and MCP server, until you unlock.\nWork Claude is in the middle of is cut off. Type yes: ' "$AIDC_K8S_USER" >&2
         read -r a || a=""; [ "$a" = yes ] || die "nothing was stopped"
     fi
+    # First, or a machine that keeps the key would open it again within the minute.
+    note "${LOCKED_BY_HAND}=yes" || die "could not tell the machines that keep your key to leave it locked; nothing was stopped"
     info "stopping what uses it"
     stop_all
-    storage_request lock || { start_all; exit 1; }
-    if [ "$R_RESULT" != ok ]; then start_all || true; die "not locked, and what was stopped is started again: ${R_TEXT}"; fi
+    storage_request lock || { note "${LOCKED_BY_HAND}-" || true; start_all; exit 1; }
+    if [ "$R_RESULT" != ok ]; then note "${LOCKED_BY_HAND}-" || true; start_all || true; die "not locked, and what was stopped is started again: ${R_TEXT}"; fi
     info "locked. aidc storage unlock${ME} opens it and starts everything again"
 }
 
 storage_keys() {
-    local verb="${1:-}" pass wrapped new
+    local verb="${1:-}" pass wrapped new f m
     case "$verb" in
         "")
             storage_request status || exit 1
-            printf 'storage: %s\nkey held by aidc: %s\n' "$R_KEY" "$([ "$R_HELD" = yes ] && echo 'yes: it opens by itself after a restart' || echo 'no: after a restart it waits for you')" ;;
+            printf 'storage: %s\nkey held by aidc: %s\n' "$R_KEY" "$([ "$R_HELD" = yes ] && echo 'yes: it opens by itself after a restart' || echo 'no')"
+            kept_key
+            printf 'this machine: %s\n' "$(if [ -n "$KEPT" ]; then echo 'keeps the key, and opens the storage after a restart'; elif [ -e "$(kept_file).refused" ]; then echo 'kept a key that has since been replaced'; else echo 'does not keep the key'; fi)"
+            m=$(machines | paste -sd' ' -); printf 'machines that keep it: %s\n' "${m:-none}"
+            [ "$R_HELD" = yes ] || [ -n "$m" ] || printf 'after a restart of the server it waits for you: aidc storage unlock%s\n' "$ME" ;;
+        keep)
+            command -v crontab >/dev/null 2>&1 || die "crontab not found on PATH: cron is what sends the key"
+            aidc_storage_require || exit 1
+            open_with_key "the key is not kept"
+            write_kept "$KEY" || die "could not write $(kept_file)"
+            cron_set on || { rm -f "$(kept_file)"; die "could not add the line to your crontab; the key is not kept"; }
+            rm -f "$(kept_file).refused"
+            note "aidc/machine.$(this_machine)=$(date -u +%F)" || true
+            [ "$(uname)" = Darwin ] || pgrep -x 'cron|crond' >/dev/null 2>&1 || err "cron does not seem to be running on this machine: start it, or the key is not sent"
+            info "this machine keeps your key ($(kept_file)) and opens the storage within a minute or two of a restart, while it is on"
+            [ "$(aidc_enc_path "$(dirname "$(kept_file)")" | cut -d' ' -f1)" = yes ] || info "that disk is not shown to be encrypted: whoever has it has the key (aidc storage check)" ;;
+        forget)
+            f=$(kept_file)
+            cron_set off || die "could not take the line out of your crontab"
+            rm -f "$f" "${f}.refused"
+            note "aidc/machine.$(this_machine)-" || true
+            info "this machine no longer keeps your key. One that you cannot reach: aidc storage keys replace${ME} makes its copy useless" ;;
         hold)
             open_with_key "the key is not held"; storage_request hold "$KEY" || exit 1; storage_must "the key is not held"
             info "aidc holds your key, in the cluster's control plane: your storage opens by itself after a restart. An admin of the cluster can read it" ;;
@@ -265,14 +355,16 @@ storage_keys() {
             storage_request rekey "$KEY" "$new" || exit 1
             storage_must "the key is as it was"
             write_wrapped "$wrapped" || die "the storage has the new key, and the old copy is still kept beside it: run aidc storage unlock${ME} as usual"
-            info "your storage has a new key; the old recovery key opens nothing" ;;
-        *) die "aidc storage keys: hold, release, passphrase or replace (got: ${verb})" ;;
+            kept_key; [ -z "$KEPT" ] || write_kept "$new" || err "this machine still keeps the old key: aidc storage keys keep${ME}"
+            for m in $(machines); do [ "$m" = "$(this_machine)" ] || note "aidc/machine.${m}-" || true; done
+            info "your storage has a new key; the old recovery key opens nothing. On each other machine that kept the old one: aidc storage keys keep${ME}" ;;
+        *) die "aidc storage keys: keep, forget, hold, release, passphrase or replace (got: ${verb})" ;;
     esac
 }
 
 VERB="${1:?a verb}"; shift
-RECOVERY=0 YES=0 REST=()
-for a in "$@"; do case "$a" in --recovery) RECOVERY=1 ;; --yes) YES=1 ;; --cluster) ;; -*) die "aidc storage ${VERB}: unknown option ${a}" ;; *) REST+=("$a") ;; esac; done
+RECOVERY=0 YES=0 SEND_KEPT=0 REST=()
+for a in "$@"; do case "$a" in --recovery) RECOVERY=1 ;; --yes) YES=1 ;; --kept) SEND_KEPT=1 ;; --cluster) ;; -*) die "aidc storage ${VERB}: unknown option ${a}" ;; *) REST+=("$a") ;; esac; done
 command -v openssl >/dev/null 2>&1 || die "openssl not found on PATH"
 k8s_require || exit 1
 ns=$(k8s_user_ns "$AIDC_K8S_USER")

@@ -56,6 +56,7 @@ k8s_is_git_session "$NAME" \
     && die "git is your git agent (the git container), not a session: aidc upgrade git is scripts/part-upgrade.sh"
 ns=$(k8s_user_ns "$AIDC_K8S_USER")
 k8s_require_session "$ns" "$NAME"
+k8s_settle_storage "$ns" || die "nothing changed"
 # A tainted session gets nothing new (SEC-06): it is looked at, then killed. Not knowing is never
 # clean (k8s_session_taint).
 taint=$(k8s_session_taint "$ns" "$NAME")

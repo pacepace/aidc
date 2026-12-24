@@ -14,7 +14,8 @@ title: encrypted storage per user on a self-run cluster
 - Chunk 02 (`aidc user add --encrypted`, `scripts/k8s/storage.sh`, `k8s_settle_storage`): two storage
   classes per user on their dataset, an admission policy that refuses any other, and the user's key
   made on their machine.
-- Of chunk 03: `aidc storage unlock`, `lock` and `keys`.
+- Chunk 03: `aidc storage unlock`, `lock` and `keys`; `keys keep` has a machine send the key from cron;
+  commands that would wait for a locked session say so.
 
 ## Consumer note
 

@@ -53,8 +53,9 @@ machine and says to run it there: one machine cannot see another's disks.
 - One user's locked storage holds up nobody else's.
 - *Ruled,* for a self-run cluster: a list of machines supplies the key; with no list, or none that
   answers, it waits for the passphrase.
-- *Proposed:* a listed machine **sends** the key when it sees the storage locked; the server does not
-  fetch it. So no machine opens a port, and the server holds nothing that could fetch the key.
+- *Built:* a listed machine (`aidc storage keys keep` on it) **sends** the key when it sees the
+  storage locked, looking each minute from the user's crontab; the server does not fetch it. Storage
+  its user locked by hand is left locked. So no machine opens a port, and the server holds nothing that could fetch the key.
 - *Proposed:* the real key is random. The server keeps one copy of it, encrypted with the user's
   passphrase, so a passphrase can be changed without re-encrypting (on AWS this copy stays with the
   user, and the secret goes to KMS). A key aidc holds is kept off the

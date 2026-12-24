@@ -22,7 +22,7 @@ aidc storage setup [<folder>]
 aidc storage move [--yes]
 aidc storage setup --cluster
 aidc storage unlock [--recovery] | lock [--yes]
-aidc storage keys [hold|release|passphrase|replace] [--recovery]
+aidc storage keys [keep|forget|hold|release|passphrase|replace] [--recovery]
 
 On this machine:
 
@@ -60,8 +60,10 @@ unlock: opens it, after a restart of the server or a lock, and starts what a loc
 
 lock: stops all your sessions there, your git container and MCP server, and closes it.
 
-keys: says whether aidc holds your key. hold: it does from now on, and your storage opens by itself
-after a restart (an admin of the cluster can then read it at any time). release: it stops.
+keys: says who has your key. keep: this machine does from now on, and sends it by itself, from your
+crontab, when it finds the storage locked after a restart; forget: it stops. hold: aidc does, on
+the cluster itself, and your storage opens with no machine of yours on (an admin of the cluster can
+then read the key at any time); release: it stops. With neither, it waits for you.
 passphrase: changes it. replace: a new key and recovery key, when one may have been seen.
 
 Exits 0 when every place seen from here is encrypted, 1 when one is not or cannot be told.

@@ -33,6 +33,7 @@ k8s_is_git_session "$NAME" \
     && die "git is your git agent (the git container), not a session aidc restart manages: aidc git start and stop turn it on and off, aidc upgrade git moves it to this version"
 ns=$(k8s_user_ns "$AIDC_K8S_USER")
 k8s_require_session "$ns" "$NAME"
+k8s_settle_storage "$ns" || die "nothing changed"
 # The old pod's uid tells the new pod from it (the old one keeps its name and its ready line
 # while it terminates): a read that fails stops here, before anything changes.
 old=$(k8s_dev_pod_uid "$ns" "$NAME") \

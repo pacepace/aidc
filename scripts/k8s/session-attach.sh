@@ -20,6 +20,7 @@ pod="${NAME}-dev-0"
 k8s_require_session "$ns" "$NAME"
 phase=$(k8s_kubectl -n "$ns" get pod "$pod" -o jsonpath='{.status.phase}') \
     || die "cannot read session '${NAME}': the cluster did not answer"
+[ "$phase" = "Running" ] || k8s_settle_storage "$ns" || exit 1
 [ "$phase" = "Running" ] || die "session '${NAME}' has no running dev pod (it is ${phase:-not there yet})"
 # kubectl exec has no --user; sudo -u gives tmux the session user's socket, as `docker exec -u`.
 k8s_kubectl -n "$ns" exec -it "$pod" -c dev -- sudo -u vscode -H env TERM="${TERM:-xterm-256color}" "${AIDC_ATTACH_CMD[@]}" "$ATTACH_MODE" "aidc attach ${NAME}${AIDC_ATTACH_BACKEND:-}"

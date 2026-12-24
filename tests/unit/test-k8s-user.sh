@@ -486,6 +486,10 @@ assert_has "...its dataset first" "aidc-zfs-keys remove alice" "$(sed '/delete s
 out=$(K_PVS="$PVS" K_OWN=alice K_DATASET_BUSY=1 K_USERS_LEFT=namespace/aidc-u-bob remove alice --yes)
 assert_has "...one that cannot be removed is said" "encrypted storage is still there" "$out"
 assert_eq "...and its classes stay, so that it is found again" 0 "$(grep -c 'delete storageclass' "$K_LOG")"
+out=$(K_PVS="$PVS" K_OWN=alice K_DATASET_BUSY=1 remove alice --yes)
+assert_eq "...nor, for the last user, the pod that running it again needs" 0 "$(grep -c 'delete deployment storage' "$K_LOG")"
+out=$(K_PVS="$PVS" K_OWN=alice remove alice --yes)
+assert_has "...which goes once it is removed" "delete deployment storage" "$(cat "$K_LOG")"
 out=$(K_NO_NS=1 remove alice --yes)
 assert_has "nothing left: says so" "nothing of alice is in the cluster" "$out"
 

@@ -185,6 +185,8 @@ case "$*" in
     *"delete pod demo-dev-0"*) [ "${K_NEVER_BACK:-}" = 1 ] || printf 'new' > "$K_UID_FILE" ;;
     *"exec pod/demo-proxy-abc -c refresher -- /usr/local/bin/refresh.sh"*) echo "refreshed: 9 entries from urlhaus=4 hagezi=5 additions=0 (took 1s)" ;;
     *"exec -i demo-dev-0 -c dev -- sudo -u vscode -H env HOME=/home/vscode sh -c"*) : ;;
+    # the session's names: read to the end, as the real one does, or whoever writes them fails
+    *"exec -i "*" -c names -- sh -c"*) cat > /dev/null ;;
     *"get pod demo-dev-0 -o jsonpath={.status.phase}"*) printf 'Running' ;;
     *"get pod -l"*"app=proxy"*) echo "pod/demo-proxy-abc" ;;
     *"exec pod/demo-proxy-abc -c policy -- sh -c"*"/var/state/frozen"*)

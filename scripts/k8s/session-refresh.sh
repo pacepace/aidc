@@ -18,6 +18,6 @@ ns=$(k8s_user_ns "$AIDC_K8S_USER")
 k8s_require_session "$ns" "$NAME"
 proxy=$(k8s_kubectl -n "$ns" get pod -l "aidc/session=${NAME},app=proxy" -o name --request-timeout=10s </dev/null) \
     || die "cannot find ${NAME}'s proxy pod: the cluster did not answer"
-proxy=$(printf '%s\n' "$proxy" | head -n1)
+proxy="${proxy%%$'\n'*}"
 [ -n "$proxy" ] || die "session ${NAME} has no proxy pod running"
 k8s_kubectl -n "$ns" exec "$proxy" -c refresher -- /usr/local/bin/refresh.sh </dev/null

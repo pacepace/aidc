@@ -23,6 +23,10 @@ Each release also has full notes on the [GitHub releases page](https://github.co
   it stops their work, copies, compares and starts it again, and keeps the originals until
   `--delete-old`. Their sessions' temporary files and inner Docker are on it too, so
   `require_encryption` accepts the cluster. Build the new image first: `aidc k8s build`.
+- **Work as another aidc user of the cluster.** `--user <name>` on a command, or `aidc user use <name>` for
+  the ones after it, is about that user's sessions, repos, git, Claude accounts and MCP server, and
+  says so. Their settings are kept on the cluster for everyone who works as them (`aidc config
+  global edit --user <name>`).
 - **`git.orchestrator_approve: false`** keeps git approvals to people: an approval or denial an
   orchestrator sends through the MCP server is refused (`git_approvals_off`), and `aidc git
   approve|deny` works as before. Unset, an orchestrator may, as until now. `aidc git start` applies
@@ -52,7 +56,13 @@ Each release also has full notes on the [GitHub releases page](https://github.co
   never did, and `gh` in the session timed out. Up to 8 MiB now comes back whole, and a longer one is
   an error. `aidc rebuild` or `aidc k8s build`, then `aidc git start`.
 - A queued prompt that went in just as the MCP server stopped was pasted again when it started.
+- `aidc mcp start` and `aidc create` could stop without a word on a busy machine, and a repo's
+  `require_encryption` could then be read as not set.
 ### Changed
+- **`aidc attach` and `aidc git attach` no longer disconnect whoever is connected.** They stop and exit
+  3, and say how long ago the other terminal was used: `--take-over` does what they did before,
+  `--share` joins, and `--watch` only looks.
+- `aidc k8s build` also moves the storage pod onto the version it built.
 - **A reply with the same words as an earlier one is delivered when it answers another prompt.** It
   used to be dropped, so a second "Done." never arrived. A reply read again (a restart, a rewound
   transcript) is still delivered once.

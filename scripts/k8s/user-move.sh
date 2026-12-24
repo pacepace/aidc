@@ -85,12 +85,7 @@ fi
 
 enc=$(k8s_kubectl get namespace "$ns" --ignore-not-found -o 'jsonpath={.metadata.labels.aidc/encrypted}' --request-timeout=10s) || die "the cluster did not answer; nothing done"
 [ -n "$enc" ] || die "${USER_NAME} has no encrypted storage: aidc user add ${USER_NAME} --encrypted first"
-state=$(k8s_get "$ns" configmap "$K8S_STORAGE_STATE" -o 'jsonpath={.data.key}') || die "the cluster did not answer; nothing done"
-case "$state" in
-    open) ;;
-    locked) die "${USER_NAME}'s storage is locked: they run aidc storage unlock, then this again" ;;
-    *) die "${USER_NAME} has not made their key yet: they run aidc storage setup --cluster, then this again" ;;
-esac
+k8s_storage_open "$ns" || die "nothing done: ${USER_NAME} does that first"
 for verb in "patch persistentvolumes" "patch namespaces"; do
     # shellcheck disable=SC2086  # a verb and a resource
     k8s_kubectl auth can-i $verb >/dev/null 2>&1 || die "this needs a cluster admin's credentials (kubernetes.kubeconfig): not allowed to ${verb}"
@@ -164,13 +159,13 @@ if [ -n "$CLAIMS" ]; then
     done <<<"$moving"
 fi
 
-info "stopping what uses them"
-k8s_stop_workloads "$ns" "$STOPPED"
 STAGE=copy
+exec 4>&2
 # shellcheck disable=SC2329  # run by the trap
 ended() {
     local rc=$?
     trap - EXIT
+    exec 2>&4   # interrupted in a call whose messages go nowhere, this one's must not
     [ "$rc" != 0 ] || return 0
     if [ "$STAGE" = copy ]; then
         k8s_kubectl -n "$ns" delete pod storage-move --ignore-not-found --wait=false >/dev/null 2>&1 || true
@@ -179,8 +174,10 @@ ended() {
     else err "the move is not finished and ${USER_NAME}'s work stays stopped; nothing is lost: run aidc user move ${USER_NAME} again"; fi
     exit "$rc"
 }
-trap ended EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 [ -z "$half" ] || STAGE=swap
+trap ended EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
+info "stopping what uses them"
+k8s_stop_workloads "$ns" "$STOPPED"
 k8s_kubectl -n "$ns" delete pod storage-move --ignore-not-found --wait=true >/dev/null 2>&1 || true
 left=$(k8s_kubectl -n "$ns" get pods -o json --request-timeout=20s | jq -r '[.items[] | select(.status.phase != "Succeeded" and .status.phase != "Failed") | .metadata.name] | join(" ")') \
     || die "the cluster did not answer"
@@ -287,5 +284,5 @@ k8s_kubectl label namespace "$ns" aidc/encrypted=true --overwrite >/dev/null || 
 k8s_start_workloads "$ns" "$STOPPED" || die "all is moved; not everything could be started: run this again"
 trap - EXIT
 info "${USER_NAME}'s storage on the cluster is encrypted, and what was stopped is starting (aidc list)"
-old=$(pv_json | jq -r --arg f "$FROM" --arg ns "$ns" '[.items[] | select(.metadata.labels[$f] == $ns)] | length') || old=0
-[ "$old" = 0 ] || info "their ${old} old volumes are still there, unencrypted: once all is well, aidc user move ${USER_NAME} --delete-old"
+old=$(pv_json | jq -r --arg f "$FROM" --arg ns "$ns" '[.items[] | select(.metadata.labels[$f] == $ns)] | length') || old=""
+[ "$old" = 0 ] || info "their ${old:+${old} }old volumes are still there, unencrypted: once all is well, aidc user move ${USER_NAME} --delete-old"

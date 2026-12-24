@@ -89,6 +89,8 @@ case "$*" in
         fi ;;
     *"get runtimeclass"*"-o json"*)
         echo '{"handler":"sysbox-runc","scheduling":{"nodeSelector":{"kubernetes.io/hostname":"n1"}}}' ;;
+    *"get deployment storage"*) [ -z "${K_STORAGE:-}" ] || jq -n --arg i "$K_STORAGE" '{spec: {template: {spec: {nodeSelector: {n: "s1"},
+        containers: [{image: $i, env: [{name: "AIDC_ZFS_PARENT", value: "tank/aidc"}]}]}}}}' ;;
     *"get deployment registry"*)
         [ -n "${K_REGISTRY_READY-1}" ] || { echo 'not found' >&2; exit 1; }
         printf '%s' "${K_REGISTRY_READY-1}" ;;
@@ -297,7 +299,19 @@ assert_has "--backend docker still rebuilds the Docker images (this test's docke
 assert_not_has "...not the cluster's" "aidc k8s build" "$out"
 cp "$SCRATCH/config.bak" "$HOME/.config/aidc/config.yaml"
 
-echo "=== failure paths ==="
+echo "=== the storage pod is moved onto what was built ==="
+: > "$K_LOG"; : > "$K_APPLIED"
+"$AIDC_ROOT/scripts/aidc" k8s build --only storage >/dev/null 2>&1 </dev/null
+assert_not_has "a cluster without one gets none" "deployment/storage" "$(cat "$K_LOG")"
+out=$(K_STORAGE=reg/aidc/storage:v1 "$AIDC_ROOT/scripts/aidc" k8s build --only storage 2>&1 </dev/null); rc=$?
+assert_eq "one that is there is given the new image, on its node and pool" "0 localhost:5050/aidc/storage:${VERSION_TAG} s1 tank/aidc" \
+    "$rc $(dep '.spec.template.spec | select(.serviceAccountName == "aidc-storage" or .containers[0].name == "storage") | .containers[0].image + " " + .nodeSelector.n + " " + (.containers[0].env[] | select(.name == "AIDC_ZFS_PARENT") | .value)' | tr -d '"')"
+assert_has "...also under the same tag" "rollout restart deployment/storage" "$(cat "$K_LOG")"
+: > "$K_LOG"
+K_STORAGE=reg/aidc/storage:v1 "$AIDC_ROOT/scripts/aidc" k8s build --only audit --force >/dev/null 2>&1 </dev/null
+assert_not_has "a build of another image leaves it alone" "deployment/storage" "$(cat "$K_LOG")"
+
+echo "=== failure paths ===" 
 : > "$K_LOG"
 out=$(K_BUILD_FAIL=1 "$AIDC_ROOT/scripts/aidc" k8s build --force --only audit 2>&1 </dev/null); rc=$?
 assert_eq "a failed build exits 1" "1" "$rc"

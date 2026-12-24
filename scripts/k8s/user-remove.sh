@@ -109,11 +109,12 @@ while IFS=$'\t' read -r pv _; do
     fi
 done <<<"$pvs"
 
+own_left="$own_class"
 if [ -n "$own_class" ] && [ "$rc" = 0 ]; then
     # Once the volumes are gone: the pod refuses a dataset that still has one. The classes last, so
     # that running this again finds what is left.
     if k8s_kubectl -n "$(k8s_system_ns)" exec deployment/storage -- /usr/local/bin/aidc-zfs-keys remove "$USER_NAME" </dev/null >&2; then
-        k8s_kubectl delete storageclass "$(k8s_user_storage_class "$USER_NAME")" "$(k8s_user_session_class "$USER_NAME")" --ignore-not-found >&2 || rc=1
+        k8s_kubectl delete storageclass "$(k8s_user_storage_class "$USER_NAME")" "$(k8s_user_session_class "$USER_NAME")" --ignore-not-found >&2 && own_left="" || rc=1
     else err "${USER_NAME}'s encrypted storage is still there (see above)"; rc=1; fi
 fi
 
@@ -134,8 +135,11 @@ case "$left" in
         # shellcheck disable=SC2046  # one policy name per word
         k8s_kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy "$(k8s_user_volume_policy)" \
             $(k8s_user_object_policies) "$(k8s_storage_guard)" --ignore-not-found >/dev/null 2>&1 || true
-        k8s_kubectl -n "$(k8s_system_ns)" delete deployment storage --ignore-not-found >&2 || rc=1
-        k8s_kubectl delete clusterrolebinding,clusterrole "${AIDC_K8S_PREFIX}-storage" --ignore-not-found >&2 || rc=1 ;;
+        # Running this again needs the storage pod while there is encrypted storage left to delete.
+        if [ -z "$own_left" ]; then
+            k8s_kubectl -n "$(k8s_system_ns)" delete deployment storage --ignore-not-found >&2 || rc=1
+            k8s_kubectl delete clusterrolebinding,clusterrole "${AIDC_K8S_PREFIX}-storage" --ignore-not-found >&2 || rc=1
+        fi ;;
     "?") info "could not list the remaining users: the shared ClusterRoles stay" ;;
 esac
 

@@ -2,7 +2,7 @@
 
 **What this covers.** The end-to-end threat model: what aidc protects against, how each defense works, and the **taint mechanism** that turns "the proxy saw something bad" into "this container is dead, throw it away." This doc is the place to look when asking "is X safe?" or "what happens when Y goes wrong?"
 
-**Requirements implemented:** SEC-01 through SEC-11, and the deliberate holes of NET-13 and NET-15. Cross-references most other design docs.
+**Requirements implemented:** SEC-01 through SEC-12, and the deliberate holes of NET-13 and NET-15. Cross-references most other design docs.
 
 ---
 
@@ -291,6 +291,40 @@ A cluster user's Claude accounts are held by their account broker, one pod in th
 What it does not: the broker mounts every session's Claude config dir, so whoever controls the
 broker's pod (a compromised Claude Code release, say) can read every session's Claude state and
 every account's login. That is the same trust a laptop gives the Claude Code it runs.
+
+### Encrypted storage on a cluster: the storage pod and the keys (SEC-12)
+
+`aidc user add <name> --encrypted` starts one long-running pod in aidc's own namespace, on the node that
+has the disks. It is **privileged and sees the node's whole file system**, because opening a ZFS dataset
+is the node's own `zfs` talking to the node's kernel. Whoever takes it over has root on that node, and
+every key aidc holds. It is there only once a user is encrypted, and goes with the last one.
+
+What limits it:
+
+- Nothing connects to it: a NetworkPolicy admits no traffic. It reads requests from the Kubernetes API.
+- A request is a ConfigMap in the asking user's namespace, and the namespace alone says whose dataset it is
+  about. A user cannot name another's.
+- A key is sealed to the pod's public key together with the namespace, the request's id and its verb, so a
+  copy of it serves nothing else. That pair is made in the pod's memory and replaced after every use.
+  Users read the public key from aidc's namespace, which none of them can write.
+- No key reaches an argument, a log or a disk of the node.
+- Its cluster rights are: list namespaces; in its own, the public key and the held keys; in an encrypted
+  user's, that request and its answer.
+
+Who can read a user's data:
+
+| | storage locked | storage open |
+|---|---|---|
+| someone with the disk or a copy of it | no | no |
+| an admin of the cluster, or root on the node | no, unless aidc holds the key | yes |
+| another user's session | no | no |
+
+`aidc storage keys hold` puts the key in a Secret in aidc's namespace: an admin can read it at any time, as can
+whoever has the control plane's disk or its backups. `aidc storage keys keep` puts it in a file on the
+user's own machine (mode 0600, inside that machine's encrypted folder when it has one), and `aidc
+storage keys replace` makes such a copy useless. What a session installs outside its folders, the
+addresses it asks for and what its containers print stay on the node's own disk
+(`docs/design-14-encrypted-storage.md`).
 
 ### One Claude history across the cluster and your machines (K8S-18)
 

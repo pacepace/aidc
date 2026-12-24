@@ -573,7 +573,9 @@ assert_eq "the request log is trimmed to its last 2000 lines once it passes 1 Mi
     "$([ "$(wc -l < "$REQ/work/requests.log")" -le 2000 ] && [ "$(stat -c %s "$REQ/work/requests.log")" -lt 300000 ] && echo yes || echo no)"
 jq '.state = "running"' "$REQ/results/$fresh.json" > "$S/r.json" && cp "$S/r.json" "$REQ/results/$fresh.json"
 reset_calls
-timeout 4 bash "$GR" watch >/dev/null 2>&1
+bash "$GR" watch >/dev/null 2>&1 & W=$!
+for _ in $(seq 300); do [ "$(jq -r .state "$REQ/results/$fresh.json" 2>/dev/null)" != running ] && break; sleep 0.1; done
+sleep 1; kill "$W" 2>/dev/null; wait "$W" 2>/dev/null
 assert_eq "a request left running when the watcher stopped is failed as interrupted, not run again" \
     "failed|interrupted (the git container restarted); ask again|" \
     "$(state "$fresh")|$(jq -r .message "$REQ/results/$fresh.json")|$(calls)"
@@ -777,14 +779,18 @@ echo "=== GitHub issues through the git container (GIT-07): gh api and gh issue 
 # requests the holder checks and runs at once, in every mode (owner ruling 2026-11-26, Q-G1).
 # watching N: the watcher takes requests for N passes, in the background, as gitctl-main runs it.
 watching() { ( for _ in $(seq "${1:-8}"); do bash "$GR" once >/dev/null 2>&1; sleep 0.5; done ) & }
-issue_gh() { watching "${W_PASSES:-8}"; OUT=$(AIDC_GH_WAIT=15 bash "$GH" "$@" 2>"$S/gh.err"); RC=$?; ERR=$(cat "$S/gh.err"); wait; }
+# issue_gh: takes requests until gh has its answer, however busy the machine is.
+issue_gh() {
+    rm -f "$S/answered"; ( until [ -e "$S/answered" ]; do bash "$GR" once >/dev/null 2>&1; sleep 0.2; done ) &
+    OUT=$(AIDC_GH_WAIT=60 bash "$GH" "$@" 2>"$S/gh.err"); RC=$?; ERR=$(cat "$S/gh.err"); : > "$S/answered"; wait
+}
 reset_calls
 issue_gh api repos/o/r/issues/12
 assert_eq "gh api reads an issue at once, in ask mode: GitHub's answer, exit 0" "0|12" "$RC|$(printf '%s' "$OUT" | jq -r .number)"
 assert_has "the holder ran gitctl api for it" "api GET repos/o/r/issues/12 --asked-by" "$(calls)"
 # One argument of a program is at most 128 KiB on Linux: an answer longer than that is not one.
 issue_gh api 'repos/o/r/issues?per_page=100'
-assert_eq "an answer of half a megabyte comes back whole" "0|100|5000" "$RC|$(printf '%s' "$OUT" | jq -r 'length, (.[99].body | length)' 2>/dev/null | paste -sd'|' -)"
+assert_eq "an answer of half a megabyte comes back whole" "0|100|5000" "$RC|$(printf '%s' "$OUT" | jq -r 'length, (.[99].body | length)' 2>/dev/null | paste -sd'|' -)$([ "$RC" = 0 ] || printf '%s' "$ERR")"
 issue_gh api 'repos/o/r/issues?per_page=99'
 assert_eq "one too long to hand back is an error, never cut short" "1 yes" "$RC $(case "$ERR" in *"smaller per_page"*) echo yes ;; *) printf '%s' "$ERR" | head -c 200 ;; esac)"
 issue_gh api repos/o/r/issues --method POST --input - <<<'{"title":"New","body":"Text.","labels":["bug"]}'

@@ -332,6 +332,8 @@ async def test_a_server_that_stopped_during_the_removal_still_knows(world):
 
 async def test_a_caller_that_goes_away_leaves_a_whole_removal(world, monkeypatch):
     started = asyncio.Event()
+    events: list[dict] = []
+    monkeypatch.setattr(edg.audit, "log_event", lambda event, **kw: events.append(kw))
 
     async def slow(container, name):
         started.set()
@@ -344,6 +346,8 @@ async def test_a_caller_that_goes_away_leaves_a_whole_removal(world, monkeypatch
     with pytest.raises(asyncio.CancelledError):
         await call
     assert (await _end())["data"]["status"] == "already_ended"
+    # the removal is in the audit log though nobody was there for its answer
+    assert [e["ok"] for e in events if e["tool"] == "session_end"] == [True, True]
 
 
 async def test_nothing_more_is_sent_to_a_session_that_has_ended(world):

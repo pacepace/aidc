@@ -5,6 +5,7 @@
 # read. Exits 0 when every copy is the same.
 set -euo pipefail
 export LC_ALL=C
+if [ -d /dev/shm ]; then export TMPDIR=/dev/shm; fi   # what sort sets aside holds file names: never on the node's disk
 
 # contents <folder>: a line for each thing in it: kind, mode, owner, time, size, link and content.
 # A folder's size and link count are the file system's own business; a socket is nobody's data.
@@ -12,14 +13,18 @@ contents() (
     cd "$1"
     find . ! -type s -printf '%p\0%y %m %U %G %T@ %l\0' | tr '\n\0' ' \n' | paste - - | sort
     find . -type f -printf '%p\0%s %n\0' | tr '\n\0' ' \n' | paste - - | sort
-    find . -type f -print0 | sort -z | xargs -0 -r -P 4 -n 64 sha256sum -z | tr '\n\0' ' \n' | sort -k2
+    if [ ${#ACLS[@]} != 0 ] && command -v getfacl >/dev/null 2>&1; then find . ! -type l -print0 | sort -z | xargs -0 -r getfacl -s -n; fi
+    find . -type f -print0 | sort -z | xargs -0 -r sha256sum -z | tr '\n\0' ' \n' | sort -k2
 )
 
 copy_one() {
     local old="$1" new="$2" a b
     find "$new/" -mindepth 1 -delete
-    tar -C "$old" --format=posix --xattrs --xattrs-include='*' --acls --numeric-owner --sparse --warning=no-file-ignored -cf - . \
-        | tar -C "$new" --xattrs --xattrs-include='*' --acls --numeric-owner --same-permissions --delay-directory-restore -xf -
+    # Asked for only where there are any: on a disk without them tar says so for every single file.
+    ACLS=()
+    if ! command -v getfacl >/dev/null 2>&1 || [ -n "$(getfacl -R -p -s "$old" 2>/dev/null | head -c 1)" ]; then ACLS=(--acls); fi
+    tar -C "$old" --format=posix --xattrs --xattrs-include='*' ${ACLS[@]+"${ACLS[@]}"} --numeric-owner --sparse --warning=no-file-ignored -cf - . \
+        | tar -C "$new" --xattrs --xattrs-include='*' ${ACLS[@]+"${ACLS[@]}"} --numeric-owner --same-permissions --delay-directory-restore -xf -
     a=$(contents "$old" | sha256sum) && b=$(contents "$new" | sha256sum) || return 1
     [ "$a" = "$b" ] || { echo "not the same:" >&2; diff <(contents "$old") <(contents "$new") | head -20 >&2; return 1; }
 }

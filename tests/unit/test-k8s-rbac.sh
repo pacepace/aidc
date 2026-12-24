@@ -144,7 +144,7 @@ DECLARED = {
     # the one pod of k8s_render_user that binds the disk.
     ("k8s/storage.sh", 'data: {id: $id, verb: $verb, sealed: $sealed}'): [("configmaps", "get"), ("configmaps", "create"), ("configmaps", "patch")],
     ("k8s/storage.sh", 'data: ({key: $k}'): [("configmaps", "get"), ("configmaps", "create"), ("configmaps", "patch")],
-    ("k8s/storage.sh", 'patch "$kind" "$name"'): [("deployments", "get"), ("deployments", "patch"), ("statefulsets", "get"), ("statefulsets", "patch")],
+    ("k8s/lib.sh", 'patch "$kind" "$name"'): [("deployments", "get"), ("deployments", "patch"), ("statefulsets", "get"), ("statefulsets", "patch")],
     ("k8s/storage.sh", 'k8s_render_user "$AIDC_K8S_USER"'): [("pods", "get"), ("pods", "create")],
     ("k8s/session-kill.sh", 'annotate "$audit"'): [("persistentvolumeclaims", "get"), ("persistentvolumeclaims", "patch")],
     ("k8s/session-logs.sh", 'logs ${FOLLOW[@]+"${FOLLOW[@]}"} "$target"'): [("pods", "get"), ("pods/log", "get")],

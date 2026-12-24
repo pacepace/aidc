@@ -48,9 +48,12 @@ def show(o):
     if out == "json": print(json.dumps(o))
     elif out == "name": print("x/" + o["metadata"]["name"])
     elif out.startswith("jsonpath="):
-        cur = o
-        for part in re.findall(r"[^.{}\\]+", out[len("jsonpath="):]): cur = (cur or {}).get(part) if isinstance(cur, dict) else None
-        if cur is not None: sys.stdout.write(str(cur))
+        said = []
+        for path in re.findall(r"\{([^}]*)\}", out):
+            cur = o
+            for part in re.findall(r"[^.\\]+", path): cur = cur.get(part) if isinstance(cur, dict) else None
+            said.append("" if cur is None else str(cur))
+        sys.stdout.write(" ".join(said))
     else: print(o["metadata"]["name"])
 def drop_volume_if_free(name):
     v = db["pv"].get(name)
@@ -127,6 +130,7 @@ elif verb == "create":
         db["podlog"] = r.stdout + r.stderr; doc["status"] = {"phase": "Failed" if r.returncode or os.path.exists(f"{T}/copy-fails") else "Succeeded"}
         db["pod"][name] = doc; save()
 elif verb == "wait":
+    if os.environ.get("TERM_AT_STOP") and kind == "pod": os.killpg(os.getpgid(0), signal.SIGTERM)
     if kind == "pvc" and db["pvc"].get(names[0], {}).get("status", {}).get("phase") != "Bound": die("timed out")
     if kind == "pv" and names[0] in db["pv"]: die("timed out")
 else: die(f"fake kubectl: not known here: {args}")

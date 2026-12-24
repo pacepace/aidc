@@ -99,6 +99,11 @@ has "...and says so" "[aidc] as team" "$out"
 aidc status demo --user bob >/dev/null
 hasnt "--user wins over it" "aidc-u-team" "$(cat "$K_LOG")"
 out=$(aidc status demo --user alice); hasnt "...your own name too" "aidc-u-team" "$(cat "$K_LOG")"
+for c in "lock --yes" unlock keys "setup --cluster"; do
+    # shellcheck disable=SC2086  # a verb and its switch
+    out=$(aidc storage $c); has "aidc storage ${c} is about the kept user's, and says so" "[aidc] as team" "$out"
+done
+out=$(aidc storage check); hasnt "this machine's own storage is not" "aidc] as" "$out"
 out=$(aidc list --backend docker); hasnt "nothing of it on Docker" "aidc] as" "$out"
 hasnt "...no cluster call either" "aidc-settings" "$(cat "$K_LOG")"
 aidc user use --own >/dev/null; aidc status demo >/dev/null

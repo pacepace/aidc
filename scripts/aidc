@@ -272,17 +272,19 @@ fi
 
 storage_gate "$BACKEND" "$SUBCOMMAND" "$@" || exit 1
 
+# Said for every command that acts as someone else, but one that turns out to be about Docker.
 case "${BACKEND}/${SUBCOMMAND}" in
-    kubernetes/*|/config|/audit) say_act_as ;;
-    *) if [ "${LIST_BOTH:-0}${STATUS_BOTH:-0}" != 00 ]; then say_act_as
-       else case "$SUBCOMMAND" in git|repo|mcp|claude)
-           [ "$(AIDC_BACKEND_FLAG="$BACKEND" aidc_default_backend 2>/dev/null)" != kubernetes ] || say_act_as ;; esac; fi ;;
+    docker/*) ;;
+    /list|/status) [ "${LIST_BOTH:-0}${STATUS_BOTH:-0}" = 00 ] || say_act_as ;;
+    /git|/repo|/mcp|/claude) [ "$(AIDC_BACKEND_FLAG="$BACKEND" aidc_default_backend 2>/dev/null)" != kubernetes ] || say_act_as ;;
+    *) say_act_as ;;
 esac
 
 # Every command warns when the kept audit trails total more than 100 MB (K8S-26), without
 # slowing it: on Docker one du of the audit dir; on Kubernetes only during a cluster command,
 # from a total cached for about a day (lib/audit.sh). `aidc audit` shows the sizes itself.
-if [ "$SUBCOMMAND" != audit ]; then
+KEPT_RUN=0; for a in "$@"; do [ "$SUBCOMMAND $a" != "storage --kept" ] || KEPT_RUN=1; done   # cron's, each minute
+if [ "$SUBCOMMAND" != audit ] && [ "$KEPT_RUN" = 0 ]; then
     # shellcheck source=lib/audit.sh
     . "$AIDC_SCRIPTS/lib/audit.sh"
     aidc_audit_warn_docker || true

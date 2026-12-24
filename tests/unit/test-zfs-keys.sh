@@ -107,6 +107,30 @@ put alice "$(openssl rand -hex 16)" load ""; turn
 ok "a public key someone overwrote is put back" "ok opened open" "$(ask alice load "$A2")"
 ask alice lock >/dev/null
 
+echo "== zfs that fails is not a wrong key"
+: > "$SCRATCH/load-fails"
+ok "said as what it is" "refused zfs-failed locked" "$(ask alice load "$A2")"
+ok "...in zfs's words" "cannot open 'tank/aidc/u-alice': pool I/O is currently suspended" "$(state alice text)"
+rm "$SCRATCH/load-fails"
+if command -v timeout >/dev/null 2>&1; then
+    : > "$SCRATCH/load-hangs"
+    ok "one that hangs is ended" "refused zfs-failed locked" "$(AIDC_ZFS_TIMEOUT=1 ask alice load "$A2")"
+    rm "$SCRATCH/load-hangs"
+fi
+ok "the key still opens it" "ok opened open" "$(ask alice load "$A2")"
+ask alice lock >/dev/null
+
+echo "== what was said is said to hold, and when"
+S_A="$SCRATCH/api/_api_v1_namespaces_aidc-u-alice_configmaps_storage-state"
+old_at() { jq '.data.at = "1"' "$S_A" > "$SCRATCH/x"; mv "$SCRATCH/x" "$S_A"; }
+id=$(state alice id); old_at; turn
+ok "not at every look" 1 "$(state alice at)"
+echo 1 > "$SCRATCH/keys/beat.aidc-u-alice"; turn
+ok "each minute, and the answer to the last request stays" "yes $id locked" "$([ $(($(date +%s) - $(state alice at))) -lt 30 ] && echo yes) $(state alice id) $(state alice key)"
+echo 1 > "$SCRATCH/keys/beat.aidc-u-alice"; old_at; : > "$SCRATCH/zfs-broken"; turn; rm "$SCRATCH/zfs-broken"
+ok "not while zfs does not answer" 1 "$(state alice at)"
+turn; ok "the loop leaves the mark its liveness probe reads" yes "$([ $(($(date +%s) - $(cat "$SCRATCH/keys/alive"))) -lt 30 ] && echo yes)"
+
 echo "== a key aidc holds"
 ok "a wrong one is not kept" "refused wrong-key locked" "$(ask alice hold "$B")"
 ok "the right one is" "ok held locked" "$(ask alice hold "$A2")"

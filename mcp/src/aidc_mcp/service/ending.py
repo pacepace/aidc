@@ -45,19 +45,23 @@ async def end(name: str, stop_work: bool = False, discard_changes: bool = False,
     cannot be read is refused too."""
     # Under the send lock from the first check to the last step, so no prompt goes in or is
     # queued meanwhile, and a second call waits and then finds the session ended. A task of its
-    # own: a caller that goes away does not leave a removal half recorded.
+    # own: a caller that goes away does not leave a removal half recorded, nor out of the audit log.
     async def run() -> dict[str, Any]:
-        async with ss.session_send_locks.setdefault(name, asyncio.Lock()):
-            return await _end(name, stop_work, discard_changes, announce)
+        answer: dict[str, Any] = {"ok": False, "error_code": "internal"}
+        try:
+            async with ss.session_send_locks.setdefault(name, asyncio.Lock()):
+                answer = await _end(name, stop_work, discard_changes, announce)
+            return answer
+        finally:
+            audit.log_event("tool_call", tool="session_end", session=name, ok=answer["ok"],
+                            error_code=answer.get("error_code", ""), stop_work=stop_work,
+                            discard_changes=discard_changes)
 
     task = com.background_task(run(), session=name, task="session_end")
     ss.background_tasks.add(task)
     task.add_done_callback(ss.background_tasks.discard)
-    answer: dict[str, Any] = await asyncio.shield(task)
-    audit.log_event("tool_call", tool="session_end", session=name, ok=answer["ok"],
-                    error_code=answer.get("error_code", ""), stop_work=stop_work,
-                    discard_changes=discard_changes)
-    return answer
+    ended: dict[str, Any] = await asyncio.shield(task)
+    return ended
 
 
 async def _end(name: str, stop_work: bool, discard_changes: bool,

@@ -22,6 +22,11 @@ title: encrypted storage per user on a self-run cluster
   has onto it; stopped at any step it loses nothing.
 - Also (`result` in `gitctl/git-requests.sh`): an answer over 128 KiB was one argument to jq, which
   Linux refuses, so the session's `gh` waited for a result that was never written.
+- Also: `printf '%s\n' "$lines" | head -n1` under `pipefail` fails now and then on a busy machine (bash
+  writes line by line, and head has gone): `aidc mcp start` stopped without a word, and
+  `requires_encryption` in `gitctl/gitctl-cred.sh` could answer "no". Gone from the scripts, with a
+  guard in `test-lib-self-contained.sh`.
+- `aidc k8s build` puts the storage pod on the version it built.
 
 ## Consumer note
 

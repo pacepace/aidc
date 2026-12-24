@@ -83,7 +83,7 @@ dk_git_networks() {
         done
     fi
     for net in $make; do
-        sub=$(printf '%s\n' "$picks" | head -n1); picks=$(printf '%s\n' "$picks" | sed 1d)
+        sub="${picks%%$'\n'*}"; picks=$(printf '%s\n' "$picks" | sed 1d)
         args=(--label "aidc.session=${DK_GIT_SESSION}" --subnet "$sub")
         if [ "$net" = "$DK_GIT_NET" ]; then
             args+=(--internal)

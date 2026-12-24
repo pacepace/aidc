@@ -63,6 +63,8 @@ case "$*" in
             *"exec -i"*) [ "$sess" != "${K_FAIL_WRITE:-}" ] || exit 1; cat > "$K_SESSDIR/${sess}.written" ;;
             *) cat "$K_SESSDIR/${sess}" ;;
         esac ;;
+    *"get pvc disk"*storageClassName*) printf '%s' "${K_DISK_CLASS:-}" ;;
+    *"get configmap storage-state"*) printf '%s %s' "${K_STORAGE_KEY:-}" "$(date +%s)" ;;
     *"get pvc syncthing"*) [ "${K_NO_CLAIM:-}" = 1 ] || echo "persistentvolumeclaim/syncthing" ;;
     *"apply -f -"*) { echo '---'; cat; } >> "$K_APPLIED" ;;
     *"device-id"*) echo "ZZZZZZZ-YYYYYYY-XXXXXXX-WWWWWWW-VVVVVVV-UUUUUUU-TTTTTTT-SSSSSSS" ;;
@@ -129,6 +131,12 @@ assert_eq "it applies its identity's claim, its settings, its policy and its Dep
     "$(yq -N e 'select(.kind != null) | [.kind, .metadata.name] | join("/")' "$K_APPLIED" | paste -sd' ' -)"
 assert_eq "its identity is on the user's retained class" '"shared-disk"' \
     "$(q 'select(.kind == "PersistentVolumeClaim") | .spec.storageClassName')"
+out=$(K_DISK_CLASS=aidc-u-alice K_STORAGE_KEY=open run start)
+assert_eq "for encrypted storage its temporary files are in memory, on every start" '["Memory"]' "$(dep '[.spec.template.spec.volumes[] | select(.name == "tmp") | .emptyDir.medium]')"
+out=$(K_DISK_CLASS=aidc-u-alice K_STORAGE_KEY=locked run start)
+assert_has "locked, it says so" "aidc storage unlock" "$out"
+assert_eq "...and starts nothing" "" "$(grep 'kind: Deployment' "$K_APPLIED")"
+out=$(K_NO_CLAIM=1 run start)
 pol() { q "[select(.kind == \"NetworkPolicy\")] | .[-1] | $1"; }
 assert_eq "nothing may connect to it" "[]" "$(pol '.spec.ingress')"
 assert_eq "it may reach only the user's machines, each on its own port (a name resolved here)" \

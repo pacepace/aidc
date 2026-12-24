@@ -325,7 +325,7 @@ k8s_names_sync() {
     relays=$(printf '%s\n' "$all" | awk '$3 == "relay" { print $2 }')
     proxy=$(k8s_get "$ns" pod -l "aidc/session=${s},app=proxy" --field-selector=status.phase=Running -o name) \
         || { printf 'cannot find the proxy pod of %s: the cluster did not answer (%s)\n' "$s" "$proxy" >&2; return 1; }
-    proxy=$(printf '%s\n' "$proxy" | head -n1)
+    proxy="${proxy%%$'\n'*}"
     [ -n "$proxy" ] || { printf 'the proxy pod of %s is not running\n' "$s" >&2; return 1; }
     # One stream, three files: a line "== <file>" starts each.
     { printf '== hosts\n%s\n== domains\n%s\n== relays\n%s\n' "$hosts" "$domains" "$relays"; } \

@@ -62,6 +62,8 @@ case "$*" in
     *"get deployment claude-broker"*)
         [ "${K_DOWN:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
         [ "${K_RUNNING:-}" = 1 ] && printf 'claude-broker|1' ;;
+    *"get pvc disk"*storageClassName*) printf '%s' "${K_DISK_CLASS:-}" ;;
+    *"get configmap storage-state"*) printf '%s %s' "${K_STORAGE_KEY:-}" "$(date +%s)" ;;
     *"get pvc claude-config"*|*"get pvc claude-accounts"*) [ "${K_NO_CLAIMS:-}" = 1 ] || echo "persistentvolumeclaim/x" ;;
     *"apply -f -"*)
         # The image check before the broker is moved (lib.sh, k8s_images_check) is not the broker:
@@ -193,6 +195,11 @@ assert_has "broker status shows the state and the accounts" "claude-broker (kube
 assert_has "..." "  * work" "$out"
 out=$(K_RUNNING=1 run broker start)
 assert_eq "broker start on a Deployment that applied changed lets it roll by itself: no restart" "" "$(grep 'rollout restart' "$K_LOG")"
+out=$(K_RUNNING=1 K_DISK_CLASS=aidc-u-alice K_STORAGE_KEY=open run broker start)
+assert_eq "for encrypted storage its temporary files are in memory, on every start" '["Memory"]' "$(dep '[.spec.template.spec.volumes[] | select(.name == "tmp") | .emptyDir.medium]')"
+out=$(K_RUNNING=1 K_DISK_CLASS=aidc-u-alice K_STORAGE_KEY=locked run broker start)
+assert_has "locked, it says so" "aidc storage unlock" "$out"
+assert_eq "...and starts nothing" "" "$(cat "$K_APPLIED")"
 out=$(K_RUNNING=1 K_UNCHANGED=1 run broker start)
 assert_has "an unchanged Deployment (same tag, maybe a rebuilt image) is restarted, so the pod pulls the image again" \
     "rollout restart deployment/claude-broker" "$(cat "$K_LOG")"

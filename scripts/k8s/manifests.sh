@@ -229,6 +229,11 @@ spec:
           imagePullPolicy: Always
           securityContext: {privileged: true}
           resources: {requests: {cpu: 10m, memory: 32Mi}}
+          # A loop that no longer goes round (zfs hangs) says nothing and opens nothing.
+          livenessProbe:
+            exec: {command: [sh, -c, 'test \$((\$(date +%s) - \$(cat /run/keys/alive))) -lt 600']}
+            initialDelaySeconds: 60
+            periodSeconds: 60
           env:
             - {name: AIDC_SYSTEM_NAMESPACE, value: "${ns}"}
             - {name: AIDC_USER_NAMESPACE_PREFIX, value: "${AIDC_K8S_PREFIX}-u-"}
@@ -572,9 +577,11 @@ K8S_GIT_HOME_DEFAULT=4Gi
 # cannot be asked or does not take it.
 k8s_ensure_claim() {
     local rc=0
+    # Before the claim is looked at: what is rendered after this depends on it too, also when every
+    # claim is there already.
+    k8s_settle_storage "$1" || return 1
     k8s_claim_missing "$1" "$2" "$3" || rc=$?
     case "$rc" in 1) return 0 ;; 2) return 1 ;; esac
-    k8s_settle_storage "$1" || return 1
     "$4" | k8s_kubectl apply -f - >/dev/null && return 0
     printf '[aidc] error: could not make the %s claim in %s\n' "$3" "$1" >&2
     return 1
@@ -1744,7 +1751,7 @@ EOF
 # from the repo, are not on the node's own disk: a volume on the user's storage that is made and
 # deleted with the pod, as the node's was. Sets SCRATCH_INIT, SCRATCH_VOLUME and SCRATCH_MOUNTS,
 # lines for the manifests, and SCRATCH_PATCH, the same as a patch of a workload that has none
-# (aidc storage move --cluster). All empty for anyone else.
+# (aidc user move). All empty for anyone else.
 k8s_scratch() {
     local kind="$1" img="$2" init vol mounts dirs='/scratch/tmp /scratch/vartmp' main=dev more='[]'
     SCRATCH_INIT="" SCRATCH_VOLUME="" SCRATCH_MOUNTS="" SCRATCH_MOUNTS_REQ="" SCRATCH_PATCH="{}"

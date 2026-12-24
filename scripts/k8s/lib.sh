@@ -131,12 +131,15 @@ K8S_TMP_DIR='{}'   # what the services' own /tmp is: the node's disk, or memory 
 # where one would go: an encrypted user's claims go to their own classes, whatever this machine's
 # config names, so no machine and no server has to be told. The user is one when their disk is on
 # their class. Returns 1, saying what to do, when it cannot be read or, unless only looking, when
-# their storage is not open: a pod on it would wait and say nothing.
+# their storage is not open: a pod on it would wait and say nothing. Asked once in a command.
+K8S_SETTLED=""
+K8S_STORAGE_STALE=300   # seconds: the storage pod says each minute that what it said still holds
 k8s_settle_storage() {
-    local ns="$1" have key
+    local ns="$1" have
+    [ "$K8S_SETTLED" != "$ns" ] || return 0
     have=$(k8s_get "$ns" pvc disk -o 'jsonpath={.spec.storageClassName}') \
         || { err "cannot read ${AIDC_K8S_USER}'s disk in ${ns}: the cluster did not answer: ${have}"; return 1; }
-    [ "$have" = "$(k8s_user_storage_class "$AIDC_K8S_USER")" ] || return 0
+    [ "$have" = "$(k8s_user_storage_class "$AIDC_K8S_USER")" ] || { K8S_SETTLED="$ns"; return 0; }
     AIDC_K8S_STORAGE_CLASS="$have"
     AIDC_K8S_OWN_STORAGE=true
     # shellcheck disable=SC2034  # read by manifests.sh
@@ -144,8 +147,21 @@ k8s_settle_storage() {
     AIDC_K8S_SESSION_STORAGE_CLASS=$(k8s_user_session_class "$AIDC_K8S_USER")
     export AIDC_K8S_STORAGE_CLASS AIDC_K8S_SESSION_STORAGE_CLASS AIDC_K8S_OWN_STORAGE
     [ "${2:-}" != look ] || return 0
-    key=$(k8s_get "$ns" configmap storage-state -o 'jsonpath={.data.key}') \
-        || { err "cannot read whether ${AIDC_K8S_USER}'s storage is open: the cluster did not answer: ${key}"; return 1; }
+    k8s_storage_open "$ns" && K8S_SETTLED="$ns"
+}
+
+# k8s_storage_open <namespace>: whether AIDC_K8S_USER's encrypted storage is open, by what the storage
+# pod last said. Returns 1, saying what to do, when it is not or cannot be told.
+k8s_storage_open() {
+    local said key at
+    said=$(k8s_get "$1" configmap storage-state -o 'jsonpath={.data.key} {.data.at}') \
+        || { err "cannot read whether ${AIDC_K8S_USER}'s storage is open: the cluster did not answer: ${said}"; return 1; }
+    at="${said#* }" key="${said%% *}"
+    [[ "$at" =~ ^[0-9]+$ ]] || at=0
+    if [ -n "$key" ] && [ $(($(date +%s) - at)) -gt "$K8S_STORAGE_STALE" ]; then
+        err "cannot tell whether ${AIDC_K8S_USER}'s storage is open: the storage pod has said nothing for more than $((K8S_STORAGE_STALE / 60)) minutes. An admin looks at it (kubectl -n $(k8s_system_ns) get pods -l app=storage)"
+        return 1
+    fi
     case "$key" in
         open) ;;
         locked) err "${AIDC_K8S_USER}'s storage on the cluster is locked: aidc storage unlock${AIDC_ACT_AS_SWITCH:-}, then this again"; return 1 ;;
@@ -281,7 +297,7 @@ k8s_load_settings() {
     AIDC_K8S_SESSION_STORAGE_CLASS="${AIDC_K8S_SESSION_STORAGE_CLASS:-$AIDC_K8S_STORAGE_CLASS}"
     AIDC_K8S_HOME_SIZE=$(_k8s_cfg '.kubernetes.home_size'); AIDC_K8S_HOME_SIZE="${AIDC_K8S_HOME_SIZE:-50Gi}"
     AIDC_K8S_SCRATCH_SIZE=$(_k8s_cfg '.kubernetes.scratch_size'); AIDC_K8S_SCRATCH_SIZE="${AIDC_K8S_SCRATCH_SIZE:-100Gi}"
-    AIDC_K8S_OWN_STORAGE=""   # k8s_settle_storage says when the user's storage is their own
+    AIDC_K8S_OWN_STORAGE="" K8S_SETTLED=""   # k8s_settle_storage says when the user's storage is their own
     AIDC_K8S_MCP_STATE_SIZE=$(_k8s_cfg '.kubernetes.mcp_state_size'); AIDC_K8S_MCP_STATE_SIZE="${AIDC_K8S_MCP_STATE_SIZE:-5Gi}"
     AIDC_K8S_TRANSCRIPTS_SIZE=$(_k8s_cfg '.kubernetes.transcripts_size'); AIDC_K8S_TRANSCRIPTS_SIZE="${AIDC_K8S_TRANSCRIPTS_SIZE:-10Gi}"
     AIDC_K8S_CLAUDE_CONFIG_SIZE=$(_k8s_cfg '.kubernetes.claude_config_size'); AIDC_K8S_CLAUDE_CONFIG_SIZE="${AIDC_K8S_CLAUDE_CONFIG_SIZE:-20Gi}"
@@ -654,7 +670,7 @@ k8s_session_taint() {
     local ns="$1" s="$2" proxy out
     proxy=$(k8s_get "$ns" pod -l "aidc/session=${s},app=proxy" -o name) \
         || { printf 'unknown (the cluster did not answer: %s)\n' "$proxy"; return 0; }
-    proxy=$(printf '%s\n' "$proxy" | head -n1)
+    proxy="${proxy%%$'\n'*}"
     [ -n "$proxy" ] || { printf 'unknown (no proxy pod)\n'; return 0; }
     if out=$(k8s_kubectl -n "$ns" exec "$proxy" -c policy -- \
             sh -c 'if [ -e /var/state/tainted ]; then printf "yes "; cat /var/state/tainted; else echo no; fi' \
@@ -673,7 +689,7 @@ k8s_session_frozen() {
     local ns="$1" s="$2" proxy out
     proxy=$(k8s_get "$ns" pod -l "aidc/session=${s},app=proxy" -o name) \
         || { printf 'unknown (the cluster did not answer: %s)\n' "$proxy"; return 0; }
-    proxy=$(printf '%s\n' "$proxy" | head -n1)
+    proxy="${proxy%%$'\n'*}"
     [ -n "$proxy" ] || { printf 'unknown (no proxy pod)\n'; return 0; }
     if out=$(k8s_kubectl -n "$ns" exec "$proxy" -c policy -- \
             sh -c 'if [ -e /var/state/frozen ]; then printf "yes "; cat /var/state/frozen; elif [ -e /var/state/freeze-trouble ]; then printf "stalled "; cat /var/state/freeze-trouble; else echo no; fi' \

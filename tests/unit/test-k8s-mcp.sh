@@ -79,6 +79,8 @@ case "$*" in
     *"get secret aidc-mcp-token"*)
         [ "${K_SECRET_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
         [ -z "${K_TOKEN:-}" ] || printf '%s' "$K_TOKEN" | base64 | tr -d '\n' ;;
+    *"get pvc disk"*storageClassName*) printf '%s' "${K_DISK_CLASS:-}" ;;
+    *"get configmap storage-state"*) printf '%s %s' "${K_STORAGE_KEY:-}" "$(date +%s)" ;;
     *"get pvc transcripts"*) [ "${K_NO_TRANSCRIPTS:-}" = 1 ] || echo "persistentvolumeclaim/transcripts" ;;
     *"get pvc aidc-mcp-state"*) [ "${K_NO_STATE:-}" = 1 ] || echo "persistentvolumeclaim/aidc-mcp-state" ;;
     # the running server's session_create (K_HELD_SC), read when this machine's config names none
@@ -763,6 +765,14 @@ assert_eq "a changed callback over a server that does not answer: the API policy
     "$(pol | jq -c '.egress')"
 assert_eq "...and the callback policy holds the new callback only (the old one is gone)" '["203.0.113.5/32:8443"]' "$(cpol)"
 write_config
+
+echo "=== a user with encrypted storage: a start with every claim there already ==="
+out=$(K_RUNNING=1 K_TOKEN=kept-token K_DISK_CLASS=aidc-u-alice K_STORAGE_KEY=open run start)
+assert_has "exit 0" "exit=0" "$out"
+assert_eq "its temporary files are in memory, not on the node's disk" '["Memory","Memory"]' "$(pod '[.volumes[] | select(.name == "tmp" or .name == "home") | .emptyDir.medium]')"
+out=$(K_RUNNING=1 K_TOKEN=kept-token K_DISK_CLASS=aidc-u-alice K_STORAGE_KEY=locked run start)
+assert_has "locked, it says so" "aidc storage unlock" "$out"
+assert_eq "...and starts nothing" "" "$(grep 'rollout status' "$K_LOG")"
 
 echo "=== where the API server is: the kubeconfig's forms ==="
 out=$(K_SERVER=https://api.cluster.test run start)

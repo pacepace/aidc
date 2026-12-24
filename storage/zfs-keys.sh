@@ -25,8 +25,17 @@ POLL="${AIDC_POLL_SECONDS:-3}"
 
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*"; }
 
-# The node's own zfs, which matches its kernel module.
-zfs_() { if [ -n "${AIDC_HOST_ROOT:-}" ]; then chroot "$AIDC_HOST_ROOT" zfs "$@"; else zfs "$@"; fi; }
+# The node's own zfs, which matches its kernel module. One that hangs is ended, so that the loop
+# goes on for everyone else; a hang the kernel does not end is the liveness probe's (alive).
+zfs_() {
+    local cmd=(zfs)
+    [ -z "${AIDC_HOST_ROOT:-}" ] || cmd=(chroot "$AIDC_HOST_ROOT" zfs)
+    if command -v timeout >/dev/null 2>&1; then cmd=(timeout -k 10 "${AIDC_ZFS_TIMEOUT:-120}" "${cmd[@]}"); fi
+    LC_ALL=C "${cmd[@]}" "$@"
+}
+
+# alive: when the loop last went round; the pod's liveness probe reads it.
+alive() { date +%s > "$KEYS/alive"; }
 
 # api <method> <path> [content type]: the body, if any, on stdin. Prints the answer; returns 1 on
 # any error, 4 when there is no such object.
@@ -75,11 +84,11 @@ answer() {
     ds=$(dataset "$1"); status=$(key_status "$ds")
     [ ! -s "$KEYS/held.$1" ] || held=yes
     jq -n --arg ns "$1" --arg id "$2" --arg result "$3" --arg code "$4" --arg text "$5" \
-        --arg ds "$ds" --arg status "$status" --arg held "$held" '{apiVersion: "v1", kind: "ConfigMap",
+        --arg ds "$ds" --arg status "$status" --arg held "$held" --arg at "$(date +%s)" '{apiVersion: "v1", kind: "ConfigMap",
         metadata: {name: "storage-state", namespace: $ns, labels: {"app.kubernetes.io/managed-by": "aidc"}},
-        data: {id: $id, result: $result, code: $code, text: $text, dataset: $ds, key: $status, held: $held}}' \
+        data: {id: $id, result: $result, code: $code, text: $text, dataset: $ds, key: $status, held: $held, at: $at}}' \
         | put_object "/api/v1/namespaces/$1/configmaps" storage-state
-    printf '%s' "$status" > "$KEYS/said.$1"
+    printf '%s' "$status" > "$KEYS/said.$1"; date +%s > "$KEYS/beat.$1"
     log "$1: $3 $4 ($status)"
 }
 
@@ -127,17 +136,30 @@ held_key() {
     printf '%s' "$out" | jq -r '.data.key // "" | @base64d'
 }
 
-# right_key <dataset> <key>: whether the key opens it; changes nothing.
-right_key() { printf '%s\n' "$2" | zfs_ load-key -n -L prompt "$1" >/dev/null 2>&1; }
+# try_key <dataset> <key> [-n]: opens it (with -n, only says whether it would). Returns 1 when zfs
+# says the key is another's, and 2 when it failed for any other reason, which TRY_TEXT says: a
+# machine that keeps the key gives it up on the first and tries again on the second.
+try_key() {
+    TRY_TEXT=$(printf '%s\n' "$2" | zfs_ load-key ${3:+"$3"} -L prompt "$1" 2>&1) && return 0
+    case "$TRY_TEXT" in *"ncorrect key"*) return 1 ;; esac
+    TRY_TEXT="${TRY_TEXT//$2/<key>}"; TRY_TEXT="${TRY_TEXT:-zfs did not answer in time}"
+    return 2
+}
+# answer_key <namespace> <id> <what try_key returned>: the refusal.
+answer_key() {
+    if [ "$3" = 1 ]; then answer "$1" "$2" refused wrong-key "that key does not open this storage"
+    else answer "$1" "$2" refused zfs-failed "$TRY_TEXT"; fi
+}
 
 # serve_known <namespace> <id> <verb:status> <dataset> <key> <new key>: the verbs that depend on
 # whether aidc holds the key.
 serve_known() {
-    local ns="$1" id="$2" ds="$4" key="$5" new="$6" out
+    local ns="$1" id="$2" ds="$4" key="$5" new="$6" out rc=0
     case "$3" in
         rekey:open)
+            [ -z "$new" ] || try_key "$ds" "$key" -n || rc=$?
             if [ -z "$new" ]; then answer "$ns" "$id" refused bad-request "no new key"
-            elif ! right_key "$ds" "$key"; then answer "$ns" "$id" refused wrong-key "that key does not open this storage"
+            elif [ "$rc" != 0 ]; then answer_key "$ns" "$id" "$rc"
             # The held copy first: with a crash between the two, the old key still opens it by hand.
             elif [ -s "$KEYS/held.$ns" ] && ! hold "$ns" "$new"; then answer "$ns" "$id" refused cluster-failed "the held key could not be replaced"
             elif out=$(printf '%s\n%s\n' "$new" "$new" | zfs_ change-key -o keyformat=hex -o keylocation=prompt "$ds" 2>&1); then answer "$ns" "$id" ok rekeyed ""
@@ -157,7 +179,7 @@ serve_known() {
 
 # serve_request <namespace> <request JSON>
 serve_request() {
-    local ns="$1" id verb sealed ds status keys="" key new="" out sealed_used=0
+    local ns="$1" id verb sealed ds status keys="" key new="" out sealed_used=0 rc=0
     id=$(printf '%s' "$2" | jq -r '.data.id // ""'); verb=$(printf '%s' "$2" | jq -r '.data.verb // ""')
     sealed=$(printf '%s' "$2" | jq -r '.data.sealed // ""')
     ds=$(dataset "$ns"); status=$(key_status "$ds")
@@ -185,16 +207,14 @@ serve_request() {
         *:unencrypted) answer "$ns" "$id" refused unencrypted "the dataset is there and has no key of its own" ;;
         # A key may be held that this pod has not read yet: neither may pass it by.
         rekey:*|lock:open) if [ ! -e "$KEYS/seen.$ns" ]; then answer "$ns" "$id" refused cluster-failed "cannot tell yet whether aidc holds this key: try again"; else serve_known "$ns" "$id" "$verb:$status" "$ds" "$key" "$new"; fi ;;
-        load:open) if right_key "$ds" "$key"; then answer "$ns" "$id" ok already-open ""; else answer "$ns" "$id" refused wrong-key "that key does not open this storage"; fi ;;
-        load:locked)
-            if printf '%s\n' "$key" | zfs_ load-key -L prompt "$ds" >/dev/null 2>&1; then answer "$ns" "$id" ok opened ""
-            else answer "$ns" "$id" refused wrong-key "that key does not open this storage"; fi ;;
+        load:open) if try_key "$ds" "$key" -n; then answer "$ns" "$id" ok already-open ""; else answer_key "$ns" "$id" "$?"; fi ;;
+        load:locked) if try_key "$ds" "$key"; then answer "$ns" "$id" ok opened ""; else answer_key "$ns" "$id" "$?"; fi ;;
         hold:*)
-            if ! right_key "$ds" "$key"; then answer "$ns" "$id" refused wrong-key "that key does not open this storage"
+            try_key "$ds" "$key" -n || rc=$?
+            if [ "$rc" != 0 ]; then answer_key "$ns" "$id" "$rc"
             elif hold "$ns" "$key"; then answer "$ns" "$id" ok held ""
             else answer "$ns" "$id" refused cluster-failed "the key could not be kept"; fi ;;
         unhold:*)
-            local rc=0
             api DELETE "/api/v1/namespaces/$SYSTEM_NS/secrets/storage-key-$ns" >/dev/null || rc=$?
             if [ "$rc" = 0 ] || [ "$rc" = 4 ]; then rm -f "$KEYS/held.$ns"; answer "$ns" "$id" ok not-held ""
             else answer "$ns" "$id" refused cluster-failed "the held key could not be removed"; fi ;;
@@ -217,16 +237,25 @@ open_held() {
     esac
     : > "$KEYS/seen.$ns"
     [ "$(key_status "$ds")" = locked ] || return 0
-    if printf '%s\n' "$key" | zfs_ load-key -L prompt "$ds" >/dev/null 2>&1; then answer "$ns" "" ok opened "with the key aidc holds"
-    elif [ ! -e "$KEYS/bad.$ns" ]; then : > "$KEYS/bad.$ns"; answer "$ns" "" refused wrong-key "the key aidc holds does not open this storage"; fi
+    rc=0; try_key "$ds" "$key" || rc=$?
+    # Said once each; tried again at every look.
+    if [ "$rc" = 0 ]; then rm -f "$KEYS/bad.$ns"; answer "$ns" "" ok opened "with the key aidc holds"
+    elif [ "$(cat "$KEYS/bad.$ns" 2>/dev/null)" != "$rc" ]; then echo "$rc" > "$KEYS/bad.$ns"; answer_key "$ns" "" "$rc"; fi
 }
 
 # say_change <namespace>: what storage-state says is what aidc's commands go by, so a dataset that
-# opened or locked without a request (the node restarted) is said as well.
+# opened or locked without a request (the node restarted) is said as well. What still holds is said
+# to hold each minute (data.at): once that is old, nobody takes it for the state of the storage.
 say_change() {
-    local status
+    local status now
     status=$(key_status "$(dataset "$1")")
-    [ "$status" != unknown ] && [ "$status" != "$(cat "$KEYS/said.$1" 2>/dev/null)" ] || return 0
+    [ "$status" != unknown ] || return 0
+    if [ "$status" = "$(cat "$KEYS/said.$1" 2>/dev/null)" ]; then
+        now=$(date +%s)
+        [ $((now - $(cat "$KEYS/beat.$1" 2>/dev/null || echo 0))) -ge "${AIDC_BEAT_SECONDS:-60}" ] || return 0
+        if jq -n --arg at "$now" '{data: {at: $at}}' \
+            | api PATCH "/api/v1/namespaces/$1/configmaps/storage-state" application/merge-patch+json >/dev/null; then echo "$now" > "$KEYS/beat.$1"; return 0; fi
+    fi
     answer "$1" "" ok status ""
 }
 
@@ -255,6 +284,7 @@ round() {
     for ns in $(printf '%s' "$list" | jq -r '.items[].metadata.name'); do
         case "$ns" in "$USER_NS_PREFIX"?*) ;; *) continue ;; esac
         [[ "$ns" =~ ^[a-z0-9-]+$ ]] || continue
+        alive
         open_held "$ns"
         path="/api/v1/namespaces/$ns/configmaps/storage-request"; rc=0
         req=$(api GET "$path") || rc=$?
@@ -269,9 +299,11 @@ round() {
 main() {
     mkdir -p "$KEYS" && chmod 0700 "$KEYS" || exit 1
     rm -f "$KEYS/pair.pem"   # a restarted container keeps the folder: never the pair of the last one
-    until new_pair || [ -s "$KEYS/pair.pem" ]; do log "cannot make a key pair; trying again"; sleep "$POLL"; done
+    alive
+    until new_pair || [ -s "$KEYS/pair.pem" ]; do log "cannot make a key pair; trying again"; alive; sleep "$POLL"; done
     log "ready: users' datasets are in $PARENT"
     while :; do
+        alive
         round || log "the cluster did not answer"
         sleep "$POLL"
     done

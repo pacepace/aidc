@@ -53,7 +53,7 @@ if [ -n "$own" ] && printf '%s\n' "$audit" | grep -xF "persistentvolumeclaim/${o
 else
     audit=$(printf '%s\n' "$audit" | sort | tail -n1)
 fi
-proxy=$(printf '%s\n' "$proxy" | head -n1)
+proxy="${proxy%%$'\n'*}"
 measured=""
 if [ -n "$proxy" ]; then
     if k8s_kubectl -n "$ns" exec "$proxy" -c audit -- /usr/local/bin/finalize.sh </dev/null >&2; then

@@ -8,7 +8,7 @@ FROM ubuntu:26.04
 
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        bash ca-certificates curl jq openssl tini \
+        acl bash ca-certificates curl jq openssl tini \
     && rm -rf /var/lib/apt/lists/*
 
 COPY zfs-keys.sh /usr/local/bin/aidc-zfs-keys

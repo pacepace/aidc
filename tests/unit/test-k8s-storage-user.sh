@@ -26,6 +26,7 @@ echo "kubectl $*" >> "$T/argv"
 ns=""; case " $* " in *" -n "*) ns=$(sed 's/.* -n \([^ ]*\) .*/\1/' <<<" $* ") ;; esac
 [ ! -e "$T/kubectl-refuses" ] || ! grep -q "$(cat "$T/kubectl-refuses")" <<<"$*" || { echo "the cluster says no" >&2; exit 1; }
 case "$*" in
+    *"config view"*token*) cat "$T/token" 2>/dev/null ;;
     *"get runtimeclass"*) echo '{"scheduling":{"nodeSelector":{"kubernetes.io/hostname":"n1"}}}' ;;
     *"get storageclass"*) [ -e "$T/no-class" ] && exit 1; echo storageclass/x ;;
     *"get pvc disk"*storageClassName*) cat "$T/diskclass" ;;
@@ -34,7 +35,7 @@ case "$*" in
         case "$*" in *"get configmap storage-state storage-key "*)
             for x in state key; do f="$T/api/_api_v1_namespaces_${ns}_configmaps_storage-$x"; [ ! -e "$f" ] || cat "$f"; done | jq -s '{items: .}'; exit 0 ;; esac
         [ -e "$f" ] || exit 0
-        case "$*" in *".data.key"*) jq -j .data.key "$f" ;; *) cat "$f" ;; esac ;;
+        case "$*" in *".data.at"*) jq -j '"\(.data.key) \(.data.at // "")"' "$f" ;; *".data.key"*) jq -j .data.key "$f" ;; *) cat "$f" ;; esac ;;
     *"apply "*) doc=$(cat); echo "$doc" >> "$T/applied"
         n=$(printf '%s' "$doc" | jq -r 'select(.kind == "ConfigMap") | .metadata.name' 2>/dev/null) || n=""
         [ -n "$n" ] || exit 0
@@ -156,6 +157,7 @@ rm "$DS/loaded"; st "$P\n" unlock; ok "...opens" "0 open" "$RC $(is)"
 
 echo "=== a machine that keeps the key ==="
 FILE="$HOME/.local/state/aidc/storage-keys/aidc-u-alice"
+ST="$SCRATCH/api/_api_v1_namespaces_aidc-u-alice_configmaps_storage-state"
 printf '5 4 * * * mine\n' > "$SCRATCH/crontab"
 # As cron runs it: sh, with nothing of this shell's.
 cron() { tail -n1 "$SCRATCH/crontab" | sed 's/^\* \* \* \* \* //; s|>/dev/null 2>&1.*||' > "$SCRATCH/line"
@@ -179,6 +181,19 @@ ok "locked by its user, it stays locked" locked "$(is)"
 st "" unlock
 ok "unlocked by hand there, nothing is asked" "0 open" "$RC $(is)"
 restart; cron; ok "...and it sends again" open "$(is)"
+has "a look that went well is not talked about" "opens the storage after a restart
+machines" "$(st "" keys; echo "$OUT")"
+restart; : > "$SCRATCH/load-fails"; cron; rm "$SCRATCH/load-fails"
+ok "zfs that fails is no other key: kept, and the line stays" "locked yes 2" "$(is) $([ -e "$FILE" ] && echo yes || echo no) $(grep -c . "$SCRATCH/crontab")"
+st "" keys; has "...and why is said, as cron tells nobody" "its last look failed: " "$OUT"; has "...in zfs's words" "pool I/O is currently suspended" "$OUT"
+cron; ok "...and the next look opens it" open "$(is)"
+printf 'team\n' > "$HOME/.config/aidc/user"; restart; cron; rm "$HOME/.config/aidc/user"
+ok "whoever aidc user use has made the usual one, it is this user's that is opened" open "$(is)"
+rm -f "$DS/loaded"; jq '.data.key = "open" | .data.at = "1"' "$ST" > "$SCRATCH/x"; mv "$SCRATCH/x" "$ST"; cron
+ok "an open that was said long ago is not believed" open "$(is)"
+printf '1\tok\n' > "${FILE}.last"; st "" keys; has "cron that stopped is said" "is cron running here?" "$OUT"
+printf 'h.%s.s' "$(printf '{"exp":1798761600}' | base64 | tr -d '=\n' | tr '+/' '-_')" > "$SCRATCH/token"
+st "" keys; has "and when this machine's login ends" "its login to the cluster ends 2027-01-01T00:00:00Z" "$OUT"; cron
 restart; st "" lock; cron
 ok "a lock of what a restart locked is kept too" "0 locked" "$RC $(is)"
 st "" unlock
@@ -219,6 +234,9 @@ has "aidc list says it, beside sessions that do not start" "storage on the clust
 out=$(aidc restart proj); has "aidc restart does not wait for what cannot start" "nothing changed" "$out"
 has "...and says why" "aidc storage unlock" "$out"
 has "aidc attach says it" "storage on the cluster is locked" "$(aidc attach proj)"
+rm -f "$DS/loaded"; jq '.data.key = "open" | .data.at = "1"' "$ST" > "$SCRATCH/x"; mv "$SCRATCH/x" "$ST"
+out=$(aidc restart proj); has "an open that was said long ago is not believed" "cannot tell whether alice's storage is open" "$out"
+has "...and nothing is started on it" "nothing changed" "$out"
 printf shared > "$SCRATCH/diskclass"
 ok "anyone else's: the config's" "shared shared" "$(settle)"
 

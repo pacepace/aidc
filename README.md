@@ -1012,7 +1012,7 @@ why. On a cluster:
   there; nothing goes to a public registry. The builder pod is privileged for the length of a
   build (the squid image's base owns files as a UID no user namespace has), takes no
   connections, and is deleted afterwards. Its namespace is the only one aidc labels to allow
-  privileged pods.
+  privileged pods. When users have encrypted storage, it also moves the storage pod onto the image it built.
 - `aidc k8s teardown --yes [--dry-run]`: undoes `aidc k8s setup`: deletes the `<prefix>-system`
   namespace, the registry and the images on its volume (set to Delete first, so a retaining
   class keeps nothing). Setup makes nothing outside that namespace. Refuses while any user
@@ -1351,7 +1351,8 @@ A shared user's settings (`orchestrator`, `mcp`, `git`, `claude_accounts` and th
 that user's namespace for everyone who works as them, so nobody's own config replaces them. What
 belongs to a machine stays in your own config: `backend`, `kubernetes`, `storage`, `sync`, `ports`,
 `testament` and `audit_dir`. A session made for another user gets none of your own Claude state or login token, and
-`aidc sync` and `aidc storage` stay about you. Docker has no users.
+`aidc sync` and this machine's own `aidc storage` commands stay about you; `aidc storage unlock`, `lock`,
+`keys` and `setup --cluster` are about that user's storage. Docker has no users.
 
 **testament** (optional): when your config names its repo, sessions on both backends come with
 testament (a distributed test runner) at its newest release. The repo is private for now, so this is opt-in and uses

@@ -30,7 +30,7 @@ cluster() {
     printf 'work\n' > "$1/vol/v-disk/proj/a file"; ln -s 'a file' "$1/vol/v-disk/proj/link"; ln "$1/vol/v-disk/proj/a file" "$1/vol/v-disk/proj/hard"
     printf 'x' > "$1/vol/v-disk/proj/new"$'\n'"line"; chmod 600 "$1/vol/v-disk/proj/hard"; touch -d '2024-01-02 03:04:05.123456789' "$1/vol/v-disk/proj"
     head -c 300000 /dev/urandom > "$1/vol/v-home/sub/data"; : > "$1/vol/v-home/empty"
-    jq -n '
+    jq -n --arg now "$(date +%s)" '
         def claim($n; $c; $v; $l): {($n): {metadata: {name: $n, labels: $l, annotations: {"pv.kubernetes.io/bind-completed": "yes", keep: "me"}},
             spec: ({storageClassName: $c, accessModes: ["ReadWriteOnce"], resources: {requests: {storage: "1Gi"}}} + (if $v then {volumeName: $v} else {} end)),
             status: {phase: (if $v then "Bound" else "Pending" end)}}};
@@ -43,7 +43,7 @@ cluster() {
          pv: (vol("v-disk"; "shared"; "Retain"; "disk") + vol("v-home"; "scratchy"; "Delete"; "proj-home")),
          storageclass: (class("shared"; "Retain") + class("scratchy"; "Delete") + class("aidc-u-alice"; "Retain") + class("aidc-u-alice-session"; "Delete")),
          namespace: {"aidc-u-alice": {metadata: {name: "aidc-u-alice", labels: {"aidc/encrypted": "moving"}}}},
-         configmap: {"storage-state": {metadata: {name: "storage-state"}, data: {key: "open"}}},
+         configmap: {"storage-state": {metadata: {name: "storage-state"}, data: {key: "open", at: $now}}},
          runtimeclass: {"sysbox-runc": {metadata: {name: "sysbox-runc"}, scheduling: {nodeSelector: {"kubernetes.io/hostname": "n1"}}}},
          statefulset: work("proj-dev"; 1; "dev"; "dev"), deployment: (work("git"; 1; "git"; "git") + work("idle"; 0; "sync"; "sync")),
          pod: {"proj-dev-0": {of: "proj-dev", metadata: {name: "proj-dev-0"}, status: {phase: "Running"}}}}' > "$1/cluster.json"
@@ -105,6 +105,10 @@ has "--delete-old while a claim is still on one" "the move is not finished" "$(m
 ok "...deletes nothing" null "$(at "$D" .changes)"
 D="$SCRATCH/badcopy"; cluster "$D"; : > "$D/copy-fails"; move "$D" --yes >/dev/null
 ok "a copy that is not the same: all as it was, and running" "v-disk v-home 1 1" "$(at "$D" '"\(.pvc.disk.spec.volumeName) \(.pvc["proj-home"].spec.volumeName) \(.statefulset["proj-dev"].spec.replicas) \(.deployment.git.spec.replicas)"')"
+
+D="$SCRATCH/ctrl-c"; cluster "$D"; out=$(export TERM_AT_STOP=1; move "$D" --yes)
+has "interrupted while things stop: it says so" "everything is as it was and started again" "$out"
+ok "...and everything runs" "1 1 v-disk" "$(at "$D" '"\(.statefulset["proj-dev"].spec.replicas) \(.deployment.git.spec.replicas) \(.pvc.disk.spec.volumeName)"')"
 
 echo "=== stopped, or refused, at each of its ${N} changes, and run again ==="
 # One case: as a user would, work goes on in between where it can (the disk is still the old one).

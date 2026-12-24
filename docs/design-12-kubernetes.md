@@ -36,6 +36,7 @@ in `.prawduct/owner-rulings.md`; each open item says what will settle it, and it
 cluster (the session node)
 ├─ namespace <prefix>-system                aidc's own: the image registry, builds
 │   ├─ registry                             loopback host port for pulls; pushes from builders only
+│   ├─ storage (once a user is --encrypted) privileged, stays; opens users' ZFS datasets (design 14)
 │   └─ builder (during `aidc k8s build`)    privileged, deleted after (see "Images")
 └─ namespace <prefix>-u-<user>              one per user; default-deny NetworkPolicy; Pod Security baseline
     ├─ ServiceAccounts aidc-user, aidc-mcp  the user's and their MCP's credentials ("Users and credentials")
@@ -790,7 +791,9 @@ false`, root init steps with default capabilities), the proxy pod, the git conta
 steps (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `FSETID`). Pod Security does not restrict the runtime
 class. `restricted` would refuse them (they start as root, and the git container allows
 privilege escalation for its user switch), so baseline is the narrowest standard level; no
-exemption is needed. The system namespace stays `privileged` for the builder alone ("Images").
+exemption is needed. The system namespace stays `privileged` for two pods: the builder, during
+builds ("Images"), and, once a user has encrypted storage, the storage pod, which stays
+(`docs/security-model.md`, "Encrypted storage on a cluster").
 
 **The kubeconfig.** A TokenRequest token for `aidc-user` (`kubectl create token`), lifetime
 `kubernetes.user_token_ttl` (default 720h; the API server may cap it, and aidc prints the real

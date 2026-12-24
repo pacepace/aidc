@@ -41,6 +41,20 @@ that ships separately.
   produces both the `docker run -v` flags (`mcp_mount_args`) and `AIDC_MCP_MOUNTS` — they were
   written twice once, and a mount was granted that the CLI then called unreachable.
 
+### The CLI ↔ the storage pod (SEC-12)
+- **Producer**: `scripts/k8s/storage.sh` on each user's machine, of whatever version that machine has.
+- **Consumer**: `storage/zfs-keys.sh` in the `aidc/storage` image, one pod for the cluster, on the version the
+  admin last built. Its answers go back to every CLI (`k8s_storage_open`, `send_kept`).
+- **Contract**: ConfigMaps in the user's namespace, `storage-request` (`id`, `verb`, `sealed`) and
+  `storage-state` (`id`, `result`, `code`, `text`, `key`, `held`, `at`), and `storage-public-key` in aidc's. The
+  sealed text is `aidc1 <namespace> <id> <verb> <key>[ <new key>]`, RSA-OAEP with SHA-256. The CLI acts on
+  `key` (`open`, `locked`, `missing`), on `at` (older than five minutes is no answer) and on the codes
+  `not-sealed-for-this` (asks again) and `wrong-key` (a machine gives up the key it keeps, so it is
+  said only when zfs says so).
+- **Rule**: verbs, codes and fields are added, never repurposed: an older pod answers `bad-request` to a verb
+  it does not know, and the CLI says so. Another sealed text gets another first word. `aidc k8s build` moves
+  the pod onto the version it built; build before users update.
+
 ### The dev container ↔ the watcher
 - **Producer**: the in-container transcript mirror (`.devcontainer/transcript-mirror.sh`), running
   as the container user.

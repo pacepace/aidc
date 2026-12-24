@@ -494,7 +494,7 @@ mcp_start() {
     mcp_nats || exit 1
     mcp_state_l3 || exit 1
     eps=$(mcp_api_endpoints) || exit 1
-    api_eps="$eps" first=$(printf '%s\n' "$eps" | head -n1)
+    api_eps="$eps" first="${eps%%$'\n'*}"
     mcp_callback || exit 1
     expose=$(mcp_expose_mode) || exit 1
     # One server, started from any of the user's machines: a setting this machine's config does
@@ -747,7 +747,7 @@ mcp_callback_check() {
     case "$rc" in
         0) info "callback: the server reaches ${where}"; return 0 ;;
         3) err "callback: the server reaches ${where}, but nothing answers there (connection refused): the address is right, and replies cannot be delivered until your orchestrator listens there"; return 0 ;;
-        4) err "callback: the server cannot reach ${where} from the cluster ($(printf '%s\n' "$MCP_PROBE_OUT" | head -n1)): replies to session_send and session_invoke_async will not arrive. Set mcp.kubernetes.callback_address to the address the cluster reaches it at, then aidc mcp start again"; return 0 ;;
+        4) err "callback: the server cannot reach ${where} from the cluster (${MCP_PROBE_OUT%%$'\n'*}): replies to session_send and session_invoke_async will not arrive. Set mcp.kubernetes.callback_address to the address the cluster reaches it at, then aidc mcp start again"; return 0 ;;
     esac
     err "callback: could not ask the server whether it reaches ${K8S_MCP_CALLBACK_IP}:${K8S_MCP_CALLBACK_PORT} ($(printf '%s' "$MCP_PROBE_OUT" | tail -n1))"
     return 0

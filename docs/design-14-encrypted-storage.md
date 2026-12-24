@@ -1,6 +1,6 @@
 # Design 14: encrypted storage
 
-Status: **agreed 2026-12-23; the first two steps (see Order) are built, the third is being built, AWS waits for its test.** Owner rulings: `.prawduct/owner-rulings.md`, 2026-12-22
+Status: **agreed 2026-12-23; the first three steps (see Order) are built, AWS waits for its test.** Owner rulings: `.prawduct/owner-rulings.md`, 2026-12-22
 "Encrypted storage" and 2026-12-23. Each point below is marked *ruled*, *proposed* or *to test*.
 
 ## What it is for
@@ -167,7 +167,7 @@ otherwise the team keeps the image and its start-up script itself; not possible 
 a LUKS storage driver (none found that is tested on EBS); encrypting files inside the session (slow for
 git, and needs extra privileges in the sandbox).
 
-## Commands (names proposed)
+## Commands
 
 | | |
 |---|---|

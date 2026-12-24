@@ -109,7 +109,28 @@ write_kept() {
     local f; f=$(kept_file)
     mkdir -p "${f%/*}" && chmod 700 "${f%/*}" && (umask 077; printf '%s\n' "$1" > "${f}.new") && mv -f "${f}.new" "$f"
 }
+# How the last look by cron went, on this machine: nobody sees what cron prints. "<time><tab>ok" or why not.
+last_file() { printf '%s/aidc/storage-keys/%s.last' "${XDG_STATE_HOME:-$HOME/.local/state}" "$ns"; }
+write_last() {
+    local f; f=$(last_file)
+    mkdir -p "${f%/*}" && printf '%s\t%s\n' "$(date +%s)" "$1" > "${f}.new" && mv -f "${f}.new" "$f"
+}
+# say_last: a line when the machine that keeps the key would not send it now.
+say_last() {
+    local at="" why=""
+    IFS=$'\t' read -r at why < "$(last_file)" 2>/dev/null || true
+    if ! [[ "$at" =~ ^[0-9]+$ ]]; then echo "  it has not looked yet: cron does so each minute"
+    elif [ $(($(date +%s) - at)) -gt 600 ]; then echo "  it last looked $((($(date +%s) - at) / 60)) minutes ago: is cron running here?"
+    elif [ "$why" != ok ]; then printf '  its last look failed: %s\n' "$why"; fi
+}
+# login_ends: when this machine's login to the cluster does, if it is a token that says so. Past it
+# the key cannot be sent.
+login_ends() {
+    k8s_kubectl config view --raw --minify -o 'jsonpath={.users[0].user.token}' 2>/dev/null \
+        | jq -Rr 'split(".")[1] // empty | gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson | .exp // empty | todate' 2>/dev/null || true
+}
 # The line in this user's crontab: cron is on Linux and on a Mac, and runs with nobody logged in.
+# It names the user, whoever aidc user use has made the usual one by the time it runs.
 quoted() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 cron_set() { # on|off
     local all bin line="" mark="# aidc-storage-unlock:${ns}"
@@ -121,7 +142,7 @@ cron_set() { # on|off
         bin=$(command -v aidc 2>/dev/null) || bin=""
         [ -n "$bin" ] && [ "$bin" -ef "${AIDC_SCRIPTS}/aidc" ] || bin="${AIDC_SCRIPTS}/aidc"
         case "${bin}${PATH}${KUBECONFIG:-}" in *%*|*$'\n'*) err "cron cannot run a path with % in it"; return 1 ;; esac
-        line="* * * * * PATH=$(quoted "$PATH")${KUBECONFIG:+ KUBECONFIG=$(quoted "$KUBECONFIG")} $(quoted "$bin") storage unlock --kept${ME} >/dev/null 2>&1 ${mark}"
+        line="* * * * * PATH=$(quoted "$PATH")${KUBECONFIG:+ KUBECONFIG=$(quoted "$KUBECONFIG")} $(quoted "$bin") storage unlock --kept --user ${AIDC_K8S_USER} >/dev/null 2>&1 ${mark}"
     fi
     printf '%s\n' "$all" ${line:+"$line"} | crontab -
 }
@@ -222,13 +243,21 @@ storage_setup() {
 }
 
 # send_kept: what cron runs each minute on a machine that keeps the key. Quiet, and only one read
-# of the cluster unless there is something to open. Storage its user locked stays locked.
+# of the cluster unless there is something to open. Storage its user locked stays locked. What the
+# storage pod said long ago is not believed: it is asked.
 send_kept() {
+    local out rc=0
+    out=$(send_kept_once 2>&1) || rc=$?
+    if [ "$rc" = 0 ]; then write_last ok; else write_last "$(printf '%s' "$out" | tail -n 1 | cut -c1-300)"; fi
+    [ -z "$out" ] || printf '%s\n' "$out" >&2
+    return "$rc"
+}
+send_kept_once() {
     local out f
-    kept_key; [ -n "$KEPT" ] || exit 0
+    kept_key; [ -n "$KEPT" ] || die "the key is not there to send (is this machine's encrypted folder open?)"
     out=$(k8s_kubectl -n "$ns" get configmap "$K8S_STORAGE_STATE" "$K8S_STORAGE_KEY" --ignore-not-found -o json --request-timeout=20s) || exit 1
-    [ "$(printf '%s' "$out" | jq -r --arg s "$K8S_STORAGE_STATE" --arg h "$LOCKED_BY_HAND" '
-        [(.items[] | select(.metadata.name == $s) | .data.key), (.items[] | .metadata.annotations[$h] // empty)] | join(" ")')" = locked ] || exit 0
+    [ "$(printf '%s' "$out" | jq -r --arg s "$K8S_STORAGE_STATE" --arg h "$LOCKED_BY_HAND" --argjson old "$K8S_STORAGE_STALE" '
+        [(.items[] | select(.metadata.name == $s) | .data | if .key == "open" and now - (.at // "0" | tonumber) > $old then "locked" else .key end), (.items[] | .metadata.annotations[$h] // empty)] | join(" ")')" = locked ] || exit 0
     storage_request load "$KEPT" || exit 1
     if [ "$R_CODE" = wrong-key ]; then
         # The key was replaced elsewhere: this one opens nothing, and asking each minute would not help.
@@ -240,7 +269,7 @@ send_kept() {
 }
 
 storage_unlock() {
-    [ "$SEND_KEPT" = 0 ] || { send_kept; return 0; }
+    [ "$SEND_KEPT" = 0 ] || { send_kept || exit 1; return 0; }
     storage_request status || exit 1
     case "$R_KEY" in
         open) info "your storage is already open" ;;
@@ -289,6 +318,7 @@ storage_keys() {
             printf 'storage: %s\nkey held by aidc: %s\n' "$R_KEY" "$([ "$R_HELD" = yes ] && echo 'yes: it opens by itself after a restart' || echo 'no')"
             kept_key
             printf 'this machine: %s\n' "$(if [ -n "$KEPT" ]; then echo 'keeps the key, and opens the storage after a restart'; elif [ -e "$(kept_file).refused" ]; then echo 'kept a key that has since been replaced'; else echo 'does not keep the key'; fi)"
+            [ -z "$KEPT" ] || { say_last; m=$(login_ends); [ -z "$m" ] || printf '  its login to the cluster ends %s: a new one before then (aidc user creds, an admin)\n' "$m"; }
             m=$(machines | paste -sd' ' -); printf 'machines that keep it: %s\n' "${m:-none}"
             [ "$R_HELD" = yes ] || [ -n "$m" ] || printf 'after a restart of the server it waits for you: aidc storage unlock%s\n' "$ME" ;;
         keep)
@@ -297,15 +327,16 @@ storage_keys() {
             open_with_key "the key is not kept"
             write_kept "$KEY" || die "could not write $(kept_file)"
             cron_set on || { rm -f "$(kept_file)"; die "could not add the line to your crontab; the key is not kept"; }
-            rm -f "$(kept_file).refused"
+            rm -f "$(kept_file).refused" "$(last_file)"
             note "aidc/machine.$(this_machine)=$(date -u +%F)" || true
             [ "$(uname)" = Darwin ] || pgrep -x 'cron|crond' >/dev/null 2>&1 || err "cron does not seem to be running on this machine: start it, or the key is not sent"
             info "this machine keeps your key ($(kept_file)) and opens the storage within a minute or two of a restart, while it is on"
+            m=$(login_ends); [ -z "$m" ] || info "its login to the cluster ends ${m}, and it cannot send the key after that: have an admin give you a new one before then (aidc user creds). aidc storage keys${ME} says how it goes"
             [ "$(aidc_enc_path "$(dirname "$(kept_file)")" | cut -d' ' -f1)" = yes ] || info "that disk is not shown to be encrypted: whoever has it has the key (aidc storage check)" ;;
         forget)
             f=$(kept_file)
             cron_set off || die "could not take the line out of your crontab"
-            rm -f "$f" "${f}.refused"
+            rm -f "$f" "${f}.refused" "$(last_file)"
             note "aidc/machine.$(this_machine)-" || true
             info "this machine no longer keeps your key. One that you cannot reach: aidc storage keys replace${ME} makes its copy useless" ;;
         hold)

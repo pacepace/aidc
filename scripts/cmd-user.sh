@@ -20,8 +20,9 @@ aidc user <use|add|creds|allow-network|move|remove> <name> [options]
            sessions, repos, git, Claude accounts or the MCP server in the cluster is then
            about theirs, with their settings, and says so. --own goes back to your own user;
            with no name, says which one is in use. For one command, add --user <name> to it.
-           What is about this machine or the whole cluster (sync, storage, rebuild, user,
-           k8s) stays yours. Their settings are kept on the cluster, for everyone who works
+           What is about this machine or the whole cluster (sync, rebuild, user, k8s, and
+           storage but for its cluster commands: unlock, lock, keys, setup --cluster) stays
+           yours. Their settings are kept on the cluster, for everyone who works
            as them: aidc config global [edit] --user <name>.
   add <name> [--encrypted] [--out FILE] [--duration D]
            (admin) Create <name>'s area in the cluster of the `kubernetes:` config: a

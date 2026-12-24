@@ -138,6 +138,39 @@ while IFS= read -r line; do
     fi
 done <<<"$CASES"
 
+echo "=== a user with encrypted storage of their own: nothing of theirs on the node's disk (SEC-12) ==="
+ok() { if [ "$2" = "$3" ]; then echo "  PASS: $1"; PASS=$((PASS + 1)); else echo "  FAIL: $1 (want '$2', got '$3')"; FAIL=$((FAIL + 1)); fi; }
+OWN="AIDC_K8S_OWN_STORAGE=true AIDC_K8S_STORAGE_CLASS=aidc-u-alice AIDC_K8S_SESSION_STORAGE_CLASS=aidc-u-alice-session K8S_TMP_DIR='{medium: Memory}';"
+json() { render "$1" | yq ea -o=json -I=0 '[.]' - | jq -c .; }
+SESSION="k8s_render_session proj /home/alice/proj default '$SEL' audit-claim 10.42.0.9" GIT="k8s_render_git '$SEL'"
+own_s=$(json "$OWN $SESSION") own_g=$(json "$OWN $GIT")
+own="$own_s$own_g$(json "$OWN k8s_render_broker '$SEL'")$(json "$OWN k8s_render_sync '$SEL' ''")$(json "$OWN k8s_render_mcp '$SEL' 192.0.2.10:6443")"
+ok "folders on the node: the proxy's, and no other pod's" "proj-proxy/aidc-log proj-proxy/blocklist proj-proxy/squid-log" \
+    "$(printf '%s' "$own" | jq -r '.[] | select(.spec.template) | .metadata.name as $n | .spec.template.spec.volumes[]? | select(.emptyDir and .emptyDir.medium != "Memory") | "\($n)/\(.name)"' | sort | paste -sd' ' -)"
+ok "every claim and pod volume is on their own classes" "aidc-u-alice aidc-u-alice-session" \
+    "$(printf '%s' "$own" | jq -r '.. | objects | .storageClassName? // empty' | sort -u | paste -sd' ' -)"
+mounts() { printf '%s' "$1" | jq -r --arg w "$2" --arg c "$3" '.[] | select(.metadata.name == $w and .spec.template) | .spec.template.spec.containers[] | select(.name == $c) | .volumeMounts[] | select(.name == "scratch") | "\(.mountPath)=\(.subPath)"' | paste -sd' ' -; }
+ok "a session's /tmp, /var/tmp and inner Docker" "/tmp=tmp /var/tmp=vartmp /var/lib/docker=docker" "$(mounts "$own_s" proj-dev dev)"
+ok "the git agent's /tmp and /var/tmp" "/tmp=tmp /var/tmp=vartmp" "$(mounts "$own_g" git git)"
+ok "the request holder's /tmp is not the agent's" "/tmp=req-tmp" "$(mounts "$own_g" git gitreq)"
+ok "anyone else has none of it" "" "$(json "$SESSION" | jq -r '.. | objects | select(.name? == "scratch" or .ephemeral?) | .name')"
+# aidc storage move patches the workloads that are there: patched, one is as if made for the user.
+# The merge kubectl's strategic patch does, for the lists the patch has.
+sorted='.volumes |= sort_by(.name) | .initContainers |= sort_by(.name) | .containers |= (sort_by(.name) | map(.volumeMounts |= sort_by(.mountPath)))'
+while IFS='|' read -r kind name case; do
+    pod='.[] | select(.metadata.name == $n and .spec.template) | .spec.template.spec'
+    img=$(json "$case" | jq -r --arg n "$name" "$pod | .containers[0].image")
+    patch=$(render "$OWN k8s_scratch $kind '$img'; printf '%s' \"\$SCRATCH_PATCH\"")
+    got=$(json "$case" | jq -S --arg n "$name" --argjson p "$patch" "$pod"' | $p.spec.template.spec as $q
+        | .volumes += $q.volumes | .initContainers += $q.initContainers
+        | .containers |= map(.name as $c | .volumeMounts += ([$q.containers[] | select(.name == $c) | .volumeMounts[]])) | '"$sorted")
+    want=$(json "$OWN $case" | jq -S --arg n "$name" "$pod | $sorted")
+    ok "${name}, patched, is the same" same "$([ -n "$want" ] && [ "$got" = "$want" ] && echo same || diff <(echo "$want") <(echo "$got") | head -8)"
+done <<CASES_OWN_r7
+dev|proj-dev|$SESSION
+git|git|$GIT
+CASES_OWN_r7
+
 echo
 echo "passed: ${PASS}  failed: ${FAIL}"
 [ "$FAIL" -eq 0 ]

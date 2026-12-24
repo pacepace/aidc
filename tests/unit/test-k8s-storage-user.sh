@@ -204,6 +204,16 @@ ok "an encrypted user's: their own classes" "aidc-u-alice aidc-u-alice-session" 
 rm "$DS/loaded"; bash -c '. "$1"; round' _ "$SCRATCH/zfs-keys.sh" >/dev/null 2>&1
 has "locked: refused, with the way out" "aidc storage unlock" "$(settle)"
 ok "...but not to one who only looks" "aidc-u-alice aidc-u-alice-session" "$(settle look)"
+# What require_encryption goes by: every place on their classes, the node's own disk a note.
+places() { AIDC_SCRIPTS="$AIDC_ROOT/scripts" bash -c '. "$AIDC_SCRIPTS/k8s/lib.sh"; . "$AIDC_SCRIPTS/k8s/encryption.sh"; k8s_load_settings
+    _k8s_enc_read() { case "$1" in storageclass) echo "{\"metadata\":{\"name\":\"$2\",\"creationTimestamp\":\"2026-01-01T00:00:00Z\",\"annotations\":{\"aidc/encrypted\":\"$(case "$2" in aidc-u-*) echo true ;; *) echo false ;; esac)\"}}}" ;; *) echo "{\"items\":[{\"metadata\":{\"name\":\"n1\"}}]}" ;; esac; }
+    "$@"' _ "$@" 2>/dev/null; }
+ok "a repo that requires encryption is accepted, locked or not" "" "$(places k8s_enc_refusals aidc-u-alice)"
+has "a session's temporary files are one of the places" "a session's temporary files and inner Docker|yes" "$(places k8s_enc_places aidc-u-alice)"
+has "what remains on the node is named" "the nodes' own disk|note" "$(places k8s_enc_places aidc-u-alice)"
+printf shared > "$SCRATCH/diskclass"
+has "with their disk on another class it is not" "your disk (repos, conversations)" "$(places k8s_enc_refusals aidc-u-alice)"
+printf aidc-u-alice > "$SCRATCH/diskclass"
 aidc() { "$AIDC_ROOT/scripts/aidc" "$@" --backend kubernetes </dev/null 2>&1; echo "rc=$?"; }
 has "aidc list says it, beside sessions that do not start" "storage on the cluster is locked" "$(aidc list)"
 out=$(aidc restart proj); has "aidc restart does not wait for what cannot start" "nothing changed" "$out"

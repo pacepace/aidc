@@ -1173,6 +1173,8 @@ kubernetes:
                                  # (default: storage_class); like storage_class, several pods on
                                  # a node must be able to mount one volume (the audit sidecar reads
                                  # the home), and it should delete its volumes when released
+  scratch_size: 100Gi            # with encrypted storage of your own: the most each session's
+                                 # temporary files and inner Docker take, deleted with its pod
   mcp_state_size: 5Gi            # your MCP server's state and access log (aidc mcp start)
   api_endpoints: []              # where your MCP server reaches the API server, ["<ipv4>:<port>"]
                                  # (default: your kubeconfig's server, resolved here)

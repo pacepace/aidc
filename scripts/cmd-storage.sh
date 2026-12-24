@@ -116,6 +116,7 @@ say() { # <what> <path> <"state why">
     local word
     case "$3" in
         yes*) word="encrypted:" ;;
+        note) printf '%-15s %s%s %s\n' "note:" "$1" "${2:+ ($2)}" "${3#* }"; return 0 ;;
         no*) word="NOT encrypted:"; BAD=$((BAD + 1)) ;;
         *) word="cannot tell:"; BAD=$((BAD + 1)) ;;
     esac

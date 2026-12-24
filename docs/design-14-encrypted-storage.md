@@ -117,10 +117,12 @@ dataset the pod found locked. *To test:* a real restart of the server.
   passphrase, and they are shown it once, as the recovery key.
 - *Built:* a user is an encrypted one when their disk is on their own storage class. aidc then puts
   every claim of theirs on it, whatever a machine's config says, and the cluster refuses any other.
-- **The node's own disk** holds `/tmp` and container layers, outside the user's dataset. *Proposed:*
-  a session that requires encryption gets `/tmp` and `/var/tmp` on its own encrypted volume. What it
-  writes elsewhere in the container is still on the node's disk: `check` says so unless the admin
-  has encrypted that too.
+- **The node's own disk** holds `/tmp` and container layers, outside the user's dataset. *Built:*
+  every session of a user with encrypted storage has `/tmp`, `/var/tmp` and its inner Docker on an
+  encrypted volume made and deleted with its pod (`kubernetes.scratch_size`), and the git container
+  its `/tmp`. What a session writes elsewhere in the container, the addresses it asked for and what
+  its containers print are still on the node's disk: `check` says so unless the admin has encrypted
+  that too.
 - `zfs send` of encrypted datasets has had corruption bugs. Nothing is sent today; look again before
   any backup is built on it (*ruled*).
 

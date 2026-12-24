@@ -55,7 +55,8 @@ k8s_enc_class() {
           end'
 }
 
-# k8s_enc_places <namespace>: "<what>|<state> <why>" for each place on the cluster that holds, or
+# k8s_enc_places <namespace>: "<what>|<state> <why>" (state "note": what stays outside it, said and
+# not counted against it) for each place on the cluster that holds, or
 # would hold, a repo's content: every claim manifests.sh renders but the registry's (images) and
 # the two that hold only logins (git-cred, claude-accounts). test-k8s-repo.sh compares them.
 k8s_enc_places() {
@@ -79,21 +80,25 @@ the sync database|${K8S_SYNC_CLAIM}|${AIDC_K8S_STORAGE_CLASS}
 a new session's home|-|${AIDC_K8S_SESSION_STORAGE_CLASS}
 a new session's audit records|-|${AIDC_K8S_STORAGE_CLASS}
 EOF_CLAIMS
+    # On storage of the user's own, that is where their pods' temporary files are (k8s_scratch).
+    [ "${AIDC_K8S_OWN_STORAGE:-}" != true ] \
+        || echo "a session's temporary files and inner Docker|$(k8s_enc_class "$AIDC_K8S_SESSION_STORAGE_CLASS" "")"
     # The nodes a session can land on, by the configured selector and the runtime class's.
     sel=$(k8s_node_selector 2>/dev/null) || { echo "the nodes' own disk (/tmp)|unknown cannot tell which nodes sessions land on"; return 0; }
     sel=$(printf '%s' "$sel" | jq -r 'to_entries | map("\(.key)=\(.value)") | join(",")')
     nodes=$(_k8s_enc_read nodes ${sel:+-l "$sel"}) \
         || { echo "the nodes' own disk (/tmp)|unknown $(_k8s_enc_unread "the nodes" "$nodes")"; return 0; }
-    printf '%s' "$nodes" | jq -r --arg a "$K8S_ENC_ANNOTATION" '
+    printf '%s' "$nodes" | jq -r --arg a "$K8S_ENC_ANNOTATION" --arg own "${AIDC_K8S_OWN_STORAGE:-}" '
         [.items[] | select(.metadata.annotations[$a] != "true") | .metadata.name] as $bare
-        | "the nodes\u0027 own disk (/tmp)|" + (if (.items | length) == 0 then "unknown no node matches"
+        | "the nodes\u0027 own disk\(if $own == "true" then "" else " (/tmp)" end)|" + (if (.items | length) == 0 then "unknown no node matches"
             elif ($bare | length) == 0 then "yes declared by the cluster admin on each node"
+            elif $own == "true" then "note has what a session installs or writes outside your folders and /tmp (/usr, /etc, /opt), the addresses it asked for, and what its containers print"
             else "unknown \($bare | join(", ")): not declared" end)'
 }
 
 # k8s_enc_refusals <namespace>: the places above not shown to be encrypted, one a line.
 k8s_enc_refusals() {
-    k8s_enc_places "$1" | awk -F'|' '$2 !~ /^yes / { sub(/^[a-z]+ /, "", $2); print "  " $1 ": " $2 }'
+    k8s_enc_places "$1" | awk -F'|' '$2 !~ /^(yes|note) / { sub(/^[a-z]+ /, "", $2); print "  " $1 ": " $2 }'
 }
 
 # k8s_enc_check <who asks or ""> <namespace> <git pod> <owner/name or "">: refuse (return 1, having

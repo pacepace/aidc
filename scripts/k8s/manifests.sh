@@ -712,7 +712,7 @@ spec:
         - {name: accounts, persistentVolumeClaim: {claimName: ${K8S_CLAUDE_ACCOUNTS_CLAIM}}}
         - {name: claude-config, persistentVolumeClaim: {claimName: ${K8S_CLAUDE_CONFIG_CLAIM}}}
         - {name: config, configMap: {name: ${K8S_BROKER_CONFIG}}}
-        - {name: tmp, emptyDir: {}}
+        - {name: tmp, emptyDir: ${K8S_TMP_DIR}}
 EOF
 }
 
@@ -954,7 +954,7 @@ spec:
         - {name: config, persistentVolumeClaim: {claimName: ${K8S_SYNC_CLAIM}}}
         - {name: settings, configMap: {name: ${K8S_SYNC_CONFIG}}}
         - {name: disk, persistentVolumeClaim: {claimName: disk}}
-        - {name: tmp, emptyDir: {}}
+        - {name: tmp, emptyDir: ${K8S_TMP_DIR}}
 EOF
 }
 
@@ -1398,6 +1398,7 @@ k8s_render_session() {
       ports: [{protocol: TCP, port: ${K8S_MCP_TAINT_PORT}}]
 "
     fi
+    k8s_scratch dev "${img}/dev-base:${AIDC_VERSION_TAG}"
     cat <<EOF
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -1662,7 +1663,7 @@ spec:
             - {name: claude-config, mountPath: /claude-config-own, subPath: ${session}}
             - {name: disk, mountPath: /shared-claude, subPath: ${K8S_DISK_SHARED}, readOnly: true}
             - {name: claude-state-seed, mountPath: ${K8S_CLAUDE_STATE_SEED_DIR}, readOnly: true}
-        # The repo folder, made as the session user when it is not on the disk yet, group-writable
+${SCRATCH_INIT}        # The repo folder, made as the session user when it is not on the disk yet, group-writable
         # like everything sessions make on the disk (the git container tidies there).
         - name: repo-dir
           image: ${img}/dev-base:${AIDC_VERSION_TAG}
@@ -1728,14 +1729,49 @@ $(_k8s_claude_token_env "$session")            # Sysbox gives the inner Docker a
             # The user's shared Claude files, which come from their machines, read-only over the
             # disk: no session writes what a Claude on the user's machines loads.
             - {name: disk, mountPath: "/home/${AIDC_K8S_USER}/${K8S_DISK_SHARED}", subPath: ${K8S_DISK_SHARED}, readOnly: true}
-      volumes:
-        - {name: disk, persistentVolumeClaim: {claimName: disk}}
+${SCRATCH_MOUNTS}      volumes:
+${SCRATCH_VOLUME}        - {name: disk, persistentVolumeClaim: {claimName: disk}}
         - {name: home, persistentVolumeClaim: {claimName: ${session}-home}}
         - {name: transcripts, persistentVolumeClaim: {claimName: ${K8S_TRANSCRIPTS_CLAIM}}}
         - {name: claude-config, persistentVolumeClaim: {claimName: ${K8S_CLAUDE_CONFIG_CLAIM}}}
         # Optional: a session made before the seed was there has no such key.
         - {name: claude-state-seed, configMap: {name: ${session}-audit-seed, optional: true, items: [{key: ${K8S_CLAUDE_STATE_SEED}, path: ${K8S_CLAUDE_STATE_SEED}}]}}
 EOF
+}
+
+# k8s_scratch <dev|git> <image>: for a user with encrypted storage of their own (SEC-12), what else
+# their pod needs so that its temporary files, and a session's inner Docker with the images built
+# from the repo, are not on the node's own disk: a volume on the user's storage that is made and
+# deleted with the pod, as the node's was. Sets SCRATCH_INIT, SCRATCH_VOLUME and SCRATCH_MOUNTS,
+# lines for the manifests, and SCRATCH_PATCH, the same as a patch of a workload that has none
+# (aidc storage move --cluster). All empty for anyone else.
+k8s_scratch() {
+    local kind="$1" img="$2" init vol mounts dirs='/scratch/tmp /scratch/vartmp' main=dev more='[]'
+    SCRATCH_INIT="" SCRATCH_VOLUME="" SCRATCH_MOUNTS="" SCRATCH_MOUNTS_REQ="" SCRATCH_PATCH="{}"
+    [ "${AIDC_K8S_OWN_STORAGE:-}" = true ] || return 0
+    vol=$(jq -nc --arg c "$AIDC_K8S_SESSION_STORAGE_CLASS" --arg z "$AIDC_K8S_SCRATCH_SIZE" '{name: "scratch", ephemeral: {volumeClaimTemplate:
+        {spec: {storageClassName: $c, accessModes: ["ReadWriteOnce"], resources: {requests: {storage: $z}}}}}}')
+    mounts='[{"name":"scratch","mountPath":"/tmp","subPath":"tmp"},{"name":"scratch","mountPath":"/var/tmp","subPath":"vartmp"}'
+    if [ "$kind" = dev ]; then
+        mounts="${mounts},{\"name\":\"scratch\",\"mountPath\":\"/var/lib/docker\",\"subPath\":\"docker\"}]"
+    else
+        # The request holder's apart from the agent's, as they are without it.
+        main=git dirs="${dirs} /scratch/req-tmp"; mounts="${mounts}]"
+        more='[{"name":"scratch","mountPath":"/tmp","subPath":"req-tmp"}]'
+    fi
+    init=$(jq -nc --arg i "$img" --arg d "$dirs" --arg k "$kind" '{name: "scratch-dirs", image: $i, imagePullPolicy: "Always",
+        command: ["sh", "-c", ("mkdir -p " + $d + (if $k == "dev" then " /scratch/docker && chmod 0710 /scratch/docker" else "" end) + " && chmod 1777 " + $d)],
+        volumeMounts: [{name: "scratch", mountPath: "/scratch"}]}
+        + (if $k == "git" then {securityContext: {runAsUser: 0, runAsGroup: 0, allowPrivilegeEscalation: false,
+            capabilities: {drop: ["ALL"], add: ["CHOWN", "FOWNER", "DAC_OVERRIDE"]}}} else {} end)')
+    SCRATCH_INIT="        - ${init}"$'\n'
+    SCRATCH_VOLUME="        - ${vol}"$'\n'
+    SCRATCH_MOUNTS=$(printf '%s' "$mounts" | jq -r '.[] | "            - " + tojson')$'\n'
+    SCRATCH_MOUNTS_REQ=$(printf '%s' "$more" | jq -r '.[] | "            - " + tojson')
+    SCRATCH_MOUNTS_REQ="${SCRATCH_MOUNTS_REQ:+${SCRATCH_MOUNTS_REQ}$'\n'}"
+    # shellcheck disable=SC2034  # read by storage-move.sh
+    SCRATCH_PATCH=$(jq -nc --argjson v "$vol" --argjson i "$init" --argjson m "$mounts" --argjson r "$more" --arg c "$main" '{spec: {template: {spec: {
+        volumes: [$v], initContainers: [$i], containers: ([{name: $c, volumeMounts: $m}] + (if $r == [] then [] else [{name: "gitreq", volumeMounts: $r}] end))}}}}')
 }
 
 # k8s_render_git <node-selector-json>: the user's git container (docs/design-12-kubernetes.md,
@@ -1771,6 +1807,7 @@ k8s_render_git() {
     # Deployment and pod carry the session label, so aidc's lookup finds it like any session.
     # Not in the selector: a Deployment's selector cannot change, and app: git stays its key.
     local session="aidc/session: ${K8S_GIT_SESSION}"
+    k8s_scratch git "$img"
     cat <<EOF2
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -1878,7 +1915,7 @@ spec:
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
           volumeMounts: [{name: home, mountPath: /seed}]
-        # The agent's Claude config dir, its folder of claude-config (group 1000, of which the
+${SCRATCH_INIT}        # The agent's Claude config dir, its folder of claude-config (group 1000, of which the
         # git user is a member: the broker writes its credentials there), filled once from the
         # one its home had, its own history included.
         - name: claude-seed
@@ -1927,7 +1964,7 @@ spec:
             - {name: transcripts, mountPath: ${K8S_TRANSCRIPT_OUT}, subPath: ${K8S_GIT_SESSION}}
             # Its Claude config dir (the account broker writes its credentials there).
             - {name: claude-config, mountPath: /home/git/.claude, subPath: ${K8S_GIT_SESSION}}
-        # The request holder (gitreq): takes the sessions' requests, holds them in ask mode,
+${SCRATCH_MOUNTS}        # The request holder (gitreq): takes the sessions' requests, holds them in ask mode,
         # and alone runs the gitctl verbs that change GitHub, out of the agent's reach (owner
         # ruling 2026-11-26). A container of its own: kubectl exec cannot choose a user, so the
         # user's aidc git approve|deny|mode (and the MCP server carrying out an orchestrator's
@@ -1955,8 +1992,8 @@ spec:
             - {name: run-store, mountPath: /var/lib/gitctl/gitrun}
             - {name: repos, mountPath: /etc/aidc/git-repos, readOnly: true}
             - {name: settings, mountPath: /etc/aidc/git-settings, readOnly: true}
-      volumes:
-        - {name: disk, persistentVolumeClaim: {claimName: disk}}
+${SCRATCH_MOUNTS_REQ}      volumes:
+${SCRATCH_VOLUME}        - {name: disk, persistentVolumeClaim: {claimName: disk}}
         - {name: home, persistentVolumeClaim: {claimName: git-home}}
         - {name: cred, persistentVolumeClaim: {claimName: git-cred}}
         - {name: run-store, persistentVolumeClaim: {claimName: git-run}}
@@ -2520,8 +2557,8 @@ ${key_dsn_mounts}      volumes:
               - configMap: {name: ${K8S_MCP_CONFIG}, items: [{key: config.yaml, path: config.yaml}, {key: kubeconfig, path: kubeconfig}]}
         - {name: state, persistentVolumeClaim: {claimName: ${K8S_MCP_STATE_CLAIM}}}
         - {name: transcripts, persistentVolumeClaim: {claimName: ${K8S_TRANSCRIPTS_CLAIM}}}
-        - {name: home, emptyDir: {}}
-        - {name: tmp, emptyDir: {}}
+        - {name: home, emptyDir: ${K8S_TMP_DIR}}
+        - {name: tmp, emptyDir: ${K8S_TMP_DIR}}
 ${key_dsn_volumes%
 }
 EOF

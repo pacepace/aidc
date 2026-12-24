@@ -124,6 +124,9 @@ k8s_act_as() {
 k8s_user_storage_class() { k8s_user_ns "$1"; }
 k8s_user_session_class() { printf '%s-session' "$(k8s_user_ns "$1")"; }
 
+# shellcheck disable=SC2034  # read by manifests.sh
+K8S_TMP_DIR='{}'   # what the services' own /tmp is: the node's disk, or memory for encrypted storage
+
 # k8s_settle_storage <namespace> [look]: before anything makes a claim for AIDC_K8S_USER, or says
 # where one would go: an encrypted user's claims go to their own classes, whatever this machine's
 # config names, so no machine and no server has to be told. The user is one when their disk is on
@@ -135,8 +138,11 @@ k8s_settle_storage() {
         || { err "cannot read ${AIDC_K8S_USER}'s disk in ${ns}: the cluster did not answer: ${have}"; return 1; }
     [ "$have" = "$(k8s_user_storage_class "$AIDC_K8S_USER")" ] || return 0
     AIDC_K8S_STORAGE_CLASS="$have"
+    AIDC_K8S_OWN_STORAGE=true
+    # shellcheck disable=SC2034  # read by manifests.sh
+    K8S_TMP_DIR='{medium: Memory}'
     AIDC_K8S_SESSION_STORAGE_CLASS=$(k8s_user_session_class "$AIDC_K8S_USER")
-    export AIDC_K8S_STORAGE_CLASS AIDC_K8S_SESSION_STORAGE_CLASS
+    export AIDC_K8S_STORAGE_CLASS AIDC_K8S_SESSION_STORAGE_CLASS AIDC_K8S_OWN_STORAGE
     [ "${2:-}" != look ] || return 0
     key=$(k8s_get "$ns" configmap storage-state -o 'jsonpath={.data.key}') \
         || { err "cannot read whether ${AIDC_K8S_USER}'s storage is open: the cluster did not answer: ${key}"; return 1; }
@@ -247,6 +253,8 @@ k8s_load_settings() {
     AIDC_K8S_SESSION_STORAGE_CLASS=$(_k8s_cfg '.kubernetes.session_storage_class')
     AIDC_K8S_SESSION_STORAGE_CLASS="${AIDC_K8S_SESSION_STORAGE_CLASS:-$AIDC_K8S_STORAGE_CLASS}"
     AIDC_K8S_HOME_SIZE=$(_k8s_cfg '.kubernetes.home_size'); AIDC_K8S_HOME_SIZE="${AIDC_K8S_HOME_SIZE:-50Gi}"
+    AIDC_K8S_SCRATCH_SIZE=$(_k8s_cfg '.kubernetes.scratch_size'); AIDC_K8S_SCRATCH_SIZE="${AIDC_K8S_SCRATCH_SIZE:-100Gi}"
+    AIDC_K8S_OWN_STORAGE=""   # k8s_settle_storage says when the user's storage is their own
     AIDC_K8S_MCP_STATE_SIZE=$(_k8s_cfg '.kubernetes.mcp_state_size'); AIDC_K8S_MCP_STATE_SIZE="${AIDC_K8S_MCP_STATE_SIZE:-5Gi}"
     AIDC_K8S_TRANSCRIPTS_SIZE=$(_k8s_cfg '.kubernetes.transcripts_size'); AIDC_K8S_TRANSCRIPTS_SIZE="${AIDC_K8S_TRANSCRIPTS_SIZE:-10Gi}"
     AIDC_K8S_CLAUDE_CONFIG_SIZE=$(_k8s_cfg '.kubernetes.claude_config_size'); AIDC_K8S_CLAUDE_CONFIG_SIZE="${AIDC_K8S_CLAUDE_CONFIG_SIZE:-20Gi}"
@@ -290,7 +298,7 @@ k8s_load_settings() {
         AIDC_K8S_RUNTIME_CLASS AIDC_K8S_STORAGE_CLASS AIDC_K8S_NODE_SELECTOR AIDC_K8S_TOLERATIONS \
         AIDC_K8S_REGISTRY_PORT AIDC_K8S_REGISTRY_PUSH AIDC_K8S_REGISTRY_PULL \
         AIDC_K8S_REGISTRY_STORAGE_CLASS AIDC_K8S_REGISTRY_SIZE AIDC_K8S_USER_DISK_SIZE \
-        AIDC_K8S_SESSION_STORAGE_CLASS AIDC_K8S_HOME_SIZE AIDC_K8S_MCP_STATE_SIZE AIDC_K8S_TRANSCRIPTS_SIZE AIDC_K8S_CLAUDE_CONFIG_SIZE AIDC_K8S_GIT_STORE_SIZE AIDC_K8S_GIT_STORAGE_WARN AIDC_K8S_GIT_STORAGE_WARN_KEY AIDC_K8S_GIT_MODE AIDC_K8S_GIT_MODE_KEY AIDC_K8S_GIT_ADMIN_MERGE AIDC_K8S_GIT_ORCHESTRATOR AIDC_K8S_USER_TOKEN_TTL \
+        AIDC_K8S_SESSION_STORAGE_CLASS AIDC_K8S_HOME_SIZE AIDC_K8S_SCRATCH_SIZE AIDC_K8S_OWN_STORAGE AIDC_K8S_MCP_STATE_SIZE AIDC_K8S_TRANSCRIPTS_SIZE AIDC_K8S_CLAUDE_CONFIG_SIZE AIDC_K8S_GIT_STORE_SIZE AIDC_K8S_GIT_STORAGE_WARN AIDC_K8S_GIT_STORAGE_WARN_KEY AIDC_K8S_GIT_MODE AIDC_K8S_GIT_MODE_KEY AIDC_K8S_GIT_ADMIN_MERGE AIDC_K8S_GIT_ORCHESTRATOR AIDC_K8S_USER_TOKEN_TTL \
         AIDC_K8S_CPU_REQUEST AIDC_K8S_MEMORY_REQUEST \
         AIDC_K8S_CPU_LIMIT AIDC_K8S_MEMORY_LIMIT \
         AIDC_K8S_INGRESS_DOMAIN AIDC_K8S_INGRESS_CLASS AIDC_K8S_INGRESS_TLS_SECRET \

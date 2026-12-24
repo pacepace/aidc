@@ -16,6 +16,8 @@ title: encrypted storage per user on a self-run cluster
   made on their machine.
 - Chunk 03: `aidc storage unlock`, `lock` and `keys`; `keys keep` has a machine send the key from cron;
   commands that would wait for a locked session say so.
+- Chunk 04 (`k8s_scratch`): their sessions' temporary files and inner Docker are on their storage, so
+  `require_encryption` accepts them; `aidc storage check` names what stays on the node's disk.
 
 ## Consumer note
 

@@ -167,7 +167,8 @@ request's merge also to the head the user was shown when it was taken, `--expect
 gitcred checks for itself that a repo is one the user added before any gh call that names one:
 it asks gitrun (`has-copy`, read only, through the one sudo rule gitcred has, to that verb of
 gitctl only), so a caller who reaches gitcred through sudo directly cannot act on another repo
-either. "Added" is not "gitrun holds a copy": the agent can ask gitrun for a copy (sudo to its
+either. `requires-encryption` asks the list alone, as `aidc repo add` needs the answer before
+anything is cloned. "Added" is not "gitrun holds a copy": the agent can ask gitrun for a copy (sudo to its
 `add-copy`, its own `gitctl clone`, `gitctl adopt` on an origin it set). It is the list of added
 repos, one owner/name a line, which only the user's machine writes: on Kubernetes the
 `git-repos` ConfigMap in the user's namespace (written by `aidc repo add|remove` and created

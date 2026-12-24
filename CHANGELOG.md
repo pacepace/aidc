@@ -12,6 +12,10 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Fixed
+- **`aidc repo add` and `aidc create --repo` take a repo not added before, on a cluster whose storage is
+  not shown to be encrypted.** The git container was asked whether the repo requires encryption before
+  it had a copy, and refused to say. `aidc k8s build`, then `aidc upgrade git`.
 
 ## [2.0.0-beta.31] - 2026-12-24
 The thirty-first 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): encrypted storage per

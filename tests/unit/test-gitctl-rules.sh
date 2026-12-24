@@ -647,6 +647,13 @@ echo 403 > "$S/bin/curl.cfg.code"; r=$(enc); assert_eq "...GitHub refusing (its 
 echo 404 > "$S/bin/curl.repo.code"; r=$(enc); assert_eq "...a private repo: no answer, never no" 1 "${r%% *}"
 unset AIDC_GITCTL_REAL_CURL; rm -f "$S/bin/token.rc" "$S/bin/curl"*
 ctl requires-encryption o/unlisted; refused "a repo the user did not add is not asked about"
+# aidc repo add asks before the clone, so for a repo's first add gitrun has no copy yet.
+list_add o/first; echo '{}' > "$A/repos_o_first"
+echo 'require_encryption: true' > "$A/repos_o_first_contents_.aidc_config.yaml"
+ctl requires-encryption o/first
+assert_eq "a repo just listed, not yet cloned, is asked about" "0 yes, copy: no" "$RC $OUT, copy: $([ -e "$STORE/o/first.git" ] && echo yes || echo no)"
+ctl pr-list o/first; refused "...and nothing else is asked of GitHub for it before the clone"
+list_del o/first; rm -f "$A"/repos_o_first*
 
 echo "=== clone: a new working copy from gitrun's bundle ==="
 printf 'hello\n' > "$O/README"; G -C "$O" add README; G -C "$O" commit -q -m "Add a file"; G -C "$O" push -q origin main 2>/dev/null

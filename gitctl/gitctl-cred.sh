@@ -197,6 +197,12 @@ run_cred() {
     case "$verb" in
         # api names its repo in the path: checked there (cred_api).
         status|login|logout|log|api) ;;
+        # aidc repo add asks this before it clones, so gitrun may have no copy yet: the user's list
+        # alone decides, read here (it is mounted read-only, and no caller can name another).
+        requires-encryption)
+           [ $# -ge 1 ] || die "${verb} needs <owner/name>"
+           gitctl_slug_ok "$1" || die "$GITCTL_REASON"
+           run_listed "$1" || not_added "$1" ;;
         *) [ $# -ge 1 ] || die "${verb} needs <owner/name>"
            gitctl_slug_ok "$1" || die "$GITCTL_REASON"
            cred_added "$1" ;;

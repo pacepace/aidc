@@ -716,3 +716,11 @@ The owner, on being told what "comes later": "you should do all this work and ge
 - Nothing on the list is parked: encryption per user on the cluster and then on AWS, second-orchestrator parts 3 to 8, issue 131, the two gaps an orchestrator reported, and the older open issues.
 - Encryption on the cluster comes first. Parts 5 to 8 before 3 and 4 was asked and not answered separately.
 - Changes to the live cluster, merges and releases are still asked for as they come up.
+
+## 2026-12-24: AWS encryption waits, and the owner's own cluster storage is encrypted first
+
+"we'll have to wait on the aws test, not in the mood to set that up right now, but I do want my home directory encrypted, so we can make me the test subject, eventually it will be installed on [the cluster's other two users] too". Said when asked to try the encryption on the real storage node with throwaway users.
+
+- The AWS step is parked until the owner sets up its test.
+- The owner's own disk on the self-run cluster is the first real one encrypted; the cluster's other two users follow, later. Stopping their live sessions for the move is still arranged with the owner when it is ready.
+- Confirmed the same day: "home directory" means their disk on the self-run cluster. "we can convert the mac and [the Linux machine] to storing their conversation/aidc stuff on the crypt too when we're ready and we're sure we have space": both machines' `aidc storage move` wait for the owner, after a check of the free space on each.

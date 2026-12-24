@@ -45,13 +45,25 @@ important thing in encryption is that it is on the cluster because that opens up
 - **`move` works through claims, not ZFS**: a new claim, a copy, a comparison, then the new volume
   under the old name. It serves AWS too, and an interruption at any step leaves the old volume.
 
-## To measure on the real server, on throwaway names (asked for first)
+## Measured 2026-12-24 on the real storage node, on throwaway users since removed
 
-- The whole path: dataset, seal, load, a session, unload refused while in use, lock, unlock.
-- Sysbox's inner Docker with its storage on an encrypted ZFS volume.
-- Two users' datasets, one locked; the driver's behaviour towards the other.
-- Reads from disk against an unencrypted volume.
-- A restart of the server: only when the owner says when.
+ZFS 2.4.1, the OpenEBS ZFS driver, Sysbox, with the pod and manifest of chunk 01 (a stock image
+carrying the script, not the built one).
+
+- Make, lock, open, a wrong key and a lock while in use answer as the unit tests say; each user's
+  dataset is its own encryption root.
+- A session's inner Docker (overlay2) builds and keeps images with `/var/lib/docker`, `/tmp` and
+  `/var/tmp` as folders of an encrypted claim.
+- One user locked: their pod waits in `FailedMount`, the other user's keeps working. It started by
+  itself 13 s after the unlock, files and image there.
+- A held key opened the dataset when a new pod found it locked.
+- `move`'s steps: tar kept owners, modes, times and links (2 GB in 5.3 s), and the new volume came
+  up under the old claim's name.
+- 2 GB read back at the same speed as from an unencrypted volume, after a remount; at 4.1 GB/s
+  memory may have served some of it.
+- Not tried: a restart of the server (only when the owner says when).
+- `kubectl apply` fetches the cluster's 8.7 MB schema first, which took 52 s on a slow link. `move`
+  must not spend a user's downtime on that.
 
 ## Chunks
 

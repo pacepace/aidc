@@ -140,6 +140,147 @@ spec:
 EOF
 }
 
+# Encrypted storage per user on a self-run cluster (docs/design-14-encrypted-storage.md): the names
+# the storage node's pod (storage/zfs-keys.sh) and its callers share.
+K8S_STORAGE_SA=aidc-storage
+K8S_STORAGE_PUBLIC=storage-public-key
+K8S_STORAGE_REQUEST=storage-request
+# shellcheck disable=SC2034  # read by the scripts that source this
+K8S_STORAGE_STATE=storage-state
+
+# k8s_render_storage <node-selector-json> <pool/dataset>: the pod that makes, opens and locks each
+# user's dataset under that one, on the node that has the pool, and its rights. Privileged, with
+# the node's own zfs, since loading a key needs root there; nothing may connect to it. Its rights
+# in a user's namespace are given per user (k8s_render_storage_access).
+k8s_render_storage() {
+    local sel="$1" parent="$2" ns
+    ns=$(k8s_system_ns)
+    cat <<EOF
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: ${K8S_STORAGE_SA}, namespace: ${ns}, labels: {${K8S_MANAGED_BY}}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: ${K8S_STORAGE_SA}, namespace: ${ns}, labels: {${K8S_MANAGED_BY}}}
+rules:
+  - {apiGroups: [""], resources: [configmaps], verbs: [create, patch]}
+  # The keys users asked aidc to hold.
+  - {apiGroups: [""], resources: [secrets], verbs: [get, create, patch, delete]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: ${K8S_STORAGE_SA}, namespace: ${ns}, labels: {${K8S_MANAGED_BY}}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: ${K8S_STORAGE_SA}}
+subjects: [{kind: ServiceAccount, name: ${K8S_STORAGE_SA}, namespace: ${ns}}]
+---
+# Which namespaces are encrypted users'.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: ${AIDC_K8S_PREFIX}-storage, labels: {${K8S_MANAGED_BY}}}
+rules:
+  - {apiGroups: [""], resources: [namespaces], verbs: [list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: ${AIDC_K8S_PREFIX}-storage, labels: {${K8S_MANAGED_BY}}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: ${AIDC_K8S_PREFIX}-storage}
+subjects: [{kind: ServiceAccount, name: ${K8S_STORAGE_SA}, namespace: ${ns}}]
+---
+# The public key users seal theirs to. Read here, never from their own namespace, where their MCP
+# server could put another in its place.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: ${K8S_STORAGE_PUBLIC}, namespace: ${ns}, labels: {${K8S_MANAGED_BY}}}
+rules:
+  - {apiGroups: [""], resources: [configmaps], resourceNames: [${K8S_STORAGE_PUBLIC}], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: ${K8S_STORAGE_PUBLIC}, namespace: ${ns}, labels: {${K8S_MANAGED_BY}}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: ${K8S_STORAGE_PUBLIC}}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "system:authenticated"}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: storage-takes-no-connections, namespace: ${ns}, labels: {${K8S_MANAGED_BY}}}
+spec:
+  podSelector: {matchLabels: {app: storage}}
+  policyTypes: [Ingress]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: storage, namespace: ${ns}, labels: {${K8S_MANAGED_BY}, app: storage}}
+spec:
+  replicas: 1
+  # One at a time: two would publish two public keys.
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: storage}}
+  template:
+    metadata: {labels: {${K8S_MANAGED_BY}, app: storage}}
+    spec:
+      serviceAccountName: ${K8S_STORAGE_SA}
+      enableServiceLinks: false
+      nodeSelector: ${sel}
+      tolerations: ${AIDC_K8S_TOLERATIONS}
+      containers:
+        - name: storage
+          image: ${AIDC_K8S_REGISTRY_PULL}/aidc/storage:${AIDC_VERSION_TAG}
+          imagePullPolicy: Always
+          securityContext: {privileged: true}
+          resources: {requests: {cpu: 10m, memory: 32Mi}}
+          env:
+            - {name: AIDC_SYSTEM_NAMESPACE, value: "${ns}"}
+            - {name: AIDC_USER_NAMESPACE_PREFIX, value: "${AIDC_K8S_PREFIX}-u-"}
+            - {name: AIDC_ZFS_PARENT, value: "${parent}"}
+            - {name: AIDC_HOST_ROOT, value: /host}
+          volumeMounts:
+            - {name: host, mountPath: /host}
+            - {name: keys, mountPath: /run/keys}
+      volumes:
+        - {name: host, hostPath: {path: /, type: Directory}}
+        - {name: keys, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
+EOF
+}
+
+# k8s_user_storage_class <user>, k8s_user_session_class <user>: an encrypted user's two classes.
+k8s_user_storage_class() { printf '%s-u-%s' "$AIDC_K8S_PREFIX" "$1"; }
+k8s_user_session_class() { printf '%s-u-%s-session' "$AIDC_K8S_PREFIX" "$1"; }
+
+# k8s_render_storage_access <user> <pool/dataset> <class to copy, JSON>: what makes a user an
+# encrypted one: the storage pod's rights in their namespace, and two classes on their dataset,
+# which are the cluster's own class (its driver, node and parameters) with another poolname: what
+# is kept when its claim goes, and what goes with it.
+k8s_render_storage_access() {
+    local user="$1" parent="$2" base="$3" ns
+    ns=$(k8s_user_ns "$user")
+    cat <<EOF
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: ${K8S_STORAGE_SA}, namespace: ${ns}, labels: {${K8S_MANAGED_BY}}}
+rules:
+  - {apiGroups: [""], resources: [configmaps], resourceNames: [${K8S_STORAGE_REQUEST}], verbs: [get, delete]}
+  - {apiGroups: [""], resources: [configmaps], resourceNames: [${K8S_STORAGE_STATE}], verbs: [patch]}
+  # A name cannot narrow a create.
+  - {apiGroups: [""], resources: [configmaps], verbs: [create]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: ${K8S_STORAGE_SA}, namespace: ${ns}, labels: {${K8S_MANAGED_BY}}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: ${K8S_STORAGE_SA}}
+subjects: [{kind: ServiceAccount, name: ${K8S_STORAGE_SA}, namespace: $(k8s_system_ns)}]
+EOF
+    printf '%s' "$base" | jq -r --arg kept "$(k8s_user_storage_class "$user")" --arg session "$(k8s_user_session_class "$user")" \
+        --arg pool "${parent}/u-${user}" --arg user "$user" '
+        . as $b | ([$kept, "Retain"], [$session, "Delete"]) as [$name, $policy]
+        | "---", ({apiVersion: "storage.k8s.io/v1", kind: "StorageClass",
+            metadata: {name: $name, labels: {"app.kubernetes.io/managed-by": "aidc", "aidc/user": $user},
+                annotations: {"aidc/encrypted": "true"}},
+            provisioner: $b.provisioner, parameters: ($b.parameters + {poolname: $pool}),
+            reclaimPolicy: $policy, volumeBindingMode: "WaitForFirstConsumer", allowVolumeExpansion: true}
+            + (if $b.allowedTopologies then {allowedTopologies: $b.allowedTopologies} else {} end) | tojson)'
+}
+
 # k8s_render_builder <name> <node-selector-json>: a privileged pod running Docker for
 # `aidc k8s build`, trusting the in-cluster registry over plain HTTP. Privileged because the
 # squid image's base owns files as UID 584792, beyond any user namespace's range (owner

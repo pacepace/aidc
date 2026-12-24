@@ -236,7 +236,8 @@ def envelope_result(envelope: dict[str, Any]) -> ToolResult:
 #: Unmapped: a session, file or reply that is not there (not a malformed call), a busy or
 #: unfinished session (TOOL_NOT_READY is the tool not ready yet, and aidc does not call these
 #: retryable, or a headless run can last long), a failure inside the session or the CLI, a
-#: git answer read against the agent's open question (it depends on the agent's state), and
+#: git answer read against the agent's open question (it depends on the agent's state) or
+#: refused by the git container itself, and
 #: the server's own configuration. CONFLICT (a lost compare-and-swap) and
 #: TOOL_AUTHORIZATION_UNAVAILABLE (the taint gate fails open) mean nothing aidc answers.
 PLATFORM_CODES: dict[str, str | None] = {
@@ -262,6 +263,7 @@ PLATFORM_CODES: dict[str, str | None] = {
     "git_request_ambiguous": None,
     "git_request_not_waiting": None,
     "git_request_not_named": None,
+    "git_approvals_off": None,
     "git_requests_unreadable": None,
     "git_transcript_unreadable": None,
 }

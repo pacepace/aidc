@@ -222,6 +222,27 @@ assert_eq "a repo not listed: the user's approval merges as ever, with no overri
     "done|pr-merge $P 12 --expect-repo o/r --expect-head $HEADSHA --asked-by $id " "$(state "$id")|$(calls | grep pr-merge)"
 
 echo ""
+echo "=== git.orchestrator_approve: false: only a person decides (K8S-31) ==="
+id=$(newid); put "$id" "$(req "$id" pr-create)"; gr once; reset_calls
+gr list --orchestrator
+assert_eq "unset, an orchestrator may ask to decide, and gets the list" "0|1" "$RC|$(printf '%s\n' "$OUT" | grep -c "^$id")"
+export AIDC_GIT_ORCHESTRATOR=no
+gr list --orchestrator
+assert_eq "off, that is refused with its own status (EXIT_ORCHESTRATOR_OFF)" 5 "$RC"
+assert_has "...saying who decides" "a person decides, with aidc git approve|deny <id>" "$OUT"
+gr list; assert_eq "the list itself is still read" "0|1" "$RC|$(printf '%s\n' "$OUT" | grep -c "^$id")"
+gr approve "$id"; assert_eq "an approval that does not say it is a person's is refused, and nothing ran" "5|pending|" "$RC|$(state "$id")|$(calls)"
+gr deny "$id" "--by-user"; assert_eq "so is a denial, whatever its reason says" "5|pending" "$RC|$(state "$id")"
+gr deny "$id" no --by-someone; assert_has "deny takes --by-user and nothing else" "usage: git-requests deny <id> [reason] [--by-user]" "$OUT"
+gr prompt "$id"
+assert_has "the agent is told, for its question" "An orchestrator may not decide it" "$OUT"
+gr approve "$id" --by-user; assert_eq "a person's approval runs it" "0|done" "$RC|$(state "$id")"
+id=$(newid); put "$id" "$(req "$id" pr-create)"; gr once
+gr deny "$id" "not now" --by-user; assert_eq "a person's denial denies it, with the reason" "0|denied|denied by the user: not now" "$RC|$(state "$id")|$(jq -r .message "$REQ/results/$id.json")"
+AIDC_GIT_ORCHESTRATOR=nonsense; gr list --orchestrator; assert_eq "a value nobody wrote reads as off" 5 "$RC"
+unset AIDC_GIT_ORCHESTRATOR
+
+echo ""
 echo "=== the git agent (uid git) cannot decide: only the user, from outside, can ==="
 # The agent and everything it runs share uid git (owner ruling 2026-11-26). Each verb that
 # decides runs only as gitreq reached directly (the user's aidc on their machine, or the MCP

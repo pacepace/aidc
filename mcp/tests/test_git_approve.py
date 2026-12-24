@@ -108,11 +108,14 @@ class Holder:
         self.decide_exit = decide_exit
         self.legacy = legacy
         self.show_exit = show_exit
+        self.approvals_off = False   # git.orchestrator_approve: false (K8S-31)
         self.states = {i: "pending" for i in self.waiting}
         self.calls = []
 
     async def run(self, argv, timeout):
         self.calls.append(argv)
+        if self.approvals_off and argv[-1] != "--by-user" and argv != ["list"]:
+            return ga.EXIT_ORCHESTRATOR_OFF, "git-requests: an orchestrator may not approve"
         if argv[0] == "list":
             rows = "\n".join(f"{i}  2026-11-26T08:00:00Z  proj  push  octocat/hello-world  feat"
                              for i in sorted(self.waiting))
@@ -677,6 +680,35 @@ async def test_an_approval_only_the_user_may_give_says_so_and_leaves_it_waiting(
     assert git.waiting == {A}
 
 
+@pytest.mark.parametrize("answer", ["Approve", "Deny: not now"])
+async def test_with_approvals_off_an_answer_is_refused_and_the_question_left_open(git, answer):
+    """K8S-31: the user lets no orchestrator decide. The holder says so when it is asked for
+    the waiting list to decide from; nothing is decided, chosen in the menu or pasted."""
+    git.approvals_off = True
+    res = await _send(answer)
+    assert res["ok"] is False and res["error_code"] == "git_approvals_off"
+    assert f"aidc git approve|deny {A}" in res["error"]
+    assert git.calls == [["list", "--orchestrator"]] and git.waiting == {A}
+    assert git.menu.keys == [] and git.menu.open and git.wiring.paste_calls == []
+    assert not ss.pending_sends.get(backend.GIT_SESSION)
+
+
+async def test_approvals_turned_off_as_the_answer_is_carried_out_leave_it_waiting(git,
+                                                                                  monkeypatch):
+    real = git.run
+
+    async def then_off(argv, timeout):
+        out = await real(argv, timeout)
+        git.approvals_off = True
+        return out
+    monkeypatch.setattr(ga, "_holder", then_off)
+    res = await _send("Approve")
+    assert res["data"]["git_request"]["code"] == "git_approvals_off"
+    assert res["data"]["question_not_answered"] == "approvals_off"
+    assert "Do NOT send the answer again" in res["data"]["delivery"]
+    assert git.menu.keys == [] and git.waiting == {A}
+
+
 async def test_an_answer_that_lost_the_race_at_the_holder_says_already_decided(git, monkeypatch):
     """The request waited when the answer was read, and another answer decided it before
     this one reached the holder: the holder exits EXIT_NOT_WAITING, which alone is
@@ -791,6 +823,12 @@ def test_exit_user_only_is_the_holders_own_value():
     found = re.findall(r"^EXIT_USER_ONLY=(\d+)$", src, re.MULTILINE)
     assert found == [str(ga.EXIT_USER_ONLY)]
     assert 'exit "$EXIT_USER_ONLY"' in src
+
+
+def test_exit_orchestrator_off_is_the_holders_own_value():
+    src = (Path(__file__).resolve().parents[2] / "gitctl" / "git-requests.sh").read_text()
+    assert re.findall(r"^EXIT_ORCHESTRATOR_OFF=(\d+)$", src, re.MULTILINE) == [
+        str(ga.EXIT_ORCHESTRATOR_OFF)]
 
 
 async def test_a_second_answer_that_lost_the_race_says_already_decided(git, monkeypatch):

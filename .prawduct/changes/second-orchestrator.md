@@ -16,6 +16,9 @@ sessions (owner rulings 2026-12-23).
 - Chunk 02 (`scripts/lib/act-as.sh`, `k8s_act_as`, CLI-32): `--user <name>` and `aidc user use` act as
   another aidc user of the cluster, with their login and their settings, which are kept on the
   cluster (`aidc config global edit --user <name>`).
+- Chunk 05 (`git.orchestrator_approve`, `EXIT_ORCHESTRATOR_OFF` in `gitctl/git-requests.sh`,
+  K8S-31): off, the git container's request holder refuses a decision that is not a person's own,
+  and the MCP server answers `git_approvals_off`.
 - `aidc upgrade` and `aidc restart` say that a cluster session's inner Docker images and volumes
   are deleted; they said only that its containers stop.
 - Security (`_aidc_config_value_ok`, SEC-11): config values are checked before they are written into

@@ -178,7 +178,9 @@ class SessionSend(SessionAwareTool):
         cannot be told; check aidc git requests before answering again. Code
         git_request_user_only: only the user approves that request (a merge in a repo in
         admin merge mode); it still waits: do not re-send, tell the user to run aidc git
-        approve <id>. Approve or Deny
+        approve <id>. Refused with git_approvals_off: this user lets no orchestrator decide
+        git requests; it still waits: do not re-send, tell the user to run aidc git
+        approve|deny <id>. Approve or Deny
         with no question open is refused,
         git_request_not_waiting; with a question open that names no readable request id,
         git_request_not_named; when the agent's transcript and screen cannot be read it

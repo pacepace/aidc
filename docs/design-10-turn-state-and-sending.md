@@ -386,6 +386,7 @@ missing a code or uses one outside the set:
 | `git_request_ambiguous` | `session_send` to the git agent: its open question names several git requests; nothing was approved or sent; `data.request_ids` names them (S10) | tell the person (`aidc git approve <id>`, or `aidc git deny <id>`) | no |
 | `git_request_not_waiting` | `session_send` to the git agent: the text is plainly Approve or Deny (with its reason) and the agent has no question open (known: its screen or its transcript was read), so no request waits for the answer; nothing was approved or sent (S10). Only this: a request already decided is the successful result's `git_request.already_decided`, never this code | wait for the agent's question, or tell the person (`aidc git approve <id>`, or `aidc git deny <id>`) | no |
 | `git_request_not_named` | `session_send` to the git agent: the text is plainly Approve or Deny, and the agent's open question names no git request id that could be read (cut short on its screen, or a question about something else), so which request it answers cannot be told; nothing was approved or sent, and nothing pasted or queued (S10) | read the question (`session_status`, or attach); tell the person (`aidc git approve <id>`, or `aidc git deny <id>`) | no |
+| `git_approvals_off` | `session_send` to the git agent, an answer to its question about a waiting git request: the user lets no orchestrator decide (`git.orchestrator_approve: false`, K8S-31), and the git container's request holder refused it; nothing was approved, denied or sent, and the request still waits | tell the person (`aidc git approve <id>`, or `aidc git deny <id>`) | no |
 | `git_requests_unreadable` | `session_send` to the git agent: the git container's waiting requests could not be read; nothing was approved or sent (S10) | retry | yes |
 | `git_transcript_unreadable` | `session_send` to the git agent: the text is plainly Approve or Deny, and neither the agent's transcript nor its screen could be read, so whether a question is open cannot be told; nothing was approved or sent (S10) | retry | yes |
 
@@ -680,8 +681,12 @@ into the question:
   followed by its reason if any, and the question must offer that option. Anything else is
   refused, `git_answer_unclear`, nothing sent: an approval pushes to GitHub, so a conditional
   or mixed answer is never read as one.
-- **Waiting, then decided.** The waiting requests are read from the holder (`git-requests list`
-  as gitreq; unreadable is `git_requests_unreadable`, retryable). A waiting one is decided by
+- **Whether an orchestrator may decide at all** (K8S-31) is the holder's to say, from its own
+  read-only settings: with `git.orchestrator_approve: false` it refuses every decision that does
+  not say it is the user's own (exit 5), and the read of the waiting list that comes before one.
+  The answer is then `git_approvals_off`, nothing sent or chosen, and the question stays open.
+- **Waiting, then decided.** The waiting requests are read from the holder (`git-requests list
+  --orchestrator` as gitreq; unreadable is `git_requests_unreadable`, retryable). A waiting one is decided by
   `git-requests approve|deny <id> [why]` run as gitreq in the git container (Docker:
   `docker exec -u gitreq -e HOME=/var/lib/gitctl/gitreq aidc-git-dev`, as `aidc git approve`
   runs it; Kubernetes: the pod's gitreq container, plan chunk 14), which acts only on a request

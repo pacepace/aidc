@@ -156,6 +156,11 @@ EXTENDED_IN_2_0 = {
          "git_request_not_named; when the agent's transcript and screen cannot be read it\n"
          "is git_transcript_unreadable, retryable.\n\n"
          "Every return carries `prompt_id`, stable for this prompt:"),
+        # K8S-31: an orchestrator whose approvals are off must send the user to aidc git
+        ("approve <id>. Approve or Deny\n",
+         "approve <id>. Refused with git_approvals_off: this user lets no orchestrator decide\n"
+         "git requests; it still waits: do not re-send, tell the user to run aidc git\n"
+         "approve|deny <id>. Approve or Deny\n"),
     ],
 }
 

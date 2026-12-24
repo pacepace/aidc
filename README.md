@@ -855,6 +855,16 @@ server is refused, and the request keeps waiting. Your GitHub login needs admin 
 repo for GitHub to take the override. The alternative is to require your CI checks on the
 branch instead of a review, which keeps GitHub enforcing them.
 
+**Who may approve.** An orchestrator that drives your MCP server may approve and deny your git
+requests by answering the git agent's question. To keep that to people, set
+`git.orchestrator_approve: false` and run `aidc git start`: the git container then refuses every
+decision that comes through the MCP server (`git_approvals_off`), the request keeps waiting, and
+`aidc git approve|deny` works as before for you and for everyone with a login to that aidc user.
+The question still reaches the orchestrator, so it can tell you. `aidc git status` shows the
+setting. With `--user <name>` it is one of that user's settings kept on the cluster (`aidc config
+global edit --user <name>`). It holds for the MCP server aidc runs; the server can run programs in
+the git container, so it is no barrier against a server that has itself been taken over.
+
 **Modes.** `rules` lets gitctl's rules decide at once. Your mode is `git.mode` in the global
 config, on Docker and in a cluster alike (applied by `aidc git start`; a cluster still reads the
 2.0 betas' `kubernetes.git_mode` when `git.mode` is not set).
@@ -1431,6 +1441,8 @@ git:
   storage_warn: 1Gi                   # `aidc git status` warns when its private copies take more
   admin_merge: []                     # owner/name repos whose merges you approve past the base
                                       # branch's protection (see "Admin merge"); none by default
+  orchestrator_approve: true          # false: only a person approves (aidc git approve), never an
+                                      # orchestrator through the MCP server (see "Who may approve")
 
 # Only relevant if you use `aidc mcp`:
 mcp:

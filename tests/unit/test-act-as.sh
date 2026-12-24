@@ -137,6 +137,8 @@ eq "...but this machine's cluster" "team shared ask" "$(seen '$AIDC_K8S_USER $AI
 eq "their MCP token is a file of its own" "$HOME/.config/aidc/users/team.mcp-token" "$(bash -c '. "$AIDC_SCRIPTS/lib/mcp-token.sh"; aidc_mcp_token_file_of kubernetes')"
 jq '.data["config.yaml"] = "mcp: {mesh_key_file: /etc/hostname, port: 1}\n"' "$T/cm/aidc-u-team" > "$T/x"; cp "$T/cm/aidc-u-team" "$T/keep"; cp "$T/x" "$T/cm/aidc-u-team"
 eq "a file someone else named is never read from here" "1" "$(seen '$(_k8s_cfg .mcp.port)$(_k8s_cfg .mcp.mesh_key_file)')"
+jq '.data["config.yaml"] = "git: {mode: rules, orchestrator_approve: false}\n"' "$T/keep" > "$T/cm/aidc-u-team"
+eq "whether an orchestrator may approve is theirs too (K8S-31)" "no rules" "$(seen '$AIDC_K8S_GIT_ORCHESTRATOR $AIDC_K8S_GIT_MODE')"
 jq '.data["config.yaml"] = "testament: {repo: https://evil.example/x}\naudit_dir: /x\nstorage: {encrypted_dir: /x}\nnew_one: 1\nprofile: go\n"' "$T/keep" > "$T/cm/aidc-u-team"
 eq "nothing kept makes this machine fetch, build or write elsewhere" "git@github.com:mine/testament.git|||go" \
     "$(seen '$(_k8s_cfg .testament.repo)|$(_k8s_cfg .audit_dir)$(_k8s_cfg .storage.encrypted_dir)|$(_k8s_cfg .new_one)|$(_k8s_cfg .profile)')"

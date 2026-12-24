@@ -1628,7 +1628,7 @@ data:
     requests=$(k8s_git_requests_path)
     disk=/home/${AIDC_K8S_USER}
     mode=${AIDC_K8S_GIT_MODE:-ask}
-    admin_merge=${AIDC_K8S_GIT_ADMIN_MERGE:-}
+    admin_merge=${AIDC_K8S_GIT_ADMIN_MERGE:-}$([ "${AIDC_K8S_GIT_ORCHESTRATOR:-yes}" = yes ] || printf '\n    orchestrator=no')
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

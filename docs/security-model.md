@@ -250,6 +250,13 @@ copies. Its network reaches public addresses only. What remains, by design or no
   added-repos list. `aidc git protect` offers a ruleset; a fine-grained token without admin
   scope limits what a mistake can reach, and refuses the override.
 
+- **Whether an orchestrator may decide git requests** (`git.orchestrator_approve`, K8S-31) is
+  enforced by the request holder, from settings mounted read-only in the git container, not by the
+  MCP server: a decision that does not say it is the user's own is refused, and the server never
+  says so. What this does not stop: the server reaches the holder by exec (that is how it carries
+  an answer out), so one that was itself taken over could claim to be the user. It limits what an
+  orchestrator holding the server's token can ask for, not what a compromised server can do.
+
 ### Claude logins in a cluster: the account broker (K8S-16, K8S-17)
 
 A cluster user's Claude accounts are held by their account broker, one pod in their namespace

@@ -9,5 +9,6 @@ set -euo pipefail
 printf '%s' "$1" | grep -E '^[0-9a-f]{32}$' >/dev/null || die "${1}: not a request id"
 gb_require
 gb_target
-gb_exec_req git-requests deny "$1" "${2:-}" 2>&1 | aidc_printable
+# --by-user: the user's own, as in git-approve.sh.
+gb_exec_req git-requests deny "$1" "${2:-}" --by-user 2>&1 | aidc_printable
 exit "${PIPESTATUS[0]}"

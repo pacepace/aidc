@@ -1541,6 +1541,14 @@ _GIT_ANSWER_OUTCOMES: dict[str, _GitAnswerOutcome] = {
                   "answer again (it changes nothing): tell the user to run aidc git approve "
                   "{request_id} on their own machine."),
         failed_menu=_NOT_ANSWERED_MENU),
+    "approvals_off": _GitAnswerOutcome(
+        status="question_open", answered=False, reports_why_not=True,
+        delivery=("The {option} was NOT carried out (git_request.code git_approvals_off): the "
+                  "git container says \"{holder_said}\". Git request {request_id} still waits, "
+                  "and the git agent's question is left open. Nothing was typed into the "
+                  "session. Do NOT send the answer again (it changes nothing): a person "
+                  "decides, with aidc git approve|deny {request_id}."),
+        failed_menu=_NOT_ANSWERED_MENU),
     "request_not_decided": _GitAnswerOutcome(
         status="question_open", answered=False, reports_why_not=True,
         delivery=("The {option} was NOT carried out (git_request.code "
@@ -1589,6 +1597,8 @@ async def _answer_git_question(name: str, conversation_id: str | None, container
         why_not = "outcome_unknown"
     elif decided.get("code") == "git_request_user_only":
         why_not = "user_only"
+    elif decided.get("code") == "git_approvals_off":
+        why_not = "approvals_off"
     else:
         why_not = "request_not_decided"
     outcome = _GIT_ANSWER_OUTCOMES.get(why_not, _GIT_ANSWER_NOT_ANSWERED)

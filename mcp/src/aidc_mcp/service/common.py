@@ -136,6 +136,9 @@ ERROR_CODE_DESCRIPTIONS: dict[str, str] = {
     "git_request_not_named": ("session_send to the git agent: the text is a git answer "
                               "(Approve or Deny) and the agent's open question names no git "
                               "request id that could be read; nothing was approved or sent"),
+    "git_approvals_off": ("session_send to the git agent: the user lets no orchestrator decide "
+                          "git requests (git.orchestrator_approve is false); a person decides "
+                          "it, and nothing was approved, denied or sent"),
     "git_requests_unreadable": ("session_send to the git agent: its waiting git requests "
                                 "could not be read; nothing was approved or sent"),
     "git_transcript_unreadable": ("session_send to the git agent: the text is a git answer, "

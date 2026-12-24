@@ -12,6 +12,11 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Added
+- **`git.orchestrator_approve: false`** keeps git approvals to people: an approval or denial an
+  orchestrator sends through the MCP server is refused (`git_approvals_off`), and `aidc git
+  approve|deny` works as before. Unset, an orchestrator may, as until now. `aidc git start` applies
+  it and `aidc git status` shows it, on Docker and Kubernetes.
 
 ## [2.0.0-beta.30] - 2026-12-23
 The thirtieth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.10), a security fix alone.

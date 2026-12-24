@@ -46,6 +46,7 @@ assert_not_has() {
 #   D_TOKEN           AIDC_GIT_TOKEN in session s1's dev container
 #   D_SESSIONS="s1"   sessions that exist (by label)
 #   D_SEEN=dev:ino    the device and inode the git container sees at a mounted path (default: the host's)
+#   D_ORCH=yes|no    the running container's orchestrator setting, in the status probe
 #   D_REQERR=text     git-requests list fails in the status probe, with this reason
 #   D_GITCT=false     the git container is not running (docker inspect of aidc-git-dev for kill/create)
 #   D_NO_BASE=1       git-requests pr-base finds no base (origin has no default branch)
@@ -111,6 +112,7 @@ case "$a" in
     "exec -u git aidc-git-dev sh -c "*)
         echo "github=${D_GH:-no}"
         if [ -n "${D_REQERR:-}" ]; then echo "requests-error=${D_REQERR}"; else echo "waiting=${D_WAITING:-0}"; fi
+        [ -z "${D_ORCH:-}" ] || echo "orchestrator=${D_ORCH}"
         echo "storage-copies ${D_COPIES:-1048576}"; echo "storage-bundles ${D_BUNDLES:-0}"; exit 0 ;;
     "exec -u git aidc-git-dev gitctl adopt "*) cp "$HOME/.config/aidc/git-added/repos" "$D_LOG.list" 2>/dev/null
         [ "${D_ADOPT_RC:-0}" = 0 ] && { echo "added o/r (${a##* })"; exit 0; }
@@ -278,6 +280,22 @@ printf 'git:\n  admin_merge: o/r\n' > "$HOME/.config/aidc/config.yaml"
 out=$(run git setup)
 assert_has "...and so is a value that is not a list" "git.admin_merge: not a list of owner/name" "$out"
 assert_not_has "before anything is started" "run -d" "$(calls)"
+SETF="$HOMEP/.config/aidc/git-settings/settings"
+printf 'git:\n  orchestrator_approve: false\n' > "$HOME/.config/aidc/config.yaml"
+run git setup >/dev/null
+assert_eq "git.orchestrator_approve: false reaches the request holder's settings" "orchestrator=no" "$(grep '^orchestrator=' "$SETF")"
+AIDC_NO_YQ=1 run git setup >/dev/null
+assert_eq "...without yq too" "orchestrator=no" "$(grep '^orchestrator=' "$SETF")"
+assert_has "aidc git status shows it" "approve:   only a person, with aidc git approve (git.orchestrator_approve: false)" "$(run git status)"
+assert_not_has "...as in force, when the container was not asked otherwise" "NOT YET" "$(run git status)"
+assert_has "a running container that still has the old setting is told apart" \
+    "NOT YET: the running container still lets an orchestrator (aidc git start applies it)" "$(D_ORCH=yes run git status)"
+printf 'git:\n  orchestrator_approve: nope\n' > "$HOME/.config/aidc/config.yaml"
+assert_has "a value that is not true or false is refused, never read as on" "git.orchestrator_approve: nope is not true or false" "$(run git setup)"
+printf 'git:\n  orchestrator_approve: true\n' > "$HOME/.config/aidc/config.yaml"
+run git setup >/dev/null
+assert_eq "true is as unset: no line" "" "$(grep '^orchestrator=' "$SETF" || true)"
+assert_has "...and status says an orchestrator may" "approve:   you, and an orchestrator (git.orchestrator_approve)" "$(run git status)"
 : > "$HOME/.config/aidc/config.yaml"
 out=$(D_INTERNAL=false run git setup)
 assert_has "an aidc-git-net that is not internal is refused, not used" "is not internal" "$out"
@@ -416,7 +434,7 @@ out=$(run git approve 0123456789abcdef0123456789abcdef)
 assert_has "approve runs git-requests approve as the request holder, from outside the container" \
     "exec -u gitreq -e HOME=/var/lib/gitctl/gitreq aidc-git-dev git-requests approve 0123456789abcdef0123456789abcdef --by-user" "$(calls)"
 out=$(run git deny 0123456789abcdef0123456789abcdef "not now")
-assert_has "deny too" "exec -u gitreq -e HOME=/var/lib/gitctl/gitreq aidc-git-dev git-requests deny 0123456789abcdef0123456789abcdef not now" "$(calls)"
+assert_has "deny too" "exec -u gitreq -e HOME=/var/lib/gitctl/gitreq aidc-git-dev git-requests deny 0123456789abcdef0123456789abcdef not now --by-user" "$(calls)"
 out=$(run git logout)
 assert_has "logout runs as the request holder (the agent cannot log the container out)" \
     "exec -u gitreq -e HOME=/var/lib/gitctl/gitreq aidc-git-dev gitctl logout" "$(calls)"

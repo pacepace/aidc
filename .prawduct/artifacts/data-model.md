@@ -79,6 +79,7 @@ All tables carry `date_created` (immutable) and `date_updated` (`datetimetz`).
 | `prompt_origins` | session | `session` | the origin record (`<s>.prompt-origin.json`) |
 | `joined_batches` | session | `session` | the joined-batch list (`<s>.joined-batches.json`) |
 | `pasted_ids` | session | `session` | the pasted prompt ids (`<s>.pasted-prompts.json`) |
+| `request_keys` | session, request key | `session` | none (new in 2.0): `{"prompt_id", "fp", "session_instance", "sent_at", "fate", "at"}`, what became of a prompt sent with a `request_key` once it left the queue (design 10 S11); kept, like the ledger |
 | `markers` | session, kind | `session`, `kind` | the marker's content (`<s>.working-text-seen`, `<s>.interrupt-reported`) |
 | `channel_outbox` | channel, delivery_id | `channel`, `session`, `conversation_id` | none (new in 2.0): a callback's copy for an extra delivery channel until it is published or dead-lettered (design 10 D5); also a `session_invoke_async` result for the webhook, as the pseudo-channel `webhook` keyed by its `delivery_id`, until the webhook takes it or it is dead-lettered |
 | `dead_letters` | a UUID | `kind` (`reply`, `send`), `session`, `conversation_id`, `reason` | the dead letter as 1.x wrote it (`dead-letter/*.json`). Reasons new in 2.0: `undelivered:<channel>` (a channel's copy given up on: `channel`, `delivery_id`, `body`), `undelivered:async` (a `session_invoke_async` result the webhook never took: `run_id`, `delivery_id`, `body`; kind `reply`) |

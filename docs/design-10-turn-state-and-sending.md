@@ -210,7 +210,7 @@ the orchestrator session and written here before either side builds it.
 | `interrupted` | bool | `true` when the turn was cut off by Esc at the terminal (D3), else `false`. Always sent. | MCP-26 |
 | `speaker` | string | `"human"` when every prompt the turn answers was typed at the terminal, else `"agent"`. Sent only on replies, and only with `orchestrator.send_speaker: true` (D4), which stays off until the orchestrator's record-without-wake change is deployed. | MCP-27 |
 | `error_code` | string | Present only on a callback that is not a reply, naming what it is: `"prompt_dropped"` (a failure, `ok: false`) or `"prompt_waiting"` (a status, `ok: true`), both below. It never says anything `content` does not. | MCP-33, MCP-36 |
-| `prompts` | list | The `session_send` prompts the turn answers, in paste order, each `{"prompt_id", "sent_by", "conversation_id"}` (`sent_by` `""` for the caller's own; `conversation_id` the conversation that sent it, which may differ from the one this callback goes to). One entry for a prompt pasted alone, several for a batch (S7); a prompt joined into the running turn (`deliver: "join"`) follows the turn's own in the reply that turn ends with. A continuation carries its turn's. Absent when no paste of the MCP's opened the turn (a prompt typed at the pane, a task notification with nothing before it) and on `session_resend`. On `prompt_dropped` and `prompt_waiting` it names the one prompt the notice is about. | MCP-44 |
+| `prompts` | list | The `session_send` prompts the turn answers, in paste order, each `{"prompt_id", "sent_by", "conversation_id"}` (`sent_by` `""` for the caller's own; `conversation_id` the conversation that sent it, which may differ from the one this callback goes to), and `"request_key"` when `session_send` was given one (S11). One entry for a prompt pasted alone, several for a batch (S7); a prompt joined into the running turn (`deliver: "join"`) follows the turn's own in the reply that turn ends with. A continuation carries its turn's. Absent when no paste of the MCP's opened the turn (a prompt typed at the pane, a task notification with nothing before it) and on `session_resend`. On `prompt_dropped` and `prompt_waiting` it names the one prompt the notice is about. | MCP-44 |
 | `pasted_at` | string | ISO UTC time the batch carrying those prompts was pasted (the latest paste, when one turn answers several). Present exactly when `prompts` is, on replies. | MCP-44 |
 | `turn_uuid` | string | The turn's id, the one `session_transcript` gives it (`uuid`) and `session_resend` takes, so a caller can place a reply among the session's turns and read on from it (`since_uuid`). On every finished turn, a resend included; absent on the `prompt_dropped` and `prompt_waiting` notices, which are not turns. | MCP-50 |
 | `delivery_id` | string | One id per callback, the same on its webhook POST and on its mesh subject copy (TRS-24), and the same on every retry of either: a consumer of both handles the first it sees and drops the other. Always sent. Ruled 2026-12-01 (design-13 Q2); an additive field, so a consumer that does not read it is unchanged. | TRS-24 |
@@ -379,6 +379,7 @@ missing a code or uses one outside the set:
 |---|---|---|---|
 | `no_such_session` | the session does not exist (its network is gone) | tell the person, no retry | no |
 | `queue_full` | 25 prompts already waiting: the session is wedged | tell the person, no retry | no |
+| `request_key_reused` | `session_send`: this `request_key` was already sent to the session with another prompt (S11); nothing was sent, and `data` names the first (`prompt_id`, `fate`) | give a new send its own key | no |
 | `out_of_scope` | a scoped server refusing another session (MCP-31) | tell the person, no retry | no |
 | `create_not_allowed` | `session_create` on a scoped server | tell the person, no retry | no |
 | `invalid_argument` | a required argument is missing or invalid | fix the call | no |
@@ -414,9 +415,9 @@ Retired in 2.0: `claude_not_running`, `paste_failed` and `turn_not_finished`. On
 synchronous `session_run` returned them, and 2.0 offers no `session_run` (`session_send` queues
 a prompt Claude cannot take yet, a failed paste included, and says why in `waiting_reason`).
 
-`session_send` itself only fails with `no_such_session`, `session_outdated`, `queue_full`, `out_of_scope`, `tainted`, or `invalid_argument` for a `deliver` other than `"queue"` or `"join"`. Every other condition, a failed paste and a declined join included, queues the prompt. The
-The orchestrator side never retries a `session_send`, even after a transport failure (a retry could paste
-the prompt twice), and retries a read once on a transport failure or `cli_failed`.
+`session_send` itself only fails with `no_such_session`, `session_outdated`, `queue_full`, `out_of_scope`, `tainted`, `request_key_reused`, or `invalid_argument` for a `deliver` other than `"queue"` or `"join"` or a `request_key` that is no name. Every other condition, a failed paste and a declined join included, queues the prompt. The
+The orchestrator side never retries a `session_send` without a `request_key`, even after a transport failure (a retry could paste
+the prompt twice; with one it cannot, S11), and retries a read once on a transport failure or `cli_failed`.
 
 ### D7. A webhook survives an `aidc-mcp` restart (MCP-34)
 
@@ -1168,6 +1169,39 @@ header can name that one.
 
 **Schema.** `sender_label` is declared in `session_send`'s input schema, so an orchestrator can
 pass it only when the aidc it talks to declares it.
+
+### S11. A caller's own key for a send (MCP-49)
+
+2026-12-23, owner ruling. An answer to `session_send` can be lost on the way back, and a caller that
+sends again puts the prompt in twice. With `request_key`, its own id for one send (at most 200
+printable characters), the call can be repeated:
+
+- **The same key, the same prompt**: nothing is sent. The answer is `status: "already_sent"` with the
+  first send's `prompt_id`, `sent_at` and `fate`. The other arguments are not compared.
+- **The same key, another prompt**: refused, `request_key_reused`.
+- **`session_send_status(name, request_key)`** gives the same fate and never sends: it does not even
+  load a saved queue, since that starts the drainer.
+
+| `fate` | Meaning | With it |
+|---|---|---|
+| `queued` | it waits | `position`, `waiting_reason` |
+| `pasted` | it went into the session | `pasted_at` |
+| `cancelled` | taken back with `session_queue_cancel` | `cancelled_at` |
+| `dropped` | its session was removed first | `dropped_at` |
+| `unknown` | `prompt_id` null: never sent to this session with that key. A `prompt_id`: `aidc-mcp` stopped as it was going in, so it may have arrived (`session_transcript` tells) | |
+
+A waiting prompt's key is in the saved queue. Any other fate is a row of `request_keys`, first
+written just before the paste, so a server that stops there never sends the prompt again. The check
+and the paste are under the session's send lock, so of two calls with one key at once, one sends. A
+key lasts as long as the session's instance: after `aidc kill` it can still be looked up, and a
+session created again under the name starts with none. A refused send (`queue_full`, `tainted`, ...)
+leaves its key unused. The prompt that a usage-limit refusal puts back at the head of the queue
+(S9) is a new prompt with no key: the key's fate stays `pasted`.
+
+An answer to the git agent's question (S10) counts as `pasted` once its request is decided, so
+"Approve" repeated with its key never decides the next request; one that decided nothing leaves the
+key unused. A repeat is refused like any send while the session is `tainted`; ask
+`session_send_status` then.
 
 ## Out of scope
 

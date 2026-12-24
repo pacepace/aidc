@@ -108,6 +108,8 @@ def envelope_ok(data: Any = None) -> dict[str, Any]:
 # client's documentation of the codes says the same as this table.
 ERROR_CODE_DESCRIPTIONS: dict[str, str] = {
     "no_such_session": "the session's container does not exist",
+    "request_key_reused": ("session_send: this request_key was already sent to the session "
+                           "with another prompt; nothing was sent"),
     "queue_full": "too many prompts already waiting; the session is wedged",
     "out_of_scope": "a scoped server refusing another session",
     "create_not_allowed": "session_create on a scoped server",

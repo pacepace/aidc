@@ -19,6 +19,11 @@ Each release also has full notes on the [GitHub releases page](https://github.co
   it and `aidc git status` shows it, on Docker and Kubernetes.
 - Every reply posted to an orchestrator carries **`turn_uuid`**, the id `session_transcript` gives
   that turn.
+- **`request_key`** on `session_send`: an orchestrator that lost the answer can send the same key and
+  prompt again, and the prompt still runs once. The new **`session_send_status`** says what became of
+  it (queued, pasted, cancelled, dropped or unknown) and never sends.
+### Fixed
+- A queued prompt that went in just as the MCP server stopped was pasted again when it started.
 ### Changed
 - **A reply with the same words as an earlier one is delivered when it answers another prompt.** It
   used to be dropped, so a second "Done." never arrived. A reply read again (a restart, a rewound

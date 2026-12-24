@@ -37,6 +37,13 @@ DELIVER_DESC = (
     "is part of that turn's final answer. With the agent idle, both send at once."
 )
 
+REQUEST_KEY_DESC = (
+    "Optional: your own id for this one send (at most 200 characters), for a caller that may "
+    "have to repeat a call whose answer it lost. The same key with the same prompt sends "
+    "nothing again and says what became of the first; with another prompt it is refused. "
+    "Give every new send a new key."
+)
+
 
 def watching_suffix() -> str:
     """The live tail appended to session-tool descriptions: which sessions have

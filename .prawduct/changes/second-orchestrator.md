@@ -23,6 +23,8 @@ sessions (owner rulings 2026-12-23).
   carries `turn_uuid`, and a reply is told from an earlier one by the prompt it answers as well as
   its words. The test that held the old rule (identical content in distinct
   turns is dropped) now holds the new one.
+- Chunk 07 (`request_key`, the `request_keys` table, `session_send_status`, MCP-49): a send repeated
+  with its key runs nothing and says what became of the first.
 - `aidc upgrade` and `aidc restart` say that a cluster session's inner Docker images and volumes
   are deleted; they said only that its containers stop.
 - Security (`_aidc_config_value_ok`, SEC-11): config values are checked before they are written into

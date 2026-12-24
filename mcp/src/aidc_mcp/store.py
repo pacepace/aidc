@@ -125,6 +125,8 @@ TABLES: dict[str, TableSchema] = {
     # the prompt the first reply with some words answered, keyed as its ledger entry is: the
     # same words in answer to another prompt are another reply (transcript.ledger_fingerprint)
     "reply_openers": _documents("reply_openers", "session", "conversation_id"),
+    # a send's request_key and what became of its prompt, one row per key (MCP-49)
+    "request_keys": _documents("request_keys", "session"),
     "dead_letters": TableSchema(
         name="dead_letters", primary_key="id",
         columns=[Column("id", UUID_TYPE), Column("kind", STRING_TYPE),

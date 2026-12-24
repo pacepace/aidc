@@ -1731,8 +1731,9 @@ BATCH_PROMPT_KEYS = ("prompt_id", "sent_by", "conversation_id")
 
 def _valid_batch(raw: object) -> dict | None:
     """A send record's or origin record's ``batch`` as ``{"pasted_at": str,
-    "prompts": [{"prompt_id", "sent_by", "conversation_id"}]}``, or None when it is
-    missing or not that shape (an entry written before batches existed)."""
+    "prompts": [{"prompt_id", "sent_by", "conversation_id"}]}`` (and a prompt's
+    "request_key" when its sender gave one), or None when it is missing or not that shape
+    (an entry written before batches existed)."""
     if not isinstance(raw, dict) or not isinstance(raw.get("pasted_at"), str):
         return None
     prompts = raw.get("prompts")
@@ -1742,8 +1743,10 @@ def _valid_batch(raw: object) -> dict | None:
     for p in prompts:
         if not (isinstance(p, dict) and isinstance(p.get("prompt_id"), str)):
             return None
-        clean.append({k: p[k] if isinstance(p.get(k), str) else ""
-                      for k in BATCH_PROMPT_KEYS})
+        entry = {k: p[k] if isinstance(p.get(k), str) else "" for k in BATCH_PROMPT_KEYS}
+        if isinstance(p.get("request_key"), str) and p["request_key"]:
+            entry["request_key"] = p["request_key"]
+        clean.append(entry)
     return {"pasted_at": raw["pasted_at"], "prompts": clean}
 
 
@@ -1879,6 +1882,9 @@ class QueuedPrompt:
     # restart, the batch is still the session's: the drainer submits it as it is, and a
     # cancel of it is "already pasted" rather than taking back text left in the box.
     in_box: bool = False
+    # session_send's ``request_key``: the caller's own name for this send, so the same
+    # one sent again runs nothing ("" when it gave none).
+    request_key: str = ""
 
     def paste(self) -> str:
         """The text that goes into the pane, and that the send record, the echo hold
@@ -1887,9 +1893,10 @@ class QueuedPrompt:
 
     def batch_entry(self) -> dict[str, str]:
         """What a batch records about this prompt, and the reply callback's
-        ``prompts`` carries (BATCH_PROMPT_KEYS)."""
+        ``prompts`` carries (BATCH_PROMPT_KEYS, and its request_key when it has one)."""
         return {"prompt_id": self.prompt_id, "sent_by": self.sent_by,
-                "conversation_id": self.conversation_id}
+                "conversation_id": self.conversation_id,
+                **({"request_key": self.request_key} if self.request_key else {})}
 
 
 def new_prompt_id() -> str:
@@ -1946,7 +1953,8 @@ def load_send_queues(base_dir: Path) -> tuple[dict[str, list[QueuedPrompt]], lis
                                     sender_label=str(e.get("sender_label", "")),
                                     paste_text=_persisted_paste_text(e),
                                     prompt_id=str(e.get("prompt_id") or new_prompt_id()),
-                                    in_box=e.get("in_box") is True)
+                                    in_box=e.get("in_box") is True,
+                                    request_key=str(e.get("request_key", "")))
                        for e in data["prompts"]]
             if not isinstance(session, str) or not session:
                 raise ValueError("no session")
@@ -2144,6 +2152,39 @@ def pasted_at_of(base_dir: Path, session: str, prompt_id: str) -> str:
         if e["id"] == prompt_id:
             return e["at"]
     return ""
+
+
+# --- request keys (MCP-49) --------------------------------------------------------
+#
+# What became of each prompt sent with a request_key, so the same key sent again runs
+# nothing and session_send_status can answer, across a restart too. A prompt still
+# waiting is told by the queue, which holds its key; a row is written once the prompt
+# leaves it. One row per key, kept like the delivery ledger; a row names its session's
+# instance, so a session created again under the name starts with none.
+
+def record_request(base_dir: Path, session: str, prompt: QueuedPrompt, fate: str,
+                   at: str) -> None:
+    """What became of ``prompt``, sent with a request_key: "pasted", "cancelled" or
+    "dropped" at ``at``; "" when it is about to go in, so a server that stops there
+    leaves "it may have gone in" on record rather than nothing."""
+    state_store.for_dir(base_dir).put(
+        "request_keys", state_store.key_of(session, prompt.request_key),
+        {"prompt_id": prompt.prompt_id, "fp": prompt_fingerprint(prompt.text),
+         "session_instance": prompt.session_instance, "sent_at": prompt.enqueued_at,
+         "fate": fate, "at": at}, session=session)
+
+
+def load_request(base_dir: Path, session: str, request_key: str) -> dict | None:
+    """The row record_request wrote for this key, or None."""
+    row = state_store.for_dir(base_dir).get("request_keys",
+                                            state_store.key_of(session, request_key))
+    return row if isinstance(row, dict) else None
+
+
+def forget_request(base_dir: Path, session: str, request_key: str) -> None:
+    """Take the key back: its prompt did nothing, and may be sent again under it."""
+    state_store.for_dir(base_dir).delete("request_keys",
+                                         state_store.key_of(session, request_key))
 
 
 def consume_sent_prompt(base_dir: Path, session: str, text: str, *,

@@ -253,6 +253,8 @@ async def test_fresh_session_reply_delivered_exactly_once(harness):
     # restart carries the same id
     assert body.pop("delivery_id") == cbk.delivery_id_for(
         "reply", "proj", "conv-1", ts.content_fingerprint("foo() returns the answer."))
+    # turn_uuid (MCP-50): the turn's id, the one session_transcript gives it
+    assert body.pop("turn_uuid") == "a1"
     assert body == {"content": "foo() returns the answer.", "ok": True,
                     "source": "agent_watch", "session": "proj",
                     "prompt_origin": "orchestrator", "interrupted": False,

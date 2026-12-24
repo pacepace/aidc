@@ -19,6 +19,10 @@ sessions (owner rulings 2026-12-23).
 - Chunk 05 (`git.orchestrator_approve`, `EXIT_ORCHESTRATOR_OFF` in `gitctl/git-requests.sh`,
   K8S-31): off, the git container's request holder refuses a decision that is not a person's own,
   and the MCP server answers `git_approvals_off`.
+- Chunk 06 (`transcript.ledger_fingerprint`, the `reply_openers` table, MCP-50): every reply callback
+  carries `turn_uuid`, and a reply is told from an earlier one by the prompt it answers as well as
+  its words. The test that held the old rule (identical content in distinct
+  turns is dropped) now holds the new one.
 - `aidc upgrade` and `aidc restart` say that a cluster session's inner Docker images and volumes
   are deleted; they said only that its containers stop.
 - Security (`_aidc_config_value_ok`, SEC-11): config values are checked before they are written into
@@ -29,3 +33,6 @@ sessions (owner rulings 2026-12-23).
 
 `aidc attach` used to disconnect other terminals. Now it stops when someone is connected: add
 `--take-over` for what it did before, `--share` to join them or `--watch` to look.
+
+An orchestrator now gets a reply whose words it has seen before when it answers another prompt. Spot
+repeats by `delivery_id`, never by the text.

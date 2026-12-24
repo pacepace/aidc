@@ -130,12 +130,15 @@ def callback_body(turn: ts.Turn, session: str) -> dict[str, Any]:
     # ``interrupted`` is true when the person pressed Esc and cut the turn off. It is not
     # a failure, so ``ok`` stays true; the content opens with a note saying so, which is
     # all a receiver that ignores the field needs. ``speaker`` ("human" | "agent") only
-    # when orchestrator.send_speaker is on. ``delivery_id`` is the same on every channel
+    # when orchestrator.send_speaker is on. ``turn_uuid`` is the turn's id, the one
+    # session_transcript gives it (MCP-50); a notice about a prompt is not a turn and has
+    # none. ``delivery_id`` is the same on every channel
     # and every retry (TRS-24). The whole body is pinned in design-10 D5 and agreed with
     # the orchestrator's side before any field changes.
     return {"content": turn.text, "ok": turn.ok, "source": "agent_watch",
             "session": session, "prompt_origin": turn.prompt_origin,
             "interrupted": turn.interrupted,
+            **({} if turn.error_code else {"turn_uuid": turn.terminal_uuid}),
             **({"sent_by": turn.sent_by} if turn.sent_by else {}),
             **({"error_code": turn.error_code} if turn.error_code else {}),
             **({"pasted_at": turn.pasted_at} if turn.pasted_at else {}),

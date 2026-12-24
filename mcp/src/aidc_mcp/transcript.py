@@ -1548,11 +1548,8 @@ def content_fingerprint(text: str) -> str:
 
     Content — not uuid — is the key so a turn re-emitted under a DIFFERENT uuid
     (coalescing picking a new terminal, a re-extraction after a rewind) is still
-    recognized as the same message. The guarantee is literally "the same message
-    content is delivered to a conversation at most once, ever". The only thing
-    this suppresses that could be legitimate is the agent emitting byte-identical
-    text in two genuinely distinct turns — which, in an unattended orchestration
-    loop, is the runaway pathology, so dropping the duplicate is correct.
+    recognized as the same message. The same words said again in answer to another
+    prompt are another reply: ledger_fingerprint tells the two apart.
     """
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -1568,6 +1565,76 @@ def delivery_fingerprint(turn: Turn) -> str:
     if turn.interrupted:
         return content_fingerprint(f"interrupted\n{turn.terminal_uuid}\n{turn.text}")
     return content_fingerprint(turn.text)
+
+
+@dataclass(frozen=True)
+class Opener:
+    """The prompt a turn answers: `key` names it ("" when the transcript shows none), `at` is
+    when it was written (epoch seconds, None when the line does not say)."""
+
+    key: str = ""
+    at: float | None = None
+
+
+def opener_of(objs: list[dict], terminal_uuid: str) -> Opener:
+    """The prompt the turn ending on line `terminal_uuid` answers: the last one written before
+    that line, by a person or by the MCP. `objs` is the whole transcript, never the unread tail:
+    a turn read again from another place, or with another last line, still has the same one. A
+    background task's notification, hook feedback or a local command is not a prompt, so a turn
+    one of them opened answers the prompt before it.
+
+    The key is the line's time and words, which a copy of it in another transcript keeps; its
+    uuid when it has no time."""
+    end = next((i for i in range(len(objs) - 1, -1, -1)
+                if _uuid_of(objs[i]) == terminal_uuid), None)
+    for index in range(-1 if end is None else end, -1, -1):
+        obj = objs[index]
+        if obj.get("type") != "user" or _is_skippable(obj):
+            continue
+        words = human_prompt_text(obj) or queued_prompt_text(obj)
+        if not words or _ends_without_reply(objs, index):
+            continue
+        at = wall_time(obj)
+        named = str(obj["timestamp"]) if at is not None else _uuid_of(obj)
+        return Opener(content_fingerprint(f"{named}\n{normalize_prompt(words)}"), at)
+    return Opener()
+
+
+#: how much later than a ledger entry of the old form (which names no prompt) a prompt must have
+#: been written to be another one: the two times come from two clocks. Within it the reply counts
+#: as delivered, as it did before.
+_OLD_ENTRY_SLACK_S = 30.0
+
+
+def ledger_fingerprint(base_dir: Path, session: str, conversation_id: str, turn: Turn,
+                       opener: Opener, *, claim: bool = False) -> str:
+    """The delivery ledger's key for `turn` in this conversation (MCP-50).
+
+    The first reply with some words is keyed on the words alone (delivery_fingerprint), as
+    every entry was before, and the prompt it answers is kept beside it (`reply_openers`). The
+    same words in answer to another prompt are another reply, keyed on both; in answer to the
+    same prompt they are the same reply, read again. An entry of the old form names no prompt:
+    a reply is another one only when its prompt was written after the entry was.
+
+    `claim` keeps the prompt for words nobody has used yet: set just before the first attempt
+    to deliver, so the key, and the delivery_id made from it, stay this reply's own even when
+    that attempt fails."""
+    words = delivery_fingerprint(turn)
+    if turn.interrupted or not opener.key:
+        return words
+    store = state_store.for_dir(base_dir)
+    row = state_store.key_of(session, conversation_id, words)
+    kept = store.get("reply_openers", row)
+    if isinstance(kept, dict) and isinstance(kept.get("opener"), str):
+        same = kept["opener"] == opener.key
+    else:
+        entered = store.ledger_entered_at(session, conversation_id, words)
+        same = (entered is None or opener.at is None
+                or opener.at <= entered + _OLD_ENTRY_SLACK_S)
+        if entered is None and claim:
+            store.put("reply_openers", row, {"opener": opener.key}, session=session,
+                      conversation_id=conversation_id)
+    return words if same else content_fingerprint(f"{words}\n{opener.key}")
 
 
 def load_delivered(base_dir: Path, session: str, conversation_id: str) -> set[str]:

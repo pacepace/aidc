@@ -122,6 +122,9 @@ TABLES: dict[str, TableSchema] = {
                        plan_test="mcp/tests/test_state_store.py::"
                                  "test_a_conversations_ledger_is_read_through_its_index"),),
         cas_column="date_updated", l1_eviction=_L1),
+    # the prompt the first reply with some words answered, keyed as its ledger entry is: the
+    # same words in answer to another prompt are another reply (transcript.ledger_fingerprint)
+    "reply_openers": _documents("reply_openers", "session", "conversation_id"),
     "dead_letters": TableSchema(
         name="dead_letters", primary_key="id",
         columns=[Column("id", UUID_TYPE), Column("kind", STRING_TYPE),
@@ -349,6 +352,15 @@ class StateStore:
         return {str(r.columns["fingerprint"])
                 for r in self.rows("deliveries", session=session,
                                    conversation_id=conversation_id)}
+
+    def ledger_entered_at(self, session: str, conversation_id: str,
+                          fingerprint: str) -> float | None:
+        """When `fingerprint` entered the conversation's ledger, on whichever channel had it
+        first (epoch seconds); None when none has it."""
+        rows = self.rows("deliveries", session=session, conversation_id=conversation_id)
+        times = [r.columns["date_created"].timestamp() for r in rows
+                 if str(r.columns["fingerprint"]).rpartition(":")[2] == fingerprint]
+        return min(times) if times else None
 
     def ledger_add(self, session: str, conversation_id: str, fingerprint: str) -> None:
         key = key_of(session, conversation_id, fingerprint)

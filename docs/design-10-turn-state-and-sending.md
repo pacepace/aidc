@@ -212,7 +212,19 @@ the orchestrator session and written here before either side builds it.
 | `error_code` | string | Present only on a callback that is not a reply, naming what it is: `"prompt_dropped"` (a failure, `ok: false`) or `"prompt_waiting"` (a status, `ok: true`), both below. It never says anything `content` does not. | MCP-33, MCP-36 |
 | `prompts` | list | The `session_send` prompts the turn answers, in paste order, each `{"prompt_id", "sent_by", "conversation_id"}` (`sent_by` `""` for the caller's own; `conversation_id` the conversation that sent it, which may differ from the one this callback goes to). One entry for a prompt pasted alone, several for a batch (S7); a prompt joined into the running turn (`deliver: "join"`) follows the turn's own in the reply that turn ends with. A continuation carries its turn's. Absent when no paste of the MCP's opened the turn (a prompt typed at the pane, a task notification with nothing before it) and on `session_resend`. On `prompt_dropped` and `prompt_waiting` it names the one prompt the notice is about. | MCP-44 |
 | `pasted_at` | string | ISO UTC time the batch carrying those prompts was pasted (the latest paste, when one turn answers several). Present exactly when `prompts` is, on replies. | MCP-44 |
+| `turn_uuid` | string | The turn's id, the one `session_transcript` gives it (`uuid`) and `session_resend` takes, so a caller can place a reply among the session's turns and read on from it (`since_uuid`). On every finished turn, a resend included; absent on the `prompt_dropped` and `prompt_waiting` notices, which are not turns. | MCP-50 |
 | `delivery_id` | string | One id per callback, the same on its webhook POST and on its mesh subject copy (TRS-24), and the same on every retry of either: a consumer of both handles the first it sees and drops the other. Always sent. Ruled 2026-12-01 (design-13 Q2); an additive field, so a consumer that does not read it is unchanged. | TRS-24 |
+
+**What counts as the same reply (MCP-50, owner ruling 2026-12-23).** The ledger tells a reply by the
+prompt it answers and its words. The same words in answer to another prompt are another reply and
+are delivered, with a `delivery_id` of their own; until 2.0 they were dropped. The same words in
+answer to the same prompt are the same reply read again (a rewound or re-read transcript, a restart,
+a copy of the lines in a new transcript), and are not. The prompt is the last one a person or the
+MCP wrote before the turn's last line, told by its time and words: a turn a background task's
+notification opened answers the prompt before it, so an agent that says "still waiting" at each
+notification is heard once. The first reply with some words keeps the key it always had (the hash
+of the words), and `reply_openers` keeps the prompt it answered; a ledger entry from before that
+names none, and a reply counts as another one only when its prompt was written after the entry.
 
 **One callback, every channel (TRS-24, ruled 2026-12-01).** The webhook is always a channel. With
 the mesh face on (`mcp.faces: mesh|both`), every callback also goes out on the user's own mesh

@@ -72,6 +72,7 @@ All tables carry `date_created` (immutable) and `date_updated` (`datetimetz`).
 |---|---|---|---|
 | `watermarks` | session, conversation | `session`, `conversation_id` | the Watermark (`<s>__<c>.json`) |
 | `deliveries` | session, conversation, fingerprint | `session`, `conversation_id`, `fingerprint`; unique index `deliveries_by_conversation` (session, conversation, key), which a conversation's ledger is read through on every delivery pass | none: the row is the fact (`<s>__<c>.delivered`) |
+| `reply_openers` | session, conversation, fingerprint | `session`, `conversation_id` | none (new in 2.0): `{"opener"}`, the prompt answered by the first reply with those words, so the same words in answer to another prompt are another reply (MCP-50) |
 | `send_queues` | session | `session` | design 10 S4's queue object (`<s>.send-queue.json`) |
 | `watches` | session | `session` | design 10 D7's watch object (`<s>.watch.json`) |
 | `sent_prompts` | session | `session` | the send record list (`<s>.sent-prompts.json`) |

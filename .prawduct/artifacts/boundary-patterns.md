@@ -25,7 +25,7 @@ that ships separately.
 - **Producer**: `post_turn` in `mcp/src/aidc_mcp/service/callbacks.py`.
 - **Consumer**: the orchestrator's callback endpoint, `POST {callback_url}/api/v1/internal/callback/{conversation_id}`.
 - **Contract**: the payload table in design 10 D5 — `content`, `ok`, `source`, `session`,
-  `prompt_origin`, `interrupted`, plus `error_code` on the two callbacks that are notices rather
+  `prompt_origin`, `interrupted`, `turn_uuid` (replies only), plus `error_code` on the two callbacks that are notices rather
   than replies, and `speaker` only when `orchestrator.send_speaker` is on.
 - **Rule**: fields are added, never repurposed; a receiver that ignores an added field must still
   read the payload correctly. Changes are agreed with the orchestrator before they are built —

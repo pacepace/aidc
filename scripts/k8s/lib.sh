@@ -119,6 +119,34 @@ k8s_act_as() {
     export AIDC_CONFIG_FILE AIDC_K8S_SETTINGS
 }
 
+# An encrypted user's two storage classes (docs/design-14-encrypted-storage.md), on a dataset of
+# their own: what is kept when its claim goes, named as the user's namespace is, and what goes with it.
+k8s_user_storage_class() { k8s_user_ns "$1"; }
+k8s_user_session_class() { printf '%s-session' "$(k8s_user_ns "$1")"; }
+
+# k8s_settle_storage <namespace> [look]: before anything makes a claim for AIDC_K8S_USER, or says
+# where one would go: an encrypted user's claims go to their own classes, whatever this machine's
+# config names, so no machine and no server has to be told. The user is one when their disk is on
+# their class. Returns 1, saying what to do, when it cannot be read or, unless only looking, when
+# their storage is not open: a pod on it would wait and say nothing.
+k8s_settle_storage() {
+    local ns="$1" have key
+    have=$(k8s_get "$ns" pvc disk -o 'jsonpath={.spec.storageClassName}') \
+        || { err "cannot read ${AIDC_K8S_USER}'s disk in ${ns}: the cluster did not answer: ${have}"; return 1; }
+    [ "$have" = "$(k8s_user_storage_class "$AIDC_K8S_USER")" ] || return 0
+    AIDC_K8S_STORAGE_CLASS="$have"
+    AIDC_K8S_SESSION_STORAGE_CLASS=$(k8s_user_session_class "$AIDC_K8S_USER")
+    export AIDC_K8S_STORAGE_CLASS AIDC_K8S_SESSION_STORAGE_CLASS
+    [ "${2:-}" != look ] || return 0
+    key=$(k8s_get "$ns" configmap storage-state -o 'jsonpath={.data.key}') \
+        || { err "cannot read whether ${AIDC_K8S_USER}'s storage is open: the cluster did not answer: ${key}"; return 1; }
+    case "$key" in
+        open) ;;
+        locked) err "${AIDC_K8S_USER}'s storage on the cluster is locked: aidc storage unlock${AIDC_ACT_AS_SWITCH:-}, then this again"; return 1 ;;
+        *) err "${AIDC_K8S_USER}'s encrypted storage has no key yet: aidc storage setup --cluster${AIDC_ACT_AS_SWITCH:-}, then this again"; return 1 ;;
+    esac
+}
+
 # k8s_settings_ready <namespace> <command>: before a command sends settings to the cluster (the MCP
 # server's, the broker's, the git container's): they are the ones that belong there. Returns 1,
 # saying what to run, for a user whose settings are kept on the cluster when this machine's would

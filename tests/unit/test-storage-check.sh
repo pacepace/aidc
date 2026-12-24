@@ -241,7 +241,7 @@ out=$(MNT='/dev/xdm0 ext4' K_NODES=junk run); rc=$?
 assert_eq "nodes' answer that cannot be read: not a pass" "1 yes" "$rc $(case "$out" in *"cannot read the nodes"*) echo yes ;; *) echo "$out" ;; esac)"
 out=$(MNT='/dev/xdm0 ext4' K_BARE=session-disk bash "$AIDC_ROOT/scripts/aidc" storage check "$SCRATCH/repo" --backend docker 2>&1); rc=$?
 assert_eq "--backend docker leaves the cluster out" "0 no" "$rc $(case "$out" in *"The cluster:"*) echo yes ;; *) echo no ;; esac)"
-assert_eq "no such command: exit 2" 2 "$(bash "$AIDC_ROOT/scripts/aidc" storage lock >/dev/null 2>&1; echo $?)"
+assert_eq "no such command: exit 2" 2 "$(bash "$AIDC_ROOT/scripts/aidc" storage shred >/dev/null 2>&1; echo $?)"
 
 echo
 echo "storage check: ${PASS} passed, ${FAIL} failed"

@@ -1,0 +1,23 @@
+---
+schema: 1
+type: feature
+scope: cluster-encryption
+date: 2026-12-24
+title: encrypted storage per user on a self-run cluster
+---
+**Why:** a repo that requires encryption can then be worked on in the cluster (owner ruling 2026-12-24).
+
+**What:**
+- Chunk 01 (`storage/zfs-keys.sh`, image `aidc/storage`, SEC-12): a privileged pod on the storage
+  node makes, opens and locks one encrypted ZFS dataset per user. A key reaches it sealed for one
+  request of one namespace, to a key pair used once.
+- Chunk 02 (`aidc user add --encrypted`, `scripts/k8s/storage.sh`, `k8s_settle_storage`): two storage
+  classes per user on their dataset, an admission policy that refuses any other, and the user's key
+  made on their machine.
+- Of chunk 03: `aidc storage unlock`, `lock` and `keys`.
+
+## Consumer note
+
+`aidc user add <name> --encrypted`, then the user's `aidc storage setup --cluster`, give a cluster
+user storage encrypted under a key of their own. It needs a self-run cluster with ZFS and the new
+`aidc/storage` image (`aidc k8s build`). Users without it are unchanged.

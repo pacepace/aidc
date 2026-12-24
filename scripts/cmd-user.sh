@@ -23,7 +23,7 @@ aidc user <use|add|creds|allow-network|remove> <name> [options]
            What is about this machine or the whole cluster (sync, storage, rebuild, user,
            k8s) stays yours. Their settings are kept on the cluster, for everyone who works
            as them: aidc config global [edit] --user <name>.
-  add <name> [--out FILE] [--duration D]
+  add <name> [--encrypted] [--out FILE] [--duration D]
            (admin) Create <name>'s area in the cluster of the `kubernetes:` config: a
            namespace (Pod Security "baseline") and a disk (on kubernetes.storage_class)
            that all of <name>'s sessions share, and <name>'s credentials: a ServiceAccount
@@ -33,7 +33,8 @@ aidc user <use|add|creds|allow-network|remove> <name> [options]
            (they run `aidc git start`, log in to GitHub with `aidc git login` and to Claude
            through `aidc git attach`). Safe to run again. Needs a cluster with
            ValidatingAdmissionPolicy (Kubernetes 1.30 or later); add and creds refuse
-           without it. Pages are held to kubernetes.ingress.domain as configured here.
+           without it. --encrypted: storage of their own under a key only they have
+           (a self-run cluster with ZFS; they then run aidc storage setup --cluster). Pages are held to kubernetes.ingress.domain as configured here.
   creds <name> [--out FILE] [--duration D] [--token] [--revoke]
            Issue <name>'s kubeconfig again: a new token (kubernetes.user_token_ttl, default
            720h, or --duration) and the cluster's server and CA from the credentials in

@@ -32,9 +32,14 @@ aidc_kept_user() {
 # aidc_act_as_valid <name>: a DNS label, as aidc user add takes it.
 aidc_act_as_valid() { [[ "$1" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; }
 
-# aidc_act_as_own_only <command>: whether the command is about this machine, or the cluster as its
+# aidc_act_as_own_only <command> [args]: whether the command is about this machine, or the cluster as its
 # admin sees it, and never about one user's area: a kept user does not touch it.
 aidc_act_as_own_only() {
+    # A user's encrypted storage on the cluster is theirs; the rest of storage is this machine's.
+    if [ "$1" = storage ]; then
+        case "${2:-}" in unlock|lock|keys) return 1 ;; esac
+        case " $* " in *" --cluster "*) return 1 ;; esac
+    fi
     case "$1" in help|user|k8s|rebuild|update|images|sync|storage|claude-token) return 0 ;; esac
     return 1
 }

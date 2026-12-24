@@ -243,9 +243,33 @@ spec:
 EOF
 }
 
-# k8s_user_storage_class <user>, k8s_user_session_class <user>: an encrypted user's two classes.
-k8s_user_storage_class() { printf '%s-u-%s' "$AIDC_K8S_PREFIX" "$1"; }
-k8s_user_session_class() { printf '%s-u-%s-session' "$AIDC_K8S_PREFIX" "$1"; }
+# k8s_render_storage_guard: in an encrypted user's namespace every claim is on one of their own two
+# classes, whoever makes it: a machine with an older aidc or another config would otherwise put a
+# volume on the bare disk, and nobody would see it.
+k8s_storage_guard() { printf '%s-encrypted-claims' "$AIDC_K8S_PREFIX"; }
+k8s_render_storage_guard() {
+    cat <<EOF
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: $(k8s_storage_guard), labels: {${K8S_MANAGED_BY}}}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector: {matchLabels: {aidc/encrypted: "true"}}
+    resourceRules:
+      - {apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [persistentvolumeclaims]}
+  validations:
+    - expression: "has(object.spec.storageClassName) && object.spec.storageClassName in [request.namespace, request.namespace + '-session']"
+      message: "this aidc user's storage is encrypted: a claim here is on their own storage class, or it would be on the bare disk (is this aidc older than the cluster's?)"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: $(k8s_storage_guard), labels: {${K8S_MANAGED_BY}}}
+spec:
+  policyName: $(k8s_storage_guard)
+  validationActions: [Deny]
+EOF
+}
 
 # k8s_render_storage_access <user> <pool/dataset> <class to copy, JSON>: what makes a user an
 # encrypted one: the storage pod's rights in their namespace, and two classes on their dataset,
@@ -333,8 +357,12 @@ EOF
 # the session user (uid 1000), since sessions write their repos there. The disk is mounted at
 # /home/<user> in sessions, so a repo sits at the same path as on the user's Linux machines and
 # its Claude history folder has the same name everywhere.
+# With a third argument the user is an encrypted one (label aidc/encrypted): "true", when their
+# disk is on their own class, and nothing else may be made there (k8s_render_storage_guard);
+# "moving", while what they have is still on the cluster's class.
 k8s_render_user() {
-    local user="$1" sel="$2" ns
+    local user="$1" sel="$2" enc="${3:+    aidc/encrypted: \"$3\"
+}" ns
     ns=$(k8s_user_ns "$user")
     cat <<EOF
 apiVersion: v1
@@ -345,7 +373,7 @@ metadata:
     ${K8S_MANAGED_BY}
     aidc/role: user
     aidc/user: ${user}
-    # Pod Security "baseline" (docs/design-12-kubernetes.md, "Users and credentials"): no
+${enc}    # Pod Security "baseline" (docs/design-12-kubernetes.md, "Users and credentials"): no
     # privileged pod, no host namespaces, ports or paths, only the default capabilities. It
     # admits every pod aidc makes here (Sysbox session pods with hostUsers: false, the proxy,
     # the git container with SETUID/SETGID/AUDIT_WRITE, the disk and repo folder steps);
@@ -546,6 +574,7 @@ k8s_ensure_claim() {
     local rc=0
     k8s_claim_missing "$1" "$2" "$3" || rc=$?
     case "$rc" in 1) return 0 ;; 2) return 1 ;; esac
+    k8s_settle_storage "$1" || return 1
     "$4" | k8s_kubectl apply -f - >/dev/null && return 0
     printf '[aidc] error: could not make the %s claim in %s\n' "$3" "$1" >&2
     return 1

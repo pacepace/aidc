@@ -363,6 +363,7 @@ for _p in $EXPOSE_PORTS; do
     fi
 done
 
+k8s_settle_storage "$ns" || die "nothing of the session was made"
 # require_encryption (SEC-10): this folder's config or the user's. The repo's own word, on GitHub,
 # is asked where the repo is put on the disk, below.
 if _who=$(aidc_enc_required "$PWD" ""); then

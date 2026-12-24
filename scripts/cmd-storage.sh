@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# desc: Keep what aidc stores on encrypted disks: check, setup, move.
+# desc: Keep what aidc stores on encrypted disks: check, setup, move, unlock, lock, keys.
 #
-# Usage: aidc storage check [<repo path>] | setup [<folder>] | move [--yes]
+# Usage: aidc storage check [<repo path>] | setup [<folder>|--cluster] | move [--yes] | unlock | lock | keys
 
 set -euo pipefail
 
@@ -20,6 +20,11 @@ usage() {
 aidc storage check [<repo path>]
 aidc storage setup [<folder>]
 aidc storage move [--yes]
+aidc storage setup --cluster
+aidc storage unlock [--recovery] | lock [--yes]
+aidc storage keys [hold|release|passphrase|replace] [--recovery]
+
+On this machine:
 
 setup: make a folder inside your encrypted disk ready (~/crypt/aidc, say) and name it in your
 config (storage.encrypted_dir). From then on aidc refuses to run while it is locked, and new
@@ -44,10 +49,33 @@ Claude keep on this machine. While it is locked aidc refuses what would write he
 
 The machines your conversations sync to are named, not checked: run it on each.
 
+Your encrypted storage on the cluster, once an admin has given you it (aidc user add <you>
+--encrypted; a self-run cluster with ZFS):
+
+setup --cluster: makes its key, under a passphrase of yours, and the storage. It shows a recovery
+key once: with that and the passphrase both lost, your data is lost.
+
+unlock: opens it, after a restart of the server or a lock, and starts what a lock stopped. With
+--recovery it takes the recovery key instead of the passphrase.
+
+lock: stops all your sessions there, your git container and MCP server, and closes it.
+
+keys: says whether aidc holds your key. hold: it does from now on, and your storage opens by itself
+after a restart (an admin of the cluster can then read it at any time). release: it stops.
+passphrase: changes it. replace: a new key and recovery key, when one may have been seen.
+
 Exits 0 when every place seen from here is encrypted, 1 when one is not or cannot be told.
 EOT
 }
 
+case "${1:-}" in
+    setup) for a in "$@"; do case "$a" in --cluster) CLUSTER=1 ;; -h|--help) usage; exit 0 ;; esac; done ;;
+    unlock|lock|keys) for a in "$@"; do case "$a" in -h|--help) usage; exit 0 ;; esac; done; CLUSTER=1 ;;
+esac
+if [ "${CLUSTER:-0}" = 1 ]; then
+    [ "${AIDC_BACKEND_FLAG:-}" != docker ] || die "aidc storage $1 is about your storage on the cluster: drop --backend docker"
+    exec bash "$AIDC_SCRIPTS/k8s/storage.sh" "$@"
+fi
 case "${1:-}" in
     -h|--help) usage; exit 0 ;;
     check) shift ;;

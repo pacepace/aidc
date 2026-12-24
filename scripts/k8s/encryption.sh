@@ -60,6 +60,7 @@ k8s_enc_class() {
 # the two that hold only logins (git-cred, claude-accounts). test-k8s-repo.sh compares them.
 k8s_enc_places() {
     local ns="$1" pvcs what claim class row have made nodes sel
+    k8s_settle_storage "$ns" look 2>/dev/null || true   # the claims below say it when nothing answers
     pvcs=$(k8s_get "$ns" pvc -o json) || { echo "your disks|unknown the cluster did not answer (${pvcs})"; return 0; }
     [ -n "$pvcs" ] || pvcs='{"items":[]}'
     while IFS='|' read -r what claim class; do

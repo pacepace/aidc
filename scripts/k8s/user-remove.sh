@@ -38,6 +38,11 @@ ns=$(k8s_user_ns "$USER_NAME")
 have_ns=$(k8s_kubectl get namespace "$ns" --ignore-not-found -o name --request-timeout=10s) \
     || die "the cluster did not answer; nothing removed"
 
+# Encrypted storage of their own (SEC-12): its dataset and classes go too.
+own_class=$(k8s_kubectl get storageclass "$(k8s_user_storage_class "$USER_NAME")" --ignore-not-found -o 'jsonpath={.metadata.labels.aidc/user}' --request-timeout=10s) \
+    || die "the cluster did not answer; nothing removed"
+[ "$own_class" = "$USER_NAME" ] || own_class=""
+
 if [ -n "$have_ns" ]; then
     sessions=$(k8s_kubectl -n "$ns" get statefulset -l aidc/session -o jsonpath='{range .items[*]}{.metadata.labels.aidc/session}{" "}{end}' \
         --request-timeout=10s) || die "the cluster did not answer; nothing removed"
@@ -57,7 +62,7 @@ nets=$(k8s_kubectl get rolebinding -A -l "aidc/user=${USER_NAME},aidc/grant=netw
     -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}' --request-timeout=10s) \
     || die "the cluster did not answer; nothing removed"
 
-if [ -z "$have_ns" ] && [ -z "$pvs" ] && [ -z "$crbs" ] && [ -z "$nets" ]; then
+if [ -z "$have_ns" ] && [ -z "$pvs" ] && [ -z "$crbs" ] && [ -z "$nets" ] && [ -z "$own_class" ]; then
     info "nothing of ${USER_NAME} is in the cluster (no ${ns}, no volumes, no bindings)"
     exit 0
 fi
@@ -69,6 +74,7 @@ fi
         printf '  volumes and their data (each set to Delete first):\n'
         printf '%s\n' "$pvs" | awk -F'\t' '{ printf "    %s (claim %s, %s, %s)\n", $1, $2, $3, $4 }'
     fi
+    [ -z "$own_class" ] || printf '  their encrypted storage, its two storage classes and the key aidc may hold\n'
     [ -z "$crbs" ] || printf '%s\n' "$crbs" | sed 's/^/  /'
     [ -z "$nets" ] || printf '%s\n' "$nets" | awk -v rb="$(k8s_network_rb "$USER_NAME")" 'NF { print "  rolebinding " rb " in " $1 " (aidc user allow-network)" }'
 } >&2
@@ -103,6 +109,14 @@ while IFS=$'\t' read -r pv _; do
     fi
 done <<<"$pvs"
 
+if [ -n "$own_class" ] && [ "$rc" = 0 ]; then
+    # Once the volumes are gone: the pod refuses a dataset that still has one. The classes last, so
+    # that running this again finds what is left.
+    if k8s_kubectl -n "$(k8s_system_ns)" exec deployment/storage -- /usr/local/bin/aidc-zfs-keys remove "$USER_NAME" </dev/null >&2; then
+        k8s_kubectl delete storageclass "$(k8s_user_storage_class "$USER_NAME")" "$(k8s_user_session_class "$USER_NAME")" --ignore-not-found >&2 || rc=1
+    else err "${USER_NAME}'s encrypted storage is still there (see above)"; rc=1; fi
+fi
+
 k8s_kubectl delete clusterrolebinding "$(k8s_user_crb "$USER_NAME")" "$(k8s_mcp_crb "$USER_NAME")" \
     --ignore-not-found >&2 || rc=1
 while read -r n; do
@@ -119,7 +133,9 @@ case "$left" in
             --ignore-not-found >&2 || rc=1
         # shellcheck disable=SC2046  # one policy name per word
         k8s_kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy "$(k8s_user_volume_policy)" \
-            $(k8s_user_object_policies) --ignore-not-found >/dev/null 2>&1 || true ;;
+            $(k8s_user_object_policies) "$(k8s_storage_guard)" --ignore-not-found >/dev/null 2>&1 || true
+        k8s_kubectl -n "$(k8s_system_ns)" delete deployment storage --ignore-not-found >&2 || rc=1
+        k8s_kubectl delete clusterrolebinding,clusterrole "${AIDC_K8S_PREFIX}-storage" --ignore-not-found >&2 || rc=1 ;;
     "?") info "could not list the remaining users: the shared ClusterRoles stay" ;;
 esac
 

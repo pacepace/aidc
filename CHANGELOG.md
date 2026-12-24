@@ -13,6 +13,12 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 ### Added
+- **Encrypted storage per user on a self-run cluster with ZFS.** An admin runs `aidc user add <name>
+  --encrypted`, and the user `aidc storage setup --cluster`, which makes a key of their own under a
+  passphrase and shows a recovery key once. `aidc storage unlock` opens the storage after a restart
+  of the server and `aidc storage lock` stops the user's sessions and closes it; `aidc storage keys`
+  has aidc hold the key, so that it opens by itself, changes the passphrase or replaces the key. One
+  user's locked storage holds up nobody else's. Build the new image first: `aidc k8s build`.
 - **`git.orchestrator_approve: false`** keeps git approvals to people: an approval or denial an
   orchestrator sends through the MCP server is refused (`git_approvals_off`), and `aidc git
   approve|deny` works as before. Unset, an orchestrator may, as until now. `aidc git start` applies

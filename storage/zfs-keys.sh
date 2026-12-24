@@ -79,6 +79,7 @@ answer() {
         metadata: {name: "storage-state", namespace: $ns, labels: {"app.kubernetes.io/managed-by": "aidc"}},
         data: {id: $id, result: $result, code: $code, text: $text, dataset: $ds, key: $status, held: $held}}' \
         | put_object "/api/v1/namespaces/$1/configmaps" storage-state
+    printf '%s' "$status" > "$KEYS/said.$1"
     log "$1: $3 $4 ($status)"
 }
 
@@ -220,17 +221,44 @@ open_held() {
     elif [ ! -e "$KEYS/bad.$ns" ]; then : > "$KEYS/bad.$ns"; answer "$ns" "" refused wrong-key "the key aidc holds does not open this storage"; fi
 }
 
+# say_change <namespace>: what storage-state says is what aidc's commands go by, so a dataset that
+# opened or locked without a request (the node restarted) is said as well.
+say_change() {
+    local status
+    status=$(key_status "$(dataset "$1")")
+    [ "$status" != unknown ] && [ "$status" != "$(cat "$KEYS/said.$1" 2>/dev/null)" ] || return 0
+    answer "$1" "" ok status ""
+}
+
+# remove <user>: an admin's, by exec, once the user's volumes are gone: their empty dataset and the
+# key held for it. zfs refuses one that still has a volume.
+remove() {
+    local ns="${USER_NS_PREFIX}$1" ds rc=0 out
+    ds=$(dataset "$ns")
+    case "$(key_status "$ds")" in
+        missing) ;;
+        unknown|unencrypted) echo "cannot tell what ${ds} is: left as it is" >&2; return 1 ;;
+        *) out=$(zfs_ destroy "$ds" 2>&1 </dev/null) || { echo "$out" >&2; return 1; } ;;
+    esac
+    # A temporary folder of its own: the loop uses the other.
+    KEYS=$(mktemp -d "$KEYS/remove.XXXXXX") || return 1
+    api DELETE "/api/v1/namespaces/$SYSTEM_NS/secrets/storage-key-$ns" >/dev/null || rc=$?
+    rmdir "$KEYS" 2>/dev/null
+    [ "$rc" = 0 ] || [ "$rc" = 4 ]
+}
+
 # round: one look at every encrypted user's namespace.
 round() {
     local list ns req path rc
     [ ! -e "$KEYS/unpublished" ] || publish_pair || return 1
-    list=$(api GET "/api/v1/namespaces?labelSelector=aidc%2Frole%3Duser%2Caidc%2Fencrypted%3Dtrue") || return 1
+    list=$(api GET "/api/v1/namespaces?labelSelector=aidc%2Frole%3Duser%2Caidc%2Fencrypted") || return 1
     for ns in $(printf '%s' "$list" | jq -r '.items[].metadata.name'); do
         case "$ns" in "$USER_NS_PREFIX"?*) ;; *) continue ;; esac
         [[ "$ns" =~ ^[a-z0-9-]+$ ]] || continue
         open_held "$ns"
         path="/api/v1/namespaces/$ns/configmaps/storage-request"; rc=0
         req=$(api GET "$path") || rc=$?
+        if [ "$rc" = 4 ]; then say_change "$ns"; fi
         [ "$rc" = 0 ] || continue
         # Taken before it is served, so a crash cannot serve it twice.
         api DELETE "$path" >/dev/null || continue
@@ -240,7 +268,8 @@ round() {
 
 main() {
     mkdir -p "$KEYS" && chmod 0700 "$KEYS" || exit 1
-    until [ -s "$KEYS/pair.pem" ] || new_pair || [ -s "$KEYS/pair.pem" ]; do log "cannot make a key pair; trying again"; sleep "$POLL"; done
+    rm -f "$KEYS/pair.pem"   # a restarted container keeps the folder: never the pair of the last one
+    until new_pair || [ -s "$KEYS/pair.pem" ]; do log "cannot make a key pair; trying again"; sleep "$POLL"; done
     log "ready: users' datasets are in $PARENT"
     while :; do
         round || log "the cluster did not answer"
@@ -249,4 +278,4 @@ main() {
 }
 
 # shellcheck disable=SC2317
-if [ "${BASH_SOURCE[0]}" = "$0" ]; then main; fi
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then case "${1:-}" in remove) remove "${2:?a user}" ;; *) main ;; esac; fi

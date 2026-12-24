@@ -140,6 +140,12 @@ DECLARED = {
     ("k8s/expose.sh", "k8s_kubectl $scope get ingress"): [("ingresses", "list")],
     ("k8s/lib.sh", 'k8s_kubectl "$verb" -f -'): [("configmaps", "create"), ("configmaps", "update")],
     ("k8s/config-settings.sh", 'k8s_kubectl "$verb" -f -'): [("configmaps", "create"), ("configmaps", "update")],
+    # The request to the storage pod and the user's own key, both ConfigMaps; a lock's workloads; and
+    # the one pod of k8s_render_user that binds the disk.
+    ("k8s/storage.sh", 'data: {id: $id, verb: $verb, sealed: $sealed}'): [("configmaps", "get"), ("configmaps", "create"), ("configmaps", "patch")],
+    ("k8s/storage.sh", 'data: ({key: $k}'): [("configmaps", "get"), ("configmaps", "create"), ("configmaps", "patch")],
+    ("k8s/storage.sh", 'patch "$kind" "$name"'): [("deployments", "get"), ("deployments", "patch"), ("statefulsets", "get"), ("statefulsets", "patch")],
+    ("k8s/storage.sh", 'k8s_render_user "$AIDC_K8S_USER"'): [("pods", "get"), ("pods", "create")],
     ("k8s/session-kill.sh", 'annotate "$audit"'): [("persistentvolumeclaims", "get"), ("persistentvolumeclaims", "patch")],
     ("k8s/session-logs.sh", 'logs ${FOLLOW[@]+"${FOLLOW[@]}"} "$target"'): [("pods", "get"), ("pods/log", "get")],
 }

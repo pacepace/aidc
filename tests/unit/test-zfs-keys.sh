@@ -12,48 +12,16 @@ SCRATCH="$AIDC_ROOT/tests/scratch/zfs-keys-$$"
 PASS=0 FAIL=0
 trap 'rm -rf "$SCRATCH"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 for t in jq openssl; do command -v "$t" >/dev/null 2>&1 || { echo "SKIP: $t not installed"; exit 0; }; done
-mkdir -p "$SCRATCH/bin" "$SCRATCH/pool" "$SCRATCH/api" "$SCRATCH/sa" "$SCRATCH/keys"
-echo token-of-the-pod > "$SCRATCH/sa/token"; : > "$SCRATCH/sa/ca.crt"
 
 ok() { if [ "$2" = "$3" ]; then echo "  PASS: $1"; PASS=$((PASS + 1)); else echo "  FAIL: $1 (want '$2', got '$3')"; FAIL=$((FAIL + 1)); fi; }
 
-# A dataset is a folder with its key, whether it is loaded, and whether something uses it.
-cat > "$SCRATCH/bin/zfs" <<'STUB'
-#!/usr/bin/env bash
-echo "zfs $*" >> "$T/argv"
-[ ! -e "$T/zfs-broken" ] || { echo "internal error" >&2; exit 1; }
-verb="$1"; ds="${*: -1}"; d="$T/pool/${ds//\//_}"
-gone() { echo "cannot open '$ds': dataset does not exist" >&2; exit 1; }
-case "$verb" in
-    get) [ -d "$d" ] || gone
-        if [ ! -e "$d/key" ]; then printf -- '-\n-\n'; elif [ -e "$d/loaded" ]; then printf '%s\navailable\n' "$ds"; else printf '%s\nunavailable\n' "$ds"; fi ;;
-    create) read -r a; read -r b; [ "$a" = "$b" ] && [ ${#a} = 64 ] || exit 1; mkdir "$d" && echo "$a" > "$d/key" && : > "$d/loaded" ;;
-    load-key) read -r a; [ "$a" = "$(cat "$d/key")" ] || { echo "Key load error: Incorrect key provided" >&2; exit 1; }
-        case " $* " in *" -n "*) ;; *) : > "$d/loaded" ;; esac ;;
-    unload-key) [ ! -e "$d/busy" ] || { echo "'$ds' is busy" >&2; exit 1; }; rm "$d/loaded" ;;
-    change-key) read -r a; read -r b; [ -e "$d/loaded" ] && [ "$a" = "$b" ] || exit 1; echo "$a" > "$d/key" ;;
-    *) exit 1 ;;
-esac
-STUB
-# The API: an object is a file named by its path.
-cat > "$SCRATCH/bin/curl" <<'STUB'
-#!/usr/bin/env bash
-echo "curl $*" >> "$T/argv"
-grep -qx 'Authorization: Bearer token-of-the-pod' || { printf 'who\n401'; exit 0; }
-m="" body="" url="${*: -1}"
-while [ $# -gt 0 ]; do case "$1" in -X) m="$2"; shift ;; --data-binary) body="${2#@}"; shift ;; esac; shift; done
-p="${url#https://kubernetes.default.svc}"; q="${p#*\?}"; p="${p%%\?*}"; f="$T/api/${p//\//_}"
-[ ! -e "$T/api-refuses" ] || ! grep -q "$(cat "$T/api-refuses")" <<<"$m $p" || { printf 'no\n403'; exit 0; }
-case "$m $p" in
-    "GET /api/v1/namespaces") [ "$q" = "labelSelector=aidc%2Frole%3Duser%2Caidc%2Fencrypted%3Dtrue" ] || { printf 'x\n400'; exit 0; }
-        jq -Rn '{items: [inputs | {metadata: {name: .}}]}' < "$T/namespaces"; printf '\n200' ;;
-    GET*) if [ -e "$f" ]; then cat "$f"; printf '\n200'; else printf 'none\n404'; fi ;;
-    DELETE*) if [ -e "$f" ]; then rm "$f"; printf '{}\n200'; else printf 'none\n404'; fi ;;
-    PATCH*) jq 'if .stringData then .data = (.stringData | map_values(@base64)) | del(.stringData) else . end' "$body" > "$f.new" && mv "$f.new" "$f"; printf '{}\n200' ;;
-esac
-STUB
-chmod +x "$SCRATCH/bin/"*
+# shellcheck source=lib/zfs-stubs.sh
+. "$SCRIPT_DIR/lib/zfs-stubs.sh"
+zfs_stubs "$SCRATCH"
 export T="$SCRATCH" PATH="$SCRATCH/bin:$PATH"
+# shellcheck source=lib/stub-tools.sh
+. "$SCRIPT_DIR/lib/stub-tools.sh"
+stub_tools "$SCRATCH/bin"
 [ "$(command -v zfs)" = "$SCRATCH/bin/zfs" ] && [ "$(command -v curl)" = "$SCRATCH/bin/curl" ] || { echo "FAIL: the stubs are not first on PATH"; exit 1; }
 export AIDC_SYSTEM_NAMESPACE=aidc-system AIDC_USER_NAMESPACE_PREFIX=aidc-u- AIDC_ZFS_PARENT=tank/aidc \
     AIDC_KEYS_DIR="$SCRATCH/keys" AIDC_SA_DIR="$SCRATCH/sa" AIDC_POLL_SECONDS=0
@@ -168,6 +136,15 @@ id=$(openssl rand -hex 16); put alice "$id" status ""; turn; rm "$SCRATCH/api-re
 ok "a request that cannot be taken is not served" no "$([ "$(state alice id)" = "$id" ] && echo yes || echo no)"
 turn
 : > "$SCRATCH/zfs-broken"; ok "zfs that fails is not a missing dataset" "refused zfs-failed unknown" "$(ask alice create "$A")"; rm "$SCRATCH/zfs-broken"
+
+echo "== what changes without a request is said, and a user who left"
+rm -f "$SCRATCH/pool/tank_aidc_u-bob/loaded"; turn
+ok "locked by a restart" "locked" "$(state bob key)"
+mkdir "$SCRATCH/pool/tank_aidc_u-bob_pvc-1"
+ok "a dataset with a volume is not removed" "1 yes" "$(remove bob 2>/dev/null; echo "$? $([ -d "$SCRATCH/pool/tank_aidc_u-bob" ] && echo yes)")"
+rmdir "$SCRATCH/pool/tank_aidc_u-bob_pvc-1"
+ok "an empty one is" "0 gone" "$(remove bob 2>/dev/null; echo "$? $([ -d "$SCRATCH/pool/tank_aidc_u-bob" ] || echo gone)")"
+ok "one that never was is no error" 0 "$(remove carol 2>/dev/null; echo $?)"
 
 echo "== no key left to read"
 all="$A $B $A2 $A3"; found=0

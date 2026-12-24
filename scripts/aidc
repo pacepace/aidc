@@ -124,7 +124,7 @@ unset AIDC_ACT_AS AIDC_ACT_AS_SWITCH AIDC_CONFIG_FILE AIDC_K8S_SETTINGS
 # shellcheck source=lib/act-as.sh
 . "$AIDC_SCRIPTS/lib/act-as.sh"
 act="$USER_FLAG"
-if aidc_act_as_own_only "$SUBCOMMAND"; then
+if aidc_act_as_own_only "$SUBCOMMAND" "$@"; then
     [ -z "$act" ] || { err "aidc ${SUBCOMMAND} is about this machine or the whole cluster, not one aidc user: drop --user ${act}"; exit 2; }
 else
     [ -n "$act" ] || act=$(aidc_kept_user)

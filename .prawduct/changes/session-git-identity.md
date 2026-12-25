@@ -13,7 +13,7 @@ history and committed as that person (issue 138).
 both backends (MCP-51). One rule for both: scripts/lib/git-identity.sh. The notes a session's Claude reads say not to
 take an identity from the history.
 
-**Tried:** stubs only; a real session on each backend is owed before the release.
+**Tried (2026-12-25):** a real Docker session committed as the name given. On a cluster it is still to be run.
 
 ## Consumer note
 On a cluster: `aidc k8s build`, then `aidc upgrade mcp`. The published tool list changed (two optional arguments).

@@ -12,6 +12,11 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+
+## [2.0.0-beta.34] - 2026-12-25
+The thirty-fourth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): a git mode per repo.
+From a 2.0 beta, `aidc update`, then `aidc rebuild` (on a cluster its admin's `aidc k8s build`), then
+`aidc upgrade --all`.
 ### Added
 - **A git mode per repo, and `own-branch`.** `git.repo_modes` in the config gives a repo its own mode,
   used before yours. The new mode `own-branch`, for a repo, for you or for one session, lets a session
@@ -2749,7 +2754,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.33...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.34...HEAD
+[2.0.0-beta.34]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.33...v2.0.0-beta.34
 [2.0.0-beta.33]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.32...v2.0.0-beta.33
 [2.0.0-beta.32]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.31...v2.0.0-beta.32
 [2.0.0-beta.31]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.30...v2.0.0-beta.31

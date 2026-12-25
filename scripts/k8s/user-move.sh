@@ -222,6 +222,18 @@ if [ -n "$CLAIMS" ]; then
         fi
         if [ -z "$(k8s_get "$ns" pvc "${name}-enc" -o name)" ]; then
             printf '%s' "$want" | jq '.metadata.name += "-enc" | .metadata.labels = {"app.kubernetes.io/managed-by": "aidc"} | .metadata.annotations = {}' | make || die "could not make the new volume for ${name}"
+        else
+            # Left by a move that stopped: the old one may have been given more room since.
+            size=$(printf '%s' "$want" | jq -r '.spec.resources.requests.storage')
+            have=$(k8s_get "$ns" pvc "${name}-enc" -o 'jsonpath={.spec.resources.requests.storage}') || die "the cluster did not answer"
+            if [ "$have" != "$size" ]; then
+                k8s_kubectl -n "$ns" patch pvc "${name}-enc" --type=merge -p "{\"spec\":{\"resources\":{\"requests\":{\"storage\":\"${size}\"}}}}" >/dev/null \
+                    || die "could not give the new volume for ${name} the ${size} of the old one"
+                pv=$(k8s_get "$ns" pvc "${name}-enc" -o 'jsonpath={.spec.volumeName}') || die "the cluster did not answer"
+                # Not mounted before it has the room, or the copy finds it small still.
+                [ -z "$pv" ] || k8s_kubectl wait --for=jsonpath='{.spec.capacity.storage}'="$size" "pv/${pv}" --timeout="$WAIT" >/dev/null \
+                    || die "the new volume for ${name} did not grow to ${size}"
+            fi
         fi
         pairs=$(printf '%s' "$pairs" | jq -c --arg n "$name" --arg i "$i" --argjson w "$want" '. + [{name: $n, i: $i, want: $w}]')
         i=$((i + 1))

@@ -65,12 +65,14 @@ def bind(claim):
     want = c["spec"].get("volumeName")
     if want:
         v = db["pv"][want]; ref = v["spec"].get("claimRef") or {}
+        # As the cluster does: a volume smaller than what is asked for is not given.
+        if int(v["spec"]["capacity"]["storage"][:-2]) < int(c["spec"]["resources"]["requests"]["storage"][:-2]): return
         if v["status"]["phase"] != "Available" and (ref.get("name") != claim or ref.get("uid")): return
     else:
         db["n"] = db.get("n", 0) + 1; want = f"pvc-new-{db['n']}"
         cls = db["storageclass"][c["spec"]["storageClassName"]]
         os.makedirs(f"{T}/vol/{want}")
-        db["pv"][want] = {"metadata": {"name": want}, "spec": {"persistentVolumeReclaimPolicy": cls["reclaimPolicy"], "capacity": {"storage": "1Gi"},
+        db["pv"][want] = {"metadata": {"name": want}, "spec": {"persistentVolumeReclaimPolicy": cls["reclaimPolicy"], "capacity": dict(c["spec"]["resources"]["requests"]),
                           "storageClassName": cls["metadata"]["name"]}, "status": {}}
         c["spec"]["volumeName"] = want
     db["n"] = db.get("n", 0) + 1
@@ -100,6 +102,7 @@ elif verb == "patch":
     else:
         merge(o, p)
         if kind == "pv": drop_volume_if_free(names[0])
+        if kind == "pvc" and o["spec"].get("volumeName"): db["pv"][o["spec"]["volumeName"]]["spec"]["capacity"] = dict(o["spec"]["resources"]["requests"])
         if kind in ("deployment", "statefulset") and "replicas" in p.get("spec", {}): db["pod"] = {k: v for k, v in db["pod"].items() if v.get("of") != names[0]} if not o["spec"]["replicas"] else db["pod"]
     save()
 elif verb == "label":
@@ -132,5 +135,7 @@ elif verb == "create":
 elif verb == "wait":
     if os.environ.get("TERM_AT_STOP") and kind == "pod": os.killpg(os.getpgid(0), signal.SIGTERM)
     if kind == "pvc" and db["pvc"].get(names[0], {}).get("status", {}).get("phase") != "Bound": die("timed out")
-    if kind == "pv" and names[0] in db["pv"]: die("timed out")
+    if kind == "pv" and opts.get("--for") == "delete":
+        if names[0] in db["pv"]: die("timed out")
+    elif kind == "pv" and opts["--for"].split("=")[-1] != db["pv"][names[0]]["spec"]["capacity"]["storage"]: die("timed out")
 else: die(f"fake kubectl: not known here: {args}")

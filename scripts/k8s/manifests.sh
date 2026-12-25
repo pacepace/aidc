@@ -568,20 +568,37 @@ k8s_claim_missing() {
 # size now (git-setup.sh, before it applies k8s_render_git), as a claim is never shrunk.
 K8S_GIT_HOME_DEFAULT=4Gi
 
+# k8s_grow_claim <namespace> <claim> <what> <render-function>: a claim smaller than what is rendered
+# grows to it where its own storage class allows that; one as large or larger is left alone (a claim
+# is never shrunk). Not growing is said and never fatal: what is there goes on working.
+k8s_grow_claim() {
+    local have class want hb wb
+    want=$("$4" | sed -n 's/.*requests: {storage: \([^}]*\)}.*/\1/p')
+    have=$(k8s_get "$1" pvc "$2" -o 'jsonpath={.spec.storageClassName}|{.spec.resources.requests.storage}') || return 0
+    class="${have%%|*}" have="${have#*|}"
+    hb=$(aidc_bytes "$have") && wb=$(aidc_bytes "$want") && [ "$hb" -lt "$wb" ] || return 0
+    if [ "$(k8s_kubectl get storageclass "$class" -o 'jsonpath={.allowVolumeExpansion}' 2>/dev/null)" = true ] \
+        && k8s_kubectl -n "$1" patch pvc "$2" --type=merge -p "{\"spec\":{\"resources\":{\"requests\":{\"storage\":\"${want}\"}}}}" >/dev/null; then
+        info "the ${3} claim grows from ${have} to ${want}"
+    else
+        info "warning: the ${3} claim stays ${have}: its storage class (${class}) did not grow it to ${want}"
+    fi
+}
+
 # k8s_ensure_claude_config <namespace> / k8s_ensure_claude_accounts <namespace>: the claim, made
 # when missing. Return 1, saying why on stderr, when the cluster cannot be asked or does not
 # take it.
 # k8s_ensure_claim <namespace> <claim> <what> <render-function>: the claim, made from what
-# <render-function> prints when it is not there yet, and never applied over one that is. Every
-# per-user claim aidc makes goes through here. Returns 1, saying why on stderr, when the cluster
-# cannot be asked or does not take it.
+# <render-function> prints when it is not there yet, and never applied over one that is: that one
+# only grows, to the size rendered. Every per-user claim aidc makes goes through here. Returns 1,
+# saying why on stderr, when the cluster cannot be asked or does not take it.
 k8s_ensure_claim() {
     local rc=0
     # Before the claim is looked at: what is rendered after this depends on it too, also when every
     # claim is there already.
     k8s_settle_storage "$1" || return 1
     k8s_claim_missing "$1" "$2" "$3" || rc=$?
-    case "$rc" in 1) return 0 ;; 2) return 1 ;; esac
+    case "$rc" in 1) k8s_grow_claim "$@"; return 0 ;; 2) return 1 ;; esac
     "$4" | k8s_kubectl apply -f - >/dev/null && return 0
     printf '[aidc] error: could not make the %s claim in %s\n' "$3" "$1" >&2
     return 1
@@ -806,7 +823,7 @@ metadata:
 spec:
   storageClassName: ${AIDC_K8S_STORAGE_CLASS}
   accessModes: [ReadWriteOnce]
-  resources: {requests: {storage: 1Gi}}
+  resources: {requests: {storage: ${AIDC_K8S_SYNC_SIZE}}}
 EOF
 }
 

@@ -30,6 +30,16 @@ copy_one() {
 }
 
 root="${1:?aidc-copy-claims: a folder}"
+# All of them before the first is copied: a full volume does not fit one of its own size (a copy takes
+# a little more), and the rest can be half an hour's work.
+full=0
+for old in "$root"/old/*; do
+    n="${old##*/}"; [ -d "$root/new/$n" ] || continue
+    has=$(du -sk "$old/" | cut -f1) size=$(df -Pk "$root/new/$n" | awk 'NR == 2 { print $2 }')
+    [ $((has * 105 / 100)) -gt "$size" ] || continue
+    echo "${n} is too full to copy: $((has / 1024)) MiB, and its new volume holds $((size / 1024)) MiB. Give the claim ${n} more room, then move again" >&2; full=1
+done
+[ "$full" = 0 ] || exit 1
 for old in "$root"/old/*; do
     n="${old##*/}"
     [ -d "$root/new/$n" ] || { echo "aidc-copy-claims: no new volume for ${n}" >&2; exit 1; }

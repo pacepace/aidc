@@ -1209,7 +1209,9 @@ kubernetes:
                                  # the home), and it should delete its volumes when released
   scratch_size: 100Gi            # with encrypted storage of your own: the most each session's
                                  # temporary files and inner Docker take, deleted with its pod
-  mcp_state_size: 5Gi            # your MCP server's state and access log (aidc mcp start)
+  mcp_state_size: 5Gi            # your MCP server's state and access log (aidc mcp start; a larger
+                                 # size than it has now grows it, where the class allows)
+  sync_size: 10Gi                # the same for aidc sync's index of your conversations (aidc sync start)
   api_endpoints: []              # where your MCP server reaches the API server, ["<ipv4>:<port>"]
                                  # (default: your kubeconfig's server, resolved here)
   transcripts_size: 10Gi         # the transcript mirror your MCP server reads (on the session

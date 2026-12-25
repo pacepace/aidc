@@ -65,6 +65,9 @@ case "$*" in
         esac ;;
     *"get pvc disk"*storageClassName*) printf '%s' "${K_DISK_CLASS:-}" ;;
     *"get configmap storage-state"*) printf '%s %s' "${K_STORAGE_KEY:-}" "$(date +%s)" ;;
+    *"get pvc syncthing"*requests.storage*) printf '%s' "${K_CLAIM:-shared-disk|10Gi}" ;;
+    *"get storageclass"*allowVolumeExpansion*) printf '%s' "${K_EXPAND:-true}" ;;
+    *"-- df -P"*) printf 'F 1K U A Use M\nx 1 1 1 %s%% /v\n' "${K_DF:-12}" ;;
     *"get pvc syncthing"*) [ "${K_NO_CLAIM:-}" = 1 ] || echo "persistentvolumeclaim/syncthing" ;;
     *"apply -f -"*) { echo '---'; cat; } >> "$K_APPLIED" ;;
     *"device-id"*) echo "ZZZZZZZ-YYYYYYY-XXXXXXX-WWWWWWW-VVVVVVV-UUUUUUU-TTTTTTT-SSSSSSS" ;;
@@ -169,6 +172,19 @@ assert_eq "the disk's .claude is made first, as the session user, before any mou
 assert_has "the pinned Syncthing image" '"docker.io/syncthing/syncthing:' "$(pod '.containers[0].image | tojson')"
 assert_has "a changed setting takes effect: the pod is restarted" "rollout restart deployment/syncthing" "$(cat "$K_LOG")"
 
+assert_eq "its volume is 10Gi: its index of a busy month's conversations filled 1Gi" '"10Gi"' \
+    "$(q 'select(.kind == "PersistentVolumeClaim") | .spec.resources.requests.storage')"
+grown() { grep 'patch pvc syncthing' "$K_LOG" | sed 's/.*"storage":"\([^"]*\)".*/\1/'; }
+out=$(K_CLAIM='shared-disk|1Gi' run start)
+assert_eq "a smaller one made by an older aidc grows to it" "10Gi" "$(grown)"
+assert_has "...and says so" "Syncthing claim grows from 1Gi to 10Gi" "$out"
+out=$(run start); assert_eq "one of that size is left alone" "" "$(grown)"
+out=$(K_CLAIM='shared-disk|20Gi' run start); assert_eq "...and a larger one: never shrunk" "" "$(grown)"
+out=$(K_CLAIM='shared-disk|1Gi' K_EXPAND=false run start)
+assert_eq "a class that cannot grow it is not asked to" "" "$(grown)"
+assert_has "...it says so" "stays 1Gi: its storage class (shared-disk)" "$out"
+assert_has "...and starts all the same" "exit=0" "$out"
+
 echo "=== peers it refuses ==="
 write_config "    - {name: far, device_id: ${ID1}, address: public.example}"
 out=$(run start)
@@ -204,6 +220,9 @@ assert_has "...each folder's state and errors" "aidc-claude-shared: idle, 2 ERRO
 out=$(K_RUNNING=1 K_CONNECTED=1 K_ID="$ID1" run status)
 assert_has "...and a connected one" "${ID1}: connected" "$out"
 assert_has "...a folder in step" "aidc-claude-projects: idle" "$out"
+assert_has "...and how full its volume is" "its volume: 12% used" "$out"
+out=$(K_RUNNING=1 K_DF=93 K_ID="$ID1" run status)
+assert_has "...with a warning before it is full, and what to do" "93% used (WARNING: sync stops when it is full; raise kubernetes.sync_size, then aidc sync start)" "$out"
 out=$(K_RUNNING=1 run stop)
 assert_has "stop removes its Deployment and policy (identity and history kept)" \
     "delete deployment,networkpolicy -l app=syncthing" "$(cat "$K_LOG")"

@@ -12,6 +12,14 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Fixed
+- **`aidc sync` on a cluster no longer stops for good when its volume fills up.** Its index of your
+  conversations outgrew the fixed 1Gi, and nothing said so. It is 10Gi now
+  (`kubernetes.sync_size`), `aidc sync start` grows one made before, and `aidc sync status` says how
+  full it is and warns from 80%. `kubernetes.mcp_state_size` also grows the volume you already have.
+- **`aidc user move` checks that every volume fits before it copies the first**, and names one that is
+  too full. It used to find out when it got there, with everything stopped all the while. A new volume
+  left by a move that stopped grows with the old one. `aidc k8s build` first.
 
 ## [2.0.0-beta.32] - 2026-12-25
 The thirty-second 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): fixes, most of them for

@@ -117,7 +117,7 @@ case "$*" in
         case "$*" in *"aidc/session=-"*) echo 'error: unable to parse requirement: invalid label value' >&2; exit 1 ;; esac
         { [ "${K_EXISTS:-}" = 1 ] && echo "proxy deployment.apps/demo-proxy"
           [ "${K_RELAY_LEFT:-}" = 1 ] && echo "egress deployment.apps/demo-egress-db-lan-example-org"; } | pick ;;
-    *"get deployment -l app=git,aidc/session=git"*) [ "${K_GIT:-}" = 1 ] && printf '1\t2026-11-24T03:00:00Z\n' ;;
+    *"get deployment -l app=git,aidc/session=git"*) [ "${K_GIT:-}" = 1 ] && printf '%s|2026-11-24T03:00:00Z\n' "${K_READY-1}" ;;
     # The API server this kubeconfig names (K_API_SERVER, for the create that maps this machine).
     *"config view --minify -o jsonpath={.clusters[0].cluster.server}"*) printf '%s' "${K_API_SERVER:-}" ;;
     # The session's relays (aidc upgrade brings them along): none; K_RELAYS_FAIL=1: no answer.
@@ -165,7 +165,7 @@ case "$*" in
             echo '{"metadata":{"annotations":{"aidc/repo":"/home/alice/code/proj","aidc/profile":"multi","aidc/audit":"demo-audit-20261124050000"}},"spec":{"template":{"spec":{"initContainers":[{"name":"seed-home","image":"localhost:5000/aidc/dev-base:v0.0.1"},{"name":"repo-dir","image":"localhost:5000/aidc/dev-base:v0.0.1"},{"name":"wait-proxy","image":"localhost:5000/aidc/squid:v0.0.1"}],"containers":[{"name":"dev","image":"localhost:5000/aidc/dev-base:v0.0.1"},{"name":"mirror","image":"localhost:5000/aidc/mirror:v0.0.1"}]}}}}'
         fi ;;
     *"get statefulset -l app=dev"*) [ "${K_DOWN:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
-        [ "${K_EXISTS:-}" = 1 ] && printf 'demo\t1\tmulti\t2026-11-24T04:00:00Z\n' ;;
+        [ "${K_EXISTS:-}" = 1 ] && printf 'demo|%s|multi|2026-11-24T04:00:00Z\n' "${K_READY-1}" ;;
     *"get pod demo-dev-0 -o jsonpath={.metadata.uid}"*)
         # The dev pod: uid "old" until the pod is deleted or rolled, then "new" (K_UID_FILE).
         # K_UID_FAIL=1: the cluster does not answer the first (old uid) read. K_NEW_DELETING=1:
@@ -1377,6 +1377,11 @@ out=$(K_GIT=1 run list --backend kubernetes)
 assert_has "aidc list shows the git agent" "git                  running         git-agent" "$out"
 out=$(run list --backend kubernetes)
 assert_not_has "only when it is there" "git-agent" "$out"
+# The cluster leaves readyReplicas out when none is ready.
+out=$(K_EXISTS=1 K_GIT=1 K_READY="" run list --backend kubernetes)
+assert_has "a session that is not ready is starting, its profile and start in their columns" \
+    "demo                 starting        multi      2026-11-24T04:00:00Z" "$out"
+assert_has "...and so is the git agent" "git                  starting        git-agent  2026-11-24T03:00:00Z" "$out"
 : > "$K_LOG"; K_GIT=1 run attach git >/dev/null
 assert_has "aidc attach git opens the git container's tmux as its own user" \
     "exec -it git-7d9f-abc -c git -- env TERM=" "$(cat "$K_LOG")"

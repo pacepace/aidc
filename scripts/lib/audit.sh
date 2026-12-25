@@ -132,8 +132,8 @@ aidc_audit_docker_rows() {
         meta="${d}meta.json"
         session="" created="" killed="" tainted_at=""
         if [ -f "$meta" ] && fields=$(jq -r '[.session // "", .created_at // "", .killed_at // "",
-                .tainted_at // ""] | @tsv' "$meta" 2>/dev/null); then
-            IFS="$(printf '\t')" read -r session created killed tainted_at <<<"$fields"
+                .tainted_at // ""] | join("|")' "$meta" 2>/dev/null); then
+            IFS='|' read -r session created killed tainted_at <<<"$fields"
         fi
         # A folder aidc did not make (no meta.json) still counts: aidc names its folders
         # <session>-<UTC timestamp>.

@@ -12,7 +12,27 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+
+## [2.0.0-beta.32] - 2026-12-25
+The thirty-second 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): fixes, most of them for
+clusters. From a 2.0 beta, `aidc update`, then `aidc rebuild` (on a cluster its admin's `aidc k8s build`),
+then `aidc upgrade --all`.
 ### Fixed
+- **`aidc repo add` and `aidc create --repo` take a repo not added before, on a cluster whose storage is
+  not shown to be encrypted.** The git container was asked whether the repo requires encryption before
+  it had a copy, and refused to say. `aidc k8s build`, then `aidc upgrade git`.
+- **`aidc list` says "starting" for a cluster session or git container that is not ready yet**, and no
+  longer "running" with the columns after it shifted.
+- **An audit trail of a tainted Docker session that was never closed is not taken for a finished one.**
+  Its taint time was read as its kill time, so with Docker down `aidc audit trim` could remove it.
+- **After `aidc user move`, `aidc audit list` still shows when each trail began**, not when it was moved, and
+  `aidc audit trim --older-than` goes by that.
+- **`aidc user move` and `aidc storage lock` say, before they stop a session, that the images and
+  volumes of its own Docker are deleted**, as `aidc upgrade` does.
+- **`docker build` inside a session can download packages.** A build step was given no proxy, so nothing it
+  installed could be reached. `docker build`, `docker buildx build` and `docker compose build` now pass the
+  session's proxy settings, on both backends. Containers you run are given none, as before, and
+  `docker compose up --build` and `docker buildx bake` take no such settings. New sessions, and `aidc upgrade`.
 - **`session_create` through a cluster's MCP server no longer stops on a missing file.** Every create
   there ended at once with `claude-state-install.sh: No such file or directory`: `aidc create` reads
   two scripts from `.devcontainer/`, and the `aidc/mcp` image did not have them. `aidc k8s build`,
@@ -2698,7 +2718,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.31...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.32...HEAD
+[2.0.0-beta.32]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.31...v2.0.0-beta.32
 [2.0.0-beta.31]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.30...v2.0.0-beta.31
 [2.0.0-beta.30]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.29...v2.0.0-beta.30
 [2.0.0-beta.29]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.28...v2.0.0-beta.29

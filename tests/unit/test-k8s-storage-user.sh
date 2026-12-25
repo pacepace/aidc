@@ -49,7 +49,7 @@ case "$*" in
             '{kind: "Deployment", metadata: {name: $n, annotations: (if $s == "" then {} else {"aidc/stopped-for-lock": $s} end)}, spec: {replicas: $r}}'; done | jq -s '{items: .}' ;;
     *" patch deployment "*) n=$(sed 's/.* patch deployment \([^ ]*\) .*/\1/' <<<"$*"); p=$(sed 's/.* -p //' <<<"$*")
         jq -r '.spec.replicas, (.metadata.annotations["aidc/stopped-for-lock"] // "")' <<<"$p" > "$T/w/$n" ;;
-    *"get statefulset -l app=dev "*) printf 'proj\t\tdefault\t2026-12-24T00:00:00Z\n' ;;
+    *"get statefulset -l app=dev "*) printf 'proj||default|2026-12-24T00:00:00Z\n' ;;
     *"get deployment,statefulset -l aidc/session=proj,"*) echo statefulset.apps/proj-dev ;;
     *"get pod proj-dev-0"*phase*) printf Pending ;;
     *"wait --for=jsonpath"*disk-init*) echo Bound > "$T/diskphase" ;;
@@ -103,7 +103,9 @@ ok "run again, it makes nothing" "0 $REC" "$RC $(cat "$DS/key")"
 echo "=== lock and unlock ==="
 st "" lock
 ok "not without a yes" "1 open 2 0 1" "$RC $(is) $(work)"
+has "it says a session's own Docker is deleted" "own Docker are DELETED" "$OUT"
 st "" lock --yes
+has "...with --yes too, before anything stops" "own Docker are DELETED" "$(printf '%s\n' "$OUT" | sed '/stopping what uses/,$d')"
 ok "locked, everything stopped" "0 locked 0 0 0" "$RC $(is) $(work)"
 st "" lock --yes
 has "once is enough" "already locked" "$OUT"

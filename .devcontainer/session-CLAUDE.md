@@ -23,3 +23,15 @@ a fault to repair.
   access to be set up in this container.
 - Where `AIDC_GIT_REQUESTS` is not set there is no git container: say what needs fetching or
   pushing, and the user does it from their own machine.
+
+## Docker and the internet here
+
+- The only way out is the proxy in `HTTPS_PROXY`. Inner containers have no DNS for the internet.
+- `docker build`, `docker buildx build` and `docker compose build` get the proxy settings by
+  themselves. `docker compose up --build` and `docker buildx bake` do not: run
+  `docker compose build` first, or give a bake target the settings as `args`.
+- A container you run gets none, so that containers can call each other by name. One that needs
+  the internet takes the proxy by its address, since its name does not resolve in there:
+  `p=http://$(getent ahostsv4 aidc-proxy | awk 'NR == 1 {print $1}'):3128`, then
+  `docker run -e HTTPS_PROXY=$p -e HTTP_PROXY=$p ...`. Put the names it calls directly in its
+  `NO_PROXY`.

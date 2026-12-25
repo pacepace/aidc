@@ -1688,7 +1688,7 @@ ${SCRATCH_INIT}        # The repo folder, made as the session user when it is no
             limits: {cpu: "${AIDC_K8S_CPU_LIMIT}", memory: "${AIDC_K8S_MEMORY_LIMIT}"${gpu}}
           # The proxy by address, not by name: the dev pod has no DNS, and an inner container
           # handed \$HTTPS_PROXY could not resolve "aidc-proxy" (it is only in this pod's hosts
-          # file). On Docker, inner containers resolve the name through Docker's DNS.
+          # file). Nor can one on Docker: the session's docker gives builds the address there.
           env:
             - {name: HTTP_PROXY, value: "http://${proxy_ip}:3128"}
             - {name: HTTPS_PROXY, value: "http://${proxy_ip}:3128"}

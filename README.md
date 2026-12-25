@@ -663,7 +663,7 @@ aidc user move alice --delete-old    # later, when all is well: deletes the unen
 ```
 
 `move` stops alice's sessions and services while it copies, and starts them again; Claude resumes each
-conversation. Stopped halfway, run it again.
+conversation, but the images and volumes of a session's own Docker are deleted. Stopped halfway, run it again.
 
 After a restart of the server the storage is locked and alice's sessions wait, nobody else's. It is
 opened in one of three ways, and the sessions then start by themselves:
@@ -674,7 +674,7 @@ aidc storage keys keep               # or: this machine keeps the key and sends 
 aidc storage keys hold               # or: aidc keeps it on the cluster, where an admin can read it
 ```
 
-`aidc storage lock` stops the sessions and closes it. `aidc storage keys` says who has the key;
+`aidc storage lock` stops the sessions (their own Docker's images and volumes go too) and closes it. `aidc storage keys` says who has the key;
 `keys passphrase` changes the passphrase, and `keys replace` makes a new key when one may have been
 seen, or a machine that kept it is lost. With the passphrase, the recovery key and every kept copy
 gone, the data is gone.
@@ -1185,7 +1185,8 @@ the pod: the dev pod reaches only its own Squid (plus the relays and namespaces 
 has no cluster DNS: its one nameserver, in its proxy pod, answers only the names of its relays
 and `--network` Services and forwards nothing (Squid resolves everything else), so tools must use
 the proxy settings in the environment; Docker runs inside without privileged mode (Sysbox), and
-an inner container reaches the internet only when handed `$HTTPS_PROXY`.
+an inner container reaches the internet only when handed `$HTTPS_PROXY`. Image builds are handed it
+(`docker build`, `docker buildx build` and `docker compose build`, on both backends).
 
 The cluster needs a runtime that runs Docker inside a pod without privileged mode (Sysbox,
 measured with Sysbox 0.7.2 on k3s 1.35) and a storage class whose volumes several pods on one

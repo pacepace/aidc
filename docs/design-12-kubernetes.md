@@ -167,7 +167,8 @@ request's merge also to the head the user was shown when it was taken, `--expect
 gitcred checks for itself that a repo is one the user added before any gh call that names one:
 it asks gitrun (`has-copy`, read only, through the one sudo rule gitcred has, to that verb of
 gitctl only), so a caller who reaches gitcred through sudo directly cannot act on another repo
-either. "Added" is not "gitrun holds a copy": the agent can ask gitrun for a copy (sudo to its
+either. `requires-encryption` asks the list alone, as `aidc repo add` needs the answer before
+anything is cloned. "Added" is not "gitrun holds a copy": the agent can ask gitrun for a copy (sudo to its
 `add-copy`, its own `gitctl clone`, `gitctl adopt` on an origin it set). It is the list of added
 repos, one owner/name a line, which only the user's machine writes: on Kubernetes the
 `git-repos` ConfigMap in the user's namespace (written by `aidc repo add|remove` and created
@@ -995,7 +996,10 @@ As built, the lockdown carries three details the measurements above did not need
   with an empty malware blocklist until this was fixed;
 - the dev pod's proxy settings carry the proxy Service's address, not the name `aidc-proxy`
   (which only the dev pod's own hosts file knows), so an inner container handed `$HTTPS_PROXY`
-  can use it without DNS;
+  can use it without DNS. Image builds are handed it by the session's `docker`
+  (`.devcontainer/docker-standin.sh`, both backends), which passes the settings as build arguments.
+  Containers that run are not, as `proxies` in Docker's config.json would do: ones that call each
+  other by name would then ask the proxy for each other;
 - under Sysbox, `/sys/class/net` inside the pod lists the NODE's interfaces, so the inner
   dockerd reads its MTU from the kernel (an ioctl in the pod's network namespace), not sysfs.
 

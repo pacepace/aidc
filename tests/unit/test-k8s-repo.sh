@@ -43,7 +43,7 @@ assert_not_has() {
 #   K_STATE=empty|repo|other|folder   what is at a path (default empty; repo: octo/hello's)
 #   K_EXEC_FAIL=1     exec into the git pod fails
 #   K_FAIL_STEP=make|own|delete   that folder step's pod fails (K_DIR_LOG its log)
-#   K_ENC=yes|no|old|fail  whether the repo requires encryption (default no; old: a git container
+#   K_ENC=yes|no|old|uncloned|fail  whether the repo requires encryption (default no; old: a git container
 #                     without the verb); K_SC / K_NODES the storage class and nodes as JSON
 #   K_CLONE_FAIL=1 / K_RM_FAIL=1  gitctl clone / remove-copy fail
 #   K_LIST="rows"     repo list rows (tab-separated), K_LIST_CUT=1 drops the end marker
@@ -96,6 +96,7 @@ case "$*" in
         case "${K_ENC:-no}" in
             old) echo 'gitctl: refused: requires-encryption: not a gitctl verb (gitctl --help)' >&2; exit 1 ;;
             fail) echo 'gitctl: refused: cannot read octo/hello on GitHub' >&2; exit 1 ;;
+            uncloned) echo "gitctl: refused: octo/hello is not one of the user's repos (the user adds it: aidc repo add octo/hello)" >&2; exit 1 ;;
             *) echo "${K_ENC:-no}" ;;
         esac ;;
     *"get storageclass"*"-o json"*) [ -n "${K_SC:-}" ] && printf '%s' "$K_SC" || exit 1 ;;
@@ -510,6 +511,8 @@ reset_enc; out=$(K_ENC=no K_SC="$SC_NONE" run repo add octo/hello)
 assert_has "a repo that does not ask is added as ever" "added octo/hello at" "$out"
 reset_enc; out=$(K_ENC=old K_SC="$SC_NONE" run repo add octo/hello)
 assert_has "a git container that cannot say: refused, with what to do" "run aidc upgrade git" "$out"
+reset_enc; out=$(K_ENC=uncloned K_SC="$SC_NONE" run repo add octo/hello)
+assert_has "...nor one that wants the clone first" "run aidc upgrade git" "$out"
 reset_enc; out=$(K_ENC=fail K_SC="$SC_NONE" run repo add octo/hello)
 assert_has "GitHub not answering is no 'no'" "cannot tell whether octo/hello requires encrypted storage" "$out"
 export K_STATE=repo; rm -f "$K_CM"; out=$(K_ENC=yes K_SC="$SC_NONE" K_NODES="$N_DECL" run repo add octo/hello)

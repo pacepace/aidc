@@ -177,6 +177,19 @@ G -C "$W" commit -q --allow-empty -m "More of the thing"
 ctl push "$W" feature
 assert_eq "a fast-forward is pushed" "$(git -C "$W" rev-parse feature)" "$(remote_sha feature)"
 before=$(remote_sha feature)
+# --only-new: the push of a branch nobody approved, which must not touch one GitHub has.
+G -C "$W" commit -q --allow-empty -m "Even more"
+ctl push "$W" feature --only-new yes
+assert_eq "--only-new leaves a branch GitHub has as it is, though it could be fast-forwarded" "1 $before" "$RC $(remote_sha feature)"
+assert_has "...and says so in a line of its own" "exists feature" "$OUT"
+G -C "$W" branch brandnew feature
+ctl push "$W" brandnew --only-new yes
+assert_eq "...and pushes one GitHub does not have" "0 $(git -C "$W" rev-parse brandnew)" "$RC $(remote_sha brandnew)"
+assert_has "a push that creates a branch says so" "created brandnew" "$OUT"
+ctl push "$W" feature; before=$(remote_sha feature)
+assert_eq "...and one that does not create it does not" 0 "$(printf '%s\n' "$OUT" | grep -c '^created')"
+ctl fetch "$W" --only-new yes
+assert_eq "only a push takes it" 1 "$RC"
 
 G -C "$W" commit -q --allow-empty -m "Fix it" -m "Thanks. Co-Authored-By: Claude <noreply@anthropic.com>"
 ctl push "$W" feature

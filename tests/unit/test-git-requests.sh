@@ -40,7 +40,13 @@ d=$(dirname "$0")
 [ "${G_SLOW:-}" = "$1" ] && sleep 8
 [ "${G_FAIL:-}" = "$1" ] && { echo "${G_MSG:-gitctl: refused: no GitHub login (gitctl login)}" >&2; exit 1; }
 case "$1" in
-    push) echo "pushed $3 $(git -C "$2" rev-parse "refs/heads/$3")" ;;
+    push) # G_ORIGIN: a file of the branches GitHub has; without it every push is of one it has
+        if [ -n "${G_ORIGIN:-}" ]; then
+            if grep -Fxq -- "$3" "$G_ORIGIN"; then
+                case " $* " in *" --only-new yes "*) echo "exists $3"; echo "gitctl: refused: on origin already" >&2; exit 1 ;; esac
+            else echo "$3" >> "$G_ORIGIN"; echo "created $3"; fi
+        fi
+        echo "pushed $3 $(git -C "$2" rev-parse "refs/heads/$3")" ;;
     pr-create) cat "$6" > "$d/title.seen"; cat "$8" > "$d/body.seen"; echo "https://github.com/o/r/pull/12" ;;
     pr-merge) echo "merged" ;;
     tidy) printf 'deleted-branch feat\nunpushed 2 other\nend\n' ;;
@@ -988,6 +994,66 @@ gr deny "$id"
 assert_eq "a lock left by a killed approver on a pending request (older than 5 minutes) does not block it forever" "0|denied" "$RC|$(state "$id")"
 
 echo ""
+echo "=== the own-branch mode, and a mode per repo ==="
+export G_ORIGIN="$S/bin/origin"; printf 'main\nfeat\n' > "$G_ORIGIN"
+printf '%s\n' "$TOKD" | bash "$GR" register demo >/dev/null; printf '%s\n' "$OTHER" | bash "$GR" register other >/dev/null
+one() { # MODE ACTION [extra]: a request taken with the user's mode MODE; its state and mode
+    id=$(newid); reset_calls; put "$id" "$(req "$id" "$2" "${3:-{\}}")"; OUT=$(AIDC_GIT_MODE="$1" bash "$GR" once 2>&1)
+    GOT="$(state "$id")|$(jq -r .mode "$REQ/results/$id.json")"
+}
+for b in mine theirs shared old; do git -C "$P" branch -q "$b" feat; done
+one own-branch push
+assert_eq "a push to a branch GitHub has, which the session did not create, waits" "pending|own-branch" "$GOT"
+assert_has "...and says why" "feat is on GitHub already and this session did not create it" "$(jq -r .message "$REQ/results/$id.json")"
+gr approve "$id"; assert_eq "...and runs once approved" "0 done" "$RC $(state "$id")"
+one own-branch push
+assert_eq "...but approving it once does not make the branch the session's own" "pending|own-branch" "$GOT"; gr deny "$id"
+one own-branch push '{"branch":"mine"}'
+assert_eq "a push that creates the branch runs at once" "done|own-branch" "$GOT"
+assert_has "...asking gitctl to make sure it is new" "--only-new yes" "$(calls)"
+one own-branch push '{"branch":"mine"}'
+assert_eq "...and so does the next one to it, which GitHub has now" "done|own-branch" "$GOT"
+assert_not_has "...not held to a new branch any more" "--only-new" "$(calls)"
+one own-branch pr-create '{"branch":"mine"}'
+assert_eq "...and a pull request for it" "done|own-branch" "$GOT"
+one own-branch pr-create
+assert_eq "a pull request for another branch waits" "pending|own-branch" "$GOT"
+assert_not_has "...and is not opened" "pr-create" "$(calls)"; gr deny "$id"
+one own-branch pr-merge '{"number":"12"}'
+assert_eq "every merge waits" "pending|own-branch" "$GOT"; gr deny "$id"
+one own-branch push "{\"branch\":\"mine\",\"session\":\"other\",\"token\":\"$OTHER\"}"
+assert_eq "another session's push to the first one's branch waits" "pending|own-branch" "$GOT"; gr deny "$id"
+one own-branch push '{"branch":"theirs","token":""}'
+assert_eq "without its token a request waits, a new branch or not" "pending|ask" "$GOT"; gr deny "$id"
+one ask push '{"branch":"old"}'; gr approve "$id"
+one own-branch push '{"branch":"old"}'
+assert_eq "a branch an approved push created is the session's own too" "done|own-branch" "$GOT"
+R0="$REQ/state/branches"
+assert_eq "whose branches they are is kept by the token, outside the sessions' reach" "o/r mine|o/r old" "$(paste -sd'|' "$R0/$(printf '%s' "$TOKD" | sha256sum | cut -d' ' -f1)")"
+export AIDC_GIT_REPO_MODES="x/y:rules O/R:own-branch"
+one ask push '{"branch":"shared"}'
+assert_eq "a repo's own mode is used before the user's, whatever the case of its name" "done|own-branch" "$GOT"
+gr modes; assert_eq "modes lists it" "default ask|x/y rules|O/R own-branch" "$(printf '%s\n' "$OUT" | paste -sd'|' -)"
+AIDC_GIT_REPO_MODES="o/r:ask"
+one rules push '{"branch":"mine"}'
+assert_eq "a repo held to ask waits though the user's mode is rules" "pending|ask" "$GOT"; gr deny "$id"
+AIDC_GIT_REPO_MODES="o/r:typo"
+one rules push '{"branch":"mine"}'
+assert_eq "a repo's mode nobody knows is ask" "pending|ask" "$GOT"; gr deny "$id"
+AIDC_GIT_REPO_MODES="o/r:rules"; printf '%s\n' "$TOKD" | bash "$GR" mode demo ask >/dev/null
+one rules push '{"branch":"mine"}'
+assert_eq "a session set to ask waits, whatever its repo's mode" "pending|ask" "$GOT"; gr deny "$id"
+AIDC_GIT_REPO_MODES="o/r:ask"; printf '%s\n' "$TOKD" | bash "$GR" mode demo own-branch >/dev/null
+one ask push '{"branch":"mine"}'
+assert_eq "a session can be given own-branch by itself" "done|own-branch" "$GOT"
+unset AIDC_GIT_REPO_MODES
+bash "$GR" forget demo >/dev/null
+assert_eq "the record goes with the session" 0 "$(find "$R0" -type f | wc -l)"
+printf '%s\n' "$TOKD" | bash "$GR" register demo >/dev/null
+one own-branch push '{"branch":"mine"}'
+assert_eq "...and a session made again owns none of the old one's branches" "pending|own-branch" "$GOT"; gr deny "$id"
+unset G_ORIGIN; bash "$GR" forget other >/dev/null
+
 echo "=== removing a guard is caught (these tests are not vacuous) ==="
 cp "$GR" "$S/mut.sh"; cp "$AIDC_ROOT/gitctl/gitctl-rules.sh" "$S/"
 sed -i 's/if \[ "\$Q_mode" = rules \]; then run "\$id"/if :; then run "$id"/' "$S/mut.sh"
@@ -999,8 +1065,8 @@ id=$(newid); ln -s "$S/home/secret" "$REQ/requests/$id.json"
 AIDC_GIT_MODE=rules bash "$S/mut.sh" once >/dev/null 2>&1
 assert_eq "with the symlink check removed, the symlink is followed (so the symlink test would fail)" yes \
     "$(grep -q SECRET "$REQ/results/$id.json" 2>/dev/null || [ "$(jq -r .message "$REQ/results/$id.json")" != "refused: not a plain file" ] && echo yes || echo no)"
-cp "$GR" "$S/mut.sh"; sed -i 's/\[ "\$h" = "\$(sha256 "\$2")" \] || { printf ask; return; }/:/' "$S/mut.sh"
-grep -q 'printf ask; return; }$' "$S/mut.sh" && grep -q '^    :$' "$S/mut.sh" || fail "mutation did not apply (token hash)"
+cp "$GR" "$S/mut.sh"; sed -i 's/\[ "\$h" != "\$(sha256 "\$2")" \] || printf/printf/' "$S/mut.sh"
+! grep -q '"$h" != "$(sha256' "$S/mut.sh" || fail "mutation did not apply (token hash)"
 printf '%s\n' "$TOK" | bash "$GR" mode demo rules >/dev/null 2>&1
 id=$(newid); put "$id" "$(req "$id" push "{\"token\":\"$OTHER\"}")"; reset_calls
 bash "$S/mut.sh" once >/dev/null 2>&1

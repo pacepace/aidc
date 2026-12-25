@@ -74,7 +74,8 @@ if [ "$GB_UP" = 1 ] && printf '%s' "$copies" | grep -E '^[0-9]+$' >/dev/null; th
     fi
 fi
 row github "$github"
-row mode "${GB_MODE} (${GB_MODE_KEY}: ask approves each session request, rules lets gitctl decide; aidc git mode for one session)"
+row mode "${GB_MODE} (${GB_MODE_KEY}: ask approves each session request, own-branch lets a session push and open pull requests for the branches it creates, rules lets gitctl decide; aidc git mode for one session)"
+[ -z "${GB_REPO_MODES:-}" ] || row "repo modes" "${GB_REPO_MODES//:/ } (git.repo_modes, before your mode)"
 row approve "$approve"
 row requests "$waiting"
 row storage "$storage"

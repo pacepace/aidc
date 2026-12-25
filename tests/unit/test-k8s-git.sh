@@ -333,7 +333,7 @@ assert_not_has "not the environment of any container" "AIDC_GIT_MODE" "$(q 'sele
 cp "$SCRATCH/config.bak" "$HOME/.config/aidc/config.yaml"
 printf '  git_mode: yolo\n' >> "$HOME/.config/aidc/config.yaml"
 out=$(run git setup)
-assert_has "a git_mode that is not ask or rules is refused, naming the key" "kubernetes.git_mode 'yolo' is not ask or rules" "$out"
+assert_has "a git_mode that is not ask or rules is refused, naming the key" "kubernetes.git_mode 'yolo' is not ask, own-branch or rules" "$out"
 cp "$SCRATCH/config.bak" "$HOME/.config/aidc/config.yaml"
 printf 'git:\n  mode: rules\n' >> "$HOME/.config/aidc/config.yaml"
 out=$(run git setup)
@@ -347,7 +347,7 @@ assert_has "git.mode comes before the 2.0 betas' kubernetes.git_mode" "mode=ask"
 cp "$SCRATCH/config.bak" "$HOME/.config/aidc/config.yaml"
 printf 'git:\n  mode: yolo\n' >> "$HOME/.config/aidc/config.yaml"
 out=$(run git setup)
-assert_has "a bad git.mode is refused in a cluster, naming git.mode" "git.mode 'yolo' is not ask or rules" "$out"
+assert_has "a bad git.mode is refused in a cluster, naming git.mode" "git.mode 'yolo' is not ask, own-branch or rules" "$out"
 cp "$SCRATCH/config.bak" "$HOME/.config/aidc/config.yaml"
 printf 'git:\n  orchestrator_approve: false\n' >> "$HOME/.config/aidc/config.yaml"
 out=$(run git setup)
@@ -362,6 +362,14 @@ printf 'git:\n  admin_merge: [o/r]\n' >> "$HOME/.config/aidc/config.yaml"
 out=$(run git setup)
 assert_has "git.admin_merge reaches the cluster's request holder" "admin_merge=o/r" \
     "$(q 'select(.kind == "ConfigMap" and .metadata.name == "git-settings") | .data.settings')"
+cp "$SCRATCH/config.bak" "$HOME/.config/aidc/config.yaml"
+printf 'git:\n  repo_modes: {o/r: own-branch, o/x: ask}\n  orchestrator_approve: false\n' >> "$HOME/.config/aidc/config.yaml"
+out=$(run git setup)
+assert_eq "git.repo_modes reaches the cluster's request holder, beside the other settings" "admin_merge=|repo_modes=o/r:own-branch o/x:ask|orchestrator=no" \
+    "$(q 'select(.kind == "ConfigMap" and .metadata.name == "git-settings") | .data.settings' | sed 's/^"//; s/"$//; s/\\n/\n/g' | grep -E '^(admin_merge|repo_modes|orchestrator)=' | paste -sd'|' -)"
+cp "$SCRATCH/config.bak" "$HOME/.config/aidc/config.yaml"
+printf 'git:\n  repo_modes: {o/r: maybe}\n' >> "$HOME/.config/aidc/config.yaml"
+assert_has "a bad git.repo_modes is refused in a cluster" "git.repo_modes: a map of owner/name to ask, own-branch or rules" "$(run git setup)"
 cp "$SCRATCH/config.bak" "$HOME/.config/aidc/config.yaml"
 printf 'git:\n  admin_merge: [not-a-slug]\n' >> "$HOME/.config/aidc/config.yaml"
 out=$(run git setup)
@@ -479,7 +487,7 @@ out=$(run git mode demo ask)
 assert_has "ask holds one session to approval, keyed on its token the same way" "exec -i git-7d9f-abc -c gitreq -- git-requests mode demo ask" "$(cat "$K_LOG")"
 assert_eq "..." "$(printf 'f%.0s' $(seq 64))" "$(tr -d '\n' < "$K_STDIN")"
 out=$(run git mode demo yolo)
-assert_has "an unknown mode is refused" "not rules, ask or default" "$out"
+assert_has "an unknown mode is refused" "not rules, own-branch, ask or default" "$out"
 out=$(run git mode git rules)
 assert_has "the git agent has no mode of its own: its requests always wait" "the git agent has no mode" "$out"
 

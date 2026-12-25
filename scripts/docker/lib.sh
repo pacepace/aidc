@@ -98,7 +98,7 @@ dk_git_networks() {
 }
 
 # dk_git_settings: the global config's `git:` block into AIDC_DK_GIT_MODE (git.mode: ask, the
-# default, or rules) and AIDC_DK_GIT_STORAGE_WARN (git.storage_warn, default 1Gi). Dies on a
+# default, own-branch or rules) and AIDC_DK_GIT_STORAGE_WARN (git.storage_warn, default 1Gi). Dies on a
 # mode that is neither.
 dk_git_settings() {
     local cfg m="" w=""
@@ -117,11 +117,13 @@ dk_git_settings() {
     AIDC_DK_GIT_MODE="${m:-ask}"
     # shellcheck disable=SC2034  # written into the git container's settings (dk_git_start)
     AIDC_DK_GIT_ADMIN_MERGE=$(aidc_git_admin_merge) || die "fix git.admin_merge in your config"
+    # shellcheck disable=SC2034  # as above
+    AIDC_DK_GIT_REPO_MODES=$(aidc_git_repo_modes) || die "fix git.repo_modes in your config"
     # shellcheck disable=SC2034  # as above, and read by git-status.sh
     AIDC_DK_GIT_ORCHESTRATOR=$(aidc_git_orchestrator) || die "fix git.orchestrator_approve in your config"
     # shellcheck disable=SC2034  # read by git-status.sh
     AIDC_DK_GIT_STORAGE_WARN="${w:-1Gi}"
-    case "$AIDC_DK_GIT_MODE" in ask|rules) ;; *) die "git.mode '${AIDC_DK_GIT_MODE}' is not ask or rules" ;; esac
+    aidc_git_mode_ok "$AIDC_DK_GIT_MODE" || die "git.mode '${AIDC_DK_GIT_MODE}' is not ask, own-branch or rules"
 }
 
 # dk_git_disk: the user's home on this machine, as the git container and sessions see it (the
@@ -373,6 +375,7 @@ dk_git_start() {
     settings=$(dk_git_settings_dir)
     { mkdir -p "$settings" \
         && printf 'requests=%s\ndisk=%s\nmode=%s\nadmin_merge=%s\n' "$DK_GIT_REQUESTS" "$disk" "$AIDC_DK_GIT_MODE" "$AIDC_DK_GIT_ADMIN_MERGE" > "$settings/settings.tmp" \
+        && { [ -z "$AIDC_DK_GIT_REPO_MODES" ] || printf 'repo_modes=%s\n' "$AIDC_DK_GIT_REPO_MODES" >> "$settings/settings.tmp"; } \
         && { [ "$AIDC_DK_GIT_ORCHESTRATOR" = yes ] || printf 'orchestrator=no\n' >> "$settings/settings.tmp"; } \
         && mv -f "$settings/settings.tmp" "$settings/settings"; } || die "cannot write ${settings}/settings"
     while IFS= read -r p; do
@@ -443,7 +446,7 @@ gb_repo_ok() { dk_git_path_ok "$1"; }
 # gb_settings: GB_MODE / GB_MODE_KEY, GB_ORCHESTRATOR (yes or no), GB_STORAGE_WARN / GB_STORAGE_KEY (dies on a bad mode).
 gb_settings() {
     dk_git_settings
-    GB_MODE="$AIDC_DK_GIT_MODE" GB_MODE_KEY=git.mode GB_ORCHESTRATOR="$AIDC_DK_GIT_ORCHESTRATOR"
+    GB_REPO_MODES="$AIDC_DK_GIT_REPO_MODES" GB_MODE="$AIDC_DK_GIT_MODE" GB_MODE_KEY=git.mode GB_ORCHESTRATOR="$AIDC_DK_GIT_ORCHESTRATOR"
     # shellcheck disable=SC2034  # read by scripts/git/git-status.sh
     GB_STORAGE_WARN="$AIDC_DK_GIT_STORAGE_WARN" GB_STORAGE_KEY=git.storage_warn
 }

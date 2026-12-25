@@ -115,17 +115,21 @@ k8s_claude_token_secret() {
 
 # k8s_claude_session_forget <namespace> <session>: the killed session's Claude config dir removed:
 # by the broker when it runs, else by a one-shot pod. A failure is said, never fatal (the
-# folder is reused by a later session of the same name).
+# folder is reused by a later session of the same name). Where the broker emptied it (3) and this
+# user may make no pod (the MCP server's account), the empty folder stays and is no failure.
 k8s_claude_session_forget() {
-    local ns="$1" session="$2" state rc=0 sel pod="${2}-claude-forget"
+    local ns="$1" session="$2" state rc=0 sel pod="${2}-claude-forget" said
     k8s_claim_missing "$ns" "$K8S_CLAUDE_CONFIG_CLAIM" "Claude config" 2>/dev/null && return 0
     state=$(k8s_broker_state "$ns") || rc=$?
-    if [ "$rc" = 0 ] && [ "$state" = RUNNING ] && k8s_broker_exec "$ns" forget "$session" >/dev/null 2>&1; then
-        return 0
+    if [ "$rc" = 0 ] && [ "$state" = RUNNING ]; then
+        k8s_broker_exec "$ns" forget "$session" >/dev/null 2>&1 || rc=$?
+        [ "$rc" != 0 ] || return 0
     fi
     sel=$(k8s_node_selector) || { err "could not remove ${session}'s Claude config dir"; return 0; }
     k8s_kubectl -n "$ns" delete pod "$pod" --ignore-not-found >/dev/null 2>&1 || true
-    if ! k8s_render_claude_forget "$session" "$sel" | k8s_kubectl apply -f - >/dev/null; then
+    if ! said=$(k8s_render_claude_forget "$session" "$sel" | k8s_kubectl apply -f - 2>&1 >/dev/null); then
+        [ "$rc" != 3 ] || return 0
+        [ -z "$said" ] || printf '%s\n' "$said" >&2
         err "could not remove ${session}'s Claude config dir (in claim ${K8S_CLAUDE_CONFIG_CLAIM})"
         return 0
     fi

@@ -1839,8 +1839,8 @@ namespace (TRS-23, MCP-02/03 as amended):
   `session_create` runs `aidc create --backend kubernetes` in its pod, under its ServiceAccount:
   no repo or workspace (refused), the session starting at `/home/<user>` (the pod's home and
   working dir), the user's config from the ConfigMap, no tunnel (its config has no `ports:`),
-  no git identity bridged (the image has no git; the session's commits carry the identity set
-  in it). `tests/unit/test-k8s-rbac.sh` holds every cluster call `aidc create|list|status`
+  the git identity its caller gives (`git_name`, `git_email`: the image has no git, so there is
+  none to fall back on). `tests/unit/test-k8s-rbac.sh` holds every cluster call `aidc create|list|status`
   reach, minus their page and tunnel paths, to the MCP's Role. A cluster create may take up to
   fifteen minutes (the proxy's and the dev pod's waits), and reports its steps as progress.
   `session_mcp_set` writes into the session's Claude state by the same exec, as the session user.

@@ -33,6 +33,8 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/k8s/broker.sh"
 # shellcheck source=../lib/claude-state.sh
 . "$AIDC_SCRIPTS/lib/claude-state.sh"
+# shellcheck source=../lib/git-identity.sh
+. "$AIDC_SCRIPTS/lib/git-identity.sh"
 # shellcheck source=../../.devcontainer/claude-state-install.sh
 . "$AIDC_SCRIPTS/../.devcontainer/claude-state-install.sh"
 
@@ -44,6 +46,7 @@ aidc create <name> --backend kubernetes [--profile P] [--cpu N] [--memory Q]
                                          [--egress-tcp HOST:PORT ...] [--dns IP ...]
                                          [--network NAMESPACE ...]
                                          [--resume|--no-resume] [--conversation ID|latest]
+                                         [--git-name N --git-email E]
                                          [--trust-repo-config]
 
 Starts a session in the cluster of the `kubernetes:` config, on your disk there
@@ -85,6 +88,8 @@ Claude and config, as on Docker:
                    machine's newest (synced by aidc sync; the session waits for all of it).
                    Exit Claude there first: one left open is refused only where aidc sync's
                    hooks are set up. Without it a new session starts a new one.
+  --git-name N, --git-email E  whom the session commits as (both, or neither: this machine's
+                   git config user.name and user.email).
   --trust-repo-config  apply the settings in the repo's .aidc/config.yaml that widen the
                    sandbox (ports, dns_servers, networks, egress_tcp, a softer taint_response,
                    ...). Without it they are listed and ignored: that file is writable from
@@ -98,6 +103,7 @@ USAGE
 NAME="" REPO_ARG="" PROFILE_OVERRIDE="" CPU="" MEMORY="" CPU_LIMIT="" MEMORY_LIMIT="" GPU=0 LOGIN=0
 RESUME_OVERRIDE=""            # "", "true" or "false": empty defers to claude_resume:
 CONVERSATION_ARG=""           # --conversation <id|latest>: the conversation the session takes up first
+GIT_NAME_ARG="" GIT_EMAIL_ARG=""   # --git-name, --git-email: whom the session commits as
 AIDC_TRUST_REPO_CONFIG=false  # --trust-repo-config: a repo's sandbox-widening settings (SEC-09)
 PORT_FLAGS=() EXPOSE_FLAGS=() EGRESS_TCP_FLAGS=() DNS_FLAGS=() NETWORK_FLAGS=()
 # need_value <flag> <value>: a flag's value, not missing and not the next flag.
@@ -134,6 +140,10 @@ while [ $# -gt 0 ]; do
         --no-resume) RESUME_OVERRIDE=false; shift ;;
         --conversation) need_value "$1" "${2:-}"; CONVERSATION_ARG="$2"; shift 2 ;;
         --conversation=*) CONVERSATION_ARG="${1#*=}"; need_value --conversation "$CONVERSATION_ARG"; shift ;;
+        --git-name) need_value "$1" "${2:-}"; GIT_NAME_ARG="$2"; shift 2 ;;
+        --git-name=*) GIT_NAME_ARG="${1#*=}"; need_value --git-name "$GIT_NAME_ARG"; shift ;;
+        --git-email) need_value "$1" "${2:-}"; GIT_EMAIL_ARG="$2"; shift 2 ;;
+        --git-email=*) GIT_EMAIL_ARG="${1#*=}"; need_value --git-email "$GIT_EMAIL_ARG"; shift ;;
         --trust-repo-config) AIDC_TRUST_REPO_CONFIG=true; shift ;;
         --profile) PROFILE_OVERRIDE="${2:-}"; shift 2 ;;
         --profile=*) PROFILE_OVERRIDE="${1#--profile=}"; shift ;;
@@ -148,6 +158,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 validate_session_name "$NAME"
+aidc_git_identity "$GIT_NAME_ARG" "$GIT_EMAIL_ARG"
 ! k8s_is_git_session "$NAME" || die "'git' is reserved for your git agent (aidc git start); pick another session name"
 # The user's MCP server is served at mcp-<user>.<domain> (scripts/k8s/mcp.sh), a page name a
 # session named mcp would take.
@@ -426,17 +437,13 @@ fi
 # here: the session is rendered twice below and both must carry the same one.
 AIDC_K8S_GIT_TOKEN=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
 [[ "$AIDC_K8S_GIT_TOKEN" =~ ^[0-9a-f]{64}$ ]] || die "cannot make the session's token"
-# The session's git identity, as on Docker (cmd-create.sh): the user's own name and email from
-# this machine's git config, so the commits the git container pushes for it show as the user.
-# A value with a control character is not taken (it would end up in the session's .gitconfig).
-AIDC_K8S_GIT_USER_NAME=$(git config --get user.name 2>/dev/null || true)
-AIDC_K8S_GIT_USER_EMAIL=$(git config --get user.email 2>/dev/null || true)
-case "${AIDC_K8S_GIT_USER_NAME}${AIDC_K8S_GIT_USER_EMAIL}" in *[[:cntrl:]]*) AIDC_K8S_GIT_USER_NAME="" AIDC_K8S_GIT_USER_EMAIL="" ;; esac
+# The session's git identity (aidc_git_identity, above), as on Docker: the commits the git
+# container pushes for it show as that person.
+AIDC_K8S_GIT_USER_NAME="$GIT_ID_NAME" AIDC_K8S_GIT_USER_EMAIL="$GIT_ID_EMAIL"
 if [ -n "$AIDC_K8S_GIT_USER_NAME" ] && [ -n "$AIDC_K8S_GIT_USER_EMAIL" ]; then
     info "git identity: ${AIDC_K8S_GIT_USER_NAME} <${AIDC_K8S_GIT_USER_EMAIL}>"
 else
-    AIDC_K8S_GIT_USER_NAME="" AIDC_K8S_GIT_USER_EMAIL=""
-    info "git identity: NOT bridged (set this machine's git config --global user.name and user.email; for a session your MCP server made, set them in the session)"
+    info "git identity: NOT bridged (set this machine's git config --global user.name and user.email, or give --git-name and --git-email; through the MCP server, git_name and git_email)"
 fi
 AUDIT_CLAIM="${NAME}-audit-$(date -u +%Y%m%d%H%M%S)"
 info "creating session ${NAME} in ${ns} (repo ${REPO_PATH}, profile ${PROFILE}, audit ${AUDIT_CLAIM})"

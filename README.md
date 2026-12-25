@@ -782,7 +782,7 @@ A caller that may lose an answer gives each send its own `request_key`: the same
 - **Restart, resume, upgrade.** The files are on the dev-home volume, so `aidc restart`, `aidc upgrade` and Claude's own `--continue` keep them. `aidc kill` removes them with the volume: hand the server again to a session created anew.
 - **The token.** It reaches the container on the exec's standard input. It is never in a command line, the audit log, a tool result, the session's audit directory or `.claude.json`. Anything that can run commands in the session (`session_exec`, `file_get`, the session's own Claude) can read the file, as it must for Claude to use it.
 
-`session_create` takes the same three as `mcp_server`, `mcp_path` and `mcp_bearer`, and hands the server once the session is created.
+`session_create` takes the same three as `mcp_server`, `mcp_path` and `mcp_bearer`, and hands the server once the session is created. Its `git_name` and `git_email`, given together, are whom the session's git commits as; a cluster session made without them has no identity, and its commits fail.
 
 `session_send` drives the interactive Claude in the `claude` window (window 0) — the same session `aidc attach` drops you into. Attach to watch in real-time:
 
@@ -1281,8 +1281,8 @@ a reason:
   with `aidc k8s build`, and `aidc create` refuses, naming that command, when they are missing.
 - **Sessions the MCP server creates in a cluster** get no long-lived Claude token and no git
   identity: the server runs in the cluster and holds neither (both live on your machine). They
-  log in through the account broker (`aidc claude`); set `git config user.name` and
-  `user.email` inside such a session for its commits to show as you.
+  log in through the account broker (`aidc claude`); whom they commit as is `session_create`'s
+  `git_name` and `git_email` (`aidc create --git-name N --git-email E` is the same by hand).
 
 ### Admins and users
 

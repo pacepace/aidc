@@ -114,6 +114,15 @@ rm -f "$SCRATCH/bin/wc"
 assert_eq "as written" "\"Zoë O'Neil\"" "$(dev '.environment.AIDC_GIT_USER_NAME')"
 assert_has "...and create says so" "git identity: Zoë O'Neil" "$out"
 
+out=$(GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=Host GIT_CONFIG_KEY_1=user.email GIT_CONFIG_VALUE_1=h@example.com run --git-name "Ann \"A\" O'Neil" --git-email=ann@example.com)
+assert_eq "--git-name and --git-email go before the machine's own" "\"Ann \\\"A\\\" O'Neil\" \"ann@example.com\"" \
+    "$(dev '.environment.AIDC_GIT_USER_NAME') $(dev '.environment.AIDC_GIT_USER_EMAIL')"
+for bad in "--git-name=Ann" "--git-email=a@b" "--git-name=<> --git-email=a@b" "--git-name=Ann --git-email=nobody" "--git-name=Ann --git-email=a@b@c"; do
+    # shellcheck disable=SC2086  # flags
+    out=$(run $bad); assert_has "refused: ${bad}" "[aidc] error: --git-" "$out"
+    assert_eq "...before anything is made" "no" "$([ -e "$D_COMPOSE" ] && echo yes || echo no)"
+done
+
 echo "=== --conversation: the conversation the session takes up first ==="
 out=$(run)
 assert_eq "without it none is named" "" "$(dev '.environment.AIDC_CLAUDE_CONVERSATION' | tr -d '"')"

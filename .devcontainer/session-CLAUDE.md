@@ -21,6 +21,10 @@ a fault to repair.
   `git pull` or `git clone` of a private repository. Use the commands above. A push to a local
   path (`/...`, `./...`, `../...`, `file://...`), such as a test's own bare repo, works. Do not ask for credentials, a token, or for GitHub
   access to be set up in this container.
+- When git says `Author identity unknown`, this session was given nobody to commit as. Ask whose
+  name and email to use. Never take them from the log or a file: those commits would be put on
+  someone who did not make them. Set them with `git config --global`, not in the repository, whose
+  config other sessions share.
 - Where `AIDC_GIT_REQUESTS` is not set there is no git container: say what needs fetching or
   pushing, and the user does it from their own machine.
 

@@ -12,11 +12,18 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Added
+- **`session_create` takes `git_name` and `git_email`**, whom the session's git commits as, and
+  `aidc create` the same as `--git-name` and `--git-email`. A session made through a cluster's MCP
+  server had no identity, and Claude there took a name from the history and committed as that person;
+  sessions are now told not to.
 ### Fixed
 - **`aidc sync` on a cluster no longer stops for good when its volume fills up.** Its index of your
   conversations outgrew the fixed 1Gi, and nothing said so. It is 10Gi now
   (`kubernetes.sync_size`), `aidc sync start` grows one made before, and `aidc sync status` says how
   full it is and warns from 80%. `kubernetes.mcp_state_size` also grows the volume you already have.
+- **Ending a session through a cluster's MCP server no longer reports that it could not remove its Claude
+  folder** when the account broker had emptied it. Only the empty folder stays.
 - **`aidc user move` checks that every volume fits before it copies the first**, and names one that is
   too full. It used to find out when it got there, with everything stopped all the while. A new volume
   left by a move that stopped grows with the old one. `aidc k8s build` first.

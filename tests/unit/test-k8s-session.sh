@@ -103,6 +103,7 @@ case "$*" in
     *"get runtimeclass"*"-o json"*) echo '{"scheduling":{"nodeSelector":{"kubernetes.io/hostname":"n1"}}}' ;;
     # Each apply its own YAML document, as each is its own request to the API server.
     *"apply -f -"*|*"create -f -"*) doc=$(cat)
+        case "${K_NO_PODS:-}:$doc" in 1:*claude-forget*) echo "Forbidden: cannot create pods" >&2; exit 1 ;; esac
         if [ "${K_TRANSCRIPTS_APPLY_FAIL:-}" = 1 ] && printf '%s\n' "$doc" | grep -x '  name: transcripts' >/dev/null; then
             echo 'Error from server (Forbidden): persistentvolumeclaims is forbidden' >&2; exit 1
         fi
@@ -153,7 +154,7 @@ case "$*" in
         [ "${K_NO_TRANSCRIPTS:-}" = 1 ] || echo "persistentvolumeclaim/transcripts" ;;
     *"get pvc claude-config"*) [ "${K_NO_CLAUDE_CONFIG:-}" = 1 ] || echo "persistentvolumeclaim/claude-config" ;;
     *"get deployment claude-broker"*) [ "${K_BROKER:-}" = 1 ] && printf 'claude-broker|1' ;;
-    *"exec deployment/claude-broker -c broker -- claude-broker"*) [ "${K_BROKER_EXEC_FAIL:-}" = 1 ] && exit 1 ;;
+    *"exec deployment/claude-broker -c broker -- claude-broker"*) [ -z "${K_BROKER_EXEC_FAIL:-}" ] || exit "$K_BROKER_EXEC_FAIL" ;;
     *"get pvc demo-home demo-state"*) [ "${K_LEFTOVER:-}" = 1 ] && echo "persistentvolumeclaim/demo-home" ;;
     *"get pvc -l"*"aidc/kept=audit"*) [ "${K_TWO_AUDITS:-}" = 1 ] && echo "persistentvolumeclaim/demo-audit-20261123040000"
         echo "persistentvolumeclaim/demo-audit-20261124050000" ;;
@@ -1000,6 +1001,14 @@ assert_eq "...and carries no session label (it is not the session)" "null" \
 out=$(K_EXISTS=1 K_BROKER=1 run kill demo --backend kubernetes)
 assert_has "with a broker running, the broker forgets it" "claude-broker forget demo" "$(cat "$K_LOG")"
 assert_eq "...and no pod is needed" "" "$(q 'select(.kind == "Pod") | .metadata.name')"
+out=$(K_EXISTS=1 K_BROKER=1 K_BROKER_EXEC_FAIL=3 run kill demo --backend kubernetes)
+assert_eq "one the broker emptied and could not remove goes with a pod" '"demo-claude-forget"' "$(q 'select(.kind == "Pod") | .metadata.name')"
+out=$(K_EXISTS=1 K_BROKER=1 K_BROKER_EXEC_FAIL=3 K_NO_PODS=1 run kill demo --backend kubernetes)
+assert_not_has "...and where this user may make none (the MCP server), an empty folder is no failure" "Forbidden" "$out"
+assert_not_has "...nothing is said of it" "could not remove demo's Claude config dir" "$out"
+out=$(K_EXISTS=1 K_BROKER=1 K_BROKER_EXEC_FAIL=1 K_NO_PODS=1 run kill demo --backend kubernetes)
+assert_has "...while login files left behind are" "could not remove demo's Claude config dir" "$out"
+assert_has "...with the cluster's reason" "Forbidden" "$out"
 out=$(run kill demo --backend kubernetes)
 assert_has "killing a session that does not exist says so" "no session 'demo'" "$out"
 
@@ -1333,6 +1342,11 @@ rm -f "$SCRATCH/bin/wc"
 assert_eq "the session pod gets the user's name, quoting and all" "Alice \"Al\" O'Neil \\ Example" "$(idenv AIDC_GIT_USER_NAME)"
 assert_eq "and email" "alice@example.com" "$(idenv AIDC_GIT_USER_EMAIL)"
 assert_has "and create says which identity" "git identity: Alice" "$out"
+out=$(run create demo --backend kubernetes --git-name "Bo B" --git-email bo@example.com)
+assert_eq "--git-name and --git-email go before the machine's own" "Bo B|bo@example.com" "$(idenv AIDC_GIT_USER_NAME)|$(idenv AIDC_GIT_USER_EMAIL)"
+out=$(run create demo --backend kubernetes --git-name "Bo B")
+assert_has "one without the other is refused" "--git-name and --git-email go together" "$out"
+assert_eq "...before anything is made" "" "$(idenv AIDC_GIT_USER_NAME)"
 # The session's entrypoint (the same image on both backends) writes them with git config, so
 # git reads back exactly that name: its function, run here on a file of the test's.
 eval "$(sed -n '/^write_git_identity() {/,/^}/p' "$AIDC_ROOT/.devcontainer/entrypoint.sh")"

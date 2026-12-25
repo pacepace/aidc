@@ -30,7 +30,13 @@ class SessionCreate(AidcTool):
         workspace: str | None = None,
         mcp_server: str = "",
         mcp_path: str = "",
-        mcp_bearer: str = ""
+        mcp_bearer: str = "",
+        git_name: Annotated[str, Field(description=(
+            "Whom the session's git commits as; give git_email too. On the Kubernetes backend "
+            "nothing else says it: without them the session has no git identity and its commits "
+            "fail. On Docker the default is the host's git config."))] = "",
+        git_email: Annotated[str, Field(description=(
+            "The email address that goes with git_name."))] = "",
     ) -> dict[str, Any]:
         """Create and start an aidc session. ~30s. Streams progress.
 
@@ -58,6 +64,8 @@ class SessionCreate(AidcTool):
             mcp_server=mcp_server,
             mcp_path=mcp_path,
             mcp_bearer=mcp_bearer,
+            git_name=git_name,
+            git_email=git_email,
             progress=progress_of(ctx),
         )
 

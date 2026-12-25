@@ -549,7 +549,11 @@ assert_eq "a session whose folder is gone loses its own account" '{}' "$(broker 
 chmod 0555 "$BROKER_ACCESS"
 broker forget s1 >/dev/null 2>&1; rc=$?
 chmod 0755 "$BROKER_ACCESS"
-assert_eq "forget says so when the folder cannot be removed (aidc kill then removes it as root)" "1" "$rc"
+assert_eq "forget says so when only the emptied folder cannot be removed (aidc kill then removes it as root)" "3 " "$rc $(ls -A "$BROKER_ACCESS/s1")"
+mkdir -p "$BROKER_ACCESS/s1/held"; : > "$BROKER_ACCESS/s1/held/f"; chmod 0555 "$BROKER_ACCESS/s1/held"
+broker forget s1 >/dev/null 2>&1; rc=$?
+chmod 0755 "$BROKER_ACCESS/s1/held"
+assert_eq "...and otherwise when something in it is left" "1" "$rc"
 
 echo "== a usage reading with no reset time does not count for ever"
 fresh 41 '{"accounts":[{"name":"a","switch_at":90},{"name":"b","switch_at":90}]}'

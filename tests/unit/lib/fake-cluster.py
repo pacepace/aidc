@@ -48,12 +48,11 @@ def show(o):
     if out == "json": print(json.dumps(o))
     elif out == "name": print("x/" + o["metadata"]["name"])
     elif out.startswith("jsonpath="):
-        said = []
-        for path in re.findall(r"\{([^}]*)\}", out):
+        def value(m):
             cur = o
-            for part in re.findall(r"[^.\\]+", path): cur = cur.get(part) if isinstance(cur, dict) else None
-            said.append("" if cur is None else str(cur))
-        sys.stdout.write(" ".join(said))
+            for part in re.findall(r"[^.\\]+", m.group(1)): cur = cur.get(part) if isinstance(cur, dict) else None
+            return "" if cur is None else str(cur)
+        sys.stdout.write(re.sub(r"\{([^}]*)\}", value, out[len("jsonpath="):]))   # what is between them stays
     else: print(o["metadata"]["name"])
 def drop_volume_if_free(name):
     v = db["pv"].get(name)
@@ -100,6 +99,7 @@ elif verb == "patch":
             assert op["path"] == "/spec/claimRef"; o["spec"]["claimRef"] = op["value"]; o["status"]["phase"] = "Available"
     elif opts.get("--type") == "strategic": o.setdefault("patches", []).append(p)
     else:
+        if kind == "pvc" and "resources" in p.get("spec", {}) and o["status"]["phase"] != "Bound": die("Forbidden: only bound claims can be resized")
         merge(o, p)
         if kind == "pv": drop_volume_if_free(names[0])
         if kind == "pvc" and o["spec"].get("volumeName"): db["pv"][o["spec"]["volumeName"]]["spec"]["capacity"] = dict(o["spec"]["resources"]["requests"])
@@ -137,5 +137,4 @@ elif verb == "wait":
     if kind == "pvc" and db["pvc"].get(names[0], {}).get("status", {}).get("phase") != "Bound": die("timed out")
     if kind == "pv" and opts.get("--for") == "delete":
         if names[0] in db["pv"]: die("timed out")
-    elif kind == "pv" and opts["--for"].split("=")[-1] != db["pv"][names[0]]["spec"]["capacity"]["storage"]: die("timed out")
 else: die(f"fake kubectl: not known here: {args}")

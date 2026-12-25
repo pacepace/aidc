@@ -374,7 +374,7 @@ assert_eq "no other container of the dev pod mounts the whole mirror" "[]" \
 assert_eq "the proxy pod mounts the mirror only in its audit sidecar: the session's own folder, read-only (its own conversations, for the audit trail)" \
     '[{"name":"transcripts","mountPath":"/var/aidc/session-transcripts","subPath":"demo","readOnly":true}]' \
     "$(proxyq '[(.spec.template.spec.containers[], .spec.template.spec.initContainers[]) | .volumeMounts[] | select(.name == "transcripts")]')"
-assert_eq "a mirror claim that is there is not applied again (a changed size would be refused as a resize)" "" \
+assert_eq "a mirror claim that is there is not applied again" "" \
     "$(q 'select(.kind == "PersistentVolumeClaim" and .metadata.name == "transcripts") | .metadata.name')"
 pvc() { q "select(.kind == \"PersistentVolumeClaim\" and .metadata.name == \"$1\") | .spec.storageClassName" | tail -1; }
 assert_eq "the home volume is on the session storage class (deleted with the session)" '"scratch"' "$(pvc demo-home)"

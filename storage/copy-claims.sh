@@ -37,7 +37,7 @@ for old in "$root"/old/*; do
     n="${old##*/}"; [ -d "$root/new/$n" ] || continue
     has=$(du -sk "$old/" | cut -f1) size=$(df -Pk "$root/new/$n" | awk 'NR == 2 { print $2 }')
     [ $((has * 105 / 100)) -gt "$size" ] || continue
-    echo "${n} is too full to copy: $((has / 1024)) MiB, and its new volume holds $((size / 1024)) MiB. Give the claim ${n} more room, then move again" >&2; full=1
+    echo "${n} is too full to copy: $((has / 1024)) MiB, and its new volume holds $((size / 1024)) MiB. Give the claim ${n} (not ${n}-enc) more room, then move again: kubectl patch pvc ${n} --type=merge -p '{\"spec\":{\"resources\":{\"requests\":{\"storage\":\"<size>\"}}}}' in their namespace" >&2; full=1
 done
 [ "$full" = 0 ] || exit 1
 for old in "$root"/old/*; do

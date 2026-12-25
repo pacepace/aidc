@@ -328,11 +328,11 @@ class TestSessionCreateBackend:
         for kind in ("kubernetes", None):
             _configure_backend(kind)
             res = await create(name="proj", repo="" if kind else "/host/repo", ctx=None,
-                               git_name="--Zoë O'Neil", git_email="z@example.com")
+                               git_name="Zoë O'Neil", git_email="z@example.com")
             assert res["ok"] is True
-            assert rec[-1][0][-4:-2] == ["--git-name=--Zoë O'Neil", "--git-email=z@example.com"]
+            assert rec[-1][0][-4:-2] == ["--git-name=Zoë O'Neil", "--git-email=z@example.com"]
         made = len(rec)
-        for name, email in (("Ann", ""), ("", "a@b"), ("A <x>", "a@b"), ("A\nB", "a@b"), (".", "a@b"),
+        for name, email in (("Ann", ""), ("", "a@b"), ("A <x>", "a@b"), ("A\nB", "a@b"), (".", "a@b"), ("-n", "a@b"),
                             ("Ann", "nobody"), ("Ann", "a@b\n")):
             res = await create(name="proj", repo="/host/repo", ctx=None, git_name=name,
                                git_email=email)

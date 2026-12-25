@@ -32,8 +32,8 @@ from aidc_mcp.service import turns as tn
 # A GitHub repo as a cluster session_create takes it: owner/name or its https URL.
 GITHUB_REPO = re.compile(r"(?:https://github\.com/)?[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+?(?:\.git)?/?")
 # Whom a session commits as (MCP-51); scripts/lib/git-identity.sh has the last word.
-GIT_NAME = re.compile(r"(?=.*\w)[^<>\x00-\x1f\x7f]{1,200}")
-GIT_EMAIL = re.compile(r"[^\s<>@\x00-\x1f\x7f]+@[^\s<>@\x00-\x1f\x7f]+")
+GIT_NAME = re.compile(r"(?!-)(?=.*\w)[^<>\x00-\x1f\x7f]{1,200}")
+GIT_EMAIL = re.compile(r"(?!-)[^\s<>@\x00-\x1f\x7f]+@[^\s<>@\x00-\x1f\x7f]+")
 
 
 def under(parent: str, path: str) -> bool:

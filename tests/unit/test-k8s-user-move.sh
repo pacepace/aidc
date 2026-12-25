@@ -107,6 +107,12 @@ out=$(move "$D" --yes); rc=$?; ok "with more room it is moved" "0 good" "$rc $(g
 ok "...onto a new volume asked for in that size" "10Gi" "$(at "$D" '.pvc["proj-home"].spec.resources.requests.storage')"
 ok "...which has that room" "10Gi" "$(at "$D" '.pv[.pvc["proj-home"].spec.volumeName].spec.capacity.storage')"
 
+D="$SCRATCH/unbound"; cluster "$D"
+jq '.pvc["proj-home"].spec.resources.requests.storage = "10Gi" | .pvc["proj-home-enc"] = {metadata: {name: "proj-home-enc"}, status: {phase: "Pending"},
+    spec: {storageClassName: "aidc-u-alice-session", accessModes: ["ReadWriteOnce"], resources: {requests: {storage: "1Gi"}}}}' "$D/cluster.json" > "$D/x" && mv "$D/x" "$D/cluster.json"
+out=$(move "$D" --yes); rc=$?
+ok "one left that never got a volume is made again, as it cannot grow" "0 good 10Gi" "$rc $(good "$D") $(at "$D" '.pv[.pvc["proj-home"].spec.volumeName].spec.capacity.storage')"
+
 echo "=== refused before anything changes ==="
 for w in "locked|.configmap[\"storage-state\"].data.key = \"locked\"|aidc storage unlock" "no key|del(.configmap[\"storage-state\"])|aidc storage setup --cluster" \
         "not an encrypted user|del(.namespace[\"aidc-u-alice\"].metadata.labels)|aidc user add alice --encrypted"; do

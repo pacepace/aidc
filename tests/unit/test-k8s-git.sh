@@ -120,6 +120,7 @@ case "$*" in
         [ "${K_NO_TRANSCRIPTS:-}" = 1 ] || echo "persistentvolumeclaim/transcripts" ;;
     # git-home's size now (K_GIT_HOME; none by default: a first setup), and whether the storage
     # class grows claims (K_SC_EXPAND, true by default). K_GIT_HOME_READ_FAIL=1: no answer.
+    *"get pvc git-home -o jsonpath={.status.phase}"*) printf '%s' "${K_GIT_HOME_PHASE:-Bound}" ;;
     *"get pvc git-home -o jsonpath"*) [ "${K_GIT_HOME_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
         printf '%s' "${K_GIT_HOME:-}" ;;
     *"get storageclass"*"allowVolumeExpansion"*) printf '%s' "${K_SC_EXPAND:-true}" ;;
@@ -186,6 +187,8 @@ assert_eq "a first setup: git-home at the default, room for Claude Code's kept v
 out=$(K_GIT_HOME=1Gi run git setup)
 assert_eq "a smaller git-home grows to the default where its class allows it" "4Gi" "$(gh_size)"
 assert_has "...said once" "your git container's home grows from 1Gi to 4Gi" "$out"
+out=$(K_GIT_HOME=1Gi K_GIT_HOME_PHASE=Pending run git setup)
+assert_eq "one not bound yet stays as it is: the cluster refuses to resize it" "1Gi" "$(gh_size)"
 out=$(K_GIT_HOME=1Gi K_SC_EXPAND=false run git setup)
 assert_eq "a class that cannot grow it: it stays (never applied smaller or refused)" "1Gi" "$(gh_size)"
 assert_has "...with a warning saying why it matters" "cannot grow it to 4Gi: Claude Code's updates may fill it" "$out"

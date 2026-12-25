@@ -113,6 +113,21 @@ finish() {
         '{metadata: {labels: {($t): null}, annotations: {($a): null}}, spec: {persistentVolumeReclaimPolicy: $p}}')" >/dev/null || return 1
 }
 
+# new_claim <claim>: the claim its copy is made in, <claim>-enc.
+new_claim() { printf '%s' "$1" | jq '.metadata.name += "-enc" | .metadata.labels = {"app.kubernetes.io/managed-by": "aidc"} | .metadata.annotations = {}' | make; }
+
+# grown <volume> <size>: waits until it has at least that. In bytes: the cluster may write the same
+# size another way.
+grown() {
+    local have want n=0
+    want=$(aidc_bytes "$2") || return 0   # not read here: the copy looks at the room itself
+    while have=$(k8s_kubectl get pv "$1" -o 'jsonpath={.spec.capacity.storage}' 2>/dev/null) || have=""; do
+        have=$(aidc_bytes "$have") && [ "$have" -ge "$want" ] && return 0
+        n=$((n + 1)); [ "$n" -lt "${AIDC_K8S_MOVE_GROW:-150}" ] || return 1
+        sleep "${AIDC_K8S_MOVE_POLL:-2}"
+    done
+}
+
 # remake <stand-in> <claim>: the claim a stand-in was kept for, which then goes.
 remake() {
     local name; name=$(printf '%s' "$2" | jq -r .metadata.name)
@@ -221,18 +236,22 @@ if [ -n "$CLAIMS" ]; then
             continue
         fi
         if [ -z "$(k8s_get "$ns" pvc "${name}-enc" -o name)" ]; then
-            printf '%s' "$want" | jq '.metadata.name += "-enc" | .metadata.labels = {"app.kubernetes.io/managed-by": "aidc"} | .metadata.annotations = {}' | make || die "could not make the new volume for ${name}"
+            new_claim "$want" || die "could not make the new volume for ${name}"
         else
             # Left by a move that stopped: the old one may have been given more room since.
             size=$(printf '%s' "$want" | jq -r '.spec.resources.requests.storage')
-            have=$(k8s_get "$ns" pvc "${name}-enc" -o 'jsonpath={.spec.resources.requests.storage}') || die "the cluster did not answer"
-            if [ "$have" != "$size" ]; then
+            have=$(k8s_get "$ns" pvc "${name}-enc" -o 'jsonpath={.status.phase}|{.spec.resources.requests.storage}|{.spec.volumeName}') || die "the cluster did not answer"
+            IFS='|' read -r phase have pv <<<"$have"
+            if [ "$have" = "$size" ]; then :
+            elif [ "$phase" != Bound ]; then
+                # Never bound, so it holds nothing, and the cluster resizes only one that is.
+                k8s_kubectl -n "$ns" delete pvc "${name}-enc" --wait=true --timeout="$WAIT" >/dev/null && new_claim "$want" || die "could not make the new volume for ${name}"
+            elif hb=$(aidc_bytes "$have") && wb=$(aidc_bytes "$size") && [ "$hb" -gt "$wb" ]; then :   # larger, by hand: it fits
+            else
                 k8s_kubectl -n "$ns" patch pvc "${name}-enc" --type=merge -p "{\"spec\":{\"resources\":{\"requests\":{\"storage\":\"${size}\"}}}}" >/dev/null \
                     || die "could not give the new volume for ${name} the ${size} of the old one"
-                pv=$(k8s_get "$ns" pvc "${name}-enc" -o 'jsonpath={.spec.volumeName}') || die "the cluster did not answer"
                 # Not mounted before it has the room, or the copy finds it small still.
-                [ -z "$pv" ] || k8s_kubectl wait --for=jsonpath='{.spec.capacity.storage}'="$size" "pv/${pv}" --timeout="$WAIT" >/dev/null \
-                    || die "the new volume for ${name} did not grow to ${size}"
+                grown "$pv" "$size" || die "the new volume for ${name} did not grow to ${size}"
             fi
         fi
         pairs=$(printf '%s' "$pairs" | jq -c --arg n "$name" --arg i "$i" --argjson w "$want" '. + [{name: $n, i: $i, want: $w}]')

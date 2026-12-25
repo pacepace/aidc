@@ -26,9 +26,12 @@ and volumes that fill up. From a 2.0 beta, `aidc update`, then `aidc rebuild` (o
 - **`aidc sync` on a cluster no longer stops for good when its volume fills up.** Its index of your
   conversations outgrew the fixed 1Gi, and nothing said so. It is 10Gi now
   (`kubernetes.sync_size`), `aidc sync start` grows one made before, and `aidc sync status` says how
-  full it is and warns from 80%. `kubernetes.mcp_state_size` also grows the volume you already have.
+  full it is and warns from 80%. A larger `mcp_state_size`, `transcripts_size` or
+  `claude_config_size` now also grows the volume you already have, at the next start that uses it.
 - **Ending a session through a cluster's MCP server no longer reports that it could not remove its Claude
   folder** when the account broker had emptied it. Only the empty folder stays.
+- **A turn stopped before Claude wrote anything is always reported to the orchestrator.** About one in ten
+  thousand was taken as still running, by a rounding error in comparing two times.
 - **`aidc user move` checks that every volume fits before it copies the first**, and names one that is
   too full. It used to find out when it got there, with everything stopped all the while. A new volume
   left by a move that stopped grows with the old one. `aidc k8s build` first.

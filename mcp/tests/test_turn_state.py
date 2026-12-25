@@ -880,6 +880,21 @@ class TestInterruptedBeforeOutputDelivery:
         await self.drain()
         assert len(self.posted) == 1
 
+    async def test_reported_when_the_write_was_at_the_very_end_of_its_millisecond(self, tmp_path):
+        """The transcript's time as a float, and the notice's millisecond plus one, round to
+        the same number there: the write was taken as after the notice, and the cut-off turn
+        as still running for good."""
+        self._setup(tmp_path, [_typed("u1", "write an essay")], idle=False)
+        await self.drain()
+        self.append_tail()
+        os.utime(self.path, ns=(1766688013794999800, 1766688013794999800))
+        mtime = self.path.stat().st_mtime
+        hk.prompted(self.base, "sess", at_epoch=mtime - 1)
+        hk.notified(self.base, "sess", "idle_prompt", at_epoch=mtime)
+        await self.drain()
+        await self.drain()
+        assert [t.interrupted for t in self.posted] == [True]
+
     async def test_not_reported_until_claude_says_it_is_idle(self, tmp_path):
         """Claude can think for a long time before writing its first line: without its idle
         notice the turn is still its."""

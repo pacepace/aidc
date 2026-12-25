@@ -647,7 +647,7 @@ assert_has "exit 0" "exit=0" "$out"
 assert_eq "no token is made" "" "$(q 'select(.kind == "Secret") | .metadata.name')"
 assert_eq "with no file, this machine's copy is the Secret's" "kept-token-1234567890abcdef1234567890abcdef" "$(cat "$TOKEN_FILE")"
 assert_eq "...mode 0600" 600 "$(stat -c %a "$TOKEN_FILE" 2>/dev/null || stat -f %Lp "$TOKEN_FILE")"
-assert_eq "no claim is applied over one that is there (a changed size is refused as a resize)" "" \
+assert_eq "no claim is applied over one that is there (it only ever grows)" "" \
     "$(q 'select(.kind == "PersistentVolumeClaim") | .metadata.name')"
 
 echo "=== the cluster server's token: the file is the source, the Secret is set from it ==="

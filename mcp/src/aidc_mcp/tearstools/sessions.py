@@ -32,9 +32,8 @@ class SessionCreate(AidcTool):
         mcp_path: str = "",
         mcp_bearer: str = "",
         git_name: Annotated[str, Field(description=(
-            "Whom the session's git commits as; give git_email too. On the Kubernetes backend "
-            "nothing else says it: without them the session has no git identity and its commits "
-            "fail. On Docker the default is the host's git config."))] = "",
+            "Whom the session's git commits as; give git_email too. Nothing else says it: "
+            "without them a session made here has no git identity and its commits fail."))] = "",
         git_email: Annotated[str, Field(description=(
             "The email address that goes with git_name."))] = "",
     ) -> dict[str, Any]:

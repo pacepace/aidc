@@ -66,8 +66,8 @@ events on every pod start, so the MCP never reads a Claude's state from the one 
 session's hook writer keeps only the newest 200 events, and the MCP, whose mount is read-only,
 removes nothing (MCP-46). The
 claim is on the session class (a copy of what each home holds), made by the first `aidc create`
-or `aidc git start` that needs it and never applied over (`kubernetes.transcripts_size`, default
-10Gi); it carries no session label, so `aidc kill` keeps a session's folder, as Docker keeps its.
+or `aidc git start` that needs it and never applied over: a larger
+`kubernetes.transcripts_size` (default 10Gi) grows it at the next one; it carries no session label, so `aidc kill` keeps a session's folder, as Docker keeps its.
 
 Sessions live in their user's namespace, named `<session>-*`, not one namespace each: every
 session mounts the user's one disk, and a pod can mount only claims of its own namespace.

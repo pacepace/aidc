@@ -93,9 +93,10 @@ Sessions cannot push. One trusted git container per user holds the GitHub login 
 only thing that pushes, pulls or opens PRs (K8S-04). It runs Claude Code with the git rules:
 
 - merge commits only; never force-push; no AI attribution in commits, PRs, code or docs;
-- git mode, from **ask** (default: each session request waits for the user) to **rules**
-  (gitctl's rules decide at once); each user sets their own, and may give one session its own,
-  either way (K8S-05; "Per-session git mode" below);
+- git mode: **ask** (default: each session request waits for the user), **own-branch** (a session's
+  own branches go at once, the rest waits) or **rules** (gitctl's rules decide at once); each user
+  sets their own, and may give a repo or one session its own, either way (K8S-05, GIT-09;
+  "Per-session git mode" and "A mode per repo" below);
 - an orchestrator the user drives may approve through the user's MCP server; sandboxed sessions
   never reach that server (K8S-06; "Ask mode and orchestrators" below for where this stands);
 - the first time it meets a repo it checks the GitHub protections (no force push, merge commits
@@ -501,6 +502,21 @@ another token, a session with no record) waits for the user. So one session can 
 while the user's mode is ask, and held to ask while it is rules: leaving its token out gains a
 held session nothing. A session made again under an old name has a new token and starts at the
 user's mode.
+
+A mode per repo, and own-branch (GIT-09; owner decision 2026-12-25). `git.repo_modes` maps
+owner/name to a mode, written into the git container's settings beside the user's. The order is
+the session's own mode, the repo's, the user's: a session set to ask always asks, and one given
+rules has them in every repo.
+
+own-branch rests on who created the branch on GitHub, not on what the disk says: every session of
+a user writes the same working copies, so a branch's name, its worktree or its commits prove
+nothing about who made it. The request holder keeps, by the hash of the session's token, the
+branches that session's pushes created (`state/branches/<hash>`), approved pushes too. A push of
+one of those runs. Any other is tried with `gitctl push --only-new`: gitrun reads what GitHub has,
+pushes only a branch it lacks, with a lease that fails when one is made meanwhile, and otherwise
+says `exists` and the request waits for the user. So a session can publish another's branch that
+was never pushed, and it is then the first one's; it can never change a branch someone else
+published. The record goes with the session: one made again under the same name owns nothing.
 
 ### The git container on Docker
 

@@ -903,13 +903,32 @@ setting. With `--user <name>` it is one of that user's settings kept on the clus
 global edit --user <name>`). It holds for the MCP server aidc runs; the server can run programs in
 the git container, so it is no barrier against a server that has itself been taken over.
 
-**Modes.** `rules` lets gitctl's rules decide at once. Your mode is `git.mode` in the global
-config, on Docker and in a cluster alike (applied by `aidc git start`; a cluster still reads the
+**Modes.** Three, from the most asking to the least:
+
+- `ask` (the default): each push, pull request and merge waits for you.
+- `own-branch`: a session pushes its own branches, and opens pull requests for them, at once.
+  Everything else waits as in `ask`: a branch it did not create, and every merge. A branch is a
+  session's own when that session's push created it on GitHub.
+- `rules`: gitctl's rules decide at once. A session may push any branch but the protected ones,
+  and merge, except in a repo in `git.admin_merge`.
+
+No mode allows a push to main, master, develop or the repo's default branch, or a forced one.
+
+A repo can have its own mode, which is used before yours:
+
+```yaml
+git:
+  mode: ask
+  repo_modes:
+    you/side-project: own-branch
+```
+
+Both are applied by `aidc git start`. Your mode is `git.mode` in the global config, on Docker and in a cluster alike (a cluster still reads the
 2.0 betas' `kubernetes.git_mode` when `git.mode` is not set).
-`aidc git mode` lists it and the sessions given their own. Per session, both ways: `aidc git mode
+`aidc git mode` lists it, the repos' and the sessions given their own. A session's own mode is used before both, so one set to `ask` always asks. Per session, both ways: `aidc git mode
 <session> rules` lets one session's requests run at once while your mode is `ask`; `aidc git mode
 <session> ask` holds one session's requests for your approval while your mode is `rules`; `aidc
-git mode <session> default` gives it your mode again. Each session sends a random token only it
+git mode <session> default` gives it the repo's mode or yours again; `own-branch` can be given the same way. Each session sends a random token only it
 has, and every mode is keyed on it: a request without its session's token (or naming a session
 the git container does not know) always waits for you, so another session cannot claim a mode
 and a held session gains nothing by leaving its token out. `aidc create` registers a session's
@@ -1483,8 +1502,10 @@ notify_webhook: ""                    # POSTed to on taint events
 # kubernetes.git_mode and kubernetes.git_storage_warn, the 2.0 betas' keys, are read when these
 # are not set):
 git:
-  mode: ask                           # sessions' push/PR/merge requests: ask (you approve each) or
-                                      # rules (gitctl's rules decide); applied by `aidc git start`
+  mode: ask                           # sessions' push/PR/merge requests: ask (you approve each),
+                                      # own-branch (a session's own branches go at once) or rules
+                                      # (gitctl's rules decide); applied by `aidc git start`
+  repo_modes: {}                      # a mode for one repo, before the one above: {owner/name: own-branch}
   storage_warn: 1Gi                   # `aidc git status` warns when its private copies take more
   admin_merge: []                     # owner/name repos whose merges you approve past the base
                                       # branch's protection (see "Admin merge"); none by default

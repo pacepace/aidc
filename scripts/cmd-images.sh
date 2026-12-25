@@ -5,7 +5,8 @@
 #
 # Every `aidc update` builds a new set of aidc/* images and leaves the last set behind; this
 # removes them, the same on both backends: every aidc image of an older version (or of no
-# version), keeping this version's, a newer version's, and one a container or pod still uses. On
+# version), keeping this version's, a newer version's, and those of a version
+# a container or pod still runs any part of. On
 # Docker the images go with `docker rmi`, aidc's untagged ones (labelled) too; in the
 # cluster the registry's tags and old builds are deleted, its unreferenced layers collected and
 # the registry restarted (scripts/k8s/images-prune.sh). The backend is the one aidc uses by
@@ -26,8 +27,9 @@ usage() {
 aidc images prune [--dry-run] [--backend docker|kubernetes]
 
 Removes aidc's images of every version older than this one (aidc help prints the version) and
-of no version at all, keeping this version's, any newer version's, and any a container or pod
-still uses: with Docker, the aidc/* images on this machine; in a
+of no version at all, keeping this version's, any newer version's, and those of
+any version a container or pod still runs a part of (a control server starts sessions of its own
+version): with Docker, the aidc/* images on this machine; in a
 cluster, the aidc images in the registry `aidc k8s setup` made, where it also deletes the old
 builds a rebuild under the same version left behind, frees their space and restarts the
 registry. --dry-run says what would go and changes nothing.
@@ -40,8 +42,8 @@ labelled them carry none and are not touched: a one-time `docker image prune` cl
 
 The backend is your default one (the config's top-level `backend:`, else docker); --backend
 picks the other. The cluster's registry is shared by everyone who uses that cluster, so this
-needs the cluster credentials `aidc k8s build` uses: it keeps every image anything in the
-cluster runs or names, and a newer version's, but another user's older version that nothing
+needs the cluster credentials `aidc k8s build` uses: it keeps every image of a version
+anything in the cluster runs or names, and a newer version's, but another user's older version that nothing
 runs goes (they rebuild it with `aidc k8s build`). If a prune fails part way, run it again: it
 always finishes by collecting and restarting the registry. Last, it checks every image it kept
 is whole (each manifest and layer still in the registry): one missing a part fails the prune,
@@ -77,6 +79,13 @@ in_use=""
 for c in $(docker ps -aq); do
     in_use="${in_use} $(docker inspect --format '{{.Image}}' "$c" 2>/dev/null || true)"
 done
+# ... and their versions: the MCP server starts sessions of its own version, whose images are
+# needed while no session runs.
+versions=" "
+while IFS='|' read -r repo tag id; do
+    case "$repo" in aidc/*) : ;; *) continue ;; esac
+    case " ${in_use} " in *" ${id} "*) versions="${versions}${tag} " ;; esac
+done < <(docker images --no-trunc --format '{{.Repository}}|{{.Tag}}|{{.ID}}')
 removed=0 kept=0 failed=0
 while IFS='|' read -r repo tag id; do
     case "$repo" in aidc/*) : ;; *) continue ;; esac
@@ -87,6 +96,9 @@ while IFS='|' read -r repo tag id; do
     fi
     case " ${in_use} " in
         *" ${id} "*) printf '  keep    %s:%s (a container uses it)\n' "$repo" "$tag"; kept=$((kept + 1)); continue ;;
+    esac
+    case "$versions" in
+        *" ${tag} "*) printf '  keep    %s:%s (a container runs another part of %s)\n' "$repo" "$tag" "$tag"; kept=$((kept + 1)); continue ;;
     esac
     if [ "$DRY" = 1 ]; then
         printf '  remove  %s:%s\n' "$repo" "$tag"; removed=$((removed + 1)); continue

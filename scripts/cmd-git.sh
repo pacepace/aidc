@@ -62,10 +62,12 @@ aidc git <subcommand>
   requests [<id>]   Sessions' requests waiting for your approval (git mode ask), or one of them.
   approve <id>      Run a waiting request.
   deny <id> [why]   Refuse it; the session is told why.
-  mode [<session> <rules|ask|default>]
-           Your git mode and the sessions given their own, both ways: with your mode ask,
+  mode [<session> <rules|own-branch|ask|default>]
+           Your git mode, the repos given theirs (git.repo_modes) and the sessions given
+           their own, both ways: `own-branch` lets a session push the branches it creates and
+           open pull requests for them, everything else waiting for you; with your mode ask,
            `rules` lets one session's requests run at once; with your mode rules, `ask` holds
-           one session's requests for your approval; `default` gives it your mode again. It is
+           one session's requests for your approval; `default` gives it the repo's or your mode again. It is
            keyed on the session's own token (made by aidc create), so it applies to that
            session's requests only; a request without its session's token always waits for
            you. aidc kill drops a session's mode; a session made again starts at yours.
@@ -74,7 +76,7 @@ aidc git <subcommand>
 aidc repo; on Docker, one you added with aidc repo add, or a worktree inside it). Sessions ask
 with `gh pr create` and `gh pr merge` (a stand-in that writes a request for the git container);
 the mode (git.mode, on both backends; a cluster still reads the 2.0 betas' kubernetes.git_mode
-when it is not set) is ask (default: you approve each) or rules. In
+when it is not set) is ask (default: you approve each), own-branch or rules, for one repo by git.repo_modes. In
 ask mode your git agent asks you about each request with its question tool, so an
 orchestrator driving it sees the question as it sees any session's; you can also answer here.
 USAGE

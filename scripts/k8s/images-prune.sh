@@ -4,8 +4,10 @@
 #
 # Kept: every tag of this aidc version (the CLI running prune), every tag of a newer version (an
 # admin with an older CLI must not remove a newer release's images), and every tag any pod,
-# deployment, statefulset, daemonset, job or cronjob in any namespace names (the registry is the
-# cluster's, shared by every user: another user's older version goes unless something runs it). With each kept tag, everything its manifest lists: an aidc image is an OCI index
+# deployment, statefulset, daemonset, job or cronjob in any namespace names, with every other
+# aidc image of the same version: a user's control server starts sessions of its own version, so
+# the session images are needed while no session runs (the registry is the cluster's, shared by
+# every user: another user's older version goes once nothing runs any of it). With each kept tag, everything its manifest lists: an aidc image is an OCI index
 # whose platform manifests and attestations carry no tag of their own, so removing "untagged"
 # manifests blindly would break the kept image. Everything else under aidc/ goes: the other
 # tags, and the untagged builds a rebuild under the same tag left behind.
@@ -92,6 +94,9 @@ while read -r kind repo tag digest; do
     elif printf '%s\n' "$in_use" | grep -xF "${repo}:${tag}" >/dev/null; then
         keep="${keep} ${repo}@${digest}"
         printf '  keep    %s:%s (a workload in the cluster uses it)\n' "$repo" "$tag"
+    elif printf '%s\n' "$in_use" | sed 's/^[^:]*://' | grep -xF "$tag" >/dev/null; then
+        keep="${keep} ${repo}@${digest}"
+        printf '  keep    %s:%s (the cluster runs parts of %s, which start others of it)\n' "$repo" "$tag" "$tag"
     else
         remove_paths="${remove_paths} ${repo}/_manifests/tags/${tag}"
         printf '  %s %s:%s\n' "$([ "$DRY" = 1 ] && echo 'remove ' || echo 'removing')" "$repo" "$tag"

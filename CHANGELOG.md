@@ -12,6 +12,14 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Added
+- **A git mode per repo, and `own-branch`.** `git.repo_modes` in the config gives a repo its own mode,
+  used before yours. The new mode `own-branch`, for a repo, for you or for one session, lets a session
+  push the branches it creates and open pull requests for them without your approval. A branch it did
+  not create waits for you, and so does every merge. `aidc git start` applies it.
+### Fixed
+- **`aidc images prune` keeps every image of a version that still runs anywhere.** It removed the session
+  images of an older version while no session ran, and that user's MCP server could then start none.
 
 ## [2.0.0-beta.33] - 2026-12-25
 The thirty-third 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): whom a session commits as,

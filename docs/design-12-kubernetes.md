@@ -1714,8 +1714,9 @@ intact, and Claude resumes where it left off (K8S-22).
 run the same server as Docker's aidc-mcp, from the same image, as one replica in the user's
 namespace (TRS-23, MCP-02/03 as amended):
 
-- **Image:** `aidc/mcp` carries the CLI (staged into its build context as `aidc/`), `kubectl`
-  and `yq`; the Docker server mounts the host's CLI over the baked one.
+- **Image:** `aidc/mcp` carries the CLI (staged into its build context as `aidc/`: `scripts/`,
+  `VERSION` and the `.devcontainer/` scripts the CLI reads), `kubectl` and `yq`; the Docker
+  server mounts the host's CLI over the baked one.
 - **Identity:** the `aidc-mcp` ServiceAccount (K8S_MCP_RULES: the session lifecycle in this
   namespace only), its token mounted, because the server runs kubectl. Its environment says the
   backend and the namespace (`AIDC_MCP_BACKEND=kubernetes`, `AIDC_K8S_NAMESPACE`), and its CLI

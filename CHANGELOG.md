@@ -28,6 +28,10 @@ Each release also has full notes on the [GitHub releases page](https://github.co
   installed could be reached. `docker build`, `docker buildx build` and `docker compose build` now pass the
   session's proxy settings, on both backends. Containers you run are given none, as before, and
   `docker compose up --build` and `docker buildx bake` take no such settings. New sessions, and `aidc upgrade`.
+- **`session_create` through a cluster's MCP server no longer stops on a missing file.** Every create
+  there ended at once with `claude-state-install.sh: No such file or directory`: `aidc create` reads
+  two scripts from `.devcontainer/`, and the `aidc/mcp` image did not have them. `aidc k8s build`,
+  then `aidc upgrade mcp`.
 
 ## [2.0.0-beta.31] - 2026-12-24
 The thirty-first 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): encrypted storage per

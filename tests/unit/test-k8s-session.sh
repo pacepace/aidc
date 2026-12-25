@@ -246,7 +246,8 @@ kubernetes:
     - {key: role, operator: Equal, value: dev, effect: NoSchedule}
 EOF
 mkdir -p "$HOME/code/proj"
-run() { : > "$K_APPLIED"; : > "$K_LOG"; (cd "$HOME/code/proj" && "$AIDC_ROOT/scripts/aidc" "$@" 2>&1 </dev/null); echo "exit=$?"; }
+# CLI_ROOT: the copy of aidc to run, when it is not this tree.
+run() { : > "$K_APPLIED"; : > "$K_LOG"; (cd "$HOME/code/proj" && "${CLI_ROOT:-$AIDC_ROOT}/scripts/aidc" "$@" 2>&1 </dev/null); echo "exit=$?"; }
 q() { yq -N ea "$1" -o=json -I=0 "$K_APPLIED"; }
 
 echo "=== aidc create --backend kubernetes ==="
@@ -843,6 +844,18 @@ assert_has "...the git container not answering is said as that" "could not ask t
 assert_not_has "...not as a repo to add (it may well be there)" "add it once" "$out"
 assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
 assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
+# The server in the cluster has only the CLI its image carries, not this tree: the four commands it
+# runs, from that copy (issue 136: create died on a file the image did not have).
+staged=$(bash -c '. "$1/scripts/lib/common.sh" && aidc_build_context aidc/mcp:t "$1/mcp" && printf "%s|%s" "$AIDC_BUILD_CONTEXT" "$AIDC_BUILD_STAGE"' _ "$AIDC_ROOT")
+mv "${staged%|*}/aidc" "$SCRATCH/image-aidc"; rm -rf "${staged#*|}"
+out=$(CLI_ROOT="$SCRATCH/image-aidc" AIDC_MCP_BACKEND=kubernetes K_REPOS="owner/app" K_REPO_STATE="repo https://github.com/owner/app" run create demo --profile multi --repo owner/app --backend kubernetes)
+assert_has "the CLI in the mcp image creates a session" "session demo is ready" "$out"
+assert_eq "...in its repo" /home/alice/app "$(started_in)"
+for v in "status demo" list "kill demo"; do
+    # shellcheck disable=SC2086  # a verb and its session
+    out=$(CLI_ROOT="$SCRATCH/image-aidc" AIDC_MCP_BACKEND=kubernetes K_EXISTS=1 run $v --backend kubernetes)
+    assert_has "...and runs aidc ${v}" "exit=0" "$out"
+done
 out=$(K_REPO_ADD_FAIL=1 run create demo --backend kubernetes --repo owner/app)
 assert_has "a clone that fails stops the create" "could not put owner/app on your disk" "$out"
 assert_eq "...before anything of the session is made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"

@@ -337,7 +337,8 @@ aidc_image_label() {
 # copy of its context with the scripts it shares with the sessions' image beside it
 # (AIDC_GITCTL_SHARED, from .devcontainer/), so the git agent runs the one copy every session
 # runs, never a second one kept in the tree; mcp from a copy of its context with the CLI
-# (scripts/ and VERSION) beside it as aidc/; every other image from its own context. One rule for every builder: aidc rebuild, ensure_image and
+# (scripts/, VERSION and AIDC_MCP_SHARED) beside it as aidc/; every other image from its own
+# context. One rule for every builder: aidc rebuild, ensure_image and
 # aidc k8s build. Returns 1 only when the copy could not be made.
 # The scripts the git image takes from .devcontainer/, the sessions' own (gitctl/Dockerfile
 # copies each from its staged context): the Claude Code hook writer, the gh stand-in that
@@ -345,6 +346,9 @@ aidc_image_label() {
 # from scripts/lib/, the CLI's: the writer of Claude's first-launch keys (git-claude.sh).
 AIDC_GITCTL_SHARED="hook-event.sh gh-standin.sh transcript-mirror.sh claude-usage.sh"
 AIDC_GITCTL_SHARED_LIB="claude-state.sh"
+# AIDC_MCP_SHARED: the scripts the CLI reads from .devcontainer/ on the cluster (aidc create's
+# session-create.sh), at the same place in the mcp image, where the CLI is all there is of aidc.
+AIDC_MCP_SHARED="claude-state-install.sh claude-lease.sh"
 aidc_build_context() {
     local lib
     AIDC_BUILD_CONTEXT="$2" AIDC_BUILD_STAGE=""
@@ -370,18 +374,23 @@ aidc_build_context() {
             AIDC_BUILD_CONTEXT="${AIDC_BUILD_STAGE}/context"
             return 0 ;;
         aidc/mcp:*)
-            # The CLI, which the server runs in the cluster (MCP-13): the scripts and the
-            # version the dispatcher reads, beside the server's own context as aidc/. Only what
-            # the image takes is copied (not a local .venv).
+            # The CLI, which the server runs in the cluster (MCP-13): the scripts, the version
+            # the dispatcher reads and the .devcontainer/ scripts the CLI reads, beside the
+            # server's own context as aidc/. Only what the image takes is copied (not a local
+            # .venv).
             local f ok=1
             AIDC_BUILD_STAGE=$(mktemp -d) || return 1
-            mkdir -p "${AIDC_BUILD_STAGE}/context/aidc" || ok=0
+            mkdir -p "${AIDC_BUILD_STAGE}/context/aidc/.devcontainer" || ok=0
             for f in Dockerfile .dockerignore pyproject.toml uv.lock src; do
                 [ "$ok" = 1 ] || break
                 cp -a "$2/$f" "${AIDC_BUILD_STAGE}/context/$f" || ok=0
             done
             [ "$ok" = 1 ] && { cp -a "$2/../scripts" "${AIDC_BUILD_STAGE}/context/aidc/scripts" || ok=0; }
             [ "$ok" = 1 ] && { cp "$2/../VERSION" "${AIDC_BUILD_STAGE}/context/aidc/VERSION" || ok=0; }
+            for f in $AIDC_MCP_SHARED; do
+                [ "$ok" = 1 ] || break
+                cp "$2/../.devcontainer/$f" "${AIDC_BUILD_STAGE}/context/aidc/.devcontainer/$f" || ok=0
+            done
             if [ "$ok" != 1 ]; then
                 echo "cannot stage the mcp build context with the aidc CLI" >&2
                 rm -rf "$AIDC_BUILD_STAGE"; AIDC_BUILD_STAGE=""

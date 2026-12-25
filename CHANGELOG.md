@@ -12,6 +12,11 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Fixed
+- **`session_create` through a cluster's MCP server no longer stops on a missing file.** Every create
+  there ended at once with `claude-state-install.sh: No such file or directory`: `aidc create` reads
+  two scripts from `.devcontainer/`, and the `aidc/mcp` image did not have them. `aidc k8s build`,
+  then `aidc upgrade mcp`.
 
 ## [2.0.0-beta.31] - 2026-12-24
 The thirty-first 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): encrypted storage per

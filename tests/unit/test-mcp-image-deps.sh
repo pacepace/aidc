@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Unit test: the aidc-mcp image carries every command the CLI requires.
+# Unit test: the aidc-mcp image carries every command the CLI requires, and every file it reads.
 #
 # session_create runs the aidc CLI inside the aidc-mcp container. Anything the CLI
 # calls require_cmd on must be installed there, or the tool fails at the door — which
 # is what happened with envsubst: `aidc create` through the MCP died with "required
-# commands missing: envsubst" in every released image.
+# commands missing: envsubst" in every released image. In the cluster the CLI is the copy in
+# the image, so a file it reads from the rest of the tree must be there too: `aidc create`
+# sourced a .devcontainer/ file the image did not have, and died there (issue 136).
 #
-# Static: reads the require_cmd lines out of scripts/ and the apk list out of
-# mcp/Dockerfile. No Docker, so CI's no-daemon job runs it.
+# Static: reads the require_cmd lines and the paths out of scripts/, the apk list out of
+# mcp/Dockerfile, and the staged build context. No Docker, so CI's no-daemon job runs it.
 
 set -uo pipefail
 
@@ -86,6 +88,24 @@ check_staged "the staged context holds the dispatcher and the k8s scripts, byte 
 check_staged "...the VERSION the dispatcher reads" 'cmp -s "$ctx/aidc/VERSION" "$AIDC_ROOT/VERSION"'
 check_staged "...and every file mcp/Dockerfile copies, but no local virtualenv" \
     '[ -z "$(sed -n "s/^COPY \([^-][^ ]*\) .*/\1/p" "$AIDC_ROOT/mcp/Dockerfile" | while read -r f; do [ -e "$ctx/$f" ] || printf "%s " "$f"; done)" ] && [ ! -e "$ctx/.venv" ]'
+# Every file the CLI names under its root ($AIDC_ROOT/x, $AIDC_SCRIPTS/../x), wherever it is in the
+# tree. Left out: cmd-*.sh and docker/, which the server in the cluster does not run (its commands
+# go to k8s/session-*.sh; the Docker server has the host's whole tree mounted over /aidc), and the
+# images' build contexts (<tag>|${AIDC_ROOT}/x), which only a machine that builds them needs. A
+# file missing here goes in AIDC_MCP_SHARED (common.sh).
+# shellcheck disable=SC2016  # the scripts' own $AIDC_ROOT and $AIDC_SCRIPTS, as written there
+named=$(find "$AIDC_ROOT/scripts" -type f ! -name 'cmd-*.sh' ! -path '*/docker/*' ! -path '*/hooks/*' -exec cat {} + \
+    | grep -vE '^[[:space:]]*#' | sed -E 's/\|\$\{AIDC_ROOT\}[^|"]*//g' \
+    | grep -oE '(\$\{?AIDC_ROOT(:\?[^}]*)?\}?|\$\{?AIDC_SCRIPTS(:\?[^}]*)?\}?/\.\.)/[A-Za-z0-9_./-]+' \
+    | sed -E 's/^\$\{?AIDC_(ROOT|SCRIPTS)(:\?[^}]*)?\}?\/(\.\.\/)?//' | sort -u)
+# The dispatcher always reads VERSION: a search that misses it finds nothing else either.
+case "$named" in
+    *VERSION*) ;;
+    *) echo "  FAIL: the search for the files the CLI names finds none (has it changed shape?)"; FAIL=$((FAIL + 1)) ;;
+esac
+for f in $named; do
+    check_staged "the image has ${f}, which the CLI reads" "[ -e '${ctx}/aidc/${f}' ]"
+done
 [ -z "$stage" ] || rm -rf "$stage"
 if [ "$PASS" -eq 0 ]; then
     echo "  FAIL: found no require_cmd lines to check — has the CLI changed shape?"

@@ -68,7 +68,8 @@ reachable() {
     host="${url#*://}"; host="${host##*@}"; host="${host%%[:/]*}"
     case "$host" in ""|*[!0-9.]*) ;; *) printf '%s' "$url"; return ;; esac
     ip=$([ -n "$host" ] && getent ahostsv4 "$host" 2>/dev/null | awk 'NR == 1 {print $1}')
-    [ -n "$ip" ] && url="${url/"$host"/$ip}"
+    if [ -n "$ip" ]; then url="${url/"$host"/$ip}"
+    else echo "aidc: the address of the session's proxy (${host}) is not known, so this build may not reach the internet" >&2; fi
     printf '%s' "$url"
 }
 

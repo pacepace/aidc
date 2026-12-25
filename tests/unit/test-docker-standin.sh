@@ -5,12 +5,16 @@
 #
 # Hygiene: scratch lives under tests/scratch/ INSIDE the repo (gitignored).
 set -uo pipefail
-AIDC_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+AIDC_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SCRATCH="$AIDC_ROOT/tests/scratch/docker-standin-$$"
 PASS=0
 FAIL=0
 trap 'rm -rf "$SCRATCH"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$SCRATCH/bin"
+# shellcheck source=lib/stub-tools.sh
+. "$SCRIPT_DIR/lib/stub-tools.sh"
+stub_tools "$SCRATCH/bin"
 eq() {
     if [ "$2" = "$3" ]; then echo "  PASS: $1"; PASS=$((PASS + 1))
     else echo "  FAIL: $1 (want '$2', got '$3')"; FAIL=$((FAIL + 1)); fi
@@ -61,7 +65,10 @@ echo "=== a proxy known by name goes in by address (a build step has no DNS for 
 PROXY=http://aidc-proxy:3128
 eq "the Docker backend's aidc-proxy" "[build][--build-arg][HTTPS_PROXY=http://172.30.0.2:3128][--build-arg][NO_PROXY=localhost][--build-arg][http_proxy=http://172.30.0.2:3128][.]" "$(run build .)"
 PROXY=http://unknown:3128
-eq "a name nothing answers stays as it is" "[build][--build-arg][HTTPS_PROXY=http://unknown:3128][--build-arg][NO_PROXY=localhost][--build-arg][http_proxy=http://unknown:3128][.]" "$(run build .)"
+eq "a name nothing answers stays as it is" "[build][--build-arg][HTTPS_PROXY=http://unknown:3128][--build-arg][NO_PROXY=localhost][--build-arg][http_proxy=http://unknown:3128][.]" "$(run build . 2>/dev/null)"
+err=$(run build . 2>&1 >/dev/null)
+case "$err" in *"proxy (unknown) is not known"*) got=yes ;; *) got="$err" ;; esac
+eq "...and says so" yes "$got"
 
 echo "=== it is what a session runs ==="
 df=$(cat "$AIDC_ROOT/.devcontainer/Dockerfile")

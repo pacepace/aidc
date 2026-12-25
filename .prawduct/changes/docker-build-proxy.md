@@ -17,6 +17,7 @@ bake` take no build arguments on the command line; the session's instructions sa
 
 **Tried (2026-12-24):** in a real Docker session: apk, apt and pip in `docker build`, `docker buildx build` and
 `docker compose build`; without it the apk build failed as reported. No setting in the image, its history or a running container.
+`docker run` with the proxy given by name fails there and by address works, so the instructions give the address.
 On a cluster only the same build arguments, given by hand, were tried.
 
 ## Consumer note

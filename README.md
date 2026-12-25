@@ -663,7 +663,7 @@ aidc user move alice --delete-old    # later, when all is well: deletes the unen
 ```
 
 `move` stops alice's sessions and services while it copies, and starts them again; Claude resumes each
-conversation. Stopped halfway, run it again.
+conversation, but the images and volumes of a session's own Docker are deleted. Stopped halfway, run it again.
 
 After a restart of the server the storage is locked and alice's sessions wait, nobody else's. It is
 opened in one of three ways, and the sessions then start by themselves:
@@ -674,7 +674,7 @@ aidc storage keys keep               # or: this machine keeps the key and sends 
 aidc storage keys hold               # or: aidc keeps it on the cluster, where an admin can read it
 ```
 
-`aidc storage lock` stops the sessions and closes it. `aidc storage keys` says who has the key;
+`aidc storage lock` stops the sessions (their own Docker's images and volumes go too) and closes it. `aidc storage keys` says who has the key;
 `keys passphrase` changes the passphrase, and `keys replace` makes a new key when one may have been
 seen, or a machine that kept it is lost. With the passphrase, the recovery key and every kept copy
 gone, the data is gone.

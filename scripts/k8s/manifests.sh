@@ -458,7 +458,7 @@ EOF
 }
 
 # k8s_ensure_transcripts <namespace>: the transcript mirror claim, made when it is not there yet
-# (never applied over one that is: a changed size would be refused as a resize). Returns 1,
+# (never applied over one that is, which only grows: k8s_grow_claim). Returns 1,
 # saying why on stderr, when the cluster cannot be asked or does not take it.
 k8s_ensure_transcripts() {
     k8s_ensure_claim "$1" "$K8S_TRANSCRIPTS_CLAIM" "transcript mirror" k8s_render_transcripts
@@ -552,7 +552,7 @@ EOF
 
 # k8s_claim_missing <namespace> <claim> <what>: 0 when the claim is not there yet, 1 when it
 # is; 2, saying why on stderr, when the cluster cannot be asked. A claim is made once and never
-# applied over (a changed size would be refused as a resize).
+# applied over: one there already only grows (k8s_grow_claim).
 k8s_claim_missing() {
     local have
     if ! have=$(k8s_get "$1" pvc "$2" -o name); then
@@ -568,20 +568,42 @@ k8s_claim_missing() {
 # size now (git-setup.sh, before it applies k8s_render_git), as a claim is never shrunk.
 K8S_GIT_HOME_DEFAULT=4Gi
 
+# k8s_grow_claim <namespace> <claim> <what> <render-function>: a claim smaller than what is rendered
+# grows to it where its own storage class allows that; one as large or larger is left alone (a claim
+# is never shrunk), and one not bound yet, which the cluster lets nobody resize, at a later start.
+# Not growing is said and never fatal: what is there goes on working.
+k8s_grow_claim() {
+    local have class phase want hb wb
+    want=$("$4" | sed -n 's/.*requests: {storage: \([^}]*\)}.*/\1/p')
+    have=$(k8s_get "$1" pvc "$2" -o 'jsonpath={.spec.storageClassName}|{.status.phase}|{.spec.resources.requests.storage}') || return 0
+    IFS='|' read -r class phase have <<<"$have"
+    [ "$phase" = Bound ] || return 0
+    if ! hb=$(aidc_bytes "$have") || ! wb=$(aidc_bytes "$want"); then
+        info "warning: the ${3} claim stays ${have}: cannot compare it with the size asked for (${want})"; return 0
+    fi
+    [ "$hb" -lt "$wb" ] || return 0
+    if [ "$(k8s_kubectl get storageclass "$class" -o 'jsonpath={.allowVolumeExpansion}' 2>/dev/null)" = true ] \
+        && k8s_kubectl -n "$1" patch pvc "$2" --type=merge -p "{\"spec\":{\"resources\":{\"requests\":{\"storage\":\"${want}\"}}}}" >/dev/null; then
+        info "the ${3} claim grows from ${have} to ${want}"
+    else
+        info "warning: the ${3} claim stays ${have}: its storage class (${class}) did not grow it to ${want}"
+    fi
+}
+
 # k8s_ensure_claude_config <namespace> / k8s_ensure_claude_accounts <namespace>: the claim, made
 # when missing. Return 1, saying why on stderr, when the cluster cannot be asked or does not
 # take it.
 # k8s_ensure_claim <namespace> <claim> <what> <render-function>: the claim, made from what
-# <render-function> prints when it is not there yet, and never applied over one that is. Every
-# per-user claim aidc makes goes through here. Returns 1, saying why on stderr, when the cluster
-# cannot be asked or does not take it.
+# <render-function> prints when it is not there yet, and never applied over one that is: that one
+# only grows, to the size rendered. Every per-user claim aidc makes goes through here. Returns 1,
+# saying why on stderr, when the cluster cannot be asked or does not take it.
 k8s_ensure_claim() {
     local rc=0
     # Before the claim is looked at: what is rendered after this depends on it too, also when every
     # claim is there already.
     k8s_settle_storage "$1" || return 1
     k8s_claim_missing "$1" "$2" "$3" || rc=$?
-    case "$rc" in 1) return 0 ;; 2) return 1 ;; esac
+    case "$rc" in 1) k8s_grow_claim "$@"; return 0 ;; 2) return 1 ;; esac
     "$4" | k8s_kubectl apply -f - >/dev/null && return 0
     printf '[aidc] error: could not make the %s claim in %s\n' "$3" "$1" >&2
     return 1
@@ -806,7 +828,7 @@ metadata:
 spec:
   storageClassName: ${AIDC_K8S_STORAGE_CLASS}
   accessModes: [ReadWriteOnce]
-  resources: {requests: {storage: 1Gi}}
+  resources: {requests: {storage: ${AIDC_K8S_SYNC_SIZE}}}
 EOF
 }
 
@@ -1718,7 +1740,7 @@ $(_k8s_claude_token_env "$session")            # Sysbox gives the inner Docker a
             # session (aidc git mode) applies to requests carrying it, and no other session can
             # read it (sessions reach no API server and no other pod).
             - {name: AIDC_GIT_TOKEN, value: "${AIDC_K8S_GIT_TOKEN:-}"}
-            # The user's git identity (session-create.sh, from this machine's git config, as
+            # The user's git identity (session-create.sh: --git-name, else this machine's git config, as
             # Docker's aidc create bridges it): the entrypoint writes it to the session's
             # .gitconfig, so its commits show as the user. Quoted as JSON strings.
             - {name: AIDC_GIT_USER_NAME, value: $(jq -n --arg v "${AIDC_K8S_GIT_USER_NAME:-}" '$v')}
@@ -2327,8 +2349,8 @@ stringData: {token: "${1}"}
 EOF
 }
 
-# k8s_render_mcp_state: the server's state claim. Made when missing, never applied over (a
-# changed size would be refused as a resize).
+# k8s_render_mcp_state: the server's state claim. Made when missing; one there already only
+# grows (k8s_grow_claim).
 k8s_render_mcp_state() {
     cat <<EOF
 apiVersion: v1

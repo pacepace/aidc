@@ -103,11 +103,15 @@ sync_status() {
     local state rc=0 id
     state=$(sync_state) || rc=$?
     printf 'syncthing (kubernetes, %s): %s\n' "$ns" "$state"
+    if [ "$rc" = 0 ] && [ "$state" = STARTING ]; then
+        printf '  not up yet. If it stays so, its volume may be full: raise kubernetes.sync_size, then aidc sync start (now %s)\n' "$AIDC_K8S_SYNC_SIZE"
+    fi
     [ "$rc" = 0 ] && [ "$state" = RUNNING ] || return 0
     id=$(sync_device_id)
     printf '  device ID:  %s\n' "${id:-unknown (aidc sync logs)}"
     printf '  folders:    %s (your disk'"'"'s .claude/projects, both ways), %s (.claude-shared, from your machines only: Receive Only here); LAN/VPN only\n' \
         "$AIDC_SYNC_PROJECTS_ID" "$AIDC_SYNC_SHARED_ID"
+    k8s_claim_use "$ns" "$K8S_SYNC_NAME" syncthing /var/syncthing/config "its volume" "sync stops when it is full; raise kubernetes.sync_size, then aidc sync start"
     sync_live
 }
 

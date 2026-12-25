@@ -31,7 +31,9 @@ V1_BY_NAME = {t["name"]: t for t in V1}
 # tests below hold it there. An added parameter is optional, so a 1.x caller is unchanged.
 ADDED_TOOLS = {"session_send_status", "session_end"}
 ADDED_PARAMETERS = {"session_send": {"request_key"}, "file_get": {"ref"}, "file_list": {"ref"},
-                    "file_search": {"ref"}}
+                    "file_search": {"ref"},
+                    # MCP-51: nobody is at the terminal of a session an orchestrator makes
+                    "session_create": {"git_name", "git_email"}}
 
 
 def _tool(name, hooks=None):

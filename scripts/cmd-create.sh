@@ -41,6 +41,8 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/lib/egress.sh"
 # shellcheck source=lib/quantity.sh
 . "$AIDC_SCRIPTS/lib/quantity.sh"
+# shellcheck source=lib/git-identity.sh
+. "$AIDC_SCRIPTS/lib/git-identity.sh"
 
 trap 'err "command failed at line $LINENO (exit=$?)"' ERR
 
@@ -52,6 +54,7 @@ REPO_ARG=""
 WORKSPACE_ARG=""
 RESUME_OVERRIDE=""   # "", "true", or "false" — empty means defer to config
 CONVERSATION_ARG=""  # --conversation <id|latest>: the conversation the session takes up first
+GIT_NAME_ARG="" GIT_EMAIL_ARG=""   # --git-name, --git-email: whom the session commits as
 PORT_FLAGS=()         # repeatable --port N or --port H:C (CLI-13)
 DNS_FLAGS=()          # repeatable --dns <ip>; overrides Quad9 + config dns_servers
 NETWORK_FLAGS=()      # repeatable --network <net>; merges with config networks: (NET-13)
@@ -102,6 +105,10 @@ while [ $# -gt 0 ]; do
             [ $# -ge 2 ] || die "--egress-tcp requires a value (host:port)"
             EGRESS_TCP_FLAGS+=("$2"); shift 2 ;;
         --egress-tcp=*) EGRESS_TCP_FLAGS+=("${1#--egress-tcp=}"); shift ;;
+        --git-name) need_value "$1" "${2:-}"; GIT_NAME_ARG="$2"; shift 2 ;;
+        --git-name=*) GIT_NAME_ARG="${1#*=}"; need_value --git-name "$GIT_NAME_ARG"; shift ;;
+        --git-email) need_value "$1" "${2:-}"; GIT_EMAIL_ARG="$2"; shift 2 ;;
+        --git-email=*) GIT_EMAIL_ARG="${1#*=}"; need_value --git-email "$GIT_EMAIL_ARG"; shift ;;
         --trust-repo-config) AIDC_TRUST_REPO_CONFIG=true; shift ;;
         --cpu|--memory|--cpu-limit|--memory-limit)
             need_value "$1" "${2:-}"
@@ -129,6 +136,8 @@ aidc create <name> [--profile P] [--repo PATH] [--workspace PATH] [--resume|--no
   --conversation  carry on in this conversation of the repo: its id, or `latest` for
                 this machine's newest. Exit Claude there first: one left open is
                 refused only where aidc sync's hooks are set up.
+  --git-name, --git-email  whom the session commits as (both, or neither: this
+                machine's git config user.name and user.email).
   --port        publish a host port to the dev container. Repeatable.
                 Accepts H:C (host:container) or N (shorthand for N:N).
                 Merges with `ports:` list from .aidc/config.yaml (CLI wins
@@ -204,6 +213,7 @@ EOF
 done
 
 validate_session_name "$NAME"
+aidc_git_identity "$GIT_NAME_ARG" "$GIT_EMAIL_ARG"
 # The names of aidc's own parts, on both backends: the git agent's container would collide, and
 # `aidc upgrade <name>` means the part.
 ! aidc_is_git_session "$NAME" || die "'${AIDC_GIT_SESSION}' is the name of your git agent (aidc git start); choose another session name"
@@ -872,19 +882,14 @@ if [ -n "$CONVERSATION_ARG" ]; then
 fi
 export CLAUDE_CONVERSATION
 
-# Bridge host git identity into the container. Read from the host's
-# user-level git config; missing values yield empty env (the entrypoint
-# skips the .gitconfig write in that case rather than producing a broken
-# config).
-GIT_USER_NAME="$(git config --get user.name 2>/dev/null || true)"
-GIT_USER_EMAIL="$(git config --get user.email 2>/dev/null || true)"
-# A control character would reach the session's config (proxy/compose-render.sh drops it too).
-case "${GIT_USER_NAME}${GIT_USER_EMAIL}" in *[[:cntrl:]]*) GIT_USER_NAME="" GIT_USER_EMAIL="" ;; esac
+# The session's git identity (aidc_git_identity, above). None yields empty env, and the entrypoint
+# then writes no .gitconfig.
+GIT_USER_NAME="$GIT_ID_NAME" GIT_USER_EMAIL="$GIT_ID_EMAIL"
 export GIT_USER_NAME GIT_USER_EMAIL
 if [ -n "$GIT_USER_NAME" ] && [ -n "$GIT_USER_EMAIL" ]; then
     info "git identity: ${GIT_USER_NAME} <${GIT_USER_EMAIL}>"
 else
-    info "git identity: NOT bridged (set host's git config --global user.name and user.email)"
+    info "git identity: NOT bridged (set host's git config --global user.name and user.email, or give --git-name and --git-email)"
 fi
 # The git container (aidc git start, scripts/docker/lib.sh). Every session gets its own random
 # token: its gh stand-in sends it with each request, so a git mode the user gives this session

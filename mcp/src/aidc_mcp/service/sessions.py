@@ -31,6 +31,9 @@ from aidc_mcp.service import turns as tn
 
 # A GitHub repo as a cluster session_create takes it: owner/name or its https URL.
 GITHUB_REPO = re.compile(r"(?:https://github\.com/)?[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+?(?:\.git)?/?")
+# Whom a session commits as (MCP-51); scripts/lib/git-identity.sh has the last word.
+GIT_NAME = re.compile(r"(?!-)(?=.*\w)[^<>\x00-\x1f\x7f]{1,200}")
+GIT_EMAIL = re.compile(r"(?!-)[^\s<>@\x00-\x1f\x7f]+@[^\s<>@\x00-\x1f\x7f]+")
 
 
 def under(parent: str, path: str) -> bool:
@@ -242,11 +245,20 @@ async def create(
     mcp_server: str = "",
     mcp_path: str = "",
     mcp_bearer: str = "",
+    git_name: str = "",
+    git_email: str = "",
     *,
     progress: Callable[[str], Awaitable[Any]] | None = None,
 ) -> dict[str, Any]:
     """The session_create tool's work. tearstools/ holds the tool (its schema and
     description), authz.py the guards around it."""
+    if bool(git_name) != bool(git_email) or (git_name and not (
+            GIT_NAME.fullmatch(git_name) and GIT_EMAIL.fullmatch(git_email))):
+        return com.envelope_err(
+            "git_name and git_email go together: a name without < > or line breaks, and an "
+            "email address", code="invalid_argument")
+    # One argument each, so that a value is never read as another flag.
+    identity = [f"--git-name={git_name}", f"--git-email={git_email}"] if git_name else []
     wants_mcp = bool(mcp_server or mcp_path or mcp_bearer)
     if wants_mcp:
         # Checked before anything is created: a session made and then refused its
@@ -276,9 +288,10 @@ async def create(
         args = ["create", name, "--profile", profile]
         if repo:
             args += ["--repo", repo]
-        args += ["--backend", create_backend]
+        args += [*identity, "--backend", create_backend]
         audit.log_event("tool_call", tool="session_create", session=name, profile=profile,
-                  backend=create_backend, repo=repo or "")
+                  backend=create_backend, repo=repo or "", git_name=git_name,
+                  git_email=git_email)
         return await create_session(name, args, progress, wants_mcp, mcp_server, mcp_path,
                                     mcp_bearer)
     if not repo:
@@ -302,8 +315,9 @@ async def create(
     args = ["create", name, "--profile", profile, "--repo", repo]
     if workspace:
         args += ["--workspace", workspace]
-    args += ["--backend", create_backend]
-    audit.log_event("tool_call", tool="session_create", session=name, profile=profile, repo=repo)
+    args += [*identity, "--backend", create_backend]
+    audit.log_event("tool_call", tool="session_create", session=name, profile=profile, repo=repo,
+                    git_name=git_name, git_email=git_email)
     return await create_session(name, args, progress, wants_mcp, mcp_server, mcp_path,
                                 mcp_bearer)
 

@@ -321,6 +321,24 @@ class TestSessionCreateBackend:
         res = await _create_tool(monkeypatch)(name="proj", repo="/home/alice/app", ctx=None)
         assert (res["ok"], res["error_code"]) == (False, "invalid_argument")
 
+    async def test_whom_the_session_commits_as_reaches_the_cli_on_both_backends(self, monkeypatch):
+        rec = []
+        _patch_cli(monkeypatch, {"exit": 0, "stdout": "ready", "stderr": ""}, record=rec)
+        create = _create_tool(monkeypatch)
+        for kind in ("kubernetes", None):
+            _configure_backend(kind)
+            res = await create(name="proj", repo="" if kind else "/host/repo", ctx=None,
+                               git_name="Zoë O'Neil", git_email="z@example.com")
+            assert res["ok"] is True
+            assert rec[-1][0][-4:-2] == ["--git-name=Zoë O'Neil", "--git-email=z@example.com"]
+        made = len(rec)
+        for name, email in (("Ann", ""), ("", "a@b"), ("A <x>", "a@b"), ("A\nB", "a@b"), (".", "a@b"), ("-n", "a@b"),
+                            ("Ann", "nobody"), ("Ann", "a@b\n")):
+            res = await create(name="proj", repo="/host/repo", ctx=None, git_name=name,
+                               git_email=email)
+            assert (res["ok"], res["error_code"]) == (False, "invalid_argument"), (name, email)
+        assert len(rec) == made
+
     async def test_a_docker_server_creating_on_the_cluster_waits_as_long(self, monkeypatch):
         """The timeout follows the backend the create runs on, not the server's: a Docker
         server whose config says backend: kubernetes makes a cluster session, with the

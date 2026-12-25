@@ -233,6 +233,8 @@ k8s_settings_ready() {
 #                           session (default: storage_class, 50Gi)
 #   AIDC_K8S_MCP_STATE_SIZE the user's MCP server's state claim (its store and access log; on the
 #                           user's retained class; default 5Gi)
+#   AIDC_K8S_SYNC_SIZE      Syncthing's claim (its identity and its index of the conversations;
+#                           default 10Gi)
 #   AIDC_K8S_TRANSCRIPTS_SIZE  the transcript mirror claim the MCP reads (manifests.sh,
 #                           k8s_render_transcripts; on the session class; default 10Gi)
 #   AIDC_K8S_CLAUDE_CONFIG_SIZE  the claim holding every session's Claude config dir, which the
@@ -302,6 +304,7 @@ k8s_load_settings() {
     AIDC_K8S_SCRATCH_SIZE=$(_k8s_cfg '.kubernetes.scratch_size'); AIDC_K8S_SCRATCH_SIZE="${AIDC_K8S_SCRATCH_SIZE:-100Gi}"
     AIDC_K8S_OWN_STORAGE="" K8S_SETTLED=""   # k8s_settle_storage says when the user's storage is their own
     AIDC_K8S_MCP_STATE_SIZE=$(_k8s_cfg '.kubernetes.mcp_state_size'); AIDC_K8S_MCP_STATE_SIZE="${AIDC_K8S_MCP_STATE_SIZE:-5Gi}"
+    AIDC_K8S_SYNC_SIZE=$(_k8s_cfg '.kubernetes.sync_size'); AIDC_K8S_SYNC_SIZE="${AIDC_K8S_SYNC_SIZE:-10Gi}"
     AIDC_K8S_TRANSCRIPTS_SIZE=$(_k8s_cfg '.kubernetes.transcripts_size'); AIDC_K8S_TRANSCRIPTS_SIZE="${AIDC_K8S_TRANSCRIPTS_SIZE:-10Gi}"
     AIDC_K8S_CLAUDE_CONFIG_SIZE=$(_k8s_cfg '.kubernetes.claude_config_size'); AIDC_K8S_CLAUDE_CONFIG_SIZE="${AIDC_K8S_CLAUDE_CONFIG_SIZE:-20Gi}"
     AIDC_K8S_GIT_STORE_SIZE=$(_k8s_cfg '.kubernetes.git_store_size'); AIDC_K8S_GIT_STORE_SIZE="${AIDC_K8S_GIT_STORE_SIZE:-10Gi}"
@@ -344,7 +347,7 @@ k8s_load_settings() {
         AIDC_K8S_RUNTIME_CLASS AIDC_K8S_STORAGE_CLASS AIDC_K8S_NODE_SELECTOR AIDC_K8S_TOLERATIONS \
         AIDC_K8S_REGISTRY_PORT AIDC_K8S_REGISTRY_PUSH AIDC_K8S_REGISTRY_PULL \
         AIDC_K8S_REGISTRY_STORAGE_CLASS AIDC_K8S_REGISTRY_SIZE AIDC_K8S_USER_DISK_SIZE \
-        AIDC_K8S_SESSION_STORAGE_CLASS AIDC_K8S_HOME_SIZE AIDC_K8S_SCRATCH_SIZE AIDC_K8S_OWN_STORAGE AIDC_K8S_MCP_STATE_SIZE AIDC_K8S_TRANSCRIPTS_SIZE AIDC_K8S_CLAUDE_CONFIG_SIZE AIDC_K8S_GIT_STORE_SIZE AIDC_K8S_GIT_STORAGE_WARN AIDC_K8S_GIT_STORAGE_WARN_KEY AIDC_K8S_GIT_MODE AIDC_K8S_GIT_MODE_KEY AIDC_K8S_GIT_ADMIN_MERGE AIDC_K8S_GIT_ORCHESTRATOR AIDC_K8S_USER_TOKEN_TTL \
+        AIDC_K8S_SESSION_STORAGE_CLASS AIDC_K8S_HOME_SIZE AIDC_K8S_SCRATCH_SIZE AIDC_K8S_OWN_STORAGE AIDC_K8S_MCP_STATE_SIZE AIDC_K8S_SYNC_SIZE AIDC_K8S_TRANSCRIPTS_SIZE AIDC_K8S_CLAUDE_CONFIG_SIZE AIDC_K8S_GIT_STORE_SIZE AIDC_K8S_GIT_STORAGE_WARN AIDC_K8S_GIT_STORAGE_WARN_KEY AIDC_K8S_GIT_MODE AIDC_K8S_GIT_MODE_KEY AIDC_K8S_GIT_ADMIN_MERGE AIDC_K8S_GIT_ORCHESTRATOR AIDC_K8S_USER_TOKEN_TTL \
         AIDC_K8S_CPU_REQUEST AIDC_K8S_MEMORY_REQUEST \
         AIDC_K8S_CPU_LIMIT AIDC_K8S_MEMORY_LIMIT \
         AIDC_K8S_INGRESS_DOMAIN AIDC_K8S_INGRESS_CLASS AIDC_K8S_INGRESS_TLS_SECRET \
@@ -635,6 +638,17 @@ k8s_get() {
 
 # The user's own one-replica Deployments (the MCP server, the Claude account broker, Syncthing)
 # share these: their state, stop and logs.
+
+# k8s_claim_use <namespace> <deployment> <container> <folder> <what> <warning>: a status line with how
+# full the volume at <folder> is, and the warning from 80%. Nothing when it cannot be told.
+k8s_claim_use() {
+    local used
+    used=$(k8s_kubectl -n "$1" exec "deployment/$2" -c "$3" -- df -P "$4" </dev/null 2>/dev/null) || return 0
+    used=$(printf '%s\n' "$used" | awk 'NR == 2 { sub("%", "", $5); print $5 }')
+    case "$used" in ''|*[!0-9]*) return 0 ;; esac
+    if [ "$used" -ge 80 ]; then printf '  %s: %s%% used (WARNING: %s)\n' "$5" "$used" "$6"
+    else printf '  %s: %s%% used\n' "$5" "$used"; fi
+}
 
 # k8s_deployment_state <namespace> <name>: RUNNING, STARTING or NOT RUNNING (none, or scaled to
 # nothing), from the Deployment; returns 2, saying why on stdout, when the cluster did not answer.

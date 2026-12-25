@@ -13,6 +13,29 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.33] - 2026-12-25
+The thirty-third 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): whom a session commits as,
+and volumes that fill up. From a 2.0 beta, `aidc update`, then `aidc rebuild` (on a cluster its admin's
+`aidc k8s build`), then `aidc upgrade --all`, and on a cluster with sync `aidc sync start` once.
+### Added
+- **`session_create` takes `git_name` and `git_email`**, whom the session's git commits as, and
+  `aidc create` the same as `--git-name` and `--git-email`. A session made through a cluster's MCP
+  server had no identity, and Claude there took a name from the history and committed as that person;
+  sessions are now told not to.
+### Fixed
+- **`aidc sync` on a cluster no longer stops for good when its volume fills up.** Its index of your
+  conversations outgrew the fixed 1Gi, and nothing said so. It is 10Gi now
+  (`kubernetes.sync_size`), `aidc sync start` grows one made before, and `aidc sync status` says how
+  full it is and warns from 80%. A larger `mcp_state_size`, `transcripts_size` or
+  `claude_config_size` now also grows the volume you already have, at the next start that uses it.
+- **Ending a session through a cluster's MCP server no longer reports that it could not remove its Claude
+  folder** when the account broker had emptied it. Only the empty folder stays.
+- **A turn stopped before Claude wrote anything is always reported to the orchestrator.** About one in ten
+  thousand was taken as still running, by a rounding error in comparing two times.
+- **`aidc user move` checks that every volume fits before it copies the first**, and names one that is
+  too full. It used to find out when it got there, with everything stopped all the while. A new volume
+  left by a move that stopped grows with the old one. `aidc k8s build` first.
+
 ## [2.0.0-beta.32] - 2026-12-25
 The thirty-second 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): fixes, most of them for
 clusters. From a 2.0 beta, `aidc update`, then `aidc rebuild` (on a cluster its admin's `aidc k8s build`),
@@ -2718,7 +2741,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.32...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.33...HEAD
+[2.0.0-beta.33]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.32...v2.0.0-beta.33
 [2.0.0-beta.32]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.31...v2.0.0-beta.32
 [2.0.0-beta.31]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.30...v2.0.0-beta.31
 [2.0.0-beta.30]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.29...v2.0.0-beta.30

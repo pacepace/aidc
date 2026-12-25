@@ -106,15 +106,14 @@ aidc_rebuild_advice() {
 aidc_printable() {
     LC_ALL=C tr -d '\000-\010\013-\037\177'
 }
-# aidc_bytes <size>: a Kubernetes-style size (512Mi, 1Gi, 2G, 1500) in bytes; returns 1 when unreadable.
+# aidc_bytes <size>: a Kubernetes-style size (512Mi, 1.5Gi, 2G, 1500) in bytes; returns 1 when unreadable.
 aidc_bytes() {
-    local n="${1%%[!0-9]*}" u="${1##*[0-9]}"
-    [ -n "$n" ] || return 1
-    case "$u" in
-        "") echo "$n" ;; Ki) echo $((n * 1024)) ;; Mi) echo $((n * 1024 ** 2)) ;; Gi) echo $((n * 1024 ** 3)) ;;
-        Ti) echo $((n * 1024 ** 4)) ;; k|K) echo $((n * 1000)) ;; M) echo $((n * 1000 ** 2)) ;;
-        G) echo $((n * 1000 ** 3)) ;; T) echo $((n * 1000 ** 4)) ;; *) return 1 ;;
-    esac
+    printf '%s' "$1" | grep -Ex '[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti|k|K|M|G|T)?' >/dev/null || return 1
+    printf '%s\n' "$1" | awk '{
+        u = $0; gsub(/[0-9.]/, "", u)
+        f[""] = 1; f["Ki"] = 1024; f["Mi"] = 1024^2; f["Gi"] = 1024^3; f["Ti"] = 1024^4
+        f["k"] = f["K"] = 1e3; f["M"] = 1e6; f["G"] = 1e9; f["T"] = 1e12
+        printf "%.0f\n", ($0 + 0) * f[u] }'
 }
 # aidc_git_print_protection: `gitctl protection` lines on stdin, for the user. Returns 1 when
 # something is missing (force pushes or deletion not blocked, merge commits not allowed).

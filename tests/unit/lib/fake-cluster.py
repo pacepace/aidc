@@ -48,12 +48,11 @@ def show(o):
     if out == "json": print(json.dumps(o))
     elif out == "name": print("x/" + o["metadata"]["name"])
     elif out.startswith("jsonpath="):
-        said = []
-        for path in re.findall(r"\{([^}]*)\}", out):
+        def value(m):
             cur = o
-            for part in re.findall(r"[^.\\]+", path): cur = cur.get(part) if isinstance(cur, dict) else None
-            said.append("" if cur is None else str(cur))
-        sys.stdout.write(" ".join(said))
+            for part in re.findall(r"[^.\\]+", m.group(1)): cur = cur.get(part) if isinstance(cur, dict) else None
+            return "" if cur is None else str(cur)
+        sys.stdout.write(re.sub(r"\{([^}]*)\}", value, out[len("jsonpath="):]))   # what is between them stays
     else: print(o["metadata"]["name"])
 def drop_volume_if_free(name):
     v = db["pv"].get(name)
@@ -65,12 +64,14 @@ def bind(claim):
     want = c["spec"].get("volumeName")
     if want:
         v = db["pv"][want]; ref = v["spec"].get("claimRef") or {}
+        # As the cluster does: a volume smaller than what is asked for is not given.
+        if int(v["spec"]["capacity"]["storage"][:-2]) < int(c["spec"]["resources"]["requests"]["storage"][:-2]): return
         if v["status"]["phase"] != "Available" and (ref.get("name") != claim or ref.get("uid")): return
     else:
         db["n"] = db.get("n", 0) + 1; want = f"pvc-new-{db['n']}"
         cls = db["storageclass"][c["spec"]["storageClassName"]]
         os.makedirs(f"{T}/vol/{want}")
-        db["pv"][want] = {"metadata": {"name": want}, "spec": {"persistentVolumeReclaimPolicy": cls["reclaimPolicy"], "capacity": {"storage": "1Gi"},
+        db["pv"][want] = {"metadata": {"name": want}, "spec": {"persistentVolumeReclaimPolicy": cls["reclaimPolicy"], "capacity": dict(c["spec"]["resources"]["requests"]),
                           "storageClassName": cls["metadata"]["name"]}, "status": {}}
         c["spec"]["volumeName"] = want
     db["n"] = db.get("n", 0) + 1
@@ -98,8 +99,10 @@ elif verb == "patch":
             assert op["path"] == "/spec/claimRef"; o["spec"]["claimRef"] = op["value"]; o["status"]["phase"] = "Available"
     elif opts.get("--type") == "strategic": o.setdefault("patches", []).append(p)
     else:
+        if kind == "pvc" and "resources" in p.get("spec", {}) and o["status"]["phase"] != "Bound": die("Forbidden: only bound claims can be resized")
         merge(o, p)
         if kind == "pv": drop_volume_if_free(names[0])
+        if kind == "pvc" and o["spec"].get("volumeName"): db["pv"][o["spec"]["volumeName"]]["spec"]["capacity"] = dict(o["spec"]["resources"]["requests"])
         if kind in ("deployment", "statefulset") and "replicas" in p.get("spec", {}): db["pod"] = {k: v for k, v in db["pod"].items() if v.get("of") != names[0]} if not o["spec"]["replicas"] else db["pod"]
     save()
 elif verb == "label":
@@ -132,5 +135,6 @@ elif verb == "create":
 elif verb == "wait":
     if os.environ.get("TERM_AT_STOP") and kind == "pod": os.killpg(os.getpgid(0), signal.SIGTERM)
     if kind == "pvc" and db["pvc"].get(names[0], {}).get("status", {}).get("phase") != "Bound": die("timed out")
-    if kind == "pv" and names[0] in db["pv"]: die("timed out")
+    if kind == "pv" and opts.get("--for") == "delete":
+        if names[0] in db["pv"]: die("timed out")
 else: die(f"fake kubectl: not known here: {args}")

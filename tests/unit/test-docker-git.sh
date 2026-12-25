@@ -495,6 +495,9 @@ assert_has "nor is a network that is not internal" "egress:    NOT ENFORCED" "$o
 printf 'git:\n  storage_warn: 1Mi\n' > "$HOME/.config/aidc/config.yaml"
 out=$(D_COPIES=2097152 run git status)
 assert_has "storage above git.storage_warn is warned about" "WARNING: over git.storage_warn (1Mi)" "$out"
+printf 'git:\n  storage_warn: 1.5Mi\n' > "$HOME/.config/aidc/config.yaml"
+out=$(D_COPIES=2097152 run git status)
+assert_has "...one with a fraction too" "WARNING: over git.storage_warn (1.5Mi)" "$out"
 : > "$HOME/.config/aidc/config.yaml"
 out=$(D_REQERR="git-requests: /var/aidc/git-requests is writable by others" run git status)
 assert_has "a request folder the watcher refuses: status gives the watcher's own reason, not 'cannot be asked'" \

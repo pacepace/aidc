@@ -276,6 +276,16 @@
     "description": "Create and start an aidc session. ~30s. Streams progress.\n\nSessions persist until killed. Name after the work (\"fix-auth-flow\").\nResume later with session_invoke on the same name.\n\nArgs:\n    name: session name (must match `^[a-z0-9][a-z0-9-]{0,30}$`)\n    profile: python|node|go|rust|multi (default: multi)\n    repo: absolute host path to mount (required on the Docker backend). On the\n        Kubernetes backend, owner/name (or its GitHub URL) of a repo already on the\n        user's disk, to start the session in; empty starts it in the user's home.\n        The session makes its own worktree in the repo.\n    workspace: optional parent dir for sibling-repo access (Docker only)\n    mcp_server: optional. With mcp_path and mcp_bearer: an MCP server on your\n        own API for the session's Claude, as session_mcp_set gives one.\n    mcp_path: that server's path on your API.\n    mcp_bearer: the token the session's Claude sends to it.\n",
     "input_schema": {
       "properties": {
+        "git_email": {
+          "default": "",
+          "description": "The email address that goes with git_name.",
+          "type": "string"
+        },
+        "git_name": {
+          "default": "",
+          "description": "Whom the session's git commits as; give git_email too. Nothing else says it: without them a session made here has no git identity and its commits fail.",
+          "type": "string"
+        },
         "mcp_bearer": {
           "default": "",
           "type": "string"

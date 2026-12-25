@@ -788,9 +788,13 @@ do_session() {
 do_forget() {
     local name="${1:-}"
     valid_name "$name" || { say "not a session name: ${name}"; return 2; }
-    local rc=0
+    local rc=0 left
     rm -rf -- "${BROKER_ACCESS:?}/${name}" || rc=$?
     state_update 'del(.own[$s])' --arg s "$name"
+    # On a cluster the folder's own entry is in a claim whose top is root's: what it held is gone, and
+    # the empty folder is not the broker's to remove. 3 says that apart from login files left behind.
+    if [ "$rc" != 0 ] && [ -d "${BROKER_ACCESS}/${name}" ] && [ ! -L "${BROKER_ACCESS}/${name}" ] \
+        && left=$(ls -A "${BROKER_ACCESS}/${name}" 2>/dev/null) && [ -z "$left" ]; then rc=3; fi
     # rm's answer is the one that counts: aidc kill falls back to a root removal when it failed.
     return "$rc"
 }

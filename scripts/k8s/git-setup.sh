@@ -51,7 +51,9 @@ k8s_images_check "$ns" "$K8S_GIT_SESSION" "$sel" gitctl || die "your git contain
 have=$(k8s_get "$ns" pvc git-home -o 'jsonpath={.spec.resources.requests.storage}') \
     || die "cannot read your git container's home in ${ns}: the cluster did not answer (${have})"
 K8S_GIT_HOME_SIZE="$K8S_GIT_HOME_DEFAULT"
-if [ -n "$have" ] && hb=$(aidc_bytes "$have") && db=$(aidc_bytes "$K8S_GIT_HOME_DEFAULT"); then
+if [ -n "$have" ] && [ "$(k8s_get "$ns" pvc git-home -o 'jsonpath={.status.phase}')" = Pending ]; then
+    K8S_GIT_HOME_SIZE="$have"   # not bound yet: the cluster resizes only one that is; a later start does
+elif [ -n "$have" ] && hb=$(aidc_bytes "$have") && db=$(aidc_bytes "$K8S_GIT_HOME_DEFAULT"); then
     if [ "$hb" -ge "$db" ]; then
         K8S_GIT_HOME_SIZE="$have"
     elif [ "$(k8s_kubectl get storageclass "$AIDC_K8S_STORAGE_CLASS" -o 'jsonpath={.allowVolumeExpansion}' 2>/dev/null)" = true ]; then

@@ -729,3 +729,7 @@ The owner, on being told what "comes later": "you should do all this work and ge
 
 - The owner's two cluster sessions may be stopped at any time: their upgrades and the storage move need no further yes.
 - The owner sets the storage passphrase once back at the machine ("i am remote so when i am back"). Don't ask again before then.
+
+## 2026-12-25: the owner's storage waits for them after a restart
+
+Asked whether a machine of theirs or the cluster should keep the key, or their storage wait for the passphrase: "I'm going to have it wait for me to bring it up". So no machine keeps it and aidc does not hold it: after a restart of the server their work there is down until `aidc storage unlock`. Don't offer `keys keep` or `keys hold` again unasked. The old unencrypted copies were deleted the same day on their word.

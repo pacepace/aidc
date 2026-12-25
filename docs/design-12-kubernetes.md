@@ -66,8 +66,8 @@ events on every pod start, so the MCP never reads a Claude's state from the one 
 session's hook writer keeps only the newest 200 events, and the MCP, whose mount is read-only,
 removes nothing (MCP-46). The
 claim is on the session class (a copy of what each home holds), made by the first `aidc create`
-or `aidc git start` that needs it and never applied over (`kubernetes.transcripts_size`, default
-10Gi); it carries no session label, so `aidc kill` keeps a session's folder, as Docker keeps its.
+or `aidc git start` that needs it and never applied over: a larger
+`kubernetes.transcripts_size` (default 10Gi) grows it at the next one; it carries no session label, so `aidc kill` keeps a session's folder, as Docker keeps its.
 
 Sessions live in their user's namespace, named `<session>-*`, not one namespace each: every
 session mounts the user's one disk, and a pod can mount only claims of its own namespace.
@@ -1839,8 +1839,8 @@ namespace (TRS-23, MCP-02/03 as amended):
   `session_create` runs `aidc create --backend kubernetes` in its pod, under its ServiceAccount:
   no repo or workspace (refused), the session starting at `/home/<user>` (the pod's home and
   working dir), the user's config from the ConfigMap, no tunnel (its config has no `ports:`),
-  no git identity bridged (the image has no git; the session's commits carry the identity set
-  in it). `tests/unit/test-k8s-rbac.sh` holds every cluster call `aidc create|list|status`
+  the git identity its caller gives (`git_name`, `git_email`: the image has no git, so there is
+  none to fall back on). `tests/unit/test-k8s-rbac.sh` holds every cluster call `aidc create|list|status`
   reach, minus their page and tunnel paths, to the MCP's Role. A cluster create may take up to
   fifteen minutes (the proxy's and the dev pod's waits), and reports its steps as progress.
   `session_mcp_set` writes into the session's Claude state by the same exec, as the session user.

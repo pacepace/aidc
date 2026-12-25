@@ -299,8 +299,9 @@ def _epoch(at: str) -> float:
 
 def _written_after(mtime: float, event: he.HookEvent) -> bool:
     """Whether the transcript was last written after `event`. Its `at` is cut to the
-    millisecond, so a write within that millisecond is not after it."""
-    return mtime >= _epoch(event.at) + 0.001
+    millisecond, so a write within that millisecond is not after it. A microsecond's slack:
+    as floats, a write at the very end of it and the next millisecond are the same number."""
+    return mtime >= _epoch(event.at) + 0.001 + 1e-6
 
 
 def turn_from_hooks(name: str, objs: list[dict], mtime: float,

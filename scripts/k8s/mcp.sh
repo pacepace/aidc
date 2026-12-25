@@ -814,7 +814,7 @@ mcp_stop() {
 }
 
 mcp_status() {
-    local state rc=0 last why used host
+    local state rc=0 last why host
     state=$(mcp_state) || rc=$?
     printf 'aidc-mcp (kubernetes, %s): %s\n' "$ns" "$state"
     [ "$rc" = 0 ] || return 0
@@ -837,17 +837,7 @@ mcp_status() {
     fi
     [ "$state" = RUNNING ] || return 0
     # The store and the access log share the claim; a full claim stops delivery, not only logging.
-    if used=$(k8s_kubectl -n "$ns" exec "deployment/${K8S_MCP_NAME}" -c mcp -- df -P "$K8S_MCP_STATE_DIR" </dev/null 2>/dev/null); then
-        used=$(printf '%s\n' "$used" | awk 'NR == 2 { sub("%", "", $5); print $5 }')
-        case "$used" in
-            ''|*[!0-9]*) ;;
-            *) if [ "$used" -ge 80 ]; then
-                   printf '  state claim: %s%% used (WARNING: a full claim stops replies; raise kubernetes.mcp_state_size)\n' "$used"
-               else
-                   printf '  state claim: %s%% used\n' "$used"
-               fi ;;
-        esac
-    fi
+    k8s_claim_use "$ns" "$K8S_MCP_NAME" mcp "$K8S_MCP_STATE_DIR" "state claim" "a full claim stops replies; raise kubernetes.mcp_state_size, then aidc mcp start"
     # What the server says of itself: its faces, the mesh face's state, failed audit publishes
     # and deliveries (its /status, read in its pod with its own token)
     local said

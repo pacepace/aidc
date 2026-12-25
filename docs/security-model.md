@@ -218,7 +218,7 @@ copies. Its network reaches public addresses only. What remains, by design or no
 - **What a session asks for is code it wrote.** A pushed branch is the session's work; gitctl
   scans commit messages, authors and the lines each commit adds for attribution (in files, by
   shape: an attribution trailer or a "Generated with" footer line, so a file may state the
-  no-attribution policy), nothing else about the code. Review the PR before merging; in `rules` mode nothing waits for you.
+  no-attribution policy), nothing else about the code. Review the PR before merging; in `rules` mode nothing waits for you, and in `own-branch` mode only merges and other branches do.
 - **The git agent is not a boundary.** Its allow list and instructions are courtesies; it can run
   gitctl itself (and reach gitcred through sudo directly), so a session that talks it into acting
   gets what gitctl's rules allow, no more: only repos you added, and "added" is a list written
@@ -241,6 +241,11 @@ copies. Its network reaches public addresses only. What remains, by design or no
 - **A session's name in a request is self-reported;** every mode decision is keyed by a token only
   that session holds: a request without its session's registered token always waits for you, so a
   session can be held to `ask` under your `rules` and gains nothing by leaving its token out.
+- **In `own-branch` mode a session's own branches reach GitHub, and get pull requests, with nobody
+  asked** (GIT-09), so whatever runs on a push there (CI, with whatever secrets it holds) runs code
+  no person has read. Merges still wait. A branch is the session's own while GitHub has it as that
+  session's push left it, or does not have it. What this does not stop: your sessions share your
+  disk, so one can be the first to push a branch another made and never pushed.
 - **Branch protection is GitHub's backstop,** except in a repo the user puts in admin merge mode
   (`git.admin_merge`, owner ruling 2026-12-17). There a merge always waits for the user and runs
   with GitHub's administrator override only on the user's own `aidc git approve` (the request

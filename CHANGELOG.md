@@ -21,7 +21,7 @@ From a 2.0 beta, `aidc update`, then `aidc rebuild` (on a cluster its admin's `a
 - **A git mode per repo, and `own-branch`.** `git.repo_modes` in the config gives a repo its own mode,
   used before yours. The new mode `own-branch`, for a repo, for you or for one session, lets a session
   push the branches it creates and open pull requests for them without your approval. A branch it did
-  not create waits for you, and so does every merge. `aidc git start` applies it.
+  not create, or that someone else has changed, waits for you, and so does every merge. `aidc git start` applies it.
 ### Fixed
 - **`aidc images prune` keeps every image of a version that still runs anywhere.** It removed the session
   images of an older version while no session ran, and that user's MCP server could then start none.

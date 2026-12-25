@@ -76,16 +76,15 @@ require_docker
 # The images any container uses, running or stopped, by id (a stopped one is started again by
 # aidc restart, and docker would refuse to remove its image anyway).
 in_use=""
+# ... and their versions, by the name each container was made from (an image rebuilt under the same
+# version leaves the one it runs with no tag, and versions can share an image): the MCP server starts
+# sessions of its own version, whose images are needed while no session runs.
+versions=" "
 for c in $(docker ps -aq); do
     in_use="${in_use} $(docker inspect --format '{{.Image}}' "$c" 2>/dev/null || true)"
+    name=$(docker inspect --format '{{.Config.Image}}' "$c" 2>/dev/null || true)
+    case "$name" in aidc/*:*) versions="${versions}${name##*:} " ;; esac
 done
-# ... and their versions: the MCP server starts sessions of its own version, whose images are
-# needed while no session runs.
-versions=" "
-while IFS='|' read -r repo tag id; do
-    case "$repo" in aidc/*) : ;; *) continue ;; esac
-    case " ${in_use} " in *" ${id} "*) versions="${versions}${tag} " ;; esac
-done < <(docker images --no-trunc --format '{{.Repository}}|{{.Tag}}|{{.ID}}')
 removed=0 kept=0 failed=0
 while IFS='|' read -r repo tag id; do
     case "$repo" in aidc/*) : ;; *) continue ;; esac

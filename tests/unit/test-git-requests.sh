@@ -40,11 +40,15 @@ d=$(dirname "$0")
 [ "${G_SLOW:-}" = "$1" ] && sleep 8
 [ "${G_FAIL:-}" = "$1" ] && { echo "${G_MSG:-gitctl: refused: no GitHub login (gitctl login)}" >&2; exit 1; }
 case "$1" in
-    push) # G_ORIGIN: a file of the branches GitHub has; without it every push is of one it has
+    push) # G_ORIGIN: a file of the branches GitHub has, "<branch> <commit>"; without it nothing is said of them
         if [ -n "${G_ORIGIN:-}" ]; then
-            if grep -Fxq -- "$3" "$G_ORIGIN"; then
-                case " $* " in *" --only-new yes "*) echo "exists $3"; echo "gitctl: refused: on origin already" >&2; exit 1 ;; esac
-            else echo "$3" >> "$G_ORIGIN"; echo "created $3"; fi
+            now=$(awk -v b="$3" '$1 == b { print $2 }' "$G_ORIGIN") want=""
+            for a in "$@"; do [ "$want" != next ] || want="$a"; [ "$a" != --expect-remote ] || want=next; done
+            if [ -n "$now" ] && [ -n "$want" ] && [ "$now" != "$want" ]; then
+                echo "exists $3"; echo "gitctl: refused: on origin already" >&2; exit 1
+            fi
+            if [ -n "$now" ]; then echo "from $now"; else echo "created $3"; fi
+            { grep -v "^$3 " "$G_ORIGIN"; echo "$3 $(git -C "$2" rev-parse "refs/heads/$3")"; } > "$G_ORIGIN.new"; mv "$G_ORIGIN.new" "$G_ORIGIN"
         fi
         echo "pushed $3 $(git -C "$2" rev-parse "refs/heads/$3")" ;;
     pr-create) cat "$6" > "$d/title.seen"; cat "$8" > "$d/body.seen"; echo "https://github.com/o/r/pull/12" ;;
@@ -995,7 +999,7 @@ assert_eq "a lock left by a killed approver on a pending request (older than 5 m
 
 echo ""
 echo "=== the own-branch mode, and a mode per repo ==="
-export G_ORIGIN="$S/bin/origin"; printf 'main\nfeat\n' > "$G_ORIGIN"
+export G_ORIGIN="$S/bin/origin"; printf 'main 1111\nfeat 2222\n' > "$G_ORIGIN"
 printf '%s\n' "$TOKD" | bash "$GR" register demo >/dev/null; printf '%s\n' "$OTHER" | bash "$GR" register other >/dev/null
 one() { # MODE ACTION [extra]: a request taken with the user's mode MODE; its state and mode
     id=$(newid); reset_calls; put "$id" "$(req "$id" "$2" "${3:-{\}}")"; OUT=$(AIDC_GIT_MODE="$1" bash "$GR" once 2>&1)
@@ -1004,23 +1008,33 @@ one() { # MODE ACTION [extra]: a request taken with the user's mode MODE; its st
 for b in mine theirs shared old; do git -C "$P" branch -q "$b" feat; done
 one own-branch push
 assert_eq "a push to a branch GitHub has, which the session did not create, waits" "pending|own-branch" "$GOT"
-assert_has "...and says why" "feat is on GitHub already and this session did not create it" "$(jq -r .message "$REQ/results/$id.json")"
+assert_has "...and says why" "feat is on GitHub already, and not as this session's own push left it" "$(jq -r .message "$REQ/results/$id.json")"
 gr approve "$id"; assert_eq "...and runs once approved" "0 done" "$RC $(state "$id")"
 one own-branch push
 assert_eq "...but approving it once does not make the branch the session's own" "pending|own-branch" "$GOT"; gr deny "$id"
 one own-branch push '{"branch":"mine"}'
 assert_eq "a push that creates the branch runs at once" "done|own-branch" "$GOT"
-assert_has "...asking gitctl to make sure it is new" "--only-new yes" "$(calls)"
+assert_has "...asking gitctl to make sure it is new" "--expect-remote none" "$(calls)"
 one own-branch push '{"branch":"mine"}'
 assert_eq "...and so does the next one to it, which GitHub has now" "done|own-branch" "$GOT"
-assert_not_has "...not held to a new branch any more" "--only-new" "$(calls)"
+assert_has "...held to the commit the session pushed last" "--expect-remote $(git -C "$P" rev-parse mine)" "$(calls)"
+printf 'main 1111\nfeat 2222\nmine 3333\n' > "$G_ORIGIN"
+one own-branch push '{"branch":"mine"}'
+assert_eq "a branch someone else pushed to, or made again under its name, is not the session's any more" "pending|own-branch" "$GOT"
+gr prompt "$id"; assert_has "...and the agent's question can say why" "mine is on GitHub already and is not as this session left it" "$OUT"
+gr approve "$id"; one own-branch push '{"branch":"mine"}'
+assert_eq "...nor after a push of it was approved" "pending|own-branch" "$GOT"; gr deny "$id"
+sed -i '/^mine /d' "$G_ORIGIN"
+one own-branch push '{"branch":"mine"}'
+assert_eq "...until GitHub has no such branch and the session makes it" "done|own-branch" "$GOT"
 one own-branch pr-create '{"branch":"mine"}'
 assert_eq "...and a pull request for it" "done|own-branch" "$GOT"
 one own-branch pr-create
 assert_eq "a pull request for another branch waits" "pending|own-branch" "$GOT"
 assert_not_has "...and is not opened" "pr-create" "$(calls)"; gr deny "$id"
 one own-branch pr-merge '{"number":"12"}'
-assert_eq "every merge waits" "pending|own-branch" "$GOT"; gr deny "$id"
+assert_eq "every merge waits" "pending|own-branch" "$GOT"
+gr prompt "$id"; assert_has "...and the agent's question can say so" "waits because every merge does" "$OUT"; gr deny "$id"
 one own-branch push "{\"branch\":\"mine\",\"session\":\"other\",\"token\":\"$OTHER\"}"
 assert_eq "another session's push to the first one's branch waits" "pending|own-branch" "$GOT"; gr deny "$id"
 one own-branch push '{"branch":"theirs","token":""}'
@@ -1029,7 +1043,7 @@ one ask push '{"branch":"old"}'; gr approve "$id"
 one own-branch push '{"branch":"old"}'
 assert_eq "a branch an approved push created is the session's own too" "done|own-branch" "$GOT"
 R0="$REQ/state/branches"
-assert_eq "whose branches they are is kept by the token, outside the sessions' reach" "o/r mine|o/r old" "$(paste -sd'|' "$R0/$(printf '%s' "$TOKD" | sha256sum | cut -d' ' -f1)")"
+assert_eq "whose branches they are is kept by the token, outside the sessions' reach" "o/r mine $(git -C "$P" rev-parse mine)|o/r old $(git -C "$P" rev-parse old)" "$(paste -sd'|' "$R0/$(printf '%s' "$TOKD" | sha256sum | cut -d' ' -f1)")"
 export AIDC_GIT_REPO_MODES="x/y:rules O/R:own-branch"
 one ask push '{"branch":"shared"}'
 assert_eq "a repo's own mode is used before the user's, whatever the case of its name" "done|own-branch" "$GOT"

@@ -102,10 +102,11 @@ run_fetch() {
 # unbundled there, and only its refs/heads/<branch> is used. What a push carries is decided
 # from what origin says it has (ls-remote). Each commit is read whole (cat-file), on its own:
 # author, committer, any other header and the message.
-# With only-new it pushes nothing when origin has the branch, and says "exists <branch>".
+# With a third argument (none, or a commit) it pushes nothing, and says "exists <branch>", when
+# origin has the branch at any other commit than that one.
 run_push() {
-    local only_new=""
-    if [ $# = 3 ] && [ "$3" = only-new ]; then only_new=1; set -- "$1" "$2"; fi
+    local expected=""
+    if [ $# = 3 ] && [[ "$3" =~ ^(none|[0-9a-f]{40}|[0-9a-f]{64})$ ]]; then expected="$3"; set -- "$1" "$2"; fi
     nargs $# 2; no_options "$@"
     local slug="$1" branch="$2" b local_sha heads remote_sha sha ref nots=() raw ids listed lease=()
     gitctl_slug_ok "$slug" || die "$GITCTL_REASON"
@@ -148,9 +149,9 @@ run_push() {
         [ "$ref" = "refs/heads/${branch}" ] && remote_sha="$sha"
         g cat-file -e "${sha}^{commit}" 2>/dev/null && nots+=("^${sha}")
     done <<<"$heads"
-    if [ -n "$only_new" ] && [ -n "$remote_sha" ]; then
+    if [ -n "$expected" ] && [ -n "$remote_sha" ] && [ "$remote_sha" != "$expected" ]; then
         echo "exists ${branch}"
-        die "${branch} is on origin already: nothing pushed"
+        die "${branch} is on origin already, not as this session left it: nothing pushed"
     fi
     # A new branch is pushed only while origin still has none of that name (made meanwhile, it is
     # someone else's).
@@ -182,8 +183,8 @@ run_push() {
         die "the push of ${branch} failed"
     fi
     action push "$slug" "$branch" "$local_sha" ok
-    # Whose branch it is follows from who created it (git-requests, the own-branch mode).
-    [ -n "$remote_sha" ] || echo "created ${branch}"
+    # Whose branch it is follows from who created it, and what it was before (git-requests, the own-branch mode).
+    if [ -n "$remote_sha" ]; then echo "from ${remote_sha}"; else echo "created ${branch}"; fi
     # The one line a caller reads back (a session's request result, which sets its upstream).
     echo "pushed ${branch} ${local_sha}"
 }

@@ -45,13 +45,15 @@
 # Modes (the settings' mode: the user's git.mode, or in a cluster the 2.0 betas' kubernetes.git_mode): "ask"
 # (default) holds a request that changes GitHub until the user approves it (`aidc git
 # approve`); "rules" runs it at once by gitctl's rules, the check done here, out of the agent's
-# reach, except a merge in a repo in admin merge mode, which waits for the user in both. "own-branch" runs a session's push, or push and pull request,
+# reach, except a merge in a repo in admin merge mode, which waits for the user in every mode. "own-branch" runs a session's push, or push and pull request,
 # at once when the branch is the session's own, and holds everything else as ask does. A branch is
-# a session's own when that session's push created it on GitHub (approved or not), or when GitHub
-# has no branch of that name yet: gitctl makes sure of that as it pushes (--only-new), and a push
-# that finds one waits for the user after all. What is on the disk says nothing here: every
+# a session's own when that session's push created it on GitHub (approved or not) and it is still
+# at the commit the session pushed last, or when GitHub has no branch of that name: gitctl makes
+# sure of that as it pushes (--expect-remote), and otherwise the push waits for the user after all.
+# So a name deleted and used again by someone else, or a branch someone else pushed to, is no
+# longer the session's. What is on the disk says nothing here: every
 # session of a user can write every branch of a working copy. Kept as lines "<owner/name>
-# <branch>" in state/branches/<the token's SHA-256>, so it goes with the session. Reading a pull request runs at once in both. So does every issue call (action api,
+# <branch> <commit>" in state/branches/<the token's SHA-256>, so it goes with the session. Reading a pull request runs at once in every mode. So does every issue call (action api,
 # GIT-07: gh api and gh issue, through gitctl api's table of issue endpoints), read or write,
 # once the holder's checks pass: issue writes never wait for approval (owner ruling 2026-11-26,
 # Q-G1).
@@ -355,20 +357,37 @@ mode_for() {
     read -r m _ < "${MODES_DIR}/${1}" || { printf ask; return; }
     case "$m" in rules|own-branch|ask) printf '%s' "$m" ;; default) repo_mode "$3" ;; *) printf ask ;; esac
 }
-# The branches a session's pushes created on GitHub (the own-branch mode).
+# The branches a session's pushes created on GitHub, each with the commit it pushed last (the
+# own-branch mode): lines "<owner/name> <branch> <commit>" (no branch name has a space).
 BRANCHES_DIR=state/branches
-owns_branch() { # OWNER SLUG BRANCH
-    [ -n "$1" ] && [ -f "${BRANCHES_DIR}/${1}" ] && grep -Fx -- "${2,,} ${3}" "${BRANCHES_DIR}/${1}" >/dev/null
+branch_sha() { # OWNER SLUG BRANCH: that commit, or none
+    local s=""
+    [ -z "$1" ] || s=$(awk -v r="${2,,}" -v b="$3" '$1 == r && $2 == b { print $3; exit }' "${BRANCHES_DIR}/${1}" 2>/dev/null)
+    printf '%s' "${s:-none}"
 }
-record_branch() { # SESSION OWNER SLUG BRANCH: one owner at a time, and only while the session is there
-    local f h=""
-    { [ -n "$2" ] && [ -f "${MODES_DIR}/${1}" ] && read -r _ h < "${MODES_DIR}/${1}" && [ "$h" = "$2" ]; } || return 0
+# record_push SESSION OWNER SLUG BRANCH SHA OUT: after every push, whoever approved it. The branch
+# is the session's when this push created it, or found it as the session had left it (gitctl's
+# "created" and "from" lines in OUT); else it is nobody's. Every older record of it goes. One at a
+# time: the watcher and an approval are two processes, and one's half-written file taken for the
+# other's would give a session another's branches. Without the lock nothing is recorded.
+record_push() {
     mkdir -p -- "$BRANCHES_DIR" || return 1
+    ( flock -w 30 9 || exit 1; record_push_locked "$@" ) 9> state/branches.lock
+}
+record_push_locked() {
+    local f h="" had was
+    had=$(branch_sha "$2" "$3" "$4")
     for f in "$BRANCHES_DIR"/*; do
-        { [ -f "$f" ] && grep -Fx -- "${3,,} ${4}" "$f" >/dev/null; } || continue
-        { grep -Fxv -- "${3,,} ${4}" "$f" || true; } > "${BRANCHES_DIR}/.tmp" && mv -f -- "${BRANCHES_DIR}/.tmp" "$f"
+        [ -f "$f" ] || continue
+        awk -v r="${3,,}" -v b="$4" '!($1 == r && $2 == b)' "$f" > "${BRANCHES_DIR}/.tmp" \
+            && mv -f -- "${BRANCHES_DIR}/.tmp" "$f" || return 1
     done
-    printf '%s %s\n' "${3,,}" "$4" >> "${BRANCHES_DIR}/${2}"
+    was=$(printf '%s\n' "$6" | awk '$1 == "from" { print $2; exit }')
+    printf '%s\n' "$6" | grep -Fx -- "created ${4}" >/dev/null \
+        || { [ "$had" != none ] && [ "$was" = "$had" ]; } || return 0
+    # Only while the session is there: a request can be approved after it is gone.
+    { [ -n "$2" ] && [ -f "${MODES_DIR}/${1}" ] && read -r _ h < "${MODES_DIR}/${1}" && [ "$h" = "$2" ]; } || return 0
+    printf '%s %s %s\n' "${3,,}" "$4" "$5" >> "${BRANCHES_DIR}/${2}"
 }
 # prune_branches: the records of tokens no session has any more go.
 prune_branches() {
@@ -589,13 +608,12 @@ take_lock() {
     rmdir -- "work/${1}.lock" 2>/dev/null; mkdir -- "work/${1}.lock" 2>/dev/null
 }
 
-# An unapproved push, set by take: only of a branch GitHub does not have (the own-branch mode).
-ONLY_NEW=0
-# run ID WANT: run the request when its state is WANT ("pending" for an approval, "" for the
-# watcher's new one), read under its lock. Returns 2, running nothing, when another approver
+# run ID WANT [own]: run the request when its state is WANT ("pending" for an approval, "" for the
+# watcher's new one), read under its lock. With own (a push nobody approved, in own-branch mode) a
+# branch that is not the session's own leaves it waiting for the user. Returns 2, running nothing, when another approver
 # moved it first (denied, or already run).
 run() {
-    local id="$1" want="${2-pending}" out rc note expect now_state
+    local id="$1" want="${2-pending}" own="${3:-}" out rc note expect now_state
     test_hook BEFORE_LOCK "$id"
     take_lock "$id" || { echo "request ${id} is already running, or being decided" >&2; return 2; }
     now_state=$(result_state "$id")
@@ -644,17 +662,16 @@ run() {
                     result "$id" failed "$R_OUTPUT"; rmdir -- "work/${id}.lock" 2>/dev/null || true; return 1
                 fi
             fi
-            local new=()
-            [ "$ONLY_NEW" = 0 ] || new=(--only-new yes)
-            out=$("$GITCTL" push "$Q_repo" "$Q_branch" "${expect[@]}" --expect-commit "$Q_sha" ${new[@]+"${new[@]}"} "${ASK[@]}" 2>&1 </dev/null) || rc=$?
-            if [ "$ONLY_NEW" = 1 ] && [ "$rc" != 0 ] && printf '%s\n' "$out" | grep -Fx -- "exists ${Q_branch}" >/dev/null; then
-                result "$id" pending "waiting for the user's approval (aidc git requests): ${Q_branch} is on GitHub already and this session did not create it"
+            local remote=()
+            [ -z "$own" ] || remote=(--expect-remote "$(branch_sha "$Q_owner" "$Q_slug" "$Q_branch")")
+            out=$("$GITCTL" push "$Q_repo" "$Q_branch" "${expect[@]}" --expect-commit "$Q_sha" ${remote[@]+"${remote[@]}"} "${ASK[@]}" 2>&1 </dev/null) || rc=$?
+            if [ -n "$own" ] && [ "$rc" != 0 ] && printf '%s\n' "$out" | grep -Fx -- "exists ${Q_branch}" >/dev/null; then
+                result "$id" pending "waiting for the user's approval (aidc git requests): ${Q_branch} is on GitHub already, and not as this session's own push left it"
                 log "${id} waits for the user (${Q_action} ${Q_slug} ${Q_branch}: not the session's own branch)"
                 rmdir -- "work/${id}.lock" 2>/dev/null || true; return 0
             fi
-            if [ "$rc" = 0 ] && printf '%s\n' "$out" | grep -Fx -- "created ${Q_branch}" >/dev/null; then
-                record_branch "$Q_session" "$Q_owner" "$Q_slug" "$Q_branch" || log "${id}: could not record whose branch ${Q_branch} is"
-            fi
+            [ "$rc" != 0 ] || record_push "$Q_session" "$Q_owner" "$Q_slug" "$Q_branch" "$Q_sha" "$out" \
+                || log "${id}: could not record whose branch ${Q_branch} is"
             R_OUTPUT=$(printf '%s' "$out" | printable)
             if [ "$rc" = 0 ]; then
                 R_BRANCH="$Q_branch"
@@ -798,9 +815,7 @@ take() {
                 log "${id} waits for the user (admin merge ${Q_slug} #${Q_number})"
            elif [ "$Q_mode" = rules ]; then run "$id" ""
            elif [ "$Q_mode" = own-branch ] && [ "$Q_action" != pr-merge ]; then
-                owns_branch "$Q_owner" "$Q_slug" "$Q_branch" || ONLY_NEW=1
-                run "$id" "" || true
-                ONLY_NEW=0
+                run "$id" "" own
            else result "$id" pending "waiting for the user's approval (aidc git requests)"
                 log "${id} waits for the user (${Q_action} ${Q_slug} ${Q_branch:-#$Q_number})"; fi ;;
     esac
@@ -1017,6 +1032,9 @@ case "$cmd" in
         protect_line="run gitctl protection on its working copy now"
         [ -z "$Q_repo" ] || protect_line="run  gitctl protection ${Q_repo}  now"
         mode_line="Mode: ask, so the user decides."
+        if [ "$Q_mode" = own-branch ]; then
+            mode_line="Mode: own-branch. A session's own branches go without asking; this waits because $([ "$Q_action" = pr-merge ] && printf 'every merge does' || printf '%s is on GitHub already and is not as this session left it (someone else made it or pushed to it)' "$Q_branch"), so the user decides. Say so in your question."
+        fi
         if [ "$Q_action" = pr-merge ] && admin_merge "$Q_slug"; then
             mode_line="Admin merge: ${Q_slug} is in the user's admin merge mode, so only the user approves this merge, with aidc git approve on their own machine (an orchestrator's Approve is refused), and it then runs past the branch's protection. Say so in your question."
         elif orchestrator_off; then

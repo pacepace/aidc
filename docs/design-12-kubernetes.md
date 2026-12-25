@@ -269,8 +269,9 @@ line with real gh must keep `-C`: the git agent's procedures (`gh -C <working co
 as the request holder `gitreq`, below) moves each request out by rename,
 refuses anything but a plain file, checks every field (known fields only, a working copy on the
 disk with a GitHub origin, branch names, no protected branch, title and body without
-attribution or control characters), and then, by `kubernetes.git_mode`: rules runs it through
-gitctl at once; ask holds it as pending for `aidc git approve|deny` (reads run at once in both). A request
+attribution or control characters), and then, by the git mode: rules runs it through
+gitctl at once; ask holds it as pending for `aidc git approve|deny`; own-branch does one or the
+other ("A mode per repo", below); reads run at once in every mode. A request
 records the GitHub repo its working copy named when taken and, for a push, the branch's commit,
 for a merge the pull request's head commit as GitHub had it then; the user is shown them, and the
 run refuses (nothing done) if any has since changed: gitctl is given them (`--expect-repo`,
@@ -492,12 +493,12 @@ ways): each session gets a random token at `aidc create` (`AIDC_GIT_TOKEN` in it
 container; sessions reach no API server, no other pod and no other container, so only it can
 read it), which its gh stand-in sends with each request. Every mode decision is keyed on that
 token. The git container keeps, per session, the token's SHA-256 and the session's own mode
-(`default`, `rules` or `ask`): `aidc create` registers a new session (`git-requests register`,
+(`default`, `rules`, `own-branch` or `ask`): `aidc create` registers a new session (`git-requests register`,
 the token on stdin), `aidc git start` registers every session there is and prunes the records of
 sessions that are gone (`sync`), `aidc kill` forgets the session (`forget`), and `aidc git mode
-<session> <rules|ask|default>` (from the user's machine, which reads the token from the
+<session> <rules|own-branch|ask|default>` (from the user's machine, which reads the token from the
 StatefulSet or the container) sets its own. A request carrying its session's recorded token runs
-by that session's own mode, or the user's when it has none; any other request (no token,
+by that session's own mode, or the repo's or the user's when it has none; any other request (no token,
 another token, a session with no record) waits for the user. So one session can be given rules
 while the user's mode is ask, and held to ask while it is rules: leaving its token out gains a
 held session nothing. A session made again under an old name has a new token and starts at the
@@ -511,12 +512,14 @@ rules has them in every repo.
 own-branch rests on who created the branch on GitHub, not on what the disk says: every session of
 a user writes the same working copies, so a branch's name, its worktree or its commits prove
 nothing about who made it. The request holder keeps, by the hash of the session's token, the
-branches that session's pushes created (`state/branches/<hash>`), approved pushes too. A push of
-one of those runs. Any other is tried with `gitctl push --only-new`: gitrun reads what GitHub has,
-pushes only a branch it lacks, with a lease that fails when one is made meanwhile, and otherwise
-says `exists` and the request waits for the user. So a session can publish another's branch that
-was never pushed, and it is then the first one's; it can never change a branch someone else
-published. The record goes with the session: one made again under the same name owns nothing.
+branches that session's pushes created, each with the commit it pushed last
+(`state/branches/<hash>`), approved pushes too. An unapproved push names that commit, or none
+(`gitctl push --expect-remote`): gitrun reads what GitHub has, and pushes only when the branch is
+there as that commit or not at all, a new one with a lease that fails when somebody makes it
+meanwhile. Otherwise it says `exists` and the request waits for the user. So a branch someone else
+pushed to, or made again under a deleted one's name, is no longer the session's, and approving one
+push of it does not change that. A session can publish another's branch that was never pushed, and
+it is then the first one's. The record goes with the session: one made again under the same name owns nothing.
 
 ### The git container on Docker
 

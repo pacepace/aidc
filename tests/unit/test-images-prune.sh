@@ -34,7 +34,10 @@ printf '%s\n' "$*" >> "$D_LOG"
 case "$1" in
     info) exit 0 ;;
     ps) printf 'cid1\ncid2\n' ;;
-    inspect) case "$*" in *cid2*) echo sha256:labinuse ;; *) echo sha256:inuse ;; esac ;;
+    inspect)
+        # cid1 runs v1.9.9; cid2 a build of v1.9.8 whose image a rebuild has left with no tag.
+        case "$*" in *Config.Image*cid2*) echo aidc/dev:v1.9.8; exit 0 ;; *Config.Image*) echo aidc/dev-base:v1.9.9; exit 0 ;; esac
+        case "$*" in *cid2*) echo sha256:labinuse ;; *) echo sha256:inuse ;; esac ;;
     images)
         case "$*" in
             *"label=org.aidc.image"*)
@@ -46,6 +49,7 @@ case "$1" in
             *)
                 printf '%s\n' "aidc/mcp|${V}|sha256:cur" "aidc/mcp|v1.9.10|sha256:old" \
                     "aidc/dev-base|v1.9.9|sha256:inuse" "aidc/squid|<none>|sha256:dang" "aidc/proxy|v1.9.9|sha256:sib" \
+                    "aidc/proxy|v1.9.8|sha256:sib8" "aidc/dev-base|v1.9.7|sha256:inuse" "aidc/proxy|v1.9.7|sha256:sib7" \
                     "other/thing|v1|sha256:x" "aidc/broker|v1.9.10|sha256:stuck" "aidc/gitctl|v9.0.0|sha256:new" \
                     "<none>|<none>|sha256:unlabelled" "<none>|<none>|sha256:labdang0000000000aa" ;;
         esac ;;
@@ -101,6 +105,8 @@ check "dry run: an old version's image would go" has "remove  aidc/mcp:v1.9.10" 
 check "...this version's stays" hasnt "aidc/mcp:${V}" "$out"
 check "...one a container uses is kept, saying why" has "keep    aidc/dev-base:v1.9.9 (a container uses it)" "$out"
 check "...and the other images of that version, which what runs starts containers of" has "keep    aidc/proxy:v1.9.9 (a container runs another part of v1.9.9)" "$out"
+check "...also when a rebuild left the image it runs with no tag" has "keep    aidc/proxy:v1.9.8 (a container runs another part of v1.9.8)" "$out"
+check "...but not those of an older version that only shares an image with it" has "remove  aidc/proxy:v1.9.7" "$out"
 check "...an untagged aidc/ image without aidc's label (built before it) is not touched" hasnt "squid" "$out"
 check "...nor anything not aidc's" hasnt "other/thing" "$out"
 check "...a newer version's is kept, saying why" has "keep    aidc/gitctl:v9.0.0 (newer than this aidc" "$out"
@@ -112,7 +118,7 @@ check "...one with an aidc/ name and no tag too" has "remove  <none> labrepo0000
 check "...one a container uses is kept, saying why" has "keep    <none> labinuse (untagged; a container uses it)" "$out"
 check "...an id that still has a tag is not an untagged image" hasnt "<none> cur" "$out"
 check "...an untagged image with no aidc label (built before it, or not aidc's) is not touched" hasnt "unlabelled" "$out"
-check "...counted with the others" has "would remove 5 image(s); keeping ${V} and 4 other(s)" "$out"
+check "...counted with the others" has "would remove 6 image(s); keeping ${V} and 6 other(s)" "$out"
 check "...asking docker for aidc's label" has "images --no-trunc --filter label=org.aidc.image" "$(cat "$D_LOG")"
 out=$(run images prune)
 check "an untagged image aidc built is removed by its id" has "rmi sha256:labdang0000000000aa" "$(cat "$D_LOG")"
@@ -121,7 +127,7 @@ check "...not one a container uses" hasnt "rmi sha256:labinuse" "$(cat "$D_LOG")
 check "...not an id with a tag" hasnt "rmi sha256:cur" "$(cat "$D_LOG")"
 check "...not one without aidc's label" hasnt "rmi sha256:unlabelled" "$(cat "$D_LOG")"
 check "...one docker refuses is reported" has "failed  <none> labstuck0000 (docker rmi refused it)" "$out"
-check "...counted" has "removed 3 image(s); kept ${V} and 4 other(s)" "$out"
+check "...counted" has "removed 4 image(s); kept ${V} and 6 other(s)" "$out"
 check "...and the failures with the others" has "2 image(s) could not be removed" "$out"
 check "an old version's image is removed by its tag" has "rmi aidc/mcp:v1.9.10" "$(cat "$D_LOG")"
 check "...not this version's" hasnt "rmi aidc/mcp:${V}" "$(cat "$D_LOG")"

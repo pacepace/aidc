@@ -507,7 +507,7 @@ agent_push() {
         [ "$b" = "$EXPECT_SHA" ] \
             || die "${branch} moved since it was approved (approved ${EXPECT_SHA:0:12}, now ${b:0:12}): nothing pushed; ask again"
     fi
-    if [ -n "$ONLY_NEW" ]; then as_run push "$SLUG" "$branch" only-new < "$BUNDLE"
+    if [ -n "$EXPECT_REMOTE" ]; then as_run push "$SLUG" "$branch" "$EXPECT_REMOTE" < "$BUNDLE"
     else as_run push "$SLUG" "$branch" < "$BUNDLE"; fi
 }
 
@@ -626,7 +626,7 @@ agent_side() {
 # --expect-repo <owner/name> [--expect-commit <sha>], at the end of a verb on a working copy:
 # what the caller (the request watcher) recorded and the user approved. Taken off here, checked
 # against what the verb reads (agent_slug, agent_push); never passed on.
-EXPECT_SLUG="" EXPECT_SHA="" EXPECT_HEAD="" ADMIN_MERGE_ASKED="" ONLY_NEW=""
+EXPECT_SLUG="" EXPECT_SHA="" EXPECT_HEAD="" ADMIN_MERGE_ASKED="" EXPECT_REMOTE=""
 expect_args() {
     ARGS=("$@")
     while [ ${#ARGS[@]} -ge 2 ]; do
@@ -642,10 +642,10 @@ expect_args() {
             # administrator override.
             --admin-merge) [ -z "$ADMIN_MERGE_ASKED" ] || die "--admin-merge given twice"
                 [ "${ARGS[-1]}" = yes ] || die "--admin-merge takes yes"; ADMIN_MERGE_ASKED=yes ;;
-            # --only-new yes: the request holder's, for a push nobody approved of a branch the
-            # session did not create: nothing is pushed when GitHub has the branch already.
-            --only-new) [ -z "$ONLY_NEW" ] || die "--only-new given twice"
-                [ "${ARGS[-1]}" = yes ] || die "--only-new takes yes"; ONLY_NEW=yes ;;
+            # --expect-remote <none|sha>: the request holder's, for a push nobody approved: GitHub's
+            # branch is not there, or still at the commit the session pushed last.
+            --expect-remote) [ -z "$EXPECT_REMOTE" ] || die "--expect-remote given twice"; EXPECT_REMOTE="${ARGS[-1]}"
+                [[ "$EXPECT_REMOTE" =~ ^(none|[0-9a-f]{40}|[0-9a-f]{64})$ ]] || die "${EXPECT_REMOTE}: not none or a full commit id" ;;
             *) break ;;
         esac
         unset 'ARGS[-1]'; unset 'ARGS[-1]'
@@ -657,7 +657,7 @@ expect_args() {
         esac
     fi
     [ -z "$EXPECT_SHA" ] || [ "$verb" = push ] || die "only push takes --expect-commit"
-    [ -z "$ONLY_NEW" ] || [ "$verb" = push ] || die "only push takes --only-new"
+    [ -z "$EXPECT_REMOTE" ] || [ "$verb" = push ] || die "only push takes --expect-remote"
     [ -z "$EXPECT_HEAD" ] || [ "$verb" = pr-merge ] || die "only pr-merge takes --expect-head"
     [ -z "$ADMIN_MERGE_ASKED" ] || [ "$verb" = pr-merge ] || die "only pr-merge takes --admin-merge"
     [ -z "$ADMIN_MERGE_ASKED" ] || [ -n "$EXPECT_HEAD" ] || die "--admin-merge needs --expect-head (the head the user approved)"

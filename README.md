@@ -482,18 +482,52 @@ aidc claude-token clear       # removes it; new sessions log in inside instead
 
 Trade-offs: running `claude setup-token` invalidates the host's current login once (`/login` on the host afterwards); the token is **inference-only**, so **Remote Control does not work** in sessions that use it, and `/login` inside such a session is ignored while the token is set; rotate yearly by re-running setup. Billing stays on your subscription. Existing sessions keep whatever they were created with; `aidc kill` + `aidc create` moves one onto the other path.
 
-**3. Your Claude accounts, logged in once (the account broker).** The same broker as on Kubernetes, in a container of its own on this machine:
+**3. Your Claude accounts, logged in once.** Log in once and every new session starts logged in. Add a second account and sessions move to it when the first runs low.
 
 ```bash
-aidc claude account add work       # starts the broker (first time), then Claude's own login in it
-aidc claude account add personal   # more accounts are used in turn
-aidc claude account list           # order, threshold, usage (with its source and age), expiry
-aidc claude account use personal   # switch every broker session now
-aidc claude account use work api   # switch one session (api) alone; it keeps work while the others move
-aidc claude broker start|stop|status|logs
+aidc claude account add work       # Claude's own login; starts the account broker the first time
+aidc claude account add personal   # as many as you like
+aidc claude account list           # each account's usage, limits and state
 ```
 
-The broker (`aidc-claude-broker`) keeps each account's login, refresh token included, on a volume only it mounts (`aidc-claude-accounts`), renews each access token by running Claude Code itself before it expires, and writes the active account's credentials, **without the refresh token**, into every broker session's Claude config dir. A session made while it runs starts logged in, with no `/login`: its Claude config dir is its own folder of the `aidc-claude-config` volume (mounted at `/home/vscode/.claude` over dev-home's), and it gets no long-lived token (that would override the broker's). Its memory, shared project history and transcript mirror are as for any session, and its audit sidecar reads the same folder, read-only, so its conversations reach the audit trail's `claude-transcript/`. Accounts are switched as each one's weekly usage reaches its threshold (`claude_accounts`, `claude_account_switch`, under Config), or with `account use`; a running session takes the new account on its next message and keeps its conversation. It stays a broker session across `aidc restart` and `aidc upgrade`; `aidc kill` removes its folder. Sessions made before the broker, or while it is stopped, keep way 1 or 2. The git agent moves to the broker at its next `aidc git start`. The broker's image (`aidc/broker`) is built the first time; `aidc rebuild` rebuilds it from then on. Your own `~/.claude` is never written. The broker's network is on a fixed subnet, `172.29.254.0/24` unless `claude_broker_subnet` (under Config) says otherwise, never a range Docker picks, which can cover your LAN. Broker sessions need Docker Engine 26 or later (a session's folder is a volume subpath); on an older engine sessions keep way 1 or 2, and `aidc create` says so.
+The account broker is a small container of your own that holds the logins and keeps them fresh. Sessions never get the long-lived part of a login, and your own `~/.claude` is never written.
+
+- **Which sessions use it:** those made while it runs, for as long as they live. Sessions made before it, or while it is stopped, keep way 1 or 2.
+- **The git agent** moves to it at the next `aidc git start`.
+- **It needs Docker Engine 26 or later.** On an older one, sessions keep way 1 or 2, and `aidc create` says so.
+- **Its network** is `172.29.254.0/24`. If that is taken where you are, set `claude_broker_subnet` (see "Config").
+- **To run it yourself:** `aidc claude broker start|stop|status|logs`.
+
+### Several Claude accounts
+
+Sessions move from one Claude account to the next as each runs low, and keep their conversation. The same on Docker and on a cluster. After a move Claude rereads the conversation once, and says so: that answer is slower and uses more.
+
+```yaml
+# ~/.config/aidc/config.yaml, then: aidc claude broker start
+claude_accounts:                                   # used in this order, then round again
+  - {name: work, switch_at: 90}                    # move on at 90% of its week (the default)
+  - {name: personal, switch_at: 70, stop_at: 80}   # and never use more than 80% of this one
+```
+
+**Keep part of an account for yourself with `stop_at`.** It is a hard limit: sessions leave the account there. When no other account has room, they pause:
+
+- A paused session waits where it is and says why. It goes on by itself when a week resets or an account has room.
+- Nothing typed is lost. Esc gives you your prompt back.
+- A one-off question from an orchestrator (`session_invoke`) is refused with the reason. Ordinary prompts wait their turn.
+- To go on sooner, raise `stop_at` and run `aidc claude broker start`, or add an account.
+
+Two things to know. An account can end slightly over its limit, because the request that crosses it is finished. And usage is read from sessions as they talk to you, so one-off questions alone are only counted at the session's next ordinary turn.
+
+Sessions made before 2.0.0-beta.38 change accounts but do not pause: run `aidc upgrade --all` once.
+
+**Switch by hand:**
+
+```bash
+aidc claude account use personal   # every session, now
+aidc claude account use work api   # only the session api; it stays there while the others move
+```
+
+A session you moved by itself moves on only at that account's limit: its `stop_at`, or 100%. With `claude_account_switch: wait`, sessions wait for you to switch them, and pause at a hard limit until you do.
 
 ### New package versions wait 14 days
 
@@ -993,13 +1027,13 @@ with `aidc git approve|deny`.
 | `aidc kill <name>` | Tear down. Audit dir preserved. Overlay volumes (container-only paths) removed. |
 | `aidc audit list` / `aidc audit trim [--older-than <age>] [<name>...] [--yes] [--dry-run]` | List kept audit trails (both backends), or remove old or named ones; never a running session's (see "Kept audit trails"). |
 | `aidc clean-env <name>\|--project <path>` | Remove stray container-only-path overlay volumes after a botched session. On Kubernetes (`--backend kubernetes`, or `backend: kubernetes`): what a session that is no longer running left in the cluster, except its audit claim. |
-| `aidc claude account add\|remove\|list\|use`, `aidc claude broker start\|stop\|status\|logs` | Your Claude accounts, logged in once in the account broker and used by every session made while it runs, switched as their weekly usage runs out. Docker by default; `--backend kubernetes` for a cluster's. See "Claude auth" above. |
+| `aidc claude account add\|remove\|list\|use`, `aidc claude broker start\|stop\|status\|logs` | Your Claude accounts, logged in once in the account broker and used by every session made while it runs, switched as their weekly usage runs out, with a hard limit for each if you want one. Docker by default; `--backend kubernetes` for a cluster's. See "Several Claude accounts" above. |
 | `aidc claude-token <verb>` | Manage a long-lived OAuth token that new sessions use instead of logging in (`setup\|show\|clear`). Inference-only: Remote Control needs an in-session `/login` instead. See "Claude auth" above. |
 | `aidc config [global\|<name>]` | Show / edit config. `<name>`: the session's frozen config snapshot, on Docker or in the cluster (where the session lives). |
 | `aidc mcp <verb>` | Control-plane lifecycle (see "Driving from another machine" above). |
 | `aidc k8s {check\|setup\|build\|teardown}` | Check the cluster in the `kubernetes:` config, make its registry, build aidc's images in it, and remove what setup made once no user remains (see "Kubernetes backend"). |
 | `aidc user use [<name>\|--own]`, `--user <name>` on any command | Kubernetes backend: work as another aidc user, from now on or for one command (see "Working as another user"). |
-| `aidc user {add\|creds\|move\|remove} <name>` | Kubernetes backend: make a user's namespace, disk and own credentials (a kubeconfig), renew or revoke the kubeconfig, move what they have onto encrypted storage, remove the user and everything made for them (see "Admins and users"). |
+| `aidc user {add\|creds\|move\|remove} <name>` | Kubernetes backend: make a user's namespace, disk and own credentials (a kubeconfig), renew or revoke the kubeconfig, give each person who shares the user a login of their own (`creds <name> --for <person>`), move what they have onto encrypted storage, remove the user and everything made for them (see "Admins and users"). |
 | `aidc git {start\|stop\|login\|logout\|attach\|status\|push\|pr\|merge\|tidy\|protect\|requests\|approve\|deny\|mode}` | Your git container (Docker or Kubernetes), which holds your GitHub login and pushes, opens and merges PRs for you and your sessions (see "The git container"). |
 | `aidc repo {add\|list\|remove}` | The repos your git container works on: your own working copies on Docker, clones on your disk in a cluster. |
 | `aidc storage check [<repo>]` | Whether each place that holds a repo's content is on an encrypted disk, here and on your cluster (see "Encrypted storage" above). Changes nothing. |
@@ -1133,30 +1167,15 @@ why. On a cluster:
   left behind (a create or kill that stopped half way), keeping its audit claim.
 - A tainted session is frozen by your MCP server in the cluster (its way out cut, see "Taint"
   below), or reported as pending while the server is not running.
-- **Claude logins, once for every session.** `aidc claude account add <name>` starts your Claude
-  account broker in your namespace (first time) and runs Claude's own login inside it: open the
-  link it prints, sign in, paste the code back. The broker keeps each account's login (its
-  refresh token included) on a claim only its pod mounts, renews each access token by running
-  Claude Code there when it nears expiry, and writes the active account's credentials, without
-  the refresh token, into every session's Claude config dir; a new session starts logged in,
-  with no `/login`. `aidc claude account list` shows each account's state (a failing renewal
-  included), `account use <name>` switches every session at once, `account use <name> <session>`
-  one session alone (it keeps that account while the others move, until you switch it again, by
-  name or with every session; at that account's limit, 100%, it moves to the next in the order),
-  `account remove <name>`
-  logs one out. Add more accounts and they are used in turn as each one's weekly usage reaches
-  its threshold (`claude_accounts` and `claude_account_switch`, under Config); a session keeps
-  its conversation across a switch. Each session's Claude config dir is its own folder of your
-  `claude-config` claim, and its conversations and memory (`projects/`) are your disk's
-  `.claude/projects`, shared by all your sessions, so a repo has one history.
-  `account list` gives each usage number's source (the status line, or a session hitting the
-  limit, which counts as the account's own) and age. The same broker runs on Docker (see "Claude
-  auth" above). **Until you add an account** there are two ways, as on Docker: log in inside the session
-  (`aidc attach <name>`, then `/login`), or store a one-year inference token once with `aidc
-  claude-token setup` (it runs `claude setup-token` on this machine); every session created
-  after that, with no broker running, gets it as `CLAUDE_CODE_OAUTH_TOKEN` from a Secret of its
-  own (inference only: no Remote Control). Once a broker runs, new sessions use the broker
-  instead.
+- **Claude logins, once for every session.** `aidc claude account add <name>` logs an account in, and
+  every new session starts logged in. Open the link it prints, sign in, paste the code back. Your account
+  broker holds the logins, in a pod only you have, and sessions never get the long-lived part of one. Add
+  more accounts and sessions move between them as each runs low, or pause at a limit you set: see
+  "Several Claude accounts" above. Your sessions share one conversation history and memory per repo.
+  **Until you add an account** there are two ways, as on Docker: log in inside the session
+  (`aidc attach <name>`, then `/login`), or store a one-year token once with `aidc claude-token setup`.
+  Each session made after that gets the token, which has no Remote Control. Once a broker runs, new
+  sessions use the broker instead.
 - **One Claude history per repo, on every machine** (`aidc sync`): a Syncthing pod in your
   namespace keeps two folders in step with your own machines, at the LAN or VPN addresses you
   list (`sync.peers`), with no discovery and no relays: `aidc-claude-projects` (every session's
@@ -1374,6 +1393,25 @@ aidc config global edit                # their settings, kept on the cluster
 aidc user use --own
 ```
 
+**Give each person their own login**, so you can remove one without touching the others. An admin makes
+it and hands over the file privately:
+
+```bash
+aidc user creds team --for ann              # writes ~/.config/aidc/users/team.ann.kubeconfig
+aidc user creds team --list                 # who has one
+aidc user creds team --for ann --remove     # hers stops at once; everyone else's still works
+```
+
+- Ann saves the file as `~/.config/aidc/users/team.kubeconfig` and renews it with `aidc user creds team`.
+- She can do everything the team's own login can, approving git requests included.
+- She cannot make or renew anyone else's.
+
+**Removing someone you no longer trust?** They may have copied what they could read. Also replace:
+
+- the MCP server's token: `aidc mcp token rotate --user team`
+- the team's own login: `aidc user creds team --revoke`
+- the GitHub and Claude logins the team uses
+
 A shared user's settings (`orchestrator`, `mcp`, `git`, `claude_accounts` and the rest) are kept in
 that user's namespace for everyone who works as them, so nobody's own config replaces them. What
 belongs to a machine stays in your own config: `backend`, `kubernetes`, `storage`, `sync`, `ports`,
@@ -1552,7 +1590,9 @@ mcp:
 # Only relevant with your Claude account broker (aidc claude account add), on Docker or in a cluster:
 claude_accounts:                      # the order accounts are used in; after the last comes the first
   - {name: work, switch_at: 90}       # switch_at: the weekly usage (%) at which aidc moves away from it
-  - {name: personal, switch_at: 70}   #   (default 90); accounts not listed come after, by name
+                                      #   (default 90); accounts not listed come after, by name
+  - {name: personal, switch_at: 70, stop_at: 80}   # stop_at (optional): a hard limit no session takes it past
+                                      #   (see "Several Claude accounts"; apply changes: aidc claude broker start)
 claude_account_switch: auto           # auto: switch at once; wait: the switch waits for
                                       #   `aidc claude account use <name>` (account list and the status line say so)
 claude_broker_subnet: 172.29.254.0/24 # Docker: the broker's network (aidc-claude-broker-net), never a range Docker

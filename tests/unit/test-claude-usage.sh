@@ -120,6 +120,60 @@ rm -f "$D/.aidc-notice"
 printf '%s' "$STATUS" | AIDC_TRANSCRIPT_OUT="$M" bash "$U" statusline >/dev/null
 assert_eq "...notice null when there is none" "null" "$(jq -r '.notice' "$M/claude-account.json")"
 
+echo "== the numbers are as old as their call, however often the status line is drawn"
+fresh 6
+printf '{"type":"user","timestamp":"%s"}\n{"type":"assistant","timestamp":"%s"}\n' "$(iso $((T - 600)))" "$(iso $((T - 590)))" > "$D/t.jsonl"
+echo work > "$D/.aidc-account"; touch -d "@$((T - 900))" "$D/.aidc-account"
+printf '%s' "$STATUS" | jq -c --arg tp "$D/t.jsonl" '.transcript_path = $tp' | bash "$U" statusline >/dev/null
+assert_eq "an idle session's report carries the time of its last call" "$((T - 590))" "$(jq -r .at_s "$D/.aidc-usage.json")"
+again() { printf '%s' "$STATUS" | jq -c --arg tp "$D/t.jsonl" --argjson u "$1" '.transcript_path = $tp | .rate_limits.seven_day.used_percentage = $u' | bash "$U" statusline >/dev/null; jq -r .at_s "$D/.aidc-usage.json"; }
+moved=$(again 50)
+assert_eq "a number that changed with no newer call in the transcript (a subagent's) is new" "yes" "$([ "$moved" -ge "$T" ] && echo yes || echo no)"
+assert_eq "...and drawn again unchanged keeps that time" "$moved" "$(sleep 1; again 50)"
+
+echo "== the hold: while the broker has the session paused, a prompt or a tool call waits (K8S-30)"
+fresh 7; M="$SCRATCH/mirror7"; mkdir -p "$M" "$SCRATCH/bin"; TL="$SCRATCH/tmux.log"
+printf '#!/bin/sh\necho "$*" >> "%s"\n' "$TL" > "$SCRATCH/bin/tmux"; chmod +x "$SCRATCH/bin/tmux"
+hold() { : > "$TL"; printf '{"hook_event_name":"PreToolUse"}' | TMUX_PANE=%1 AIDC_HOLD_POLL_S=0.1 AIDC_TRANSCRIPT_OUT="$M" PATH="$SCRATCH/bin:$PATH" bash "$U" hold; }
+pause() { printf '{"why":"%s","until_s":%s}\n' "$1" "$2" > "$D/.aidc-paused"; }
+pause "never" "$((T + 900))"; hold
+assert_eq "a session no broker manages is never held" "" "$(cat "$TL")"
+echo work > "$D/.aidc-account"; rm "$D/.aidc-paused"; hold
+assert_eq "not paused: it goes on at once, saying nothing" "" "$(cat "$TL")"
+pause "over" "$((T - 5))"; hold
+assert_eq "a pause past its time has ended, broker or no broker" "" "$(cat "$TL")"
+printf 'not json' > "$D/.aidc-paused"; hold
+assert_eq "one that cannot be read holds nothing" "" "$(cat "$TL")"
+pause "paused: work is at its hard limit" "$((T + 900))"
+hold & H=$!
+for _ in $(seq 50); do [ -s "$M/claude-account.json" ] && break; sleep 0.1; done
+assert_eq "paused: it waits" "yes" "$(kill -0 "$H" 2>/dev/null && echo yes || echo no)"
+assert_eq "...the user's MCP server is told why" "paused: work is at its hard limit" "$(jq -r .notice "$M/claude-account.json")"
+assert_eq "...and the tmux status line" "set-option -t main @aidc_paused aidc: paused: work is at its hard limit" "$(tail -1 "$TL")"
+: > "$TL"; rm -f "$D/.aidc-pause-shown"
+for _ in $(seq 50); do [ -s "$TL" ] && break; sleep 0.1; done
+assert_eq "...put back when another hold, stopped, took it down" "set-option -t main @aidc_paused aidc: paused: work is at its hard limit" "$(tail -1 "$TL")"
+echo "personal: renewal failing" > "$D/.aidc-notice"
+rm "$D/.aidc-paused"; wait "$H"
+assert_eq "the pause taken away, it goes on: exit 0, the tmux notice cleared, the broker's own left" "0 set-option -t main -u @aidc_paused personal: renewal failing" "$? $(tail -1 "$TL") $(jq -r .notice "$M/claude-account.json")"
+
+: > "$D/.aidc-pause-shown"; hold
+assert_eq "a notice a killed hold left up is taken down at the next prompt or tool call" "set-option -t main -u @aidc_paused no" \
+    "$(tail -1 "$TL") $([ -e "$D/.aidc-pause-shown" ] && echo yes || echo no)"
+printf '#!/bin/sh\necho "$1 $(jq -r .hook_event_name)" >> "%s"\n' "$SCRATCH/lease.log" > "$SCRATCH/bin/lease"; chmod +x "$SCRATCH/bin/lease"
+pause "paused" "$((T + 900))"; : > "$SCRATCH/lease.log"
+(export AIDC_LEASE_MACHINE=cluster/s1 AIDC_CLAUDE_LEASE_COMMAND="$SCRATCH/bin/lease" AIDC_HOLD_LEASE_S=0; hold) & H=$!
+for _ in $(seq 50); do [ "$(wc -l < "$SCRATCH/lease.log")" -ge 2 ] && break; sleep 0.1; done
+rm "$D/.aidc-paused"; wait "$H"
+assert_eq "a cluster session's hold keeps the conversation's lease, again and again" "hook PostToolUse yes" \
+    "$(head -1 "$SCRATCH/lease.log") $([ "$(wc -l < "$SCRATCH/lease.log")" -ge 2 ] && echo yes || echo no)"
+pause "paused" "$(( $(date +%s) + 900 ))"; : > "$TL"
+TMUX_PANE=%1 AIDC_HOLD_POLL_S=0.1 AIDC_TRANSCRIPT_OUT="$M" PATH="$SCRATCH/bin:$PATH" bash "$U" hold </dev/null 2>/dev/null & H=$!
+for _ in $(seq 50); do [ -s "$TL" ] && break; sleep 0.1; done
+kill "$H"; wait "$H"
+assert_eq "a hold that is stopped lets nothing through, and takes its notice down" "2 set-option -t main -u @aidc_paused" "$? $(tail -1 "$TL")"
+rm -f "$D/.aidc-paused"
+
 echo "== the user's own status line, with its paths made the session's"
 fresh 3
 echo work > "$D/.aidc-account"

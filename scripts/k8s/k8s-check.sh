@@ -111,11 +111,13 @@ K8S_LACKING_JQ='
 _k8s_lacking() { jq -r --arg rules "$1" "$K8S_LACKING_JQ" <<<"$2"; }
 review=$(printf '{"apiVersion":"authorization.k8s.io/v1","kind":"SelfSubjectRulesReview","spec":{"namespace":"%s"}}' "$user_ns" \
     | k8s_kubectl create --validate=false -f - -o json 2>/dev/null) || review=""
+who=$(k8s_kubectl auth whoami -o jsonpath='{.status.userInfo.username}' 2>/dev/null || true)
 user_rules="$K8S_USER_RULES"
+# A person's own login (K8S-29) renews itself, not the user's.
+case "$who" in *":${K8S_USER_SA}-"*) user_rules=$(k8s_user_rules_for "${who##*:}") ;; esac
 if [ -z "$review" ] || ! lack=$(_k8s_lacking "$user_rules" "$review" 2>/dev/null); then
     missing "cannot ask the cluster what your credentials may do in ${user_ns} (SelfSubjectRulesReview)"
 else
-    who=$(k8s_kubectl auth whoami -o jsonpath='{.status.userInfo.username}' 2>/dev/null || true)
     if [ "$(printf '%s' "$review" | jq -r '.status.incomplete // false')" = true ]; then
         note "the cluster's answer about your credentials is incomplete (another authorizer decides too); a line below may be wrong"
     fi

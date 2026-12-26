@@ -855,18 +855,36 @@ aidc_git_orchestrator() {
 }
 
 # aidc_claude_broker_config_json: the Claude account broker's settings from the user's config, as
-# one line of JSON ({accounts: [{name, switch_at}], switch}): claude_accounts (the order, each
-# account's switch_at, default 90) and claude_account_switch (auto, the default, or wait). Both
+# one line of JSON ({accounts: [{name, switch_at, stop_at}], switch}): claude_accounts (the order, each
+# account's switch_at, default 90, and its stop_at, left out when unset) and claude_account_switch (auto, the default, or wait). Both
 # backends hand the broker this (a ConfigMap in a cluster, a file in its container on Docker).
 # {} when there is no config or yq cannot read it.
 aidc_claude_broker_config_json() {
     local cfg json='{}'
     cfg=$(_aidc_global_config_file)
     if [ -n "$cfg" ]; then
-        json=$(aidc_yq '{"accounts": ((.claude_accounts // []) | map({"name": .name, "switch_at": (.switch_at // 90)})), "switch": (.claude_account_switch // "auto")}' -o=json -I=0 "$cfg" 2>/dev/null) || json='{}'
+        json=$(aidc_yq '{"accounts": ((.claude_accounts // []) | map({"name": .name, "switch_at": (.switch_at // 90), "stop_at": .stop_at})), "switch": (.claude_account_switch // "auto")} | del(.accounts[].stop_at | select(. == null))' -o=json -I=0 "$cfg" 2>/dev/null) || json='{}'
     fi
     [ -n "$json" ] || json='{}'
     printf '%s\n' "$json"
+}
+
+# aidc_claude_stop_at_check: returns 1, naming the account on stderr, when a stop_at in
+# claude_accounts is not a whole number from 1 to 100: a hard limit that cannot be read must not be
+# dropped without a word.
+aidc_claude_stop_at_check() {
+    local cfg bad
+    cfg=$(_aidc_global_config_file)
+    [ -n "$cfg" ] || return 0
+    if ! _aidc_has_yq; then
+        # Without yq the broker runs on its defaults (aidc_claude_broker_config_json).
+        grep -E '^[^#]*stop_at["'\'']?[[:space:]]*:' "$cfg" >/dev/null || return 0
+        printf 'claude_accounts sets a stop_at, and reading it needs yq (https://github.com/mikefarah/yq), which is not installed\n' >&2
+        return 1
+    fi
+    bad=$(aidc_yq '[(.claude_accounts // [])[] | select(has("stop_at")) | select((.stop_at | tag) != "!!int" or .stop_at < 1 or .stop_at > 100) | .name] | join(", ")' "$cfg") \
+        || { printf 'cannot read claude_accounts in %s\n' "$cfg" >&2; return 1; }
+    [ -z "$bad" ] || { printf "claude_accounts: the stop_at of %s is not a whole number from 1 to 100 (the percentage of its week, without a %% sign)\n" "$bad" >&2; return 1; }
 }
 
 # aidc_callback_url_misplaced [file]: the top-level section, other than `orchestrator:`, that

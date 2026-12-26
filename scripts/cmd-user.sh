@@ -37,7 +37,7 @@ aidc user <use|add|creds|allow-network|move|remove> <name> [options]
            without it. --encrypted: storage of their own under a key only they have
            (a self-run cluster with ZFS; they then run aidc storage setup --cluster).
            Pages are held to kubernetes.ingress.domain as configured here.
-  creds <name> [--out FILE] [--duration D] [--token] [--revoke]
+  creds <name> [--for PERSON] [--out FILE] [--duration D] [--token] [--revoke]
            Issue <name>'s kubeconfig again: a new token (kubernetes.user_token_ttl, default
            720h, or --duration) and the cluster's server and CA from the credentials in
            use. Written mode 0600 to ~/.config/aidc/users/<name>.kubeconfig (or --out;
@@ -45,6 +45,13 @@ aidc user <use|add|creds|allow-network|move|remove> <name> [options]
            inside a git work tree. A file there already keeps its other contexts: only
            <name>'s context, user and cluster entries change. The token is printed only with --token (then no file).
            An admin or <name> may renew; --revoke (admin) invalidates every earlier token.
+           --for PERSON (admin) makes a login of that person's own to <name>'s area, for
+           several people who work in one: it may do what <name>'s may, it renews only itself,
+           and --revoke or --remove touches no one else's. They keep the file as
+           ~/.config/aidc/users/<name>.kubeconfig, work with --user <name>, and renew it with
+           aidc user creds <name>.
+  creds <name> --list | creds <name> --for PERSON --remove
+           (admin) Who has a login of their own to <name>'s area; end one person's.
   allow-network <name> [<namespace>] [--remove]
            (admin) Let <name> give their sessions another namespace (aidc create
            --network, aidc network add): a RoleBinding in <namespace> that lets <name>

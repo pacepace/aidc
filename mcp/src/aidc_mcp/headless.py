@@ -17,6 +17,7 @@ wrapper itself no longer adds --continue to a --print run.
 from __future__ import annotations
 
 import asyncio
+import json
 import secrets
 import time
 from dataclasses import dataclass, field
@@ -216,6 +217,27 @@ async def container_runs(container: str) -> list[dict[str, Any]] | None:
     except BackendFailed:
         return None
     return parse_listing(out, time.time())
+
+
+#: What the account broker leaves in the session's Claude config dir while its account is at its
+#: hard limit ({why, until_s}; broker/claude-broker.sh). The session's own hook waits on it
+#: (.devcontainer/claude-usage.sh hold), a headless run's too.
+_PAUSED_SCRIPT = 'cat -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.aidc-paused" 2>/dev/null || true'
+
+
+async def paused_why(container: str) -> str:
+    """Why the session's Claude is paused, or "" when it is not, or that could not be read (a
+    run that starts all the same is held by the session itself)."""
+    try:
+        out = await _backend(*backend.exec_args(container, ["bash", "-c", _PAUSED_SCRIPT],
+                                                user="vscode"))
+        doc = json.loads(out)
+    except (BackendFailed, ValueError):
+        return ""
+    if not isinstance(doc, dict) or not isinstance(doc.get("until_s"), int | float):
+        return ""
+    why = doc.get("why")
+    return why if isinstance(why, str) and doc["until_s"] > time.time() else ""
 
 
 def merge(session: str, found: list[dict[str, Any]] | None) -> list[dict[str, Any]]:

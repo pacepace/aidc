@@ -302,6 +302,11 @@ A cluster user's Claude accounts are held by their account broker, one pod in th
   public addresses on 443 and Quad9, where Claude's login and renewal go. Nothing may connect to
   it. Every login and renewal is Claude Code's own, run in it.
 
+**An account's hard limit (`stop_at`) is an agreement, not a barrier.** It keeps well-behaved sessions
+from using more of an account than its owner gave. A session that sets out to break it can: it holds the
+account's access token and can remove the file that pauses it. For a limit nobody can pass, give the
+sessions another account.
+
 What it does not: the broker mounts every session's Claude config dir, so whoever controls the
 broker's pod (a compromised Claude Code release, say) can read every session's Claude state and
 every account's login. That is the same trust a laptop gives the Claude Code it runs.

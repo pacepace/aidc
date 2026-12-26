@@ -406,6 +406,7 @@ missing a code or uses one outside the set:
 | `tainted` | the session is tainted: `session_send`, `session_resend`, `session_invoke`, `session_invoke_async`, `session_exec` and `file_put` put nothing into it, and `session_end` leaves it to a person; `data.tainted` says when and why | tell the person, no retry | no |
 | `outside_repo` | `file_get`, `file_list`, `file_search`, `repo_diff`, `repo_log`: a path outside the session's repository, or a symlink in it that points out | fix the call | no |
 | `invoke_busy` | `session_invoke` / `session_invoke_async`: a headless run is already going in the session (one at a time per session, S6); `data.running` names it (`run_id`, `started_at`, `tool`, `prompt`, `pid`, `orphan`) | wait, stop it with `session_interrupt` `target: "headless"`, or use `session_send` | yes |
+| `session_paused` | `session_invoke` / `session_invoke_async`: the session is paused at its Claude account's hard limit, with no other account that has room (K8S-30); nothing was started, and the message says until when | wait, or use `session_send`, whose prompt waits in the session and runs then | yes |
 | `session_outdated` | `session_send`: the session predates aidc 2.0's hook events, so whether it is free cannot be told (MCP-47); `session_status` reports `turn: "unknown"`, `why: "session_predates_hook_events"` | kill it and create it again (the git agent, which `aidc kill` refuses: `aidc rebuild`, then `aidc upgrade git`) | no |
 | `git_answer_unclear` | `session_send` to the git agent while its open question names one git request (waiting or not: the answer is read before the waiting list): the answer is not plainly Approve (alone) or Deny (with its reason), or the question offers no such option; nothing was approved or sent (S10) | fix the call: "Approve", or "Deny: <why>" | no |
 | `git_request_ambiguous` | `session_send` to the git agent: its open question names several git requests; nothing was approved or sent; `data.request_ids` names them (S10) | tell the person (`aidc git approve <id>`, or `aidc git deny <id>`) | no |
@@ -417,7 +418,8 @@ missing a code or uses one outside the set:
 
 **Retryable** is what a failed call carries as `retryable` from 2.0 (TRS-05): whether the same
 call, made again unchanged, can succeed later. It follows the Caller column: `cli_failed` is
-transient (retry once), `invoke_busy` succeeds once the running headless run ends, and
+transient (retry once), `invoke_busy` succeeds once the running headless run ends,
+`session_paused` once the pause does, and
 `session_unknown` and `taint_unknown` once the session's containers answer,
 `git_requests_unreadable` once the git container answers, `git_transcript_unreadable` once
 the git agent's transcript copy or screen can be read again. Every

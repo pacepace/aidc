@@ -108,10 +108,13 @@ that ships separately.
   `claude-config` claim; on Docker the broker is the container `aidc-claude-broker`
   (`scripts/docker/broker.sh`, the same `broker/claude-broker.sh`) and the folder is on the
   volume `aidc-claude-config`, mounted at `/home/vscode/.claude` by a session the broker manages
-  (`AIDC_CLAUDE_BROKER=1`, whose managed settings get the same status line and rate-limit hook).
+  (`AIDC_CLAUDE_BROKER=1`, whose managed settings get the same status line, rate-limit hook and
+  hold).
 - **Producer → consumer**: the broker (`broker/claude-broker.sh`) writes `.credentials.json`
-  (access token only), `.aidc-account` and `.aidc-notice` into each session's folder; the
-  session's Claude and `aidc-claude-usage` read them. `aidc-claude-usage`
+  (access token only), `.aidc-account`, `.aidc-notice` and, while the account is at its hard limit,
+  `.aidc-paused` (`{why, until_s}`) into each session's folder; the
+  session's Claude and `aidc-claude-usage` read them (`.aidc-paused`: its `hold` hook, and
+  aidc-mcp's `headless.paused_why`; both take one past `until_s`, or unreadable, as no pause). `aidc-claude-usage`
   (`.devcontainer/claude-usage.sh`, in the session) writes `.aidc-usage.json`
   (`{account, seven_day, resets_at, at_s}`) and, from its StopFailure rate_limit hook,
   `.aidc-limit.json` (`{account, at_s, kind}`); the broker reads them. aidc-mcp's limit recovery
@@ -121,7 +124,8 @@ that ships separately.
   off the account a usage limit refused a prompt on.
 - **Contract**: every file by temp then rename; the refresh token never in a session's folder;
   a report names the account it measured (the producer's, not the consumer's guess).
-- **Rule**: `at_s` is the session's clock. The broker compares it with its own within a
+- **Rule**: `at_s` is the session's clock: of `.aidc-usage.json`, when the number was measured (its
+  call, or its last change), never when the status line was drawn. The broker compares it with its own within a
   freshness window of half an hour; a report naming no account is not counted. aidc-mcp counts
   the session as switched only when both files are read, the account now (`.aidc-account`) and
   the limit record's `account` are both non-empty and differ, and the record's `at_s` is no

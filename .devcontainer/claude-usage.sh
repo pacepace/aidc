@@ -19,9 +19,15 @@
 #                                    weekly when Claude's words say the weekly limit was
 #                                    reached, else rate.
 #
-# The broker reads both from the session's Claude config dir, its folder of the user's
+#   aidc-claude-usage hold           Claude Code's UserPromptSubmit and PreToolUse hook: while the
+#                                    broker has the session paused (.aidc-paused: {why, until_s};
+#                                    its account at its hard limit, K8S-30), waits, so the turn
+#                                    keeps its place and goes on by itself. Says why on the tmux
+#                                    status line and to the MCP server.
+#
+# The broker reads the first two from the session's Claude config dir, its folder of the user's
 # claude-config (a claim in a cluster, a volume on Docker). Only where a broker manages the session (it wrote .aidc-account) is anything written. It
-# never fails and never holds Claude up: every path exits 0.
+# never fails, and only a pause holds Claude up: every path but a stopped hold exits 0.
 set -u
 
 dir="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}"
@@ -81,7 +87,7 @@ last_call_times() {
 }
 
 do_statusline() {
-    local input input_usage usage cmd line notice times began called switched prev stale="" judged=""
+    local at input input_usage usage cmd line notice times began called switched prev stale="" judged=""
     input=$(cat 2>/dev/null) || input=""
     if managed; then
         # The report names the account it measured, and is credited only to the account whose
@@ -124,7 +130,22 @@ do_statusline() {
         else
             input_usage="$input"
         fi
-        usage=$(printf '%s' "$input_usage" | jq -c --argjson t "$(date -u +%s)" --arg a "$(account_now)" --arg j "$judged" '
+        # The numbers are as old as their call: a status line drawn again in an idle session must
+        # not pass for newer than what a busy one has reported since. A number that changed is new
+        # all the same: a subagent's calls move it, and are not in this transcript.
+        at=$(date -u +%s)
+        if [ -n "$judged" ]; then
+            prev=$(jq -r --arg a "$(account_now)" --argjson i "$input_usage" '
+                select(.account == $a) | if .seven_day == $i.rate_limits.seven_day.used_percentage
+                    and .resets_at == ($i.rate_limits.seven_day.resets_at // null) then .at_s else "changed" end' \
+                "${dir}/.aidc-usage.json" 2>/dev/null) || prev=""
+            case "$prev" in
+                changed) ;;
+                ''|*[!0-9]*) at="$called" ;;
+                *) at=$(( prev > called ? prev : called )) ;;
+            esac
+        fi
+        usage=$(printf '%s' "$input_usage" | jq -c --argjson t "$at" --arg a "$(account_now)" --arg j "$judged" '
             .rate_limits.seven_day as $w
             | select(($w.used_percentage | type) == "number" and $a != "")
             | {account: $a, seven_day: $w.used_percentage, resets_at: ($w.resets_at // null), at_s: $t}
@@ -148,19 +169,83 @@ do_statusline() {
         notice=$(head -n1 "${dir}/.aidc-notice" 2>/dev/null) || notice=""
         [ -z "$notice" ] || printf 'aidc: %s\n' "$notice"
     fi
-    # For the user's MCP server (session_status's claude_account): the same, in the mirror.
-    if managed && [ -d "$mirror" ]; then
-        local doc tmp
-        doc=$(jq -n -c --arg a "$(head -n1 "${dir}/.aidc-account" 2>/dev/null)" --arg n "$notice" \
-            --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{account: $a, notice: (if $n == "" then null else $n end), at: $at}' 2>/dev/null) || doc=""
-        if [ -n "$doc" ] && tmp=$(mktemp "${mirror}/.claude-account.XXXXXX" 2>/dev/null); then
-            if printf '%s\n' "$doc" > "$tmp" 2>/dev/null; then
-                mv -fT -- "$tmp" "${mirror}/claude-account.json" 2>/dev/null || rm -f -- "$tmp"
-            else
-                rm -f -- "$tmp"
-            fi
-        fi
+    managed && tell_mcp "$notice"
+}
+
+# tell_mcp <notice>: the account and the notice in the mirror, for the user's MCP server
+# (session_status's claude_account).
+tell_mcp() {
+    local doc tmp
+    [ -d "$mirror" ] || return 0
+    doc=$(jq -n -c --arg a "$(head -n1 "${dir}/.aidc-account" 2>/dev/null)" --arg n "$1" \
+        --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{account: $a, notice: (if $n == "" then null else $n end), at: $at}' 2>/dev/null) || return 0
+    tmp=$(mktemp "${mirror}/.claude-account.XXXXXX" 2>/dev/null) || return 0
+    if printf '%s\n' "$doc" > "$tmp" 2>/dev/null; then
+        mv -fT -- "$tmp" "${mirror}/claude-account.json" 2>/dev/null || rm -f -- "$tmp"
+    else
+        rm -f -- "$tmp"
     fi
+}
+
+# paused_why: why the broker has this session paused (its account at its hard limit), nothing when
+# it has not. A pause past its time has ended, whether or not the broker is there to take it away.
+paused_why() {
+    managed && [ -f "${dir}/.aidc-paused" ] && [ ! -L "${dir}/.aidc-paused" ] || return 0
+    jq -r --argjson now "$(date -u +%s)" 'select(type == "object" and (.until_s | type) == "number" and .until_s > $now)
+        | .why | select(type == "string")' "${dir}/.aidc-paused" 2>/dev/null
+}
+
+# show_pause <why>: on the tmux status line, and to the MCP server; "" clears it, leaving what else
+# the broker has to say.
+show_pause() {
+    if [ -n "${TMUX_PANE:-}" ]; then
+        if [ -n "$1" ]; then tmux set-option -t main @aidc_paused "aidc: $1" 2>/dev/null
+        else tmux set-option -t main -u @aidc_paused 2>/dev/null; fi
+    fi
+    tell_mcp "${1:-$(broker_notice)}"
+}
+
+# broker_notice: the broker's own notice for this session, if any.
+broker_notice() {
+    [ -f "${dir}/.aidc-notice" ] && [ ! -L "${dir}/.aidc-notice" ] && head -n1 "${dir}/.aidc-notice" 2>/dev/null
+}
+
+# keep_lease <hook-input>: in a cluster session, the conversation's lease renewed as a tool call
+# renews it (aidc-claude-lease), so no other machine takes the conversation over meanwhile.
+keep_lease() {
+    [ -n "${AIDC_LEASE_MACHINE:-}" ] || return 0
+    printf '%s' "$1" | jq -c '.hook_event_name = "PostToolUse"' 2>/dev/null \
+        | "${AIDC_CLAUDE_LEASE_COMMAND:-/usr/local/bin/aidc-claude-lease}" hook >/dev/null 2>&1
+}
+
+# do_hold: while the session is paused, wait; then let the prompt or the tool call go on. Esc in
+# Claude ends the wait (the hook is stopped), and the notice with it; a hold stopped that way lets
+# nothing through (exit 2).
+do_hold() {
+    local input why now shown="${dir}/.aidc-pause-shown" renewed=0 t
+    input=$(cat 2>/dev/null) || input=""
+    why=$(paused_why)
+    if [ -z "$why" ]; then
+        # The notice of a hold that was killed before it could take it down.
+        if [ -n "${TMUX_PANE:-}" ] && [ -e "$shown" ]; then rm -f -- "$shown"; show_pause ""; fi
+        return 0
+    fi
+    trap 'rm -f -- "${dir}/.aidc-pause-shown"; show_pause ""; echo "aidc: the wait for the Claude account was stopped" >&2; exit 2' TERM INT HUP
+    [ -z "${TMUX_PANE:-}" ] || : > "$shown" 2>/dev/null
+    show_pause "$why"
+    while now=$(paused_why); [ -n "$now" ]; do
+        # Again when another hold of this session (a parallel tool call's) was stopped and took it down.
+        if [ "$now" != "$why" ] || { [ -n "${TMUX_PANE:-}" ] && [ ! -e "$shown" ]; }; then
+            why="$now"
+            [ -z "${TMUX_PANE:-}" ] || : > "$shown" 2>/dev/null
+            show_pause "$why"
+        fi
+        t=$(date -u +%s)
+        if [ $((t - renewed)) -ge "${AIDC_HOLD_LEASE_S:-120}" ]; then keep_lease "$input"; renewed=$t; fi
+        sleep "${AIDC_HOLD_POLL_S:-5}" & wait $!
+    done
+    rm -f -- "$shown"
+    show_pause ""
 }
 
 do_rate_limited() {
@@ -181,5 +266,6 @@ do_rate_limited() {
 case "${1:-}" in
     statusline) do_statusline ;;
     rate-limited) do_rate_limited ;;
+    hold) do_hold ;;
 esac
 exit 0

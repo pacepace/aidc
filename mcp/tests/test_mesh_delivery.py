@@ -9,6 +9,8 @@ The subject copy is published through mesh.SubjectChannel onto a fake NATS clien
 records what the broker would store (no NATS server)."""
 import asyncio
 import json
+import time
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -313,10 +315,11 @@ def _async_invoke_harness(monkeypatch, hook: AsyncWebhook) -> None:
 
 async def _invoke_async_and_finish():
     """Call session_invoke_async and wait, on the real clock, for its background job (the run
-    and the webhook's delivery) to end."""
+    and the webhook's delivery) to end. The limit is for a hang: a busy disk alone took five
+    seconds over it."""
     res = await inv.invoke_async(name="proj", prompt="q", conversation_id="conv-9")
     assert res["ok"] is True
-    await asyncio.wait_for(asyncio.gather(*list(ss.background_tasks)), timeout=5)
+    await asyncio.wait_for(asyncio.gather(*list(ss.background_tasks)), timeout=30)
 
 
 async def _until(predicate):
@@ -379,6 +382,9 @@ async def test_an_async_result_refused_for_good_is_dead_lettered_after_one_attem
 
 async def test_an_async_result_past_its_budget_is_dead_lettered(monkeypatch):
     monkeypatch.setattr(cbk, "_DELIVERY_BUDGET_S", 0.3)
+    # Its clock stands still, so only the waits between tries spend the budget: on a busy machine
+    # the time before the first try spent all of it.
+    monkeypatch.setattr(cbk, "time", SimpleNamespace(time=lambda: 1e9, monotonic=time.monotonic))
     hook = AsyncWebhook(503)
     _async_invoke_harness(monkeypatch, hook)
     store.for_dir(ss.WATCHER_STATE_DIR)       # opened first: its opening spends no budget

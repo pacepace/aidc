@@ -705,7 +705,7 @@ call needs a verb the Role lacks, or the Role grants one no call uses and no rea
 | persistentvolumeclaims | get list watch create patch delete | create, kill (annotate the kept trail), audit list and trim |
 | events | get list watch | `kubectl describe`, which aidc's errors point to |
 | secrets | create delete | a page's login (`--expose --login`): made with `kubectl create`, removed by name; no get or list |
-| serviceaccounts/token (aidc-user only) | create | `aidc user creds`: the user renews their own kubeconfig |
+| serviceaccounts/token (aidc-user only; a person's own login, only its own) | create | `aidc user creds`: the user renews their own kubeconfig |
 | deployments, statefulsets | get list watch create patch delete | create, kill, list, upgrade (patch the proxy Deployment and the dev StatefulSet, rollout status), git setup |
 | networkpolicies | get list watch create patch delete | create, kill, status, git setup, relays, `--network` |
 | ingresses | get list watch create patch delete | the pages (`--expose`): apply, the login check, status, kill |
@@ -726,7 +726,7 @@ configured class's controller unless the config names it), list nodes (`aidc k8s
 watch and patch volumes (`aidc audit` lists released trails; trim sets a volume to Delete
 before deleting its claim, so a retaining class keeps no data). RBAC cannot say "volumes
 claimed in your namespace", so the patch is narrowed by the admission policy: a change to a
-volume by any `system:serviceaccount:<prefix>-u-*:aidc-user` is refused unless the volume is
+volume by any ServiceAccount of a user's namespace (`system:serviceaccount:<prefix>-u-*`) is refused unless the volume is
 claimed in that user's own namespace, the change sets its reclaim policy to `Delete`, and its
 claim reference stays as it was; deleting a volume is refused outright (and not granted).
 Needs ValidatingAdmissionPolicy (Kubernetes 1.30), as every policy here does; aidc issues no
@@ -746,7 +746,7 @@ also refuses a user name that starts with `<another user>-`: Traefik names a Mid
 
 **What a user makes, narrowed** (ValidatingAdmissionPolicies `<prefix>-user-ingresses`,
 `<prefix>-user-services`, `<prefix>-user-secrets` and `<prefix>-user-middlewares`, one per
-kind, for the user's and their MCP's ServiceAccounts, on create and update). RBAC grants a
+kind, for every ServiceAccount of a user's namespace, on create and update). RBAC grants a
 verb on a kind, not on what the object says, so:
 - an Ingress serves only the user's own page names under the configured domain: every rule's
   and certificate's host is `<label>-<user>.<domain>` (the user from the namespace's name, the
@@ -788,7 +788,8 @@ namespace at a time: `aidc user allow-network <user> <namespace>` makes a RoleBi
 nothing else; it controls Service names and aidc's own `--network` flow, not the network
 itself: a user's Role makes NetworkPolicies in their own namespace, so with their kubeconfig
 they can open a session's egress to another namespace's pods by address, and what those pods
-let in is their namespace's own policies' business), for the user and their MCP server (a
+let in is their namespace's own policies' business), for the user, people with a login of their own and
+their MCP server (the group of the namespace's ServiceAccounts; a
 `networks:` entry in the config applies to sessions the MCP creates too). aidc's own namespaces
 and the system ones are refused, as `--network` refuses them; `--remove` takes it back; with no
 namespace it lists the grants. `aidc create --network` and `aidc network add` ask first
@@ -832,6 +833,25 @@ there that is not a kubeconfig is refused, never replaced); `--revoke` (admin) r
 invalidates every token issued before. Tradeoff accepted: a stolen kubeconfig can renew itself
 until it is revoked. A user may instead bring their own kubeconfig; `aidc k8s check` says what
 it may and may not do.
+
+**A login per person** (K8S-29). `aidc user creds <name> --for <person>` (an admin;
+scripts/k8s/person-login.sh) makes ServiceAccount `aidc-user-<person>` beside `aidc-user`, labelled
+`aidc/person`, with a Role, RoleBinding and ClusterRoleBinding (`<prefix>-u-<name>.<person>`; no user
+name holds a dot) of its own.
+- **Its rights are the user's but for one:** the `serviceaccounts/token` rule names its own account.
+  With the user's, a person could make themselves a login that outlives their removal.
+- **The admission policies match every ServiceAccount of a user's namespace**, not two by name: one
+  left out would be narrowed by nothing. Policies applied before this do name two, so a person's
+  login is made only after they are checked, and applied again when they are old, but for the pages
+  users may make, which stay as the cluster has them; when they cannot be read, none is made.
+- **Whose login is in use** is the cluster's answer (`kubectl auth whoami`), so `aidc user creds <name>`
+  with a person's login renews theirs. A machine configured for another aidc user does it with the
+  file it keeps for this one, and an admin's own login is never overwritten by a person's.
+- **Removing** deletes the account first, which ends its tokens, then its rights, and fails for a name
+  nobody has. `aidc user remove` takes them all; `aidc user add` run again brings their rights up to date.
+- Accepted: people in one area are colleagues, not kept from each other. One can read the MCP server's
+  token, and can run a pod as any ServiceAccount of the namespace; removing them stops their login, and
+  says what else to replace if they were not to be trusted.
 
 **Acting as another user** (CLI-32). The dispatcher settles who once (`--user`, else the kept
 `~/.config/aidc/user`, else `kubernetes.user`) and exports `AIDC_ACT_AS` only when it is not this
@@ -1329,7 +1349,7 @@ of its own, `aidc claude account use <name> <session>` (owner ruling 2026-12-04;
 `own`): the broker writes that account's credentials to that session alone, and it keeps it
 while the active account moves, until it is switched again by name or every session is switched
 (`account use <name>`, which clears every session's own account). When its own account is at
-its limit (a weekly or rate limit hit, or weekly usage 100%; not its threshold, which governs
+its limit (a weekly or rate limit hit, or weekly usage at its `stop_at`, else 100%; not its threshold, which governs
 the shared order) it moves on to the next account of the cycle that is not. A usage reading with
 no reset time counts for an hour, as a limit with none does (a 100% from a limit days old held an
 account spent after its week reset, 2026-12-04). An account whose access token
@@ -1343,6 +1363,24 @@ its mirror folder (`claude-account.json`), which the user's MCP server gives as
 `session_status`'s (and `session_list`'s) `claude_account`.
 The git agent's Claude reports its rate limits the same way (its managed settings' StopFailure
 hook).
+
+**A hard limit (K8S-30, as built 2026-12-26).** `stop_at`, unset by default, is the weekly usage no
+session takes the account past. The broker moves away there as at `switch_at`, and to an account past
+its own `switch_at` when no other has room (between two thresholds it stays, as before). With none
+left, or in wait mode until the user switches, it writes `.aidc-paused` ({why, until_s}) into each
+session's folder; `account use` of an account at its hard limit is refused. The pause is a hook,
+`aidc-claude-usage hold`, at every prompt and every tool call (a subagent's too, and the git agent's):
+it waits while that file stands, so a turn keeps its place and goes on by itself. Refusing prompts
+instead would have lost what was typed and left a running turn going; taking the credentials away
+would have ended the turn with a login error. The hook may wait eight days, longer than any week's
+reset, and one that ends otherwise blocks what it held (`onFailure: block`, exit 2 when stopped). In
+a cluster session it renews the conversation's lease meanwhile. A headless run asked for in a paused
+session is refused (`session_paused`, both `session_invoke` tools); one already going waits. `until_s` ends a pause
+with the broker gone. Why it waits is on the tmux status line (`@aidc_paused`) and in
+`session_status`'s `claude_account`. The session's user can remove the file: the limit is an agreement
+between people, not a barrier against a session. Usage is known from interactive turns only, and a
+report carries the time of its call, or of its number's last change (a subagent's calls are not in
+the transcript), so a status line drawn again while idle is no newer.
 
 **The refused prompt, after a switch (as built, owner ruling 2026-11-28).** A prompt that hits
 the limit leaves Claude Code's limit menu up ("What do you want to do?": stop and wait, wait and

@@ -10,10 +10,11 @@
 #   - the host's installed plugins, enabled, when share_plugins is on;
 #   - in a cluster session, what its Claude tells the user's Claude account broker (K8S-17):
 #     the status line through aidc-claude-usage (the weekly usage; the user's own status line
-#     is still shown), and a StopFailure rate_limit hook; and the conversation lease
+#     is still shown), a StopFailure rate_limit hook, and the hold while it has the
+#     session paused; and the conversation lease
 #     (aidc-claude-lease), since its Claude history is shared with the user's other machines;
 #   - in a Docker session whose Claude config dir the account broker manages (AIDC_CLAUDE_BROKER=1,
-#     set by aidc create when a broker ran), the same status line and rate-limit hook, nothing
+#     set by aidc create when a broker ran), the same status line, rate-limit hook and hold, nothing
 #     else of a cluster session's (its history is its own, so no lease);
 #   - in a cluster session launched with bypass (claude_mode yolo or bypassPermissions),
 #     skipDangerousModePermissionPrompt: the mode is the user's consent to bypass, and a
@@ -22,6 +23,11 @@
 AIDC_HOOK_EVENT_COMMAND="${AIDC_HOOK_EVENT_COMMAND:-/usr/local/bin/aidc-hook-event}"
 AIDC_CLAUDE_USAGE_COMMAND="${AIDC_CLAUDE_USAGE_COMMAND:-/usr/local/bin/aidc-claude-usage}"
 AIDC_CLAUDE_LEASE_COMMAND="${AIDC_CLAUDE_LEASE_COMMAND:-/usr/local/bin/aidc-claude-lease}"
+
+# How long a session waits while its account broker has it paused (aidc-claude-usage hold): past a
+# whole week, so the week's reset always comes first. A hold that ends any other way than by itself
+# blocks what it held (onFailure), never lets it through.
+AIDC_CLAUDE_HOLD_S=691200
 
 # aidc_managed_settings <plugin-registry> <share-plugins true|false> [cluster|broker [bypass]]
 # Prints the managed settings JSON. The registry is Claude Code's installed_plugins.json;
@@ -41,6 +47,7 @@ aidc_managed_settings() {
         --arg lease "$AIDC_CLAUDE_LEASE_COMMAND" \
         --argjson plugins "$plugins" --argjson cluster "$([ "$cluster" = cluster ] && echo true || echo false)" \
         --argjson broker "$([ "$cluster" = cluster ] || [ "$cluster" = broker ] && echo true || echo false)" \
+        --argjson hold_s "$AIDC_CLAUDE_HOLD_S" \
         --argjson bypass "$([ "$cluster" = cluster ] && [ "$bypass" = bypass ] && echo true || echo false)" '
         {hooks: ((["SessionStart", "Stop", "Notification", "UserPromptSubmit"]
                   | map({(.): [{hooks: [{type: "command", command: $cmd}]}]}) | add)
@@ -56,6 +63,11 @@ aidc_managed_settings() {
                        # (scripts/lib/claude-sync.sh); tests/unit/test-claude-sync.sh holds
                        # the two lists equal.
                        | .UserPromptSubmit = [{hooks: [{type: "command", command: ($lease + " hook --then " + $cmd)}]}]
+                   else . end
+                 | if $broker then
+                       reduce ("UserPromptSubmit", "PreToolUse") as $e (.;
+                           .[$e] = ((.[$e] // []) + [{hooks: [{type: "command", command: ($usage + " hold"),
+                               timeout: $hold_s, onFailure: "block", statusMessage: "aidc: checking the Claude account has room"}]}]))
                    else . end)}
         + (if $broker then {statusLine: {type: "command", command: ($usage + " statusline")}} else {} end)
         + (if $bypass then {skipDangerousModePermissionPrompt: true} else {} end)

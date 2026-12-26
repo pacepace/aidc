@@ -71,6 +71,15 @@ def invoke_busy(name: str, tool: str, running: dict[str, Any]) -> dict[str, Any]
         {"running": running}, code="invoke_busy")
 
 
+def session_paused(name: str, tool: str, why: str) -> dict[str, Any]:
+    """The refusal of a headless run in a session that is paused at its Claude account's hard
+    limit: started, it would wait there with nobody told, for days perhaps."""
+    audit.log_event("tool_call", tool=f"{tool}_refused", session=name, reason="session_paused")
+    return com.envelope_err(
+        f"Session '{name}' is not running anything now. {why}. A prompt sent with session_send "
+        "waits in the session and runs then.", code="session_paused")
+
+
 def _kill_host_exec(proc: Any) -> None:
     if proc is not None and proc.returncode is None:
         try:
@@ -157,6 +166,8 @@ async def invoke(
     away cancels this coroutine, which stops the run in the container."""
     audit.log_event("tool_call", tool="session_invoke", session=name, prompt_len=len(prompt))
     container = backend.target(name)
+    if why := await headless.paused_why(container):
+        return session_paused(name, "session_invoke", why)
     run, running = await claim_headless(name, "session_invoke", prompt)
     if run is None:
         return invoke_busy(name, "session_invoke", running or {})
@@ -257,6 +268,8 @@ async def invoke_async(name: str, prompt: str, conversation_id: str) -> dict[str
     )
 
     container = backend.target(name)
+    if why := await headless.paused_why(container):
+        return session_paused(name, "session_invoke_async", why)
     # Claimed here, before the call returns, so a second call is refused at once.
     run, running = await claim_headless(name, "session_invoke_async", prompt)
     if run is None:
@@ -288,6 +301,8 @@ async def invoke_async(name: str, prompt: str, conversation_id: str) -> dict[str
         except TimeoutError:
             content = f"session_invoke_async timed out after {ASYNC_INVOKE_TIMEOUT_S:.0f}s"
             ok = False
+            if why := await headless.paused_why(container):
+                content += f" while the session waited. {why}"
             # The docker exec ending leaves claude running in the container: stop
             # it there, or it goes on editing with nobody to report to.
             await stop_headless(container, run, started[0] if started else None,

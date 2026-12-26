@@ -43,7 +43,7 @@ Accounts:
                          Make it the active account now, in every session. With a session:
                          that session alone, which keeps it while the others move, until you
                          switch it again (by name, or with every session); at its account's
-                         limit (100%) it moves to the next account in the order
+                         limit (its stop_at, else 100%) it moves to the next account in the order
   (account list shows the sessions on an account of their own)
 
 The broker:
@@ -57,7 +57,9 @@ The broker:
 Settings (~/.config/aidc/config.yaml):
   claude_accounts:              # the order accounts are used in; after the last, the first
     - {name: work, switch_at: 90}       # weekly usage (%) at which aidc moves away from it
-    - {name: personal, switch_at: 70}
+    - {name: personal, switch_at: 70, stop_at: 80}   # stop_at (optional): a hard limit; no
+                                        #   session takes it past this, and with no other
+                                        #   account left they pause until there is room
   claude_account_switch: auto   # or wait: the switch waits for `aidc claude account use`
   claude_broker_subnet: 172.29.254.0/24   # Docker: the broker network's range (never one
                                           #   Docker picks); broker start moves it there

@@ -12,6 +12,9 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Fixed
+- **On a cluster a session can be made again right after it was ended.** Its storage takes up to a minute
+  to be deleted, and `aidc create` (and `session_create`) refused until then. It now waits for that.
 
 ## [2.0.0-beta.35] - 2026-12-26
 The thirty-fifth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): a release's pull request

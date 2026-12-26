@@ -361,8 +361,20 @@ if [ -n "$existing" ]; then
 fi
 
 # A session of this name killed moments ago may still have its claims, being deleted: applying
-# the new session's claims then changes nothing, and its pods wait for claims that go away.
-leftover=$(k8s_read "session '${NAME}''s claims" pvc "${NAME}-home" "${NAME}-state" -o name)
+# the new session's claims then changes nothing, and its pods wait for claims that go away. While
+# every one is being deleted, wait for that (up to 2 minutes; AIDC_K8S_CLAIMS_WAIT, seconds, in tests).
+claims_left() { # "<claim> <when its deletion was asked for>" a line
+    k8s_read "session '${NAME}''s claims" pvc "${NAME}-home" "${NAME}-state" \
+        -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.deletionTimestamp}{"\n"}{end}'
+}
+leftover=$(claims_left)
+waited=0
+while [ -n "$leftover" ] && [ "$waited" -lt "${AIDC_K8S_CLAIMS_WAIT:-120}" ] \
+    && ! printf '%s\n' "$leftover" | awk 'NF == 1 { left = 1 } END { exit !left }'; do
+    [ "$waited" != 0 ] || info "waiting for the storage of the earlier session '${NAME}' to be deleted"
+    sleep 2; waited=$((waited + 2))
+    leftover=$(claims_left)
+done
 [ -z "$leftover" ] \
     || die "the claims of an earlier session '${NAME}' are still there (being removed after aidc kill, or left by one that stopped half way): wait a minute, or aidc clean-env ${NAME}"
 # A page name another Ingress already serves would be shared with it.

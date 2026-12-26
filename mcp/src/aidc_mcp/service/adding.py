@@ -11,6 +11,7 @@ from typing import Any
 
 from aidc_mcp import audit, scope
 from aidc_mcp.service import common as com
+from aidc_mcp.service import state as ss
 
 # The line `aidc repo add` names its refusal on for this server (scripts/k8s/repo-add.sh, refuse).
 _REFUSED = re.compile(r"^\[aidc\] refused: ([a-z_]+)$", re.MULTILINE)
@@ -23,7 +24,6 @@ _PHASES = {
 # One at a time: the folder step on the cluster has one name, and two adds of one repository
 # would meet in one folder.
 _lock = asyncio.Lock()
-_running: set[asyncio.Task[dict[str, Any]]] = set()
 # The longest one add may take: the script's own waits come to about ten minutes, and the rest is
 # the clone. Past it the add is stopped, so that one that hangs does not hold up every later one.
 ADD_TIMEOUT_S = 1800.0
@@ -46,10 +46,11 @@ async def add(
         return com.envelope_err(why, code="repo_not_allowed")
     audit.log_event("tool_call", tool="repo_add", repo=slug)
     # Shielded: a caller that goes away leaves the add to finish, and the lock with it until then.
-    task = asyncio.ensure_future(_add(slug, progress))
-    _running.add(task)
-    task.add_done_callback(_running.discard)
-    return await asyncio.shield(task)
+    task = com.background_task(_add(slug, progress), task="repo_add", repo=slug)
+    ss.background_tasks.add(task)
+    task.add_done_callback(ss.background_tasks.discard)
+    result: dict[str, Any] = await asyncio.shield(task)
+    return result
 
 
 async def _add(

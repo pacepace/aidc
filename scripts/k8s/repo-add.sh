@@ -97,13 +97,14 @@ fetch_failed() {
 
 # half_added: whether the working copy at $path is one an add left before it gave it to the
 # session user: "no", "clone" (it is still the git agent's, whole) or "part" (its clone did not
-# finish: git writes the index last). Nothing when the git container did not answer.
+# finish, whoever's it is now: git writes the index last). Nothing when the git container did not answer.
 half_added() {
     # shellcheck disable=SC2016  # expanded by the container's shell
     k8s_kubectl -n "$ns" exec "$pod" -c git -- sh -c '
-        if [ "$(stat -c %u "$1")" != "$2" ]; then echo half=no
-        elif [ -f "$1/.git/index" ] && [ ! -e "$1/.git/index.lock" ]; then echo half=clone
-        else echo half=part; fi' sh "$path" "$K8S_GIT_AGENT_UID" </dev/null 2>/dev/null | sed -n 's/^half=//p' || true
+        if [ ! -f "$1/.git/index" ]; then echo half=part
+        elif [ "$(stat -c %u "$1")" != "$2" ]; then echo half=no
+        elif [ -e "$1/.git/index.lock" ]; then echo half=part
+        else echo half=clone; fi' sh "$path" "$K8S_GIT_AGENT_UID" </dev/null 2>/dev/null | sed -n 's/^half=//p' || true
 }
 
 state=$(k8s_repo_state "$ns" "$pod" "$path")

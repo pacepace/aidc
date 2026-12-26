@@ -87,6 +87,7 @@ case "$*" in
     *"exec git-7d9f-abc -c git -- cat /etc/aidc/git-repos/repos"*)
         [ "${K_LIST_STALE:-}" = 1 ] && exit 1
         [ -s "$K_CM" ] && jq -r '.data.repos' "$K_CM"; exit 0 ;;
+    *"get pod -l app=repo-step -o"*) printf '%s' "${K_STEP_WHY:-}" ;;
     *"get pod -l app=git"*)
         if [ "${K_NO_POD:-}" = 1 ]; then echo '{"items":[]}'
         else echo '{"items":[{"metadata":{"name":"git-7d9f-abc"}}]}'; fi ;;
@@ -105,8 +106,12 @@ case "$*" in
             other) echo "state=repo https://github.com/someone/else" ;;
             *) echo "state=${K_STATE:-empty}" ;;
         esac ;;
-    # whose the working copy is (K_HALF: clone or part, one an earlier add left; "": no answer)
-    *"exec git-7d9f-abc -c git -- sh -c"*"half="*) [ -z "${K_HALF-no}" ] || echo "half=${K_HALF-no}" ;;
+    # whose the working copy is (K_HALF: clone or part, one an earlier add left; "": no answer;
+    # K_HALF_REAL: asked of that folder, K_HALF_AGENT the agent's uid)
+    *"exec git-7d9f-abc -c git -- sh -c"*"half="*)
+        if [ -z "${K_HALF_REAL:-}" ]; then [ -z "${K_HALF-no}" ] || echo "half=${K_HALF-no}"; exit 0; fi
+        while [ "$1" != -- ]; do shift; done
+        exec sh -c "$4" sh "$K_HALF_REAL" "$K_HALF_AGENT" ;;
     *"exec git-7d9f-abc -c git -- gitctl requires-encryption"*)
         case "${K_ENC:-no}" in
             old) echo 'gitctl: refused: requires-encryption: not a gitctl verb (gitctl --help)' >&2; exit 1 ;;
@@ -223,6 +228,17 @@ assert_has "...and not called added when that fails again" "exit=1" "$out"
 out=$(K_STATE=repo K_HALF=part run repo add octo/hello)
 assert_has "one whose clone never finished is refused, with what to do" "aidc repo remove /home/alice/hello --delete-working-copy" "$out"
 assert_eq "...and nothing is touched" "" "$(cat "$K_APPLIED")$(grep 'gitctl adopt' "$K_LOG")"
+# The question itself, asked of real folders: the owner alone does not make a clone whole.
+mkdir -p "$SCRATCH/half/.git"; me=$(id -u)
+half() { K_STATE=repo K_HALF_REAL="$SCRATCH/half" K_HALF_AGENT="$1" run repo add octo/hello; }
+assert_has "no index: its clone failed, also once it is the session user's" "is not finished" "$(half 99999)"
+assert_has "...and while it is the agent's" "is not finished" "$(half "$me")"
+: > "$SCRATCH/half/.git/index"
+assert_has "whole and the session user's: already added" "already a working copy of octo/hello" "$(half 99999)"
+assert_has "whole and the agent's: finished" "finished an earlier add" "$(half "$me")"
+: > "$SCRATCH/half/.git/index.lock"
+assert_has "being checked out by the agent: not finished" "is not finished" "$(half "$me")"
+assert_not_has "a session's own git command under way is no half add" "is not finished" "$(half 99999)"
 out=$(K_STATE=repo K_HALF='' run repo add octo/hello)
 assert_has "no answer is not taken for a finished one" "cannot tell whose /home/alice/hello is" "$out"
 out=$(K_STATE=other run repo add octo/hello)
@@ -335,6 +351,8 @@ assert_not_has "and nothing is cloned" "gitctl clone" "$(cat "$K_LOG")"
 out=$(K_STEP_SILENT=1 run repo add octo/new)
 assert_has "one that says nothing did not finish (an earlier run's line is not its own)" "did not finish" "$out"
 assert_has "...with the last thing it said" "(last: ready: /home/alice/x)" "$out"
+out=$(K_STEP_SILENT=1 K_STEP_WHY="0/3 nodes are available" run repo add octo/new)
+assert_has "...and why no pod ran it, when the cluster says" "; 0/3 nodes are available)" "$out"
 assert_eq "...and is deleted all the same" 2 "$(grep -c "delete deployment repo-step" "$K_LOG")"
 # The container's wrapper, run for real: the result line follows the script's output.
 wrap=$(. "$AIDC_SCRIPTS/k8s/lib.sh"; . "$AIDC_SCRIPTS/k8s/manifests.sh"; printf '%s' "$K8S_REPO_STEP_WRAP" | sed '$d')

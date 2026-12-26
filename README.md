@@ -1665,8 +1665,8 @@ have no route to. `aidc mcp start` then asks the running server whether it can o
 says so when it cannot: replies to `session_send` and `session_invoke_async` would never arrive.
 The server is one, started from any of your machines: a start keeps the callback address the
 running server reaches when the one this machine gives is one the cluster does not reach (unless
-`mcp.kubernetes.callback_address` names it); `mcp.kubernetes.expose` and `mcp.session_create`,
-not set in this machine's config, keep what the running server has (set, they are applied, off as
+`mcp.kubernetes.callback_address` names it); `mcp.kubernetes.expose`, `mcp.session_create` and
+`mcp.repo_add`, not set in this machine's config, keep what the running server has (set, they are applied, off as
 much as on); and a start from a machine whose config lacks what the running server uses for its
 callback, mesh face or Postgres state store is refused, naming what to set.
 

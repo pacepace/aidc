@@ -970,7 +970,7 @@ k8s_repo_dir_step() {
 # one-replica Deployment that then waits to be deleted, its result on a line of its own
 # (manifests.sh, k8s_render_repo_step). One name, so one an interrupted run left goes first.
 k8s_repo_dir_step_mcp() {
-    local ns="$1" path="$2" mode="$3" sel="$4" name=repo-step id logs="" rc="" said
+    local ns="$1" path="$2" mode="$3" sel="$4" name=repo-step id logs="" rc="" said why
     id="${mode}-$(date -u +%Y%m%d%H%M%S)-$$"
     # shellcheck source=manifests.sh
     declare -F k8s_render_repo_step >/dev/null || . "$AIDC_SCRIPTS/k8s/manifests.sh"
@@ -984,18 +984,24 @@ k8s_repo_dir_step_mcp() {
     fi
     for _ in $(seq "${AIDC_K8S_REPO_STEP_TRIES:-90}"); do
         # No log yet, or no answer: not finished yet; what kubectl says of it is kept for the error.
-        logs=$(k8s_kubectl -n "$ns" logs "deployment/${name}" 2>&1 || true)
+        logs=$(k8s_kubectl -n "$ns" logs "deployment/${name}" --pod-running-timeout=1s 2>&1 || true)
         rc=$(printf '%s\n' "$logs" | sed -n "s/^repo-step ${id} exit=\([0-9][0-9]*\)\$/\1/p" | tail -n1)
         [ -z "$rc" ] || break
         sleep 2
     done
     trap - INT TERM HUP
+    said=$(printf '%s\n' "$logs" | grep -v '^repo-step ' | tail -n1 || true)
+    if [ -z "$rc" ]; then
+        # Why no pod ran it: not scheduled, or refused (a quota, an admission rule).
+        why=$(k8s_get "$ns" pod -l app=repo-step -o 'jsonpath={.items[*].status.conditions[?(@.status=="False")].message}' || true)
+        [ -n "$why" ] || why=$(k8s_get "$ns" deployment "$name" -o 'jsonpath={.status.conditions[?(@.type=="ReplicaFailure")].message}' || true)
+        said="${said:-nothing}${why:+; ${why}}"
+    fi
     k8s_kubectl -n "$ns" delete deployment "$name" --ignore-not-found --wait=false >/dev/null 2>&1 \
         || printf '[aidc] WARNING: the folder step could not be removed: kubectl -n %s delete deployment %s\n' "$ns" "$name" >&2
-    said=$(printf '%s\n' "$logs" | grep -v '^repo-step ' | tail -n1 || true)
     case "$rc" in
         0) printf '%s\n' "$said" ;;
-        "") printf '[aidc] error: the folder step for %s did not finish (last: %s)\n' "$path" "${said:-nothing}" >&2; return 1 ;;
+        "") printf '[aidc] error: the folder step for %s did not finish (last: %s)\n' "$path" "$said" >&2; return 1 ;;
         *) printf '[aidc] error: %s\n' "$said" >&2; return 1 ;;
     esac
 }

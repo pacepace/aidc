@@ -1531,6 +1531,13 @@ git -C "$R" update-ref refs/heads/develop "$(git -C "$R" rev-parse own1)"
 pr one "$A" develop; bash "$GR" approve "$id" >/dev/null 2>&1; echo "PR origin moved: $(jq -r .state "$REQ/results/$id.json") $(git -C "$R" rev-parse develop own1 | uniq | wc -l)"
 git -C "$W" branch -q -f develop own1
 pr one "$A" develop; echo "PR local moved: $SAID"
+git -C "$R" branch -q trunk main; git -C "$R" symbolic-ref HEAD refs/heads/trunk
+git -C "$W" branch -q trunk own1
+echo "PR trunk: $(ask one "$A" trunk)"
+git -C "$W" branch -q -f trunk "$(git -C "$R" rev-parse trunk)"
+ask one "$A" trunk > "$REQ/said"; bash "$GR" approve "$id" >/dev/null 2>&1
+echo "PR trunk as it is: $(cat "$REQ/said") $(jq -r '.state + " " + .message' "$REQ/results/$id.json")"
+git -C "$R" symbolic-ref HEAD refs/heads/main
 git -C "$W" branch own2 main; git -C "$W" branch own3 main
 # Two approvals at once: neither record is lost or taken for the other session's.
 export AIDC_GIT_MODE=ask
@@ -1547,6 +1554,8 @@ assert_has "a pull request from develop into main waits in own-branch mode" "PR 
 assert_has "...and approved, it is opened with nothing pushed" "PR approved: done opened " "$OUT"
 assert_has "...unless GitHub's develop is another commit by then, which it leaves alone" "PR origin moved: failed 1" "$OUT"
 assert_has "...and one whose own develop is not origin's is refused before anybody is asked" "PR local moved: failed refused: branch: develop changes only by pull request merges, and here it is not as origin has it" "$OUT"
+assert_has "a push to a default branch of another name is refused, not put to the user" "PR trunk: failed" "$OUT"
+assert_has "...and one at the commit GitHub has says there was nothing to push" "PR trunk as it is: pending done trunk is on GitHub at this commit already" "$OUT"
 assert_eq "two approvals at once: each branch is recorded as its own session's" "owns=own1,own2 owns=own3" "$(printf '%s\n' "$OUT" | grep '^owns=' | paste -sd' ' -)"
 
 echo "Results: $PASS passed, $FAIL failed"

@@ -726,7 +726,9 @@ run() {
     [ -z "$R_PROTECTION" ] && note=""
     if [ "$rc" = 0 ]; then
         case "$Q_action" in
-            push) result "$id" "done" "pushed ${Q_branch}${note:+. $note}" ;;
+            push)
+                if [ -n "$R_SHA" ]; then result "$id" "done" "pushed ${Q_branch}${note:+. $note}"
+                else result "$id" "done" "${Q_branch} is on GitHub at this commit already: nothing to push"; fi ;;
             pr-create)
                 note="opened ${R_URL:-the pull request}${note:+. $note}"
                 [ -z "$R_SHA" ] || note="pushed ${Q_branch} and ${note}"

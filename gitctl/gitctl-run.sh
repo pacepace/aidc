@@ -149,18 +149,16 @@ run_push() {
         [ "$ref" = "refs/heads/${branch}" ] && remote_sha="$sha"
         g cat-file -e "${sha}^{commit}" 2>/dev/null && nots+=("^${sha}")
     done <<<"$heads"
+    # A branch that changes only by merges is never pushed. Asked for as origin has it (the head of
+    # a pull request from develop into main), there is nothing to push, and that is said below. The
+    # refusal comes before "exists", which would have the user asked about a push that cannot be.
+    [ -z "$guard" ] || [ "$remote_sha" = "$local_sha" ] \
+        || die "pushing to ${branch} directly is refused: ${guard} by pull request merges (gitctl pr-merge)"
     if [ -n "$expected" ] && [ -n "$remote_sha" ] && [ "$remote_sha" != "$expected" ]; then
         echo "exists ${branch}"
         die "${branch} is on origin already, not as this session left it: nothing pushed"
     fi
-    # A branch that changes only by merges is never pushed. Asked for as origin has it (the head of
-    # a pull request from develop into main), there is nothing to push, and that is said.
-    if [ -n "$guard" ]; then
-        [ "$remote_sha" = "$local_sha" ] \
-            || die "pushing to ${branch} directly is refused: ${guard} by pull request merges (gitctl pr-merge)"
-        echo "unchanged ${branch} ${local_sha}"
-        return 0
-    fi
+    if [ -n "$guard" ]; then echo "unchanged ${branch} ${local_sha}"; return 0; fi
     # A new branch is pushed only while origin still has none of that name (made meanwhile, it is
     # someone else's).
     [ -n "$remote_sha" ] || lease=("--force-with-lease=refs/heads/${branch}:")

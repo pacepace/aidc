@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 import time
+from pathlib import Path
 
 import pytest
 
@@ -158,3 +160,24 @@ async def test_a_cli_that_hangs_is_stopped_with_what_it_started_and_may_clean_up
     assert time.monotonic() - began < 15
     assert result["exit"] == -1
     assert "begun" in result["stdout"] and "stopped: not finished after 1s" in result["stdout"]
+
+
+@pytest.mark.parametrize(("kind", "ran"), [("kubernetes", "k8s"), ("docker", "docker")])
+async def test_the_real_cli_adds_on_this_servers_backend_with_no_config_to_name_it(
+        monkeypatch, tmp_path, kind, ran):
+    """A cluster's server has no config file under HOME, so the CLI on its own takes Docker."""
+    scripts = tmp_path / "aidc" / "scripts"
+    root = Path(__file__).parents[2]
+    shutil.copytree(root / "scripts", scripts)
+    shutil.copy(root / "VERSION", tmp_path / "aidc")
+    for where in ("k8s", "docker"):
+        (scripts / where / "repo-add.sh").write_text(f'echo "ran {where} $*"\n')
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("AIDC_MCP_BACKEND", kind)
+    monkeypatch.setenv(scope.REPO_ADD_ENV, "octo/hello")
+    monkeypatch.delenv(scope.ENV, raising=False)
+    monkeypatch.setattr(com, "AIDC", str(scripts / "aidc"))
+    result = await adding.add("octo/hello")
+    assert (result["ok"], result["data"]["log"]) == (True, f"ran {ran} octo/hello")

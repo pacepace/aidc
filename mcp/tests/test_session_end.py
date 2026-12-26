@@ -68,7 +68,7 @@ class World:
         return sf.BackendResult(0 if self.exec_ok else 1, b"", b"")
 
     def run_cli(self, args, timeout=60.0):
-        self.cli.append(args)
+        self.cli.append(backend.cli_args(args))
         if args[0] == "create" and self.on_create is not None:
             self.on_create()
         if args[0] == "kill" and self.cli_exit == 0:

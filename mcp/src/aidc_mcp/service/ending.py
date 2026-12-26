@@ -140,7 +140,7 @@ async def _end(name: str, stop_work: bool, discard_changes: bool,
         made.update(name, row)
 
     result = await asyncio.to_thread(
-        com.run_cli, ["kill", name, *backend.cli_backend_args()], KILL_TIMEOUT_S)
+        com.run_cli, ["kill", name], KILL_TIMEOUT_S)
     if result["exit"] != 0 and (await tn.session_instance(name))[0] != tn.SESSION_GONE:
         return com.envelope_err(
             f"aidc kill {name} failed: "

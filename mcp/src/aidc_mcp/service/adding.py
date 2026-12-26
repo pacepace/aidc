@@ -69,7 +69,8 @@ async def _add(
     log = _REFUSED.sub("", result["stdout"]).strip()
     if result["exit"] != 0:
         said = _REFUSED.findall(result["stdout"])
-        audit.log_event("repo_add_failed", repo=slug, refused=said, exit=result["exit"])
+        audit.log_event("repo_add_failed", repo=slug, refused=said, exit=result["exit"],
+                        said="" if said else log[-500:])
         return _refusal(said[-1] if said else "", log or "aidc repo add failed")
     return com.envelope_ok({"repo": slug, "log": log})
 

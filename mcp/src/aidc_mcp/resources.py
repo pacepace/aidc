@@ -25,7 +25,8 @@ AIDC = os.environ.get("AIDC_CLI", "/aidc/scripts/aidc")
 def _run(args: list[str]) -> str:
     """Run aidc CLI, return stdout (empty on failure)."""
     try:
-        proc = subprocess.run([AIDC, *args], capture_output=True, text=True, timeout=30)
+        proc = subprocess.run([AIDC, *backend.cli_args(args)],
+                              capture_output=True, text=True, timeout=30)
         return proc.stdout if proc.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -34,7 +35,7 @@ def _run(args: list[str]) -> str:
 @off_loop
 def list_all_sessions() -> str:
     """Live list of all aidc sessions on this host."""
-    return json.dumps({"raw": scope.filter_list(_run(["list", *backend.cli_backend_args()]))})
+    return json.dumps({"raw": scope.filter_list(_run(["list"]))})
 
 
 @off_loop
@@ -46,7 +47,7 @@ def show_global_config() -> str:
 @off_loop
 def session_status_resource(name: str) -> str:
     """Live status for one named session."""
-    return json.dumps({"raw": _run(["status", name, *backend.cli_backend_args()])})
+    return json.dumps({"raw": _run(["status", name])})
 
 
 #: Lists the audit dir given first, as NUL-separated name, size and 1 for a folder (0 not).

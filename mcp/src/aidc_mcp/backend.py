@@ -478,11 +478,13 @@ def create_backend() -> str:
     return "docker"
 
 
-def cli_backend_args() -> list[str]:
-    """What a session verb of the CLI (list, status) is given so it goes to this server's
-    backend: nothing on Docker; `--backend kubernetes` on Kubernetes, where the CLI would
-    otherwise ask the cluster and fall back to Docker, which the server's pod has not."""
-    return ["--backend", KUBERNETES] if _k8s() else []
+def cli_args(args: list[str]) -> list[str]:
+    """The arguments the CLI is run with: `args`, and on Kubernetes `--backend kubernetes` unless
+    they name a backend. On its own the CLI there takes Docker, which the server's pod has not
+    (it reads the backend from a config file under HOME, and the pod's is at /aidc-config).
+    Everything that runs the CLI passes its arguments through here, so no caller can forget."""
+    named = any(a == "--backend" or a.startswith("--backend=") for a in args)
+    return [*args, "--backend", KUBERNETES] if _k8s() and not named else list(args)
 
 
 def is_kubernetes(name: str) -> bool:

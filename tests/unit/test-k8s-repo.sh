@@ -105,6 +105,8 @@ case "$*" in
             other) echo "state=repo https://github.com/someone/else" ;;
             *) echo "state=${K_STATE:-empty}" ;;
         esac ;;
+    # whose the working copy is (K_HALF: clone or part, one an earlier add left; "": no answer)
+    *"exec git-7d9f-abc -c git -- sh -c"*"half="*) [ -z "${K_HALF-no}" ] || echo "half=${K_HALF-no}" ;;
     *"exec git-7d9f-abc -c git -- gitctl requires-encryption"*)
         case "${K_ENC:-no}" in
             old) echo 'gitctl: refused: requires-encryption: not a gitctl verb (gitctl --help)' >&2; exit 1 ;;
@@ -116,7 +118,8 @@ case "$*" in
     *"get nodes"*"-o json"*) printf '%s' "${K_NODES:-{\"items\":[]\}}" ;;
     *"get pvc -o json"*) printf '%s' "${K_PVCS:-}" ;;
     *"exec git-7d9f-abc -c git -- gitctl clone"*)
-        [ "${K_CLONE_FAIL:-}" = 1 ] && { echo 'gitctl: refused: cannot fetch https://github.com/o/r' >&2; exit 1; }
+        [ "${K_CLONE_FAIL:-}" = net ] && { echo 'gitctl: refused: cannot fetch https://github.com/o/r' >&2; exit 1; }
+        [ "${K_CLONE_FAIL:-}" = 1 ] && { echo 'remote: Repository not found.' >&2; echo 'gitctl: refused: cannot fetch https://github.com/o/r' >&2; exit 1; }
         echo "cloned" ;;
     *"exec git-7d9f-abc -c git -- gitctl unpushed"*)
         [ "${K_EXEC_FAIL_UNPUSHED:-}" = 1 ] && { echo 'gitctl: refused: cannot fetch https://github.com/octo/hello' >&2; exit 1; }
@@ -212,6 +215,16 @@ out=$(K_STATE=repo run repo add octo/hello)
 assert_has "a working copy of the same repo already there is said so" "already a working copy of octo/hello" "$out"
 assert_has "and is not an error" "exit=0" "$out"
 assert_eq "and nothing is made again" "" "$(cat "$K_APPLIED")$(grep 'gitctl clone' "$K_LOG")"
+out=$(K_STATE=repo K_HALF=clone run repo add octo/hello)
+assert_has "one an earlier add cloned and never gave to the session user is finished" "finished an earlier add of octo/hello" "$out"
+assert_eq "...given to the session user, not cloned again" "own" "$(pods)$(grep 'gitctl clone' "$K_LOG")"
+out=$(K_STATE=repo K_HALF=clone K_FAIL_STEP=own run repo add octo/hello)
+assert_has "...and not called added when that fails again" "exit=1" "$out"
+out=$(K_STATE=repo K_HALF=part run repo add octo/hello)
+assert_has "one whose clone never finished is refused, with what to do" "aidc repo remove /home/alice/hello --delete-working-copy" "$out"
+assert_eq "...and nothing is touched" "" "$(cat "$K_APPLIED")$(grep 'gitctl adopt' "$K_LOG")"
+out=$(K_STATE=repo K_HALF='' run repo add octo/hello)
+assert_has "no answer is not taken for a finished one" "cannot tell whose /home/alice/hello is" "$out"
 out=$(K_STATE=other run repo add octo/hello)
 assert_has "a working copy of another repo there is refused" "already a git working copy, of https://github.com/someone/else" "$out"
 out=$(K_STATE=folder run repo add octo/hello)
@@ -311,6 +324,8 @@ assert_eq "another repo there" path_in_use "$(code "$(K_STATE=other run repo add
 assert_eq "other files there" path_in_use "$(code "$(K_STATE=folder run repo add octo/hello)")"
 assert_eq "no git container" git_container_down "$(code "$(K_NO_POD=1 run repo add octo/hello)")"
 assert_eq "the clone fails" repo_unreadable "$(code "$(K_CLONE_FAIL=1 run repo add octo/new)")"
+assert_eq "GitHub not reached is no refusal of its own: it can be tried again" "" "$(code "$(K_CLONE_FAIL=net run repo add octo/new)")"
+assert_eq "a clone that did not finish is in the way" path_in_use "$(code "$(K_STATE=repo K_HALF=part run repo add octo/hello)")"
 assert_eq "...off the list again" $'octo/hello\nocto/other' "$(cm_repos)"
 assert_eq "encrypted storage required" encryption_required "$(code "$(K_ENC=yes run repo add octo/hello)")"
 assert_eq "a cluster that does not answer is no refusal of its own" "" "$(code "$(K_DOWN=1 run repo add octo/hello)")"
@@ -319,6 +334,7 @@ assert_has "a folder step that fails gives its reason" "is a symlink" "$out"
 assert_not_has "and nothing is cloned" "gitctl clone" "$(cat "$K_LOG")"
 out=$(K_STEP_SILENT=1 run repo add octo/new)
 assert_has "one that says nothing did not finish (an earlier run's line is not its own)" "did not finish" "$out"
+assert_has "...with the last thing it said" "(last: ready: /home/alice/x)" "$out"
 assert_eq "...and is deleted all the same" 2 "$(grep -c "delete deployment repo-step" "$K_LOG")"
 # The container's wrapper, run for real: the result line follows the script's output.
 wrap=$(. "$AIDC_SCRIPTS/k8s/lib.sh"; . "$AIDC_SCRIPTS/k8s/manifests.sh"; printf '%s' "$K8S_REPO_STEP_WRAP" | sed '$d')

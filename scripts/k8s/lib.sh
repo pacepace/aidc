@@ -974,7 +974,7 @@ k8s_repo_dir_step_mcp() {
     id="${mode}-$(date -u +%Y%m%d%H%M%S)-$$"
     # shellcheck source=manifests.sh
     declare -F k8s_render_repo_step >/dev/null || . "$AIDC_SCRIPTS/k8s/manifests.sh"
-    k8s_kubectl -n "$ns" delete deployment "$name" --ignore-not-found --cascade=foreground --wait=true >/dev/null 2>&1 || true
+    k8s_kubectl -n "$ns" delete deployment "$name" --ignore-not-found --cascade=foreground --wait=true --timeout=60s >/dev/null 2>&1 || true
     # shellcheck disable=SC2064  # $ns and $name are this call's, fixed now
     trap "k8s_kubectl -n '$ns' delete deployment '$name' --ignore-not-found --wait=false >/dev/null 2>&1 || true; exit 130" INT TERM HUP
     if ! k8s_render_repo_step "$name" "$id" "$path" "$mode" "$sel" | k8s_kubectl apply -f - >/dev/null; then
@@ -983,8 +983,8 @@ k8s_repo_dir_step_mcp() {
         return 1
     fi
     for _ in $(seq "${AIDC_K8S_REPO_STEP_TRIES:-90}"); do
-        # No log yet, or no answer: not finished yet.
-        logs=$(k8s_kubectl -n "$ns" logs "deployment/${name}" 2>/dev/null || true)
+        # No log yet, or no answer: not finished yet; what kubectl says of it is kept for the error.
+        logs=$(k8s_kubectl -n "$ns" logs "deployment/${name}" 2>&1 || true)
         rc=$(printf '%s\n' "$logs" | sed -n "s/^repo-step ${id} exit=\([0-9][0-9]*\)\$/\1/p" | tail -n1)
         [ -z "$rc" ] || break
         sleep 2
@@ -995,7 +995,7 @@ k8s_repo_dir_step_mcp() {
     said=$(printf '%s\n' "$logs" | grep -v '^repo-step ' | tail -n1 || true)
     case "$rc" in
         0) printf '%s\n' "$said" ;;
-        "") printf '[aidc] error: the folder step for %s did not finish\n' "$path" >&2; return 1 ;;
+        "") printf '[aidc] error: the folder step for %s did not finish (last: %s)\n' "$path" "${said:-nothing}" >&2; return 1 ;;
         *) printf '[aidc] error: %s\n' "$said" >&2; return 1 ;;
     esac
 }

@@ -1986,7 +1986,7 @@ ${SCRATCH_INIT}        # The agent's Claude config dir, its folder of claude-con
             - {name: home, mountPath: /home/git}
             - {name: cred, mountPath: /var/lib/gitctl/gitcred}
             - {name: run-store, mountPath: /var/lib/gitctl/gitrun}
-            # The repos the user added (aidc repo add, from the laptop): read-only, and the pod
+            # The repos the user added (k8s_git_repos_write): read-only, and the pod
             # holds no API token, so nothing in it can add one (gitctl, ADDED_LIST).
             - {name: repos, mountPath: /etc/aidc/git-repos, readOnly: true}
             - {name: settings, mountPath: /etc/aidc/git-settings, readOnly: true}

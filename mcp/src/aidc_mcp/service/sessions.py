@@ -29,8 +29,6 @@ from aidc_mcp.service import state as ss
 from aidc_mcp.service import tmux as tmx
 from aidc_mcp.service import turns as tn
 
-# A GitHub repo as a cluster session_create takes it: owner/name or its https URL.
-GITHUB_REPO = re.compile(r"(?:https://github\.com/)?[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+?(?:\.git)?/?")
 # Whom a session commits as (MCP-51); scripts/lib/git-identity.sh has the last word.
 GIT_NAME = re.compile(r"(?!-)(?=.*\w)[^<>\x00-\x1f\x7f]{1,200}")
 GIT_EMAIL = re.compile(r"(?!-)[^\s<>@\x00-\x1f\x7f]+@[^\s<>@\x00-\x1f\x7f]+")
@@ -278,13 +276,14 @@ async def create(
         # On the cluster the repo is a GitHub repo on the user's disk, named owner/name (or by
         # its URL): `aidc create --repo` starts the session in it, as the CLI does. A path means
         # nothing to a server in the cluster, and workspace is Docker's.
-        if workspace or (repo and not GITHUB_REPO.fullmatch(repo)):
+        if workspace or (repo and not com.GITHUB_REPO.fullmatch(repo)):
             audit.log_event("tool_call", tool="session_create", session=name,
                       refused="repo_on_kubernetes", repo=repo or "", workspace=workspace or "")
             return com.envelope_err(
                 "the configured backend is kubernetes: name the repo as owner/name (or "
                 "https://github.com/owner/name); it must be on the user's disk already "
-                "(aidc create --repo or aidc repo add, from the user's machine). workspace "
+                "(aidc create --repo or aidc repo add, from the user's machine, or repo_add "
+                "where it is offered). workspace "
                 "is not used there", code="invalid_argument")
         args = ["create", name, "--profile", profile]
         if repo:

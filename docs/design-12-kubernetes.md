@@ -173,7 +173,8 @@ gitctl only), so a caller who reaches gitcred through sudo directly cannot act o
 either. `requires-encryption` asks the list alone, as `aidc repo add` needs the answer before
 anything is cloned. "Added" is not "gitrun holds a copy": the agent can ask gitrun for a copy (sudo to its
 `add-copy`, its own `gitctl clone`, `gitctl adopt` on an origin it set). It is the list of added
-repos, one owner/name a line, which only the user's machine writes: on Kubernetes the
+repos, one owner/name a line, which only the user's machine writes, and their MCP server for a
+repo `mcp.repo_add` names (MCP-52): on Kubernetes the
 `git-repos` ConfigMap in the user's namespace (written by `aidc repo add|remove` and created
 empty by `aidc git start` with the user's kubectl), mounted read-only at `/etc/aidc/git-repos`
 in the git container, whose pod, like every pod aidc makes, has no service account token; on
@@ -1801,8 +1802,8 @@ namespace (TRS-23, MCP-02/03 as amended):
   its pod where the held one opens (both let out for the asking, just before the apply that
   replaces the policy; never when `mcp.kubernetes.callback_address` names the address).
 - **One server, any of the user's machines:** each start applies that machine's config, so
-  what a start would take from a running server is decided per setting. `mcp.kubernetes.expose`
-  and `mcp.session_create`, unset in this machine's config, keep the running server's (the
+  what a start would take from a running server is decided per setting. `mcp.kubernetes.expose`,
+  `mcp.session_create` and `mcp.repo_add` (`[]` takes it back), unset in this machine's config, keep the running server's (the
   Ingress left exactly as it is, never re-made from this machine's settings); set, they are
   applied, off as much as on. The callback, the mesh face's NATS and the Postgres state store,
   unset here while the running server has their egress, refuse the start, naming each

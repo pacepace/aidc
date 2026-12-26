@@ -847,7 +847,8 @@ instead, from its next `aidc git start`.
 `aidc repo list` shows them. Behind each, the git container keeps a private copy of the GitHub
 repo that only the user holding the login runs git in; commits move between the two as git
 bundles, so nothing a session writes in a working copy (hooks, config, filters) runs where the
-login is. Which repos are added is a list only `aidc repo add|remove` on your machine writes,
+login is. Which repos are added is a list only `aidc repo add|remove` on your machine writes (and,
+in a cluster, your MCP server for the repos you named in `mcp.repo_add`: none by default),
 read-only in the git container (in a cluster the `git-repos` ConfigMap, on Docker
 `~/.config/aidc/git-added/repos`): the git agent cannot add a repo itself, and gitctl acts on
 no other. A repo added before that list existed is taken over by running `aidc repo add` again
@@ -1523,7 +1524,8 @@ mcp:
                                       # your home dir into the aidc-mcp container. Off, the tool is not offered at all.
   repo_add: []                        # cluster only: GitHub repos an orchestrator may add to your disk by itself
                                       # (the repo_add tool), as owner/name or owner/*. None by default: you add each
-                                      # repo yourself (aidc repo add). `aidc mcp start` applies it
+                                      # repo yourself (aidc repo add). `aidc mcp start` applies it. To take it back,
+                                      # set it to []: with the line gone, a running server keeps what it has
   faces: local                        # local (the MCP endpoint), mesh (a 3tears mesh) or both, from one server
   mesh_nats_url: ""                   # mesh: the mesh's NATS, nats://<host>:<port>
   mesh_namespace: ""                  # mesh: its subject namespace (3tears when empty)

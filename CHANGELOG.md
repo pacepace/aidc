@@ -20,6 +20,8 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 ### Fixed
 - **On a cluster a session can be made again right after it was ended.** Its storage takes up to a minute
   to be deleted, and `aidc create` (and `session_create`) refused until then. It now waits for that.
+- **`aidc repo add` on a cluster finishes an add that was stopped half way.** Run again, it said the
+  repo was already there while the folder still belonged to the git container.
 
 ## [2.0.0-beta.35] - 2026-12-26
 The thirty-fifth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): a release's pull request

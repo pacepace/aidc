@@ -128,6 +128,8 @@ mcp:
                             # writes Claude's per-project memory on the HOST, so turning this on
                             # mounts your home into the aidc-mcp container. Off, the tool is not
                             # offered at all.
+# repo_add: []              # cluster only: GitHub repos an orchestrator may add to your disk by itself,
+                            # as owner/name or owner/*. None by default: you add each (aidc repo add)
   faces: local              # local (the MCP endpoint), mesh (a 3tears mesh), or both, from one server
   mesh_nats_url: ""         # mesh: the mesh's NATS, e.g. nats://nats.mesh.example:4222
   mesh_namespace: ""        # mesh: its subject namespace (3tears when empty)

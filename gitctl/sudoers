@@ -13,7 +13,7 @@
 # that itself before any gh call that names a repo (for requires-encryption, asked before there
 # is a copy, it reads the user's list itself), so a caller who reaches gitcred directly
 # cannot act on a repo the user did not add. "Added" is the user's list (aidc repo add, from the
-# laptop), mounted read-only at /etc/aidc/git-repos: the agent and gitwc can reach gitrun's
+# laptop, or by their MCP server for repos they named), mounted read-only at /etc/aidc/git-repos: the agent and gitwc can reach gitrun's
 # add-copy (as gitctl clone and adopt do), but gitrun makes a copy of, and has-copy answers yes
 # for, only a repo on that list.
 #

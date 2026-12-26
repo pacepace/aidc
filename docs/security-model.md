@@ -218,7 +218,7 @@ copies. Its network reaches public addresses only. What remains, by design or no
 - **Your MCP server adds only repos you listed** (`mcp.repo_add`, cluster only, MCP-52): with none
   listed, the default, it has no tool to add one. `owner/*` lets whoever holds the server's token
   bring any repo of that owner your GitHub login can read onto your disk, where every session of
-  yours sees it. The server itself checks the list, so, like the setting above, it limits what an
+  yours sees it. The server itself checks the list, so it limits what an
   orchestrator can ask for, not what a compromised server can do: its rights in your namespace
   already cover the list and your git container.
 
@@ -230,7 +230,7 @@ copies. Its network reaches public addresses only. What remains, by design or no
   gitctl itself (and reach gitcred through sudo directly), so a session that talks it into acting
   gets what gitctl's rules allow, no more: only repos you added, and "added" is a list written
   only from your machine by `aidc repo add|remove`, and by your MCP server for repos you listed in
-  `mcp.repo_add` (none by default; see below) (on Kubernetes the `git-repos` ConfigMap, on
+  `mcp.repo_add` (none by default) (on Kubernetes the `git-repos` ConfigMap, on
   Docker `~/.config/aidc/git-added/repos`), mounted read-only in the git container; no pod there
   holds an API token. gitrun copies no repo off that list and `has-copy`, which gitcred asks
   before every gh call on a repo, answers no for one (only `requires-encryption`, a read of the repo's

@@ -159,11 +159,13 @@ class RepoAdd(AidcTool):
         """Add a GitHub repository to the user's disk, so session_create can start in it.
 
         The user's git container clones it to /home/<user>/<name>. Only repositories the user
-        listed for this server; a person adds any other. Up to three minutes and the clone's
-        own time. Streams progress. Safe to repeat: an added repository answers ok again.
+        listed for this server; a person adds any other. Usually a minute or two, longer for a
+        large repository, never over half an hour. Streams progress. Safe to repeat: an added
+        repository answers ok again, and an add that stopped half way is finished.
 
         Refused, with error_code saying why: repo_not_allowed (not listed: ask the person),
-        path_in_use (something else is at /home/<user>/<name>), encryption_required (the
+        path_in_use (something else, or an unfinished clone, is at
+        /home/<user>/<name>), encryption_required (the
         repository needs encrypted storage), repo_unreadable (the git container's GitHub login
         cannot read it, or it does not exist), git_container_down (the person starts it with
         `aidc git start`). cli_failed: try again.

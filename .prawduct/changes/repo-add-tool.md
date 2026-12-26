@@ -4,7 +4,7 @@ type: feature
 scope: repo-add-tool
 date: 2026-12-26
 title: a control-server tool that adds a repo the user listed, on a cluster
-closes: [131]
+closes: [pacepace/aidc#131]
 ---
 **Why:** a service that makes sessions through the control server needed a person at a machine for every new repo.
 

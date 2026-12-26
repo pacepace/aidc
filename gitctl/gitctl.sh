@@ -94,7 +94,7 @@ if [ "$GITCTL_LIB" = /opt/aidc/lib/gitctl ]; then
     REAL_GIT=/usr/bin/git REAL_GH=/usr/local/bin/gh REAL_CURL=/usr/bin/curl
     RUN_HOME=/home/gitrun CRED_HOME=/var/lib/gitctl/gitcred RUN_STORE=/var/lib/gitctl/gitrun
     # The repos the user added (aidc repo add), one owner/name a line, written only from the
-    # user's laptop and mounted read-only here: on Kubernetes the git-repos ConfigMap (the pod
+    # user's laptop (and by their MCP server for repos they named, mcp.repo_add) and mounted read-only here: on Kubernetes the git-repos ConfigMap (the pod
     # holds no API token), on Docker ~/.config/aidc/git-added bind-mounted :ro. Nothing in this
     # container, gitrun included, can write it.
     ADDED_LIST=/etc/aidc/git-repos/repos

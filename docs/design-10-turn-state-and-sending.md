@@ -390,7 +390,7 @@ missing a code or uses one outside the set:
 | `out_of_scope` | a scoped server refusing another session (MCP-31) | tell the person, no retry | no |
 | `create_not_allowed` | `session_create` or `repo_add` on a scoped server | tell the person, no retry | no |
 | `repo_not_allowed` | `repo_add`: the user's `mcp.repo_add` does not list the repo (MCP-52) | ask the person to add it or list it | no |
-| `path_in_use` | `repo_add`: another repo or other files are at `/home/<user>/<name>` | tell the person | no |
+| `path_in_use` | `repo_add`: another repo, other files or an unfinished clone is at `/home/<user>/<name>` | tell the person | no |
 | `encryption_required` | `repo_add`: the repo needs encrypted storage and the user's is not shown to be, or whether it needs it could not be told | tell the person | no |
 | `repo_unreadable` | `repo_add`: the git container could not fetch the repo: its GitHub login cannot read it, or there is no such repo | tell the person | no |
 | `git_container_down` | `repo_add`: the user's git container is not running | tell the person (`aidc git start`) | no |

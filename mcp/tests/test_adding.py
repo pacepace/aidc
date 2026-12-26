@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
+
 import pytest
 
 from aidc_mcp import faces, scope, server
@@ -16,7 +19,8 @@ def cli(monkeypatch):
     ran: list[list[str]] = []
     answer = {"exit": 0, "stdout": "[aidc] added octo/hello at /home/alice/hello", "stderr": ""}
 
-    async def run(args, progress, phases):
+    async def run(args, progress, phases, *, timeout):
+        assert timeout == adding.ADD_TIMEOUT_S
         ran.append(args)
         for line in answer["stdout"].splitlines():
             for needle, phase in phases.items():
@@ -107,3 +111,50 @@ async def test_each_refusal_has_its_code(cli, said, code):
 
 def test_the_mesh_offers_it_too():
     assert "repo_add" not in faces.NOT_ON_THE_MESH
+
+
+async def test_a_caller_that_goes_away_leaves_the_add_and_its_turn_to_finish(monkeypatch):
+    monkeypatch.setenv(scope.REPO_ADD_ENV, "octo/*")
+    monkeypatch.delenv(scope.ENV, raising=False)
+    monkeypatch.setattr(adding, "_lock", asyncio.Lock())
+    now: list[str] = []
+    go = asyncio.Event()
+
+    async def run(args, progress, phases, *, timeout):
+        assert now == [], "two adds at once"
+        now.append(args[-1])
+        await go.wait()
+        now.clear()
+        return {"exit": 0, "stdout": "", "stderr": ""}
+    monkeypatch.setattr(com, "run_cli_streaming", run)
+    first = asyncio.create_task(adding.add("octo/one"))
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    waited = []
+
+    async def progress(said):
+        waited.append(said)
+    second = asyncio.create_task(adding.add("octo/two", progress=progress))
+    await asyncio.sleep(0.05)
+    assert now == ["octo/one"] and waited == ["waiting: another repository is being added"]
+    go.set()
+    assert (await second)["ok"] is True
+
+
+async def test_a_cli_that_hangs_is_stopped_with_what_it_started_and_may_clean_up(
+        monkeypatch, tmp_path):
+    cli = tmp_path / "aidc"
+    cli.write_text("#!/bin/bash\ntrap 'echo cleaned; exit 130' TERM\necho begun\nsleep 60\n")
+    cli.chmod(0o755)
+    monkeypatch.setattr(com, "AIDC", str(cli))
+
+    async def progress(_):
+        return None
+    began = time.monotonic()
+    result = await com.run_cli_streaming(["x"], progress, {}, timeout=1.0)
+    assert time.monotonic() - began < 15
+    assert result["exit"] == -1
+    assert "begun" in result["stdout"] and "stopped: not finished after 1s" in result["stdout"]

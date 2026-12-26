@@ -87,6 +87,15 @@ if [ -n "$ONLY" ]; then
     [ -n "$rows" ] || die "unknown role '${ONLY}' (one of: squid, refresher, policy, audit, forwarder, mcp, dev-base, gitctl, broker, storage)"
 fi
 
+# registry_use: how full the registry's volume is. A push to a full one fails with an error that
+# does not say so.
+registry_use() {
+    k8s_claim_use "$ns" registry registry /var/lib/registry "the cluster's image registry" \
+        "a full one takes no more images; to remove old versions': aidc images prune --backend kubernetes"
+}
+use=$(registry_use)
+case "$use" in *WARNING*) err "${use#"${use%%[! ]*}"}" ;; esac
+
 info "starting builder pod ${BUILDER} in ${ns}"
 sel=$(k8s_node_selector) || exit 1
 k8s_render_builder "$BUILDER" "$sel" | k8s_kubectl apply -f - >/dev/null
@@ -133,7 +142,8 @@ while IFS='|' read -r tag context dockerfile; do
     bexec docker build ${build_args[@]+"${build_args[@]}"} --label "$(aidc_image_label "$tag")" -t "$ref" \
         -f "${dir}/${dockerfile#"$context"/}" "$dir" >&2 \
         || die "build failed for ${tag} (images already pushed are kept)"
-    bexec docker push -q "$ref" >&2 || die "push failed for ${ref}"
+    bexec docker push -q "$ref" >&2 \
+        || die "push failed for ${tag} (images already pushed are kept)$(registry_use | sed 's/^ */; /')"
     # The digest it was pushed as, recorded for aidc mcp start (lib.sh, k8s_images_record_file):
     # the tag stays this version's, so the digest is what says the image changed. One that
     # cannot be read leaves no record, never an old one.

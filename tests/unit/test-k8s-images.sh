@@ -97,6 +97,10 @@ case "$*" in
     *"apply -f -"*) cat >> "$K_APPLIED" ;;
     *"rollout status"*) [ "${K_ROLLOUT_FAIL:-}" = 1 ] && { echo 'timed out' >&2; exit 1; } ;;
     *" exec "*"-- docker build "*) [ "${K_BUILD_FAIL:-}" = 1 ] && { echo 'build error' >&2; exit 1; } ;;
+    *" exec "*"-- docker push "*) [ "${K_PUSH_FAIL:-}" = 1 ] && { echo 'invalid content range' >&2; exit 1; } ;;
+    *" exec deployment/registry "*" df -P /var/lib/registry"*)
+        [ -n "${K_USED:-}" ] || exit 1
+        printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x 100 1 1 %s%% /var/lib/registry\n' "$K_USED" ;;
     *" exec "*"-- wget "*)
         for p in ${K_PRESENT:-}; do case "$*" in *"/v2/${p}"*) exit 0 ;; esac; done
         exit 1 ;;
@@ -317,6 +321,14 @@ out=$(K_BUILD_FAIL=1 "$AIDC_ROOT/scripts/aidc" k8s build --force --only audit 2>
 assert_eq "a failed build exits 1" "1" "$rc"
 assert_has "a failed build names the image" "build failed for aidc/audit:${VERSION_TAG}" "$out"
 assert_has "the builder pod is deleted after a failed build too" "delete pod builder-" "$(cat "$K_LOG")"
+out=$(K_PUSH_FAIL=1 K_USED=100 "$AIDC_ROOT/scripts/aidc" k8s build --force --only audit 2>&1 </dev/null); rc=$?
+assert_eq "a push to a full registry exits 1" "1" "$rc"
+assert_has "...saying it is full, and what clears it" "push failed for aidc/audit:${VERSION_TAG} (images already pushed are kept); the cluster's image registry: 100% used (WARNING: a full one takes no more images; to remove old versions': aidc images prune --backend kubernetes)" "$out"
+assert_has "...and before it builds" "error: the cluster's image registry: 100% used" "${out%%starting builder*}"
+out=$(K_PUSH_FAIL=1 "$AIDC_ROOT/scripts/aidc" k8s build --force --only audit 2>&1 </dev/null)
+assert_has "how full it is cannot be told: the failure all the same" "push failed for aidc/audit:${VERSION_TAG} (images already pushed are kept)" "$out"
+out=$(K_USED=16 "$AIDC_ROOT/scripts/aidc" k8s build --force --only audit 2>&1 </dev/null); rc=$?
+assert_eq "a registry with room: built, with no word of it" "0 " "$rc $(grep -o 'image registry' <<<"$out")"
 out=$(K_ROLLOUT_FAIL=1 "$AIDC_ROOT/scripts/aidc" k8s setup 2>&1 </dev/null); rc=$?
 assert_eq "a registry that never gets ready fails setup" "1" "$rc"
 assert_has "and says where to look" "the registry did not become ready" "$out"

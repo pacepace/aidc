@@ -13,6 +13,12 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [Unreleased]
+### Fixed
+- **`aidc k8s build` says when the cluster's image registry is full.** It warns before it builds from 80%, and a
+  failed push names the command that makes room: `aidc images prune --backend kubernetes`. Before, it only said
+  "push failed".
+
 ## [2.0.0-beta.38] - 2026-12-26
 The thirty-eighth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): a hard limit per Claude
 account, and a login per person. From a 2.0 beta, `aidc update`, then `aidc rebuild` (on a cluster its

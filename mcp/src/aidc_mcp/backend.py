@@ -479,9 +479,10 @@ def create_backend() -> str:
 
 
 def cli_backend_args() -> list[str]:
-    """What a session verb of the CLI (list, status) is given so it goes to this server's
+    """What a command of the CLI (list, status, repo add) is given so it goes to this server's
     backend: nothing on Docker; `--backend kubernetes` on Kubernetes, where the CLI would
-    otherwise ask the cluster and fall back to Docker, which the server's pod has not."""
+    otherwise fall back to Docker, which the server's pod has not (nor has it a config file
+    that names a backend)."""
     return ["--backend", KUBERNETES] if _k8s() else []
 
 

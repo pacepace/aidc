@@ -13,6 +13,14 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.37] - 2026-12-26
+The thirty-seventh 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): `repo_add` works from
+the running server. From a 2.0 beta, `aidc update`, then `aidc rebuild` (on a cluster its admin's
+`aidc k8s build`), then `aidc upgrade --all`.
+### Fixed
+- **`repo_add` adds the repo.** In 2.0.0-beta.36 every call for a repo you listed failed with "no such
+  folder": the server ran `aidc repo add` without naming the cluster, and it took Docker's.
+
 ## [2.0.0-beta.36] - 2026-12-26
 The thirty-sixth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): an orchestrator can add
 the repos you list. From a 2.0 beta, `aidc update`, then `aidc rebuild` (on a cluster its admin's
@@ -2778,7 +2786,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.36...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.37...HEAD
+[2.0.0-beta.37]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.36...v2.0.0-beta.37
 [2.0.0-beta.36]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.35...v2.0.0-beta.36
 [2.0.0-beta.35]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.34...v2.0.0-beta.35
 [2.0.0-beta.34]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.33...v2.0.0-beta.34

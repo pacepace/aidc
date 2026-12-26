@@ -490,9 +490,6 @@ agent_push() {
     nargs $# 2; no_options "$@"
     local branch="$2" b
     gitctl_branch_ok "$REAL_GIT" "$branch" || die "$GITCTL_REASON"
-    for b in $PROTECTED_BRANCHES; do
-        [ "$branch" = "$b" ] && die "pushing to ${branch} directly is refused: it changes by pull request merges (gitctl pr-merge)"
-    done
     working_copy "$1"; agent_slug "$WC"
     ag -C "$WC" rev-parse -q --verify "refs/heads/${branch}^{commit}" >/dev/null || die "no local branch ${branch}"
     new_bundle

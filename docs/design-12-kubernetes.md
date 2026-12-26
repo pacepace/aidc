@@ -156,7 +156,9 @@ sides: each is deleted when its verb ends, whatever the outcome, and one over an
 killed verb's) is swept at the start of the next verb.
 `push` sends the one branch by the exact commit it checked, never forced, never tags, never to
 `main`, `master`, `develop` or origin's default branch under any name, as GitHub reports it
-(they change by PR merges); it asks origin what it has
+(they change by PR merges). Asked for one of those at the very commit origin has, it says
+`unchanged` and pushes nothing, so a pull request from `develop` into `main` can be opened; at any
+other commit it refuses. It asks origin what it has
 (`ls-remote`) rather than trusting `refs/remotes/*`, reads each commit it would send whole, and
 refuses one that carries AI attribution anywhere, in its message or in a line it adds to a file
 (a merge counts only the lines it writes itself; a rename adds none), or whose author or committer is an AI tool (a

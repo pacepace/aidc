@@ -108,16 +108,16 @@ run_push() {
     local expected=""
     if [ $# = 3 ] && [[ "$3" =~ ^(none|[0-9a-f]{40}|[0-9a-f]{64})$ ]]; then expected="$3"; set -- "$1" "$2"; fi
     nargs $# 2; no_options "$@"
-    local slug="$1" branch="$2" b local_sha heads remote_sha sha ref nots=() raw ids listed lease=()
+    local slug="$1" branch="$2" b guard="" local_sha heads remote_sha sha ref nots=() raw ids listed lease=()
     gitctl_slug_ok "$slug" || die "$GITCTL_REASON"
     gitctl_branch_ok "$REAL_GIT" "$branch" || die "$GITCTL_REASON"
     for b in $PROTECTED_BRANCHES; do
-        [ "$branch" = "$b" ] && die "pushing to ${branch} directly is refused: it changes by pull request merges (gitctl pr-merge)"
+        [ "$branch" != "$b" ] || guard="it changes"
     done
     enter_copy "$slug"
     # Origin's default branch, whatever its name (trunk, ...), changes only by merges too.
     [ -z "$ORIGIN_HEAD" ] || [ "$branch" != "$ORIGIN_HEAD" ] \
-        || die "pushing to ${branch} directly is refused: it is origin's default branch, which changes by pull request merges (gitctl pr-merge)"
+        || guard="it is origin's default branch, which changes"
     # Deleted when the verb ends, whatever the outcome (RUN_BUNDLE is global: the trap runs
     # after this function has returned).
     RUN_BUNDLE=$(mktemp ./incoming.XXXXXX) || die "cannot save the bundle"
@@ -149,10 +149,16 @@ run_push() {
         [ "$ref" = "refs/heads/${branch}" ] && remote_sha="$sha"
         g cat-file -e "${sha}^{commit}" 2>/dev/null && nots+=("^${sha}")
     done <<<"$heads"
+    # A branch that changes only by merges is never pushed. Asked for as origin has it (the head of
+    # a pull request from develop into main), there is nothing to push, and that is said below. The
+    # refusal comes before "exists", which would have the user asked about a push that cannot be.
+    [ -z "$guard" ] || [ "$remote_sha" = "$local_sha" ] \
+        || die "pushing to ${branch} directly is refused: ${guard} by pull request merges (gitctl pr-merge)"
     if [ -n "$expected" ] && [ -n "$remote_sha" ] && [ "$remote_sha" != "$expected" ]; then
         echo "exists ${branch}"
         die "${branch} is on origin already, not as this session left it: nothing pushed"
     fi
+    if [ -n "$guard" ]; then echo "unchanged ${branch} ${local_sha}"; return 0; fi
     # A new branch is pushed only while origin still has none of that name (made meanwhile, it is
     # someone else's).
     [ -n "$remote_sha" ] || lease=("--force-with-lease=refs/heads/${branch}:")

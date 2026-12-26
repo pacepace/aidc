@@ -473,12 +473,20 @@ check() {
         push|pr-create)
             [ -n "$Q_branch" ] || { WHY="branch: missing"; return 1; }
             for i in $PROTECTED_BRANCHES; do
-                [ "$Q_branch" != "$i" ] || { WHY="branch: ${i} changes only by pull request merges"; return 1; }
+                [ "$Q_branch" != "$i" ] || [ "$Q_action" = pr-create ] || { WHY="branch: ${i} changes only by pull request merges"; return 1; }
             done
             # The commit the user is shown and approves; gitctl pushes that one or nothing.
             { Q_sha=$(agit -C "$Q_repo" rev-parse -q --verify "refs/heads/${Q_branch}^{commit}" 2>/dev/null) \
                 && [[ "$Q_sha" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; } \
-                || { WHY="branch: no local branch ${Q_branch} in the working copy"; return 1; } ;;
+                || { WHY="branch: no local branch ${Q_branch} in the working copy"; return 1; }
+            # A pull request from such a branch (develop into main) pushes nothing: gitctl opens it
+            # only while GitHub has this commit. Said here, before the user is asked, as far as the
+            # working copy knows.
+            case " $PROTECTED_BRANCHES " in
+                *" $Q_branch "*)
+                    [ "$(agit -C "$Q_repo" rev-parse -q --verify "refs/remotes/origin/${Q_branch}^{commit}" 2>/dev/null)" = "$Q_sha" ] \
+                        || { WHY="branch: ${Q_branch} changes only by pull request merges, and here it is not as origin has it (fetch, and bring it to origin/${Q_branch})"; return 1; } ;;
+            esac ;;
         pr-merge) [ -n "$Q_number" ] || { WHY="number: missing"; return 1; } ;;
         pr-view) [ -n "$Q_number" ] || [ -n "$Q_head" ] || { WHY="number or head: missing"; return 1; } ;;
         pr-list) case "${Q_state:-open}" in open|closed|merged|all) ;; *) WHY="state: not open, closed, merged or all"; return 1 ;; esac ;;
@@ -718,8 +726,13 @@ run() {
     [ -z "$R_PROTECTION" ] && note=""
     if [ "$rc" = 0 ]; then
         case "$Q_action" in
-            push) result "$id" "done" "pushed ${Q_branch}${note:+. $note}" ;;
-            pr-create) result "$id" "done" "pushed ${Q_branch} and opened ${R_URL:-the pull request}${note:+. $note}" ;;
+            push)
+                if [ -n "$R_SHA" ]; then result "$id" "done" "pushed ${Q_branch}${note:+. $note}"
+                else result "$id" "done" "${Q_branch} is on GitHub at this commit already: nothing to push"; fi ;;
+            pr-create)
+                note="opened ${R_URL:-the pull request}${note:+. $note}"
+                [ -z "$R_SHA" ] || note="pushed ${Q_branch} and ${note}"
+                result "$id" "done" "$note" ;;
             pr-merge) result "$id" "done" "merged pull request ${Q_number} (merge commit)" ;;
             api) result "$id" "done" "${Q_method} ${Q_path}" ;;
             fetch) result "$id" "done" "fetched ${Q_slug}: origin's branches are in this working copy as origin/<branch>" ;;

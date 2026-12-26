@@ -91,7 +91,7 @@ fi
 # does not say so.
 registry_use() {
     k8s_claim_use "$ns" registry registry /var/lib/registry "the cluster's image registry" \
-        "a full one takes no more images; to remove old versions': aidc images prune --backend kubernetes"
+        "a full one takes no more images. Remove those of old versions: aidc images prune --backend kubernetes; or raise kubernetes.registry.size, then aidc k8s setup"
 }
 use=$(registry_use)
 case "$use" in *WARNING*) err "${use#"${use%%[! ]*}"}" ;; esac

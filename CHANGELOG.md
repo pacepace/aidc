@@ -12,8 +12,6 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
-
-## [Unreleased]
 ### Fixed
 - **`aidc k8s build` says when the cluster's image registry is full.** It warns before it builds from 80%, and a
   failed push names the command that makes room: `aidc images prune --backend kubernetes`. Before, it only said

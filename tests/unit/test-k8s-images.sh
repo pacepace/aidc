@@ -323,9 +323,12 @@ assert_has "a failed build names the image" "build failed for aidc/audit:${VERSI
 assert_has "the builder pod is deleted after a failed build too" "delete pod builder-" "$(cat "$K_LOG")"
 out=$(K_PUSH_FAIL=1 K_USED=100 "$AIDC_ROOT/scripts/aidc" k8s build --force --only audit 2>&1 </dev/null); rc=$?
 assert_eq "a push to a full registry exits 1" "1" "$rc"
-assert_has "...saying it is full, and what clears it" "push failed for aidc/audit:${VERSION_TAG} (images already pushed are kept); the cluster's image registry: 100% used (WARNING: a full one takes no more images; to remove old versions': aidc images prune --backend kubernetes)" "$out"
+assert_has "...saying it is full, and what clears it" "push failed for aidc/audit:${VERSION_TAG} (images already pushed are kept); the cluster's image registry: 100% used (WARNING: a full one takes no more images. Remove those of old versions: aidc images prune --backend kubernetes; or raise kubernetes.registry.size, then aidc k8s setup)" "$out"
 assert_has "...and before it builds" "error: the cluster's image registry: 100% used" "${out%%starting builder*}"
+out=$(K_USED=85 "$AIDC_ROOT/scripts/aidc" k8s build --force --only audit 2>&1 </dev/null); rc=$?
+assert_eq "one filling up: warned of, and built all the same" "0 image registry: 85% used" "$rc $(grep -o 'image registry: [0-9]*% used' <<<"$out")"
 out=$(K_PUSH_FAIL=1 "$AIDC_ROOT/scripts/aidc" k8s build --force --only audit 2>&1 </dev/null)
+assert_not_has "...nothing said of a registry that did not answer" "image registry" "$out"
 assert_has "how full it is cannot be told: the failure all the same" "push failed for aidc/audit:${VERSION_TAG} (images already pushed are kept)" "$out"
 out=$(K_USED=16 "$AIDC_ROOT/scripts/aidc" k8s build --force --only audit 2>&1 </dev/null); rc=$?
 assert_eq "a registry with room: built, with no word of it" "0 " "$rc $(grep -o 'image registry' <<<"$out")"

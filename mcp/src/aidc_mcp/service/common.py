@@ -162,6 +162,8 @@ ERROR_CODE_DESCRIPTIONS: dict[str, str] = {
     "create_not_allowed": "session_create or repo_add on a scoped server",
     "invalid_argument": "a required argument is missing or invalid",
     "invoke_busy": "session_invoke(_async): a headless run is already going there",
+    "session_paused": ("session_invoke(_async): the session's Claude account is at its hard "
+                       "limit and no other has room"),
     "repo_not_allowed": "repo_add: the user's mcp.repo_add does not list the repo",
     "path_in_use": "repo_add: another repo or other files are where the repo would go",
     "encryption_required": ("repo_add: the repo needs encrypted storage and the user's is not "
@@ -206,10 +208,12 @@ ERROR_CODES = frozenset(ERROR_CODE_DESCRIPTIONS)
 
 # The codes whose call, made again unchanged, can succeed later (design-10 D6's Retryable
 # column): an aidc CLI call that failed is transient, a headless run that is busy ends, a
+# paused session goes on, a
 # session's state or taint that could not be read is read again, and
 # the git container's request list, or the git agent's transcript, read again can answer.
 # Every other code meets the same refusal until something changes.
-RETRYABLE_ERROR_CODES = frozenset({"cli_failed", "invoke_busy", "session_unknown",
+RETRYABLE_ERROR_CODES = frozenset({"cli_failed", "invoke_busy", "session_paused",
+                                   "session_unknown",
                                    "taint_unknown", "git_requests_unreadable",
                                    "git_transcript_unreadable"})
 

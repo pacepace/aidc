@@ -31,6 +31,7 @@ from tests.logs import patch_log_event
 
 # The real listing: conftest stands it in for every test, and this one needs it.
 _REAL_CONTAINER_RUNS = headless.container_runs
+_REAL_PAUSED_WHY = headless.paused_why
 
 
 def _tool(name):
@@ -215,7 +216,7 @@ class _Proc:
 @pytest.fixture
 def docker(monkeypatch):
     state = {"argv": [], "procs": [], "stopped": [], "found": [], "events": [],
-             "release_now": True}
+             "release_now": True, "paused": ""}
 
     async def create(*args, **kwargs):
         proc = _Proc()
@@ -249,7 +250,11 @@ def docker(monkeypatch):
         real_log(kind, **fields)
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", create)
+    async def paused_why(container):
+        return state["paused"]
+
     monkeypatch.setattr(headless, "container_runs", found)
+    monkeypatch.setattr(headless, "paused_why", paused_why)
     monkeypatch.setattr(headless, "stop", stop)
     monkeypatch.setattr(headless, "stop_tagged", stop_tagged)
     monkeypatch.setattr(headless, "stop_tree", stop_tree)
@@ -301,6 +306,30 @@ async def test_an_orphan_left_from_before_a_restart_holds_the_session(docker, mo
     assert docker["procs"] == []
 
 
+async def test_a_paused_session_refuses_a_headless_run_saying_why(docker, monkeypatch):
+    monkeypatch.setattr(orc, "orchestrator_callback_url", lambda: "http://cb")
+    docker["paused"] = "paused: work is at its hard limit (80%) until Dec 28 10:00 UTC"
+    for tool, args in (("session_invoke", {}), ("session_invoke_async",
+                                                {"conversation_id": "c1"})):
+        res = await _tool(tool)(name="proj", prompt="q", **args)
+        assert res["error_code"] == "session_paused", tool
+        assert docker["paused"] in res["error"] and "session_send" in res["error"]
+    assert docker["procs"] == [] and headless._runs == {}
+
+
+@pytest.mark.parametrize("said, why", [
+    ('{"why": "at its limit", "until_s": 9999999999}', "at its limit"),
+    ('{"why": "at its limit", "until_s": 1}', ""),   # past its time: over, as the hook reads it
+    ("", ""), ("not json", ""), ("[]", ""), ('{"until_s": 9999999999}', ""), (None, "")])
+async def test_the_pause_is_read_as_the_sessions_own_hook_reads_it(monkeypatch, said, why):
+    async def exec_(*args, **kwargs):
+        if said is None:
+            raise headless.BackendFailed("no such container")
+        return said.encode()
+    monkeypatch.setattr(headless, "_backend", exec_)
+    assert await _REAL_PAUSED_WHY("aidc-proj-dev") == why
+
+
 async def test_two_invokes_arriving_together_get_one_run(docker):
     docker["release_now"] = False
     a = asyncio.create_task(_tool("session_invoke")(name="proj", prompt="a"))
@@ -345,7 +374,9 @@ async def test_a_cancelled_invoke_is_stopped_in_the_container(docker):
     assert headless._runs == {}
 
 
-async def test_an_async_invoke_past_its_limit_is_stopped_in_the_container(docker, monkeypatch):
+@pytest.mark.parametrize("paused", ["", "paused: work is at its hard limit (80%)"])
+async def test_an_async_invoke_past_its_limit_is_stopped_in_the_container(docker, monkeypatch,
+                                                                          paused):
     monkeypatch.setattr(orc, "orchestrator_callback_url", lambda: "http://cb")
     monkeypatch.setattr(inv, "ASYNC_INVOKE_TIMEOUT_S", 0.05)
     monkeypatch.setattr(auth, "load_token", lambda: "t")
@@ -369,9 +400,11 @@ async def test_an_async_invoke_past_its_limit_is_stopped_in_the_container(docker
 
     monkeypatch.setattr(httpx, "AsyncClient", _Http)
     await _tool("session_invoke_async")(name="proj", prompt="q", conversation_id="c1")
+    docker["paused"] = paused   # the pause begins with the run already going
     await jobs[0]
     assert docker["stopped"][0][0] == "run"
     assert docker["posted"]["ok"] is False and "timed out" in docker["posted"]["content"]
+    assert docker["posted"]["content"].endswith(f"while the session waited. {paused}") is bool(paused)
     assert "session_invoke_async_timed_out" in [k for k, _ in docker["events"]]
     assert headless._runs == {}
 

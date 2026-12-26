@@ -27,6 +27,11 @@ start_tmux() {
     # the window stays, at a shell.
     tmux send-keys -t main:claude /opt/aidc/bin/git-claude C-m
     tmux new-window -d -t main: -n shell -c "${HOME:-/home/git}"
+    # Why its Claude waits, when its account is at its hard limit (aidc-claude-usage hold), as a
+    # session's status line shows it (.devcontainer/tmux-start.sh).
+    tmux set-option -t main status-right-length 120
+    tmux set-option -t main status-right \
+        '#{?@aidc_paused,#[reverse] #{@aidc_paused} #[default],"#{=21:pane_title}" %H:%M %d-%b-%y}'
     tmux select-window -t main:claude
 }
 # The git agent's transcript is copied where aidc's MCP server reads every session's

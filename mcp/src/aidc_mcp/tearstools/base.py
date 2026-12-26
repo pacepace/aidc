@@ -265,6 +265,7 @@ PLATFORM_CODES: dict[str, str | None] = {
     "queue_full": None,
     "request_key_reused": None,
     "invoke_busy": None,
+    "session_paused": None,
     "session_not_ready": None,
     "session_outdated": None,
     "not_configured": None,

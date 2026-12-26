@@ -876,6 +876,12 @@ aidc_claude_stop_at_check() {
     local cfg bad
     cfg=$(_aidc_global_config_file)
     [ -n "$cfg" ] || return 0
+    if ! _aidc_has_yq; then
+        # Without yq the broker runs on its defaults (aidc_claude_broker_config_json).
+        grep -E '^[^#]*stop_at["'\'']?[[:space:]]*:' "$cfg" >/dev/null || return 0
+        printf 'claude_accounts sets a stop_at, and reading it needs yq (https://github.com/mikefarah/yq), which is not installed\n' >&2
+        return 1
+    fi
     bad=$(aidc_yq '[(.claude_accounts // [])[] | select(has("stop_at")) | select((.stop_at | tag) != "!!int" or .stop_at < 1 or .stop_at > 100) | .name] | join(", ")' "$cfg") \
         || { printf 'cannot read claude_accounts in %s\n' "$cfg" >&2; return 1; }
     [ -z "$bad" ] || { printf "claude_accounts: the stop_at of %s is not a whole number from 1 to 100 (the percentage of its week, without a %% sign)\n" "$bad" >&2; return 1; }

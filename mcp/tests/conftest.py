@@ -61,6 +61,10 @@ def _no_real_docker_for_headless(monkeypatch):
     processes in the container. No test reaches a real docker through it, and none
     sees another test's runs."""
     monkeypatch.setattr(headless, "container_runs", no_headless_processes)
+
+    async def not_paused(container):
+        return ""
+    monkeypatch.setattr(headless, "paused_why", not_paused)
     headless._runs.clear()
     ss.invokes_in_flight.clear()
     yield

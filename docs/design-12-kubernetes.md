@@ -1349,7 +1349,7 @@ of its own, `aidc claude account use <name> <session>` (owner ruling 2026-12-04;
 `own`): the broker writes that account's credentials to that session alone, and it keeps it
 while the active account moves, until it is switched again by name or every session is switched
 (`account use <name>`, which clears every session's own account). When its own account is at
-its limit (a weekly or rate limit hit, or weekly usage 100%; not its threshold, which governs
+its limit (a weekly or rate limit hit, or weekly usage at its `stop_at`, else 100%; not its threshold, which governs
 the shared order) it moves on to the next account of the cycle that is not. A usage reading with
 no reset time counts for an hour, as a limit with none does (a 100% from a limit days old held an
 account spent after its week reset, 2026-12-04). An account whose access token
@@ -1373,11 +1373,14 @@ session's folder; `account use` of an account at its hard limit is refused. The 
 it waits while that file stands, so a turn keeps its place and goes on by itself. Refusing prompts
 instead would have lost what was typed and left a running turn going; taking the credentials away
 would have ended the turn with a login error. The hook may wait eight days, longer than any week's
-reset, and one that ends otherwise blocks what it held (`onFailure: block`). `until_s` ends a pause
+reset, and one that ends otherwise blocks what it held (`onFailure: block`, exit 2 when stopped). In
+a cluster session it renews the conversation's lease meanwhile. A headless run asked for in a paused
+session is refused (`session_paused`, both `session_invoke` tools); one already going waits. `until_s` ends a pause
 with the broker gone. Why it waits is on the tmux status line (`@aidc_paused`) and in
 `session_status`'s `claude_account`. The session's user can remove the file: the limit is an agreement
 between people, not a barrier against a session. Usage is known from interactive turns only, and a
-report carries the time of its call, so a status line drawn again while idle is no newer.
+report carries the time of its call, or of its number's last change (a subagent's calls are not in
+the transcript), so a status line drawn again while idle is no newer.
 
 **The refused prompt, after a switch (as built, owner ruling 2026-11-28).** A prompt that hits
 the limit leaves Claude Code's limit menu up ("What do you want to do?": stop and wait, wait and

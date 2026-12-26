@@ -97,17 +97,17 @@ def served(tmp_path, monkeypatch):
 
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
-    port = sock.getsockname()[1]
-    sock.close()
+    port = sock.getsockname()[1]   # held, and handed to the server: nothing else can take it
     config = uvicorn.Config(server.build_app(), host="127.0.0.1", port=port, log_level="error",
                             lifespan="on")
     srv = uvicorn.Server(config)
-    thread = threading.Thread(target=srv.run, daemon=True)
+    thread = threading.Thread(target=srv.run, args=([sock],), daemon=True)
     thread.start()
-    for _ in range(100):
+    for _ in range(600):
         if srv.started:
             break
         time.sleep(0.05)
+    assert srv.started, "the test's server did not start"
     state["url"] = f"http://127.0.0.1:{port}/mcp"
     yield state
     for proc in state["procs"]:

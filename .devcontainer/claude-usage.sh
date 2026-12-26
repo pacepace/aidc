@@ -27,7 +27,7 @@
 #
 # The broker reads the first two from the session's Claude config dir, its folder of the user's
 # claude-config (a claim in a cluster, a volume on Docker). Only where a broker manages the session (it wrote .aidc-account) is anything written. It
-# never fails and never holds Claude up: every path exits 0.
+# never fails, and only a pause holds Claude up: every path but a stopped hold exits 0.
 set -u
 
 dir="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}"
@@ -131,9 +131,20 @@ do_statusline() {
             input_usage="$input"
         fi
         # The numbers are as old as their call: a status line drawn again in an idle session must
-        # not pass for newer than what a busy one has reported since.
+        # not pass for newer than what a busy one has reported since. A number that changed is new
+        # all the same: a subagent's calls move it, and are not in this transcript.
         at=$(date -u +%s)
-        [ -z "$judged" ] || at="$called"
+        if [ -n "$judged" ]; then
+            prev=$(jq -r --arg a "$(account_now)" --argjson i "$input_usage" '
+                select(.account == $a) | if .seven_day == $i.rate_limits.seven_day.used_percentage
+                    and .resets_at == ($i.rate_limits.seven_day.resets_at // null) then .at_s else "changed" end' \
+                "${dir}/.aidc-usage.json" 2>/dev/null) || prev=""
+            case "$prev" in
+                changed) ;;
+                ''|*[!0-9]*) at="$called" ;;
+                *) at=$(( prev > called ? prev : called )) ;;
+            esac
+        fi
         usage=$(printf '%s' "$input_usage" | jq -c --argjson t "$at" --arg a "$(account_now)" --arg j "$judged" '
             .rate_limits.seven_day as $w
             | select(($w.used_percentage | type) == "number" and $a != "")
@@ -184,28 +195,56 @@ paused_why() {
         | .why | select(type == "string")' "${dir}/.aidc-paused" 2>/dev/null
 }
 
-# show_pause <why>: on the tmux status line ("" clears it), and to the MCP server.
+# show_pause <why>: on the tmux status line, and to the MCP server; "" clears it, leaving what else
+# the broker has to say.
 show_pause() {
     if [ -n "${TMUX_PANE:-}" ]; then
         if [ -n "$1" ]; then tmux set-option -t main @aidc_paused "aidc: $1" 2>/dev/null
         else tmux set-option -t main -u @aidc_paused 2>/dev/null; fi
     fi
-    tell_mcp "$1"
+    tell_mcp "${1:-$(broker_notice)}"
+}
+
+# broker_notice: the broker's own notice for this session, if any.
+broker_notice() {
+    [ -f "${dir}/.aidc-notice" ] && [ ! -L "${dir}/.aidc-notice" ] && head -n1 "${dir}/.aidc-notice" 2>/dev/null
+}
+
+# keep_lease <hook-input>: in a cluster session, the conversation's lease renewed as a tool call
+# renews it (aidc-claude-lease), so no other machine takes the conversation over meanwhile.
+keep_lease() {
+    [ -n "${AIDC_LEASE_MACHINE:-}" ] || return 0
+    printf '%s' "$1" | jq -c '.hook_event_name = "PostToolUse"' 2>/dev/null \
+        | "${AIDC_CLAUDE_LEASE_COMMAND:-/usr/local/bin/aidc-claude-lease}" hook >/dev/null 2>&1
 }
 
 # do_hold: while the session is paused, wait; then let the prompt or the tool call go on. Esc in
-# Claude ends the wait (the hook is stopped), and the notice with it.
+# Claude ends the wait (the hook is stopped), and the notice with it; a hold stopped that way lets
+# nothing through (exit 2).
 do_hold() {
-    local why now
-    cat >/dev/null 2>&1
+    local input why now shown="${dir}/.aidc-pause-shown" renewed=0 t
+    input=$(cat 2>/dev/null) || input=""
     why=$(paused_why)
-    [ -n "$why" ] || return 0
-    trap 'show_pause ""; exit 0' TERM INT HUP
+    if [ -z "$why" ]; then
+        # The notice of a hold that was killed before it could take it down.
+        if [ -n "${TMUX_PANE:-}" ] && [ -e "$shown" ]; then rm -f -- "$shown"; show_pause ""; fi
+        return 0
+    fi
+    trap 'rm -f -- "${dir}/.aidc-pause-shown"; show_pause ""; echo "aidc: the wait for the Claude account was stopped" >&2; exit 2' TERM INT HUP
+    [ -z "${TMUX_PANE:-}" ] || : > "$shown" 2>/dev/null
     show_pause "$why"
     while now=$(paused_why); [ -n "$now" ]; do
-        [ "$now" = "$why" ] || { why="$now"; show_pause "$why"; }
+        # Again when another hold of this session (a parallel tool call's) was stopped and took it down.
+        if [ "$now" != "$why" ] || { [ -n "${TMUX_PANE:-}" ] && [ ! -e "$shown" ]; }; then
+            why="$now"
+            [ -z "${TMUX_PANE:-}" ] || : > "$shown" 2>/dev/null
+            show_pause "$why"
+        fi
+        t=$(date -u +%s)
+        if [ $((t - renewed)) -ge "${AIDC_HOLD_LEASE_S:-120}" ]; then keep_lease "$input"; renewed=$t; fi
         sleep "${AIDC_HOLD_POLL_S:-5}" & wait $!
     done
+    rm -f -- "$shown"
     show_pause ""
 }
 

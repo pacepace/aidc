@@ -333,7 +333,7 @@ assert_eq "a StopFailure hook for rate limits only runs the sessions' aidc-claud
     '[{"matcher":"rate_limit","hooks":[{"type":"command","command":"/usr/local/bin/aidc-claude-usage rate-limited"}]}]' \
     "$(jq -c '.hooks.StopFailure' "$ms")"
 assert_eq "...and its hold, at each prompt and tool call: the agent pauses as a session does (K8S-30)" "2" \
-    "$(jq '[.hooks.UserPromptSubmit, .hooks.PreToolUse | .[-1].hooks[0] | select(. == {type: "command", command: "/usr/local/bin/aidc-claude-usage hold", timeout: 691200, onFailure: "block"})] | length' "$ms")"
+    "$(jq '[.hooks.UserPromptSubmit, .hooks.PreToolUse | .[-1].hooks[0] | select(. == {type: "command", command: "/usr/local/bin/aidc-claude-usage hold", timeout: 691200, onFailure: "block", statusMessage: "aidc: checking the Claude account has room"})] | length' "$ms")"
 assert_has "the image installs it from the staged sessions' copy" "COPY claude-usage.sh /usr/local/bin/aidc-claude-usage" "$df"
 assert_has "the image installs the sessions' hook writer there, root's" "COPY hook-event.sh /usr/local/bin/aidc-hook-event" "$df"
 assert_has "..." "chmod 0755 /usr/local/bin/gitctl-main.sh /usr/local/bin/aidc-hook-event" "$df"
@@ -457,6 +457,7 @@ assert_not_has "Claude is never given an added working folder (its prompt waits 
     "$(AIDC_GIT_CLAUDE_SETTINGS="$S/git-settings" HOME="$H" bash "$G/git-claude.sh"; cat "$H/claude.args")"
 assert_not_has "...nor does git-claude read the holder's settings for one" "git-settings" "$(cat "$G/git-claude.sh")"
 assert_has "the image puts git-claude on PATH" "ln -s /opt/aidc/lib/gitctl/git-claude.sh /opt/aidc/bin/git-claude" "$df"
+assert_has "its terminal says why it waits, as a session's does" '#{?@aidc_paused,#[reverse] #{@aidc_paused}' "$(cat "$G/gitctl-main.sh")"
 assert_has "the main process starts it in window claude" "tmux send-keys -t main:claude /opt/aidc/bin/git-claude C-m" "$(cat "$G/gitctl-main.sh")"
 assert_has "with a shell window beside it" "-n shell" "$(cat "$G/gitctl-main.sh")"
 gm=$(cat "$G/gitctl-main.sh")

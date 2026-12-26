@@ -315,10 +315,11 @@ def _async_invoke_harness(monkeypatch, hook: AsyncWebhook) -> None:
 
 async def _invoke_async_and_finish():
     """Call session_invoke_async and wait, on the real clock, for its background job (the run
-    and the webhook's delivery) to end."""
+    and the webhook's delivery) to end. The limit is for a hang: a busy disk alone took five
+    seconds over it."""
     res = await inv.invoke_async(name="proj", prompt="q", conversation_id="conv-9")
     assert res["ok"] is True
-    await asyncio.wait_for(asyncio.gather(*list(ss.background_tasks)), timeout=5)
+    await asyncio.wait_for(asyncio.gather(*list(ss.background_tasks)), timeout=30)
 
 
 async def _until(predicate):

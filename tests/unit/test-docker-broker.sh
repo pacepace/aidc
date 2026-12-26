@@ -162,6 +162,17 @@ for v in "account use" "account remove" "account add" "account list" "broker sta
     assert_not_has "...and runs nothing in the broker" "claude-broker" "$(calls)"
 done
 
+echo "=== without yq the broker starts on its defaults, but never drops a hard limit without a word ==="
+for key in stop_at '"stop_at"'; do
+    printf 'claude_accounts:\n  - {name: work, %s: 80}\n' "$key" > "$CFG"
+    out=$(AIDC_NO_YQ=1 run account add work)
+    assert_has "${key}, which it cannot read: refused, naming what is missing" "reading it needs yq" "$out"
+done
+printf 'claude_accounts:\n  - {name: work, switch_at: 80}   # no stop_at\n' > "$CFG"
+out=$(AIDC_NO_YQ=1 run account add work)
+assert_has "none set: it starts as before" "exit=0" "$out"
+: > "$CFG"
+
 echo "=== account add starts the broker, then Claude's own login in it ==="
 if command -v yq >/dev/null 2>&1; then
     printf 'claude_accounts:\n  - {name: work}\n  - {name: personal, stop_at: 80%%}\n' > "$CFG"

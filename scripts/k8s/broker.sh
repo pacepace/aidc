@@ -43,6 +43,7 @@ k8s_broker_exec_tty() {
 # start is run on purpose. The accounts are on their claim and survive the new pod.
 k8s_broker_start() {
     local ns="$1" sel applied
+    aidc_claude_stop_at_check || { err "your Claude account broker is left as it is"; return 1; }
     k8s_ensure_claude_config "$ns" || return 1
     k8s_ensure_claude_accounts "$ns" || return 1
     k8s_render_broker_config | k8s_kubectl apply -f - >/dev/null \

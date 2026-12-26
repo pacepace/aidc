@@ -332,6 +332,8 @@ assert_eq "SessionStart, Stop, Notification and UserPromptSubmit each run aidc-h
 assert_eq "a StopFailure hook for rate limits only runs the sessions' aidc-claude-usage" \
     '[{"matcher":"rate_limit","hooks":[{"type":"command","command":"/usr/local/bin/aidc-claude-usage rate-limited"}]}]' \
     "$(jq -c '.hooks.StopFailure' "$ms")"
+assert_eq "...and its hold, at each prompt and tool call: the agent pauses as a session does (K8S-30)" "2" \
+    "$(jq '[.hooks.UserPromptSubmit, .hooks.PreToolUse | .[-1].hooks[0] | select(. == {type: "command", command: "/usr/local/bin/aidc-claude-usage hold", timeout: 691200, onFailure: "block"})] | length' "$ms")"
 assert_has "the image installs it from the staged sessions' copy" "COPY claude-usage.sh /usr/local/bin/aidc-claude-usage" "$df"
 assert_has "the image installs the sessions' hook writer there, root's" "COPY hook-event.sh /usr/local/bin/aidc-hook-event" "$df"
 assert_has "..." "chmod 0755 /usr/local/bin/gitctl-main.sh /usr/local/bin/aidc-hook-event" "$df"

@@ -1364,6 +1364,21 @@ its mirror folder (`claude-account.json`), which the user's MCP server gives as
 The git agent's Claude reports its rate limits the same way (its managed settings' StopFailure
 hook).
 
+**A hard limit (K8S-30, as built 2026-12-26).** `stop_at`, unset by default, is the weekly usage no
+session takes the account past. The broker moves away there as at `switch_at`, and to an account past
+its own `switch_at` when no other has room (between two thresholds it stays, as before). With none
+left, or in wait mode until the user switches, it writes `.aidc-paused` ({why, until_s}) into each
+session's folder; `account use` of an account at its hard limit is refused. The pause is a hook,
+`aidc-claude-usage hold`, at every prompt and every tool call (a subagent's too, and the git agent's):
+it waits while that file stands, so a turn keeps its place and goes on by itself. Refusing prompts
+instead would have lost what was typed and left a running turn going; taking the credentials away
+would have ended the turn with a login error. The hook may wait eight days, longer than any week's
+reset, and one that ends otherwise blocks what it held (`onFailure: block`). `until_s` ends a pause
+with the broker gone. Why it waits is on the tmux status line (`@aidc_paused`) and in
+`session_status`'s `claude_account`. The session's user can remove the file: the limit is an agreement
+between people, not a barrier against a session. Usage is known from interactive turns only, and a
+report carries the time of its call, so a status line drawn again while idle is no newer.
+
 **The refused prompt, after a switch (as built, owner ruling 2026-11-28).** A prompt that hits
 the limit leaves Claude Code's limit menu up ("What do you want to do?": stop and wait, wait and
 continue at the reset, switch to usage credits). It holds every queued orchestrator prompt, and

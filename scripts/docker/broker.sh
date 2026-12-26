@@ -143,6 +143,7 @@ dk_broker_volumes() {
 # (volumes); sessions keep their last credentials meanwhile. Returns 1, saying why.
 dk_broker_start() {
     local cfg i
+    aidc_claude_stop_at_check || { err "your Claude account broker is left as it is"; return 1; }
     dk_broker_subnet >/dev/null || return 1
     ensure_image broker || { err "could not build $(dk_broker_image)"; return 1; }
     dk_broker_volumes || return 1

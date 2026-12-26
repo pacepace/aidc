@@ -164,7 +164,11 @@ done
 
 echo "=== account add starts the broker, then Claude's own login in it ==="
 if command -v yq >/dev/null 2>&1; then
-    printf 'claude_accounts:\n  - {name: work, switch_at: 80}\n  - {name: personal}\nclaude_account_switch: wait\n' > "$CFG"
+    printf 'claude_accounts:\n  - {name: work}\n  - {name: personal, stop_at: 80%%}\n' > "$CFG"
+    out=$(run account add work)
+    assert_has "a hard limit that cannot be read is refused, naming the account" "the stop_at of personal is not a whole number from 1 to 100" "$out"
+    assert_not_has "...and no broker is made without it" "create --name aidc-claude-broker" "$(calls)"
+    printf 'claude_accounts:\n  - {name: work, switch_at: 80, stop_at: 85}\n  - {name: personal}\nclaude_account_switch: wait\n' > "$CFG"
 fi
 out=$(run account add work)
 assert_has "it succeeds" "exit=0" "$out"
@@ -191,7 +195,7 @@ assert_has "it comes back after a reboot until stopped" "--restart unless-stoppe
 assert_has "its settings are copied in before it starts" "cp " "$(calls)"
 if command -v yq >/dev/null 2>&1; then
     assert_eq "the settings are the user's claude_accounts and claude_account_switch" \
-        '{"accounts":[{"name":"work","switch_at":80},{"name":"personal","switch_at":90}],"switch":"wait"}' "$(jq -c . "$D_CFG")"
+        '{"accounts":[{"name":"work","switch_at":80,"stop_at":85},{"name":"personal","switch_at":90}],"switch":"wait"}' "$(jq -c . "$D_CFG")"
 else
     echo "  SKIP: yq not installed (settings)"
 fi

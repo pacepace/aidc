@@ -698,6 +698,76 @@ assert_eq "a .claude.json past the bound is read no further, and is left as it i
     "$(jq -r '.oauthAccount.accountUuid' "$BROKER_ACCESS/s1/.claude.json")"
 rm -f "$BROKER_ACCESS/s1/.claude.json"
 
+echo "=== a hard limit: no session takes the account past it (K8S-30) ==="
+NEXTWEEK=$(( $(date +%s) + 86400 ))
+on() { cat "$BROKER_ACCESS/$1/.aidc-account"; }
+pause_of() { jq -c '[(.why | split(";")[0] | sub(" until .*"; "")), .until_s]' "$BROKER_ACCESS/$1/.aidc-paused" 2>/dev/null || echo none; }
+fresh 30 '{"accounts":[{"name":"a","switch_at":90,"stop_at":60},{"name":"b","switch_at":50,"stop_at":80}]}'
+broker login a >/dev/null 2>&1; broker login b >/dev/null 2>&1
+broker session s1 2>/dev/null; broker session s2 2>/dev/null
+usage s1 a 59 "$NEXTWEEK"; broker pass 2>/dev/null
+assert_eq "under it, nothing changes" "a none" "$(on s1) $(pause_of s1)"
+usage s1 a 60 "$NEXTWEEK"; broker pass 2>/dev/null
+assert_eq "at it, the sessions move on, though its threshold is higher" "b none" "$(on s1) $(pause_of s1)"
+usage s1 b 55 "$NEXTWEEK"; broker pass 2>/dev/null
+assert_eq "past b's threshold with a at its hard limit: b still has room, so they stay, not paused" "b none" "$(on s1) $(pause_of s1)"
+out=$(broker use a 2>&1; echo "exit=$?")
+assert_has "an account at its hard limit cannot be chosen" "a is at its hard limit (60%): nothing was changed" "$out"
+assert_has "..." "exit=1" "$out"
+out=$(broker use a s2 2>&1; echo "exit=$?")
+assert_has "...nor for one session" "exit=1" "$out"
+assert_eq "..." "b" "$(on s2)"
+usage s1 b 80 "$NEXTWEEK"; out=$(broker pass 2>&1)
+assert_eq "every account at its hard limit: every session pauses, until the week resets" \
+    "b [\"paused: b is at its hard limit (80%)\",$NEXTWEEK] [\"paused: b is at its hard limit (80%)\",$NEXTWEEK]" "$(on s1) $(pause_of s1) $(pause_of s2)"
+assert_has "...the log says so" "sessions pause on b" "$out"
+assert_has "...the status line's notice says it goes on by itself" "it goes on by itself then, or when another account has room" "$(cat "$BROKER_ACCESS/s1/.aidc-notice")"
+assert_has "...and so does the list" "SESSIONS ARE PAUSED" "$(broker list)"
+assert_has "...with the limit of each" "switch at 90%  stop at 60%" "$(broker list)"
+assert_eq "...and its JSON" '[true,60,"hard_limit"]' "$(broker list --json | jq -c '[.paused, .accounts[0].stop_at, .accounts[0].spent_reason]')"
+broker session s3 2>/dev/null
+assert_has "a session made meanwhile starts paused" "at its hard limit" "$(pause_of s3)"
+jq '.accounts.a.resets_at = 1' "$BROKER_HOME/state.json" > "$W/s" && mv "$W/s" "$BROKER_HOME/state.json"
+broker pass 2>/dev/null
+assert_eq "another account's week resets: they go on with it" "a none none" "$(on s1) $(pause_of s1) $(pause_of s2)"
+usage s1 a 70 "$NEXTWEEK"; broker pass 2>/dev/null
+assert_has "(paused again)" "at its hard limit" "$(pause_of s1)"
+printf '{"accounts":[{"name":"a","stop_at":85},{"name":"b","stop_at":80}]}' > "$BROKER_CONFIG"; broker pass 2>/dev/null
+assert_eq "raising the limit lets them go on" "none" "$(pause_of s1)"
+
+echo "=== a hard limit: an account past its threshold is used when no other has room ==="
+fresh 31 '{"accounts":[{"name":"a","stop_at":60},{"name":"b","switch_at":50}]}'
+broker login a >/dev/null 2>&1; broker login b >/dev/null 2>&1; broker session s1 2>/dev/null
+usage s1 a 10 "$NEXTWEEK"; broker pass 2>/dev/null
+jq --argjson r "$NEXTWEEK" --argjson t "$(date +%s)" '.accounts.b = {usage: 70, usage_at_s: $t, resets_at: $r}' "$BROKER_HOME/state.json" > "$W/s" && mv "$W/s" "$BROKER_HOME/state.json"
+usage s1 a 60 "$NEXTWEEK"; broker pass 2>/dev/null
+assert_eq "a at its hard limit, b past its threshold with none: they go on with b" "b none" "$(on s1) $(pause_of s1)"
+usage s1 b 100 "$NEXTWEEK"; broker pass 2>/dev/null
+assert_eq "an account with no hard limit never pauses them (Claude's own limit says so)" "b none" "$(on s1) $(pause_of s1)"
+
+echo "=== a hard limit: wait mode, one session's own account, and a reading with no reset time ==="
+fresh 32 '{"switch":"wait","accounts":[{"name":"a","stop_at":60},{"name":"b"}]}'
+broker login a >/dev/null 2>&1; broker login b >/dev/null 2>&1; broker session s1 2>/dev/null
+usage s1 a 60 "$NEXTWEEK"; broker pass 2>/dev/null
+assert_has "wait mode: they pause where they are" "a is at its hard limit" "$(on s1) $(pause_of s1)"
+assert_has "...and say how to go on now" "to go on now: aidc claude account use b" "$(cat "$BROKER_ACCESS/s1/.aidc-notice")"
+broker use b 2>/dev/null
+assert_eq "...which they then do" "b none" "$(on s1) $(pause_of s1)"
+fresh 33 '{"accounts":[{"name":"a"},{"name":"b","stop_at":60}]}'
+broker login a >/dev/null 2>&1; broker login b >/dev/null 2>&1; broker session s1 2>/dev/null; broker session s2 2>/dev/null
+broker use b s2 2>/dev/null
+usage s2 b 60; broker pass 2>/dev/null
+assert_eq "a session on an account of its own moves on at that account's hard limit" "a a" "$(on s1) $(on s2)"
+broker pass 2>/dev/null
+fresh 34 '{"accounts":[{"name":"b","stop_at":60}]}'
+broker login b >/dev/null 2>&1; broker session s1 2>/dev/null; broker use b s1 2>/dev/null
+usage s1 b 60; broker pass 2>/dev/null
+assert_has "...and pauses there with no other to move to" "at its hard limit" "$(pause_of s1)"
+jq '.accounts.b.usage_at_s -= 3601' "$BROKER_HOME/state.json" > "$W/s" && mv "$W/s" "$BROKER_HOME/state.json"; rm "$BROKER_ACCESS/s1/.aidc-usage.json"
+broker pass 2>/dev/null
+assert_eq "a reading with no reset time holds for an hour" "none" "$(pause_of s1)"
+broker remove b >/dev/null 2>&1
+
 echo "=== where the folder above the sessions' is not the broker's (a cluster's claim), its staging folder is made for it ==="
 # A cluster's claim has root's top folder: the broker cannot make its staging folder there, so
 # its start makes one for it. Without one the broker must say what is wrong, since no session

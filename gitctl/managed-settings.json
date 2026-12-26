@@ -23,12 +23,16 @@
         "hooks": [
           { "type": "command", "command": "/opt/aidc/lib/gitctl/claude-hook.sh" }
         ]
-      }
+      },
+      { "hooks": [{ "type": "command", "command": "/usr/local/bin/aidc-claude-usage hold", "timeout": 691200, "onFailure": "block" }] }
     ],
     "SessionStart": [{ "hooks": [{ "type": "command", "command": "/usr/local/bin/aidc-hook-event" }] }],
     "Stop": [{ "hooks": [{ "type": "command", "command": "/usr/local/bin/aidc-hook-event" }] }],
     "Notification": [{ "hooks": [{ "type": "command", "command": "/usr/local/bin/aidc-hook-event" }] }],
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "/usr/local/bin/aidc-hook-event" }] }],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "/usr/local/bin/aidc-hook-event" }] },
+      { "hooks": [{ "type": "command", "command": "/usr/local/bin/aidc-claude-usage hold", "timeout": 691200, "onFailure": "block" }] }
+    ],
     "StopFailure": [{ "matcher": "rate_limit", "hooks": [{ "type": "command", "command": "/usr/local/bin/aidc-claude-usage rate-limited" }] }]
   }
 }

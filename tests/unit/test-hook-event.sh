@@ -150,20 +150,26 @@ check "in a cluster session: a StopFailure hook for rate limits only, run by aid
     "$([ "$(jq -c '.hooks.StopFailure' "$ms")" = '[{"matcher":"rate_limit","hooks":[{"type":"command","command":"/usr/local/bin/aidc-claude-usage rate-limited"}]}]' ] && echo yes || echo no)"
 check "...and the status line through aidc-claude-usage (the weekly usage the account broker reads)" \
     "$([ "$(jq -c '.statusLine' "$ms")" = '{"type":"command","command":"/usr/local/bin/aidc-claude-usage statusline"}' ] && echo yes || echo no)"
-check "...with aidc's four hooks still there, and the conversation lease's PostToolUse and SessionEnd" \
-    "$([ "$(jq -c '.hooks | keys' "$ms")" = '["Notification","PostToolUse","SessionEnd","SessionStart","Stop","StopFailure","UserPromptSubmit"]' ] && echo yes || echo no)"
+check "...with aidc's four hooks still there, the hold's PreToolUse, and the conversation lease's PostToolUse and SessionEnd" \
+    "$([ "$(jq -c '.hooks | keys' "$ms")" = '["Notification","PostToolUse","PreToolUse","SessionEnd","SessionStart","Stop","StopFailure","UserPromptSubmit"]' ] && echo yes || echo no)"
 check "...the lease (one history across machines) runs at session start and end, each tool call (a long turn keeps it) and each turn's end, after aidc's event" \
     "$([ "$(jq -c '[.hooks.SessionStart, .hooks.PostToolUse, .hooks.Stop, .hooks.SessionEnd] | map(.[-1].hooks[0].command)' "$ms")" = '["/usr/local/bin/aidc-claude-lease hook","/usr/local/bin/aidc-claude-lease hook","/usr/local/bin/aidc-claude-lease hook","/usr/local/bin/aidc-claude-lease hook"]' ] && [ "$(jq -r '.hooks.SessionStart[0].hooks[0].command' "$ms")" = /usr/local/bin/aidc-hook-event ] && echo yes || echo no)"
 check "...and a prompt goes through the lease alone, which hands only one it lets through to aidc-hook-event (a refused prompt opens no turn: no event of it)" \
-    "$([ "$(jq -c '.hooks.UserPromptSubmit' "$ms")" = '[{"hooks":[{"type":"command","command":"/usr/local/bin/aidc-claude-lease hook --then /usr/local/bin/aidc-hook-event"}]}]' ] && echo yes || echo no)"
+    "$([ "$(jq -c '.hooks.UserPromptSubmit[:-1]' "$ms")" = '[{"hooks":[{"type":"command","command":"/usr/local/bin/aidc-claude-lease hook --then /usr/local/bin/aidc-hook-event"}]}]' ] && echo yes || echo no)"
 aidc_install_managed_settings "$root" "$reg" false
 check "on Docker neither (the host's status line is the session's own)" \
-    "$([ "$(jq -c '[has("statusLine"), (.hooks | has("StopFailure"))]' "$ms")" = '[false,false]' ] && echo yes || echo no)"
+    "$([ "$(jq -c '[has("statusLine"), (.hooks | has("StopFailure")), (tostring | contains("hold"))]' "$ms")" = '[false,false,false]' ] && echo yes || echo no)"
 aidc_install_managed_settings "$root" "$reg" false broker bypass
 check "a Docker session the account broker manages: the status line and rate-limit hook the broker reads" \
     "$([ "$(jq -c '[.statusLine.command, .hooks.StopFailure[0].hooks[0].command]' "$ms")" = '["/usr/local/bin/aidc-claude-usage statusline","/usr/local/bin/aidc-claude-usage rate-limited"]' ] && echo yes || echo no)"
 check "...and nothing else of a cluster session's: no lease (its history is its own), no bypass-warning skip" \
-    "$([ "$(jq -c '[(.hooks | keys), has("skipDangerousModePermissionPrompt")]' "$ms")" = '[["Notification","SessionStart","Stop","StopFailure","UserPromptSubmit"],false]' ] && echo yes || echo no)"
+    "$([ "$(jq -c '[(.hooks | keys), has("skipDangerousModePermissionPrompt")]' "$ms")" = '[["Notification","PreToolUse","SessionStart","Stop","StopFailure","UserPromptSubmit"],false]' ] && echo yes || echo no)"
+HOLD='[.hooks.UserPromptSubmit[-1], .hooks.PreToolUse[-1]] | map(. == HOOK) | all'
+HOLD=${HOLD/HOOK/'{hooks:[{type:"command",command:"/usr/local/bin/aidc-claude-usage hold",timeout:691200,onFailure:"block",statusMessage:"aidc: checking the Claude account has room"}]}'}
+check "...and the hold at each prompt and tool call: past a week long, and blocking should it end any other way than by itself (K8S-30)" \
+    "$([ "$(jq -c "$HOLD" "$ms")" = true ] && [ "$(jq '.hooks.UserPromptSubmit | length' "$ms")" = 2 ] && echo yes || echo no)"
+aidc_install_managed_settings "$root" "$reg" false cluster
+check "...the same in a cluster session" "$([ "$(jq -c "$HOLD" "$ms")" = true ] && echo yes || echo no)"
 check "the entrypoint asks for the broker form when aidc create said the broker manages the session" \
     "$(grep -q '\[ -z "$_managed_cluster" \] && \[ "${AIDC_CLAUDE_BROKER:-}" = 1 \] && _managed_cluster=broker' "$AIDC_ROOT/.devcontainer/entrypoint.sh" && echo yes || echo no)"
 aidc_install_managed_settings "$root" "$reg" false cluster bypass

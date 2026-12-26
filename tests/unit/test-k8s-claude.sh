@@ -99,7 +99,7 @@ kubernetes:
   storage_class: shared-disk
   session_storage_class: scratch
 claude_accounts:
-  - {name: work, switch_at: 85}
+  - {name: work, switch_at: 85, stop_at: 95}
   - {name: personal}
 claude_account_switch: wait
 CFG_K8S_CLAUDE_m3
@@ -173,8 +173,14 @@ assert_eq "no private, shared, link-local or loopback address" \
 
 echo "=== its settings come from the user's config ==="
 assert_eq "the order, each account's threshold (90 unless set) and the switch mode" \
-    '{"accounts":[{"name":"work","switch_at":85},{"name":"personal","switch_at":90}],"switch":"wait"}' \
+    '{"accounts":[{"name":"work","switch_at":85,"stop_at":95},{"name":"personal","switch_at":90}],"switch":"wait"}' \
     "$(q 'select(.kind == "ConfigMap") | .data."config.json"' | jq -r . | jq -c .)"
+
+cp "$CFG" "$CFG.kept"; sed -i 's/stop_at: 95/stop_at: 0/' "$CFG"
+out=$(K_RUNNING=1 run broker start)
+assert_has "a hard limit that cannot be read is refused, naming the account" "the stop_at of work is not a whole number from 1 to 100" "$out"
+assert_eq "...and the broker left as it is" "" "$(cat "$K_APPLIED")"
+mv "$CFG.kept" "$CFG"
 
 echo "=== with the broker running ==="
 out=$(K_RUNNING=1 run account add personal)

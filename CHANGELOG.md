@@ -12,6 +12,10 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Fixed
+- **A pull request from `develop` into `main` can be opened through the git container.** It pushed the
+  branch first, which `develop`, `main` and `master` never allow, so a release's pull request was
+  refused. When GitHub already has the branch at the same commit, it now opens it and pushes nothing.
 
 ## [2.0.0-beta.34] - 2026-12-25
 The thirty-fourth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): a git mode per repo.

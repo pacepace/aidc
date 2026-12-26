@@ -230,6 +230,9 @@ ctl push "$W" main
 assert_eq "pushing to main directly is refused (main changes by PR merges)" "$(git -C "$R" rev-parse main)" "$(remote_sha main)"
 assert_has "with the reason" "pull request merges" "$OUT"
 G -C "$W" reset -q --hard HEAD~1
+ctl push "$W" main
+assert_eq "...but asked for as origin has it, there is nothing to push and nothing to refuse (a pull request from develop into main)" \
+    "0 unchanged main $(remote_sha main)" "$RC $(printf '%s\n' "$OUT" | tail -n1)"
 
 G -C "$W" switch -q feature
 G -C "$W" reset -q --hard HEAD~1
@@ -1382,7 +1385,7 @@ G -C "$W" commit -q --allow-empty -m "Fix" -m "Co-Authored-By: Claude <noreply@a
 bash "$S/mut/gitctl.sh" push "$W" feature >/dev/null 2>&1
 assert_eq "with the push scan removed, the attributed commit reaches the remote (so the test above would fail)" \
     "$(git -C "$W" rev-parse feature)" "$(remote_sha feature)"
-mut 's/\[ "$branch" = "$b" \] && die/[ "$branch" = "$b" ] \&\& :/; s/\[ "$branch" != "$ORIGIN_HEAD" \]/true/'
+mut 's/\[ "$branch" != "$b" \] || guard=/true || guard=/; s/\[ "$branch" != "$ORIGIN_HEAD" \]/true/'
 G -C "$W" switch -q main
 ctl fetch "$W"
 G -C "$W" reset -q --hard origin/main
@@ -1390,7 +1393,7 @@ G -C "$W" commit -q --allow-empty -m "Straight to main"
 bash "$S/mut/gitctl.sh" push "$W" main >/dev/null 2>&1
 assert_eq "with the protected-branch guards removed (the fixed names and origin's default), a push to main goes through" \
     "$(git -C "$W" rev-parse main)" "$(remote_sha main)"
-mut 's/\[ "$branch" = "$b" \] && die/[ "$branch" = "$b" ] \&\& :/'
+mut 's/\[ "$branch" != "$b" \] || guard=/true || guard=/'
 G -C "$W" switch -q -c develop main; G -C "$W" commit -q --allow-empty -m "Straight to develop"
 ctl push "$W" develop; refused "pushing to develop (not origin's default) directly is refused"
 bash "$S/mut/gitctl.sh" push "$W" develop >/dev/null 2>&1
@@ -1514,6 +1517,20 @@ git -C "$W" push -q "$R" own1:own1; more own1
 echo "moved=$(ask one "$A" own1)"
 git -C "$R" update-ref -d refs/heads/own1
 echo "gone=$(ask one "$A" own1)"
+git -C "$R" update-ref refs/heads/develop "$(git -C "$R" rev-parse main)"
+git -C "$W" fetch -q "$R" "+refs/heads/develop:refs/remotes/origin/develop"; git -C "$W" branch -q -f develop refs/remotes/origin/develop
+pr() { # SESSION TOKEN HEAD: its request for a pull request into main; its state and message in SAID
+    id=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+    jq -n --arg id "$id" --arg s "$1" --arg t "$2" --arg b "$3" --arg r "$W" \
+        '{version: 1, id: $id, session: $s, action: "pr-create", repo: $r, worktree: $r, branch: $b, base: "main", title: "Release", body: "All of it.", token: $t}' > "$REQ/requests/$id.json"
+    bash "$GR" once >/dev/null 2>&1; SAID=$(jq -r '.state + " " + .message' "$REQ/results/$id.json")
+}
+pr one "$A" develop; echo "PR own-branch: $SAID"
+bash "$GR" approve "$id" >/dev/null 2>&1; echo "PR approved: $(jq -r '.state + " " + .message' "$REQ/results/$id.json")"
+git -C "$R" update-ref refs/heads/develop "$(git -C "$R" rev-parse own1)"
+pr one "$A" develop; bash "$GR" approve "$id" >/dev/null 2>&1; echo "PR origin moved: $(jq -r .state "$REQ/results/$id.json") $(git -C "$R" rev-parse develop own1 | uniq | wc -l)"
+git -C "$W" branch -q -f develop own1
+pr one "$A" develop; echo "PR local moved: $SAID"
 git -C "$W" branch own2 main; git -C "$W" branch own3 main
 # Two approvals at once: neither record is lost or taken for the other session's.
 export AIDC_GIT_MODE=ask
@@ -1525,7 +1542,11 @@ G -C "$W" switch -q main 2>/dev/null || true
 # shellcheck disable=SC2097,SC2098  # S is read by the script, and expanded here first
 OUT=$(S="$S" W="$W" R="$R" GITCTL="$GITCTL" bash "$S/holder.sh" 2>&1)
 assert_eq "a new branch goes, and goes again; another session's push, and one after someone else moved it, wait; gone from GitHub it goes" \
-    "new=done again=done other=pending moved=pending gone=done" "$(printf '%s\n' "$OUT" | grep -v '^owns=' | paste -sd' ' -)"
+    "new=done again=done other=pending moved=pending gone=done" "$(printf '%s\n' "$OUT" | grep -v '^owns=\|^PR ' | paste -sd' ' -)"
+assert_has "a pull request from develop into main waits in own-branch mode" "PR own-branch: pending" "$OUT"
+assert_has "...and approved, it is opened with nothing pushed" "PR approved: done opened " "$OUT"
+assert_has "...unless GitHub's develop is another commit by then, which it leaves alone" "PR origin moved: failed 1" "$OUT"
+assert_has "...and one whose own develop is not origin's is refused before anybody is asked" "PR local moved: failed refused: branch: develop changes only by pull request merges, and here it is not as origin has it" "$OUT"
 assert_eq "two approvals at once: each branch is recorded as its own session's" "owns=own1,own2 owns=own3" "$(printf '%s\n' "$OUT" | grep '^owns=' | paste -sd' ' -)"
 
 echo "Results: $PASS passed, $FAIL failed"

@@ -500,7 +500,7 @@ The account broker is a small container of your own that holds the logins and ke
 
 ### Several Claude accounts
 
-Sessions move from one Claude account to the next as each runs low, and keep their conversation. The same on Docker and on a cluster.
+Sessions move from one Claude account to the next as each runs low, and keep their conversation. The same on Docker and on a cluster. After a move Claude rereads the conversation once, and says so: that answer is slower and uses more.
 
 ```yaml
 # ~/.config/aidc/config.yaml, then: aidc claude broker start

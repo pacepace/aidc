@@ -201,17 +201,17 @@ assert_eq "the MCP's ClusterRole reads the runtime class and what an admin decla
     '[{"apiGroups":["node.k8s.io"],"resources":["runtimeclasses"],"verbs":["get"]},{"apiGroups":["storage.k8s.io"],"resources":["storageclasses"],"verbs":["get"]},{"apiGroups":[""],"resources":["nodes"],"verbs":["list"]}]' \
     "$(k 'select(.kind == "ClusterRole" and .metadata.name == "aidc-mcp") | .rules')"
 vap=$(k 'select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "aidc-user-volumes") | .spec')
-assert_has "the volume patch is narrowed: only a user's own ServiceAccount is matched" \
-    "startsWith('system:serviceaccount:aidc-u-') && request.userInfo.username.endsWith(':aidc-user')" "$vap"
+assert_eq "the volume patch is narrowed for every login of a user's area, whatever its name (K8S-29)" \
+    "[\"request.userInfo.username.startsWith('system:serviceaccount:aidc-u-')\"]" "$(printf '%s' "$vap" | jq -c '[.matchConditions[].expression]')"
 assert_has "only volumes claimed in their own namespace" \
-    "request.userInfo.username == 'system:serviceaccount:' + oldObject.spec.claimRef.namespace + ':aidc-user'" "$vap"
+    "request.userInfo.username.startsWith('system:serviceaccount:' + oldObject.spec.claimRef.namespace + ':')" "$vap"
 assert_has "only to Delete" "object.spec.persistentVolumeReclaimPolicy == 'Delete'" "$vap"
 assert_has "never to another claim" "object.spec.claimRef == oldObject.spec.claimRef" "$vap"
 assert_eq "and the policies deny" '["Deny"] ["Deny"] ["Deny"] ["Deny"] ["Deny"]' "$(k 'select(.kind == "ValidatingAdmissionPolicyBinding") | .spec.validationActions' | paste -sd' ' -)"
 pol() { k "select(.kind == \"ValidatingAdmissionPolicy\" and .metadata.name == \"$1\") | .spec"; }
 for p in aidc-user-ingresses aidc-user-services aidc-user-secrets aidc-user-middlewares; do
-    assert_has "${p}: the user's and their MCP's ServiceAccounts are matched" \
-        "request.userInfo.username.endsWith(':aidc-user') || request.userInfo.username.endsWith(':aidc-mcp')" "$(pol "$p")"
+    assert_eq "${p}: every ServiceAccount of a user's namespace is matched, so no login slips past (K8S-29)" \
+        "[\"request.userInfo.username.startsWith('system:serviceaccount:aidc-u-')\"]" "$(pol "$p" | jq -c '[.matchConditions[].expression]')"
     assert_has "  on create and update" '"operations":["CREATE","UPDATE"]' "$(pol "$p")"
 done
 obj=$(pol aidc-user-ingresses)
@@ -424,9 +424,9 @@ echo "=== aidc user allow-network ==="
 allow() { : > "$K_APPLIED"; : > "$K_LOG"; "$AIDC_ROOT/scripts/aidc" user allow-network "$@" 2>&1 </dev/null; echo "exit=$?"; }
 out=$(allow alice shop)
 assert_has "grants alice the namespace" "alice may give their sessions shop" "$out"
-assert_eq "a RoleBinding in that namespace to the network ClusterRole, for the user and their MCP" \
-    '{"ns":"shop","name":"aidc-u-alice-network","role":"ClusterRole/aidc-network","subjects":["aidc-u-alice/aidc-user","aidc-u-alice/aidc-mcp"]}' \
-    "$(k 'select(.kind == "RoleBinding") | {"ns": .metadata.namespace, "name": .metadata.name, "role": .roleRef.kind + "/" + .roleRef.name, "subjects": [.subjects[] | .namespace + "/" + .name]}')"
+assert_eq "a RoleBinding in that namespace to the network ClusterRole, for the user, their MCP and people with their own login" \
+    '{"ns":"shop","name":"aidc-u-alice-network","role":"ClusterRole/aidc-network","subjects":["Group/system:serviceaccounts:aidc-u-alice"]}' \
+    "$(k 'select(.kind == "RoleBinding") | {"ns": .metadata.namespace, "name": .metadata.name, "role": .roleRef.kind + "/" + .roleRef.name, "subjects": [.subjects[] | .kind + "/" + .name]}')"
 assert_eq "  labelled so aidc user remove finds it" '"alice" "network"' \
     "$(k 'select(.kind == "RoleBinding") | .metadata.labels | [.["aidc/user"], .["aidc/grant"]] | .[]' | paste -sd' ' -)"
 assert_eq "  the ClusterRole comes with it (users added before it existed)" '[{"apiGroups":[""],"resources":["services"],"verbs":["list"]}]' \

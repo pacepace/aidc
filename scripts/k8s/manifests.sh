@@ -1111,42 +1111,58 @@ _k8s_rules_yaml() {
     }'
 }
 
+# A person who works in a user's area with a login of their own (K8S-29): a ServiceAccount beside
+# the user's, with the same rights but for one: it may renew its own token only. With the
+# user's it could make a login that outlives its own removal.
+k8s_person_sa()  { printf '%s-%s' "$K8S_USER_SA" "$1"; }
+k8s_person_crb() { printf '%s.%s' "$(k8s_user_crb "$1")" "$2"; }   # no user name holds a dot
+# k8s_user_rules_for <serviceaccount>: K8S_USER_RULES, the token rule on that account.
+k8s_user_rules_for() { printf '%s\n' "$K8S_USER_RULES" | awk -v sa="$1" '$2 == "serviceaccounts/token" { $4 = sa } { print }'; }
+
 # k8s_render_user_access <user>: the user's and their MCP's ServiceAccounts, Roles and
 # RoleBindings in the user's namespace, and their ClusterRoleBindings.
 k8s_render_user_access() {
-    local user="$1" ns sa rules crb cr
+    _k8s_render_access "$1" "$K8S_USER_SA" "$K8S_USER_RULES" "$(k8s_user_crb "$1")" "$(k8s_user_clusterrole)"
+    _k8s_render_access "$1" "$K8S_MCP_SA" "$K8S_MCP_RULES" "$(k8s_mcp_crb "$1")" "$(k8s_mcp_clusterrole)"
+}
+
+# k8s_render_person_access <user> <person>: the same for one person's own login (K8S-29).
+k8s_render_person_access() {
+    local sa
+    sa=$(k8s_person_sa "$2")
+    _k8s_render_access "$1" "$sa" "$(k8s_user_rules_for "$sa")" "$(k8s_person_crb "$1" "$2")" "$(k8s_user_clusterrole)" ", aidc/person: ${2}"
+}
+
+# _k8s_render_access <user> <serviceaccount> <rules> <clusterrolebinding> <clusterrole> [labels]
+_k8s_render_access() {
+    local user="$1" sa="$2" rules="$3" crb="$4" cr="$5" ns labels
     ns=$(k8s_user_ns "$user")
-    for sa in "$K8S_USER_SA" "$K8S_MCP_SA"; do
-        rules="$K8S_USER_RULES" crb=$(k8s_user_crb "$user") cr=$(k8s_user_clusterrole)
-        if [ "$sa" = "$K8S_MCP_SA" ]; then
-            rules="$K8S_MCP_RULES" crb=$(k8s_mcp_crb "$user") cr=$(k8s_mcp_clusterrole)
-        fi
-        cat <<YAML
+    labels="{${K8S_MANAGED_BY}, aidc/user: ${user}${6:-}}"
+    cat <<YAML
 ---
 apiVersion: v1
 kind: ServiceAccount
-metadata: {name: ${sa}, namespace: ${ns}, labels: {${K8S_MANAGED_BY}, aidc/user: ${user}}}
+metadata: {name: ${sa}, namespace: ${ns}, labels: ${labels}}
 automountServiceAccountToken: false
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
-metadata: {name: ${sa}, namespace: ${ns}, labels: {${K8S_MANAGED_BY}, aidc/user: ${user}}}
+metadata: {name: ${sa}, namespace: ${ns}, labels: ${labels}}
 rules:
 $(_k8s_rules_yaml "$rules")
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
-metadata: {name: ${sa}, namespace: ${ns}, labels: {${K8S_MANAGED_BY}, aidc/user: ${user}}}
+metadata: {name: ${sa}, namespace: ${ns}, labels: ${labels}}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: ${sa}}
 subjects: [{kind: ServiceAccount, name: ${sa}, namespace: ${ns}}]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
-metadata: {name: ${crb}, labels: {${K8S_MANAGED_BY}, aidc/user: ${user}}}
+metadata: {name: ${crb}, labels: ${labels}}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: ${cr}}
 subjects: [{kind: ServiceAccount, name: ${sa}, namespace: ${ns}}]
 YAML
-    done
 }
 
 # k8s_render_network_clusterrole: the ClusterRole `aidc user allow-network` binds in another
@@ -1162,7 +1178,9 @@ YAML
 }
 
 # k8s_render_network_access <user> <namespace>: the RoleBinding in <namespace> that lets the
-# user and their MCP read its Services (for --network), and nothing else there.
+# user, everyone with a login of their own to their area and their MCP read its Services (for
+# --network), and nothing else there: the group of the namespace's ServiceAccounts, so that a person
+# added later has it too.
 k8s_render_network_access() {
     local user="$1" target="$2" ns
     ns=$(k8s_user_ns "$user")
@@ -1176,8 +1194,7 @@ metadata:
   labels: {${K8S_MANAGED_BY}, aidc/user: ${user}, aidc/grant: network}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: $(k8s_network_clusterrole)}
 subjects:
-  - {kind: ServiceAccount, name: ${K8S_USER_SA}, namespace: ${ns}}
-  - {kind: ServiceAccount, name: ${K8S_MCP_SA}, namespace: ${ns}}
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "system:serviceaccounts:${ns}"}
 YAML
 }
 
@@ -1208,7 +1225,8 @@ YAML
     local user_ns_prefix="${AIDC_K8S_PREFIX}-u-"
     cat <<YAML
 ---
-# Every volume change by a user's ServiceAccount (${sa_prefix}<user>:${K8S_USER_SA}) is refused
+# Every volume change by a ServiceAccount of a user's namespace (${sa_prefix}<user>:*, whichever
+# it is, so that no login is ever left out) is refused
 # unless the volume is claimed in that user's own namespace, the change sets its reclaim policy
 # to Delete, and its claim reference stays as it was (a volume is never handed to another
 # namespace). RBAC grants the patch; this policy is what makes it narrow.
@@ -1222,11 +1240,11 @@ spec:
       - {apiGroups: [""], apiVersions: [v1], operations: [UPDATE, DELETE], resources: [persistentvolumes]}
   matchConditions:
     - name: aidc-user
-      expression: "request.userInfo.username.startsWith('${sa_prefix}') && request.userInfo.username.endsWith(':${K8S_USER_SA}')"
+      expression: "request.userInfo.username.startsWith('${sa_prefix}')"
   validations:
     - expression: "request.operation == 'UPDATE'"
       message: "an aidc user may not delete volumes"
-    - expression: "has(oldObject.spec.claimRef) && has(oldObject.spec.claimRef.namespace) && request.userInfo.username == 'system:serviceaccount:' + oldObject.spec.claimRef.namespace + ':${K8S_USER_SA}'"
+    - expression: "has(oldObject.spec.claimRef) && has(oldObject.spec.claimRef.namespace) && request.userInfo.username.startsWith('system:serviceaccount:' + oldObject.spec.claimRef.namespace + ':')"
       message: "an aidc user may change only volumes claimed in their own namespace"
     - expression: "has(object.spec.claimRef) && object.spec.claimRef == oldObject.spec.claimRef"
       message: "an aidc user may not change a volume's claim"
@@ -1308,8 +1326,8 @@ CEL
 k8s_user_object_policies() { printf '%s %s %s %s' "$(k8s_user_ingress_policy)" "$(k8s_user_service_policy)" "$(k8s_user_secret_policy)" "$(k8s_user_middleware_policy)"; }
 
 # _k8s_user_object_policy <name> <apiGroup> <apiVersion> <resource> <variables yaml> <validations
-# yaml>: one such policy and its binding, on create and update by a user's or their MCP's
-# ServiceAccount.
+# yaml>: one such policy and its binding, on create and update by any ServiceAccount of a user's
+# namespace: the user's, a person's of their own, their MCP's.
 _k8s_user_object_policy() {
     local sa_prefix="system:serviceaccount:${AIDC_K8S_PREFIX}-u-"
     cat <<YAML
@@ -1324,7 +1342,7 @@ spec:
       - {apiGroups: [${2}], apiVersions: [${3}], operations: [CREATE, UPDATE], resources: [${4}]}
   matchConditions:
     - name: aidc-user
-      expression: "request.userInfo.username.startsWith('${sa_prefix}') && (request.userInfo.username.endsWith(':${K8S_USER_SA}') || request.userInfo.username.endsWith(':${K8S_MCP_SA}'))"
+      expression: "request.userInfo.username.startsWith('${sa_prefix}')"
 ${5:+  variables:
 ${5}
 }  validations:

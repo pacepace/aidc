@@ -110,6 +110,12 @@ fi
 
 info "applying ${USER_NAME}'s credentials: ServiceAccount ${K8S_USER_SA} (the user) and ${K8S_MCP_SA} (their MCP server), each with its Role in ${ns}"
 k8s_render_user_access "$USER_NAME" | k8s_kubectl apply -f - >&2
+# The people with logins of their own (K8S-29) keep the same rights as the user.
+people=$(k8s_kubectl -n "$ns" get serviceaccount -l aidc/person -o jsonpath='{range .items[*]}{.metadata.labels.aidc/person}{"\n"}{end}') \
+    || die "the cluster did not answer (who has a login of their own); run this again"
+while read -r p; do
+    [ -z "$p" ] || k8s_render_person_access "$USER_NAME" "$p" | k8s_kubectl apply -f - >&2
+done <<<"$people"
 info "${USER_NAME} is set up in ${ns}. They add their own GitHub login (aidc git login) and Claude accounts."
 
 bash "$AIDC_SCRIPTS/k8s/user-creds.sh" "$USER_NAME" ${CREDS_ARGS[@]+"${CREDS_ARGS[@]}"}

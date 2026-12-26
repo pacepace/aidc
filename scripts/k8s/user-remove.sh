@@ -57,12 +57,16 @@ pvs=$(printf '%s' "$pvs" | jq -r --arg ns "$ns" '.items[] | select(.spec.claimRe
     | "\(.metadata.name)\t\(.spec.claimRef.name)\t\(.spec.persistentVolumeReclaimPolicy)\t\(.status.phase)"')
 crbs=$(k8s_kubectl get clusterrolebinding "$(k8s_user_crb "$USER_NAME")" "$(k8s_mcp_crb "$USER_NAME")" \
     --ignore-not-found -o name --request-timeout=10s) || die "the cluster did not answer; nothing removed"
+# The people with a login of their own to this area (aidc user creds --for).
+people=$(k8s_kubectl get clusterrolebinding -l "aidc/user=${USER_NAME},aidc/person" \
+    -o jsonpath='{range .items[*]}{.metadata.labels.aidc/person}{"\n"}{end}' --request-timeout=10s) \
+    || die "the cluster did not answer; nothing removed"
 # The other namespaces the user was let give their sessions (aidc user allow-network).
 nets=$(k8s_kubectl get rolebinding -A -l "aidc/user=${USER_NAME},aidc/grant=network" \
     -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}' --request-timeout=10s) \
     || die "the cluster did not answer; nothing removed"
 
-if [ -z "$have_ns" ] && [ -z "$pvs" ] && [ -z "$crbs" ] && [ -z "$nets" ] && [ -z "$own_class" ]; then
+if [ -z "$have_ns" ] && [ -z "$pvs" ] && [ -z "$crbs" ] && [ -z "$people" ] && [ -z "$nets" ] && [ -z "$own_class" ]; then
     info "nothing of ${USER_NAME} is in the cluster (no ${ns}, no volumes, no bindings)"
     exit 0
 fi
@@ -76,6 +80,7 @@ fi
     fi
     [ -z "$own_class" ] || printf '  their encrypted storage, its two storage classes and the key aidc may hold\n'
     [ -z "$crbs" ] || printf '%s\n' "$crbs" | sed 's/^/  /'
+    [ -z "$people" ] || printf '  the logins of %s\n' "$(printf '%s\n' "$people" | paste -sd, - | sed 's/,/, /g')"
     [ -z "$nets" ] || printf '%s\n' "$nets" | awk -v rb="$(k8s_network_rb "$USER_NAME")" 'NF { print "  rolebinding " rb " in " $1 " (aidc user allow-network)" }'
 } >&2
 if [ -z "$YES" ]; then
@@ -120,6 +125,11 @@ fi
 
 k8s_kubectl delete clusterrolebinding "$(k8s_user_crb "$USER_NAME")" "$(k8s_mcp_crb "$USER_NAME")" \
     --ignore-not-found >&2 || rc=1
+while read -r p; do
+    [ -n "$p" ] || continue
+    k8s_kubectl delete clusterrolebinding "$(k8s_person_crb "$USER_NAME" "$p")" --ignore-not-found >&2 || rc=1
+    rm -f "$HOME/.config/aidc/users/${USER_NAME}.${p}.kubeconfig"
+done <<<"$people"
 while read -r n; do
     [ -n "$n" ] || continue
     k8s_kubectl -n "$n" delete rolebinding "$(k8s_network_rb "$USER_NAME")" --ignore-not-found >&2 || rc=1

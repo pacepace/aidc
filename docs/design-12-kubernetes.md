@@ -726,7 +726,7 @@ configured class's controller unless the config names it), list nodes (`aidc k8s
 watch and patch volumes (`aidc audit` lists released trails; trim sets a volume to Delete
 before deleting its claim, so a retaining class keeps no data). RBAC cannot say "volumes
 claimed in your namespace", so the patch is narrowed by the admission policy: a change to a
-volume by any `system:serviceaccount:<prefix>-u-*:aidc-user` is refused unless the volume is
+volume by any ServiceAccount of a user's namespace (`system:serviceaccount:<prefix>-u-*`) is refused unless the volume is
 claimed in that user's own namespace, the change sets its reclaim policy to `Delete`, and its
 claim reference stays as it was; deleting a volume is refused outright (and not granted).
 Needs ValidatingAdmissionPolicy (Kubernetes 1.30), as every policy here does; aidc issues no
@@ -746,7 +746,7 @@ also refuses a user name that starts with `<another user>-`: Traefik names a Mid
 
 **What a user makes, narrowed** (ValidatingAdmissionPolicies `<prefix>-user-ingresses`,
 `<prefix>-user-services`, `<prefix>-user-secrets` and `<prefix>-user-middlewares`, one per
-kind, for the user's and their MCP's ServiceAccounts, on create and update). RBAC grants a
+kind, for every ServiceAccount of a user's namespace, on create and update). RBAC grants a
 verb on a kind, not on what the object says, so:
 - an Ingress serves only the user's own page names under the configured domain: every rule's
   and certificate's host is `<label>-<user>.<domain>` (the user from the namespace's name, the
@@ -788,7 +788,8 @@ namespace at a time: `aidc user allow-network <user> <namespace>` makes a RoleBi
 nothing else; it controls Service names and aidc's own `--network` flow, not the network
 itself: a user's Role makes NetworkPolicies in their own namespace, so with their kubeconfig
 they can open a session's egress to another namespace's pods by address, and what those pods
-let in is their namespace's own policies' business), for the user and their MCP server (a
+let in is their namespace's own policies' business), for the user, people with a login of their own and
+their MCP server (the group of the namespace's ServiceAccounts; a
 `networks:` entry in the config applies to sessions the MCP creates too). aidc's own namespaces
 and the system ones are refused, as `--network` refuses them; `--remove` takes it back; with no
 namespace it lists the grants. `aidc create --network` and `aidc network add` ask first
@@ -832,6 +833,25 @@ there that is not a kubeconfig is refused, never replaced); `--revoke` (admin) r
 invalidates every token issued before. Tradeoff accepted: a stolen kubeconfig can renew itself
 until it is revoked. A user may instead bring their own kubeconfig; `aidc k8s check` says what
 it may and may not do.
+
+**A login per person** (K8S-29). `aidc user creds <name> --for <person>` (an admin;
+scripts/k8s/person-login.sh) makes ServiceAccount `aidc-user-<person>` beside `aidc-user`, labelled
+`aidc/person`, with a Role, RoleBinding and ClusterRoleBinding (`<prefix>-u-<name>.<person>`; no user
+name holds a dot) of its own.
+- **Its rights are the user's but for one:** the `serviceaccounts/token` rule names its own account.
+  With the user's, a person could make themselves a login that outlives their removal.
+- **The admission policies match every ServiceAccount of a user's namespace**, not two by name: one
+  left out would be narrowed by nothing. Policies applied before this do name two, so a person's
+  login is made only after they are checked, and applied again when they are old; when they cannot be
+  read, none is made.
+- **Whose login is in use** is the cluster's answer (`kubectl auth whoami`), so `aidc user creds <name>`
+  with a person's login renews theirs. A machine configured for another aidc user does it with the
+  file it keeps for this one, and an admin's own login is never overwritten by a person's.
+- **Removing** deletes the account first, which ends its tokens, then its rights, and fails for a name
+  nobody has. `aidc user remove` takes them all; `aidc user add` run again brings their rights up to date.
+- Accepted: people in one area are colleagues, not kept from each other. One can read the MCP server's
+  token, and can run a pod as any ServiceAccount of the namespace; removing them stops their login, and
+  says what else to replace if they were not to be trusted.
 
 **Acting as another user** (CLI-32). The dispatcher settles who once (`--user`, else the kept
 `~/.config/aidc/user`, else `kubernetes.user`) and exports `AIDC_ACT_AS` only when it is not this

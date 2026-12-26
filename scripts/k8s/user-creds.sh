@@ -7,6 +7,11 @@
 # The token goes only into the file (mode 0600, never inside a git work tree), or to stdout with
 # --token; never into a log line. --revoke replaces the ServiceAccount, which invalidates every
 # token issued for it before, then issues a new one (admin only).
+#
+# --for <person> (K8S-29): that person's own login to the same area instead, a ServiceAccount
+# aidc-user-<person> of its own (an admin makes it); --revoke then replaces only theirs, --remove
+# ends it, and --list says who has one. A person renews theirs with no --for: the login says whose
+# it is.
 
 set -euo pipefail
 
@@ -16,26 +21,36 @@ set -euo pipefail
 # shellcheck source=manifests.sh
 . "$AIDC_SCRIPTS/k8s/manifests.sh"
 
-USER_NAME="" OUT="" DURATION="" PRINT_TOKEN="" REVOKE=""
+USAGE="aidc user creds <name> [--for PERSON] [--out FILE] [--duration D] [--token] [--revoke] | <name> --for PERSON --remove | <name> --list"
+USER_NAME="" OUT="" DURATION="" PRINT_TOKEN="" REVOKE="" PERSON="" REMOVE="" LIST=""
 while [ $# -gt 0 ]; do
     case "$1" in
         -h|--help) exec bash "$AIDC_SCRIPTS/cmd-user.sh" --help ;;
-        --out|--duration)
-            [ $# -ge 2 ] || die "$1 needs a value"
-            if [ "$1" = --out ]; then OUT="$2"; else DURATION="$2"; fi
+        --out|--duration|--for)
+            [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"
+            case "$1" in --out) OUT="$2" ;; --duration) DURATION="$2" ;; --for) PERSON="$2" ;; esac
             shift 2 ;;
         --token) PRINT_TOKEN=1; shift ;;
         --revoke) REVOKE=1; shift ;;
-        -*) die "unknown option: $1 (aidc user creds <name> [--out FILE] [--duration D] [--token] [--revoke])" ;;
+        --remove) REMOVE=1; shift ;;
+        --list) LIST=1; shift ;;
+        -*) die "unknown option: $1 (${USAGE})" ;;
         *)
             [ -z "$USER_NAME" ] || die "aidc user creds takes one name (got: ${USER_NAME} $1)"
             USER_NAME="$1"; shift ;;
     esac
 done
-[ -n "$USER_NAME" ] || die "usage: aidc user creds <name> [--out FILE] [--duration D] [--token] [--revoke]"
+[ -n "$USER_NAME" ] || die "usage: ${USAGE}"
 k8s_valid_label "$USER_NAME" || die "user name '${USER_NAME}' must be lowercase letters, digits and dashes (a DNS label)"
 [ -z "$PRINT_TOKEN" ] || [ -z "$OUT" ] || die "--token prints the token instead of writing a file: not with --out"
+[ -z "$PERSON" ] || k8s_valid_label "$PERSON" || die "person '${PERSON}' must be lowercase letters, digits and dashes (a DNS label)"
+[ -z "$REMOVE" ] || [ -n "$PERSON" ] || die "--remove ends one person's login: say whose with --for (aidc user remove ${USER_NAME} removes the user)"
+[ -z "$REMOVE$LIST" ] || [ -z "$OUT$DURATION$PRINT_TOKEN$REVOKE" ] || die "--list and --remove issue no login: not with --out, --duration, --token or --revoke"
+[ -z "$LIST" ] || [ -z "$PERSON" ] || die "--list says everyone who has a login: not with --for"
 k8s_require || exit 1
+PEOPLE="$AIDC_SCRIPTS/k8s/person-login.sh"
+[ -z "$LIST" ] || exec bash "$PEOPLE" list "$USER_NAME"
+[ -z "$REMOVE" ] || exec bash "$PEOPLE" remove "$USER_NAME" "$PERSON"
 # No credentials where the admission policies cannot exist (lib.sh, K8S_NO_VAP_WHY).
 k8s_has_vap || die "$K8S_NO_VAP_WHY"
 DURATION="${DURATION:-$AIDC_K8S_USER_TOKEN_TTL}"
@@ -46,14 +61,37 @@ fi
 ns=$(k8s_user_ns "$USER_NAME")
 ctx="${ns}"
 
+# Whose login is in use. A person renews their own with no --for; one whose machine is set up for
+# another aidc user renews with the login it keeps for this one.
+sa_prefix="system:serviceaccount:${AIDC_K8S_PREFIX}-u-"
+whoami() { k8s_kubectl auth whoami -o jsonpath='{.status.userInfo.username}' 2>/dev/null || true; }
+me=$(whoami)
+kept=$(k8s_user_kubeconfig "$USER_NAME")
+case "$me" in
+    "${sa_prefix}${USER_NAME}:"*) ;;
+    "$sa_prefix"*)
+        [ -f "$kept" ] || die "you are ${me#system:serviceaccount:} here, and this machine keeps no login for ${USER_NAME} (${kept}): an admin makes one with aidc user creds ${USER_NAME}"
+        AIDC_K8S_KUBECONFIG="$kept"
+        # shellcheck disable=SC2034  # k8s_kubectl reads it
+        AIDC_K8S_CONTEXT="$ctx"
+        me=$(whoami) ;;
+esac
+OWN=""   # the person whose own login is in use
+case "$me" in "${sa_prefix}${USER_NAME}:${K8S_USER_SA}-"*) OWN="${me#"${sa_prefix}${USER_NAME}:${K8S_USER_SA}-"}" ;; esac
+[ -n "$PERSON" ] || [ -n "$REVOKE" ] || PERSON="$OWN"
+SA="$K8S_USER_SA"
+WHO="$USER_NAME"
+if [ -n "$PERSON" ]; then SA=$(k8s_person_sa "$PERSON") WHO="${PERSON} (in ${USER_NAME}'s area)"; fi
+
 # Where the file goes: --out; else the kubeconfig aidc is configured with when it is this
-# user's own (renewing in place); else ~/.config/aidc/users/<name>.kubeconfig.
+# login's own (renewing in place, never another person's over it); else
+# ~/.config/aidc/users/<name>.kubeconfig, or <name>.<person>.kubeconfig for a person's.
 if [ -z "$OUT" ] && [ -z "$PRINT_TOKEN" ]; then
-    if [ -n "$AIDC_K8S_KUBECONFIG" ] && [ -f "$AIDC_K8S_KUBECONFIG" ] \
+    if [ "$PERSON" = "$OWN" ] && [ -n "$AIDC_K8S_KUBECONFIG" ] && [ -f "$AIDC_K8S_KUBECONFIG" ] \
             && [ "$(k8s_kubectl config current-context 2>/dev/null || true)" = "$ctx" ]; then
         OUT="$AIDC_K8S_KUBECONFIG"
     else
-        OUT="$HOME/.config/aidc/users/${USER_NAME}.kubeconfig"
+        OUT="$HOME/.config/aidc/users/${USER_NAME}${PERSON:+.${PERSON}}.kubeconfig"
     fi
 fi
 if [ -n "$OUT" ]; then
@@ -68,7 +106,10 @@ if [ -n "$OUT" ]; then
     fi
 fi
 
-if [ -n "$REVOKE" ]; then
+if [ -n "$PERSON" ]; then
+    # Theirs already, and only a new token asked for: nothing is made, which they may not.
+    if [ "$PERSON" != "$OWN" ] || [ -n "$REVOKE" ]; then bash "$PEOPLE" "${REVOKE:+re}make" "$USER_NAME" "$PERSON" || exit 1; fi
+elif [ -n "$REVOKE" ]; then
     info "revoking every token of ${K8S_USER_SA} in ${ns}: replacing the ServiceAccount"
     k8s_kubectl -n "$ns" delete serviceaccount "$K8S_USER_SA" --ignore-not-found --wait=true >&2 \
         || die "could not delete ServiceAccount ${K8S_USER_SA} in ${ns} (revoking takes an admin)"
@@ -79,8 +120,8 @@ fi
 # The token. Its error, if any, may name the ServiceAccount but never holds a token.
 errf=$(mktemp)
 trap 'rm -f "$errf"' EXIT
-token=$(k8s_kubectl -n "$ns" create token "$K8S_USER_SA" --duration "$DURATION" 2>"$errf") \
-    || die "could not issue a token for ${K8S_USER_SA} in ${ns}: $(tail -n1 "$errf") (is ${USER_NAME} added? aidc user add ${USER_NAME})"
+token=$(k8s_kubectl -n "$ns" create token "$SA" --duration "$DURATION" 2>"$errf") \
+    || die "could not issue a token for ${SA} in ${ns}: $(tail -n1 "$errf") (is ${USER_NAME} added? aidc user add ${USER_NAME})"
 printf '%s' "$token" | grep -Ex '[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*' >/dev/null \
     || die "the cluster's answer to the token request is not a token"
 
@@ -95,7 +136,7 @@ fi
 
 if [ -n "$PRINT_TOKEN" ]; then
     printf '%s\n' "$token"
-    info "token for ${K8S_USER_SA} in ${ns}${until:+, valid until ${until}}"
+    info "token for ${SA} in ${ns}${until:+, valid until ${until}}"
     exit 0
 fi
 
@@ -174,8 +215,10 @@ if [ "$others" -gt 0 ]; then
     [ "$cur" = "$ctx" ] || info "its current context stays ${cur}: use ${ctx} with kubectl --context ${ctx}"
 fi
 
-info "kubeconfig for ${USER_NAME} (ServiceAccount ${K8S_USER_SA} in ${ns}${until:+, valid until ${until}}): ${OUT}"
+info "kubeconfig for ${WHO} (ServiceAccount ${SA} in ${ns}${until:+, valid until ${until}}): ${OUT}"
 if [ "$OUT" != "$AIDC_K8S_KUBECONFIG" ]; then
-    info "hand it to ${USER_NAME} privately; in their ~/.config/aidc/config.yaml: kubernetes.kubeconfig: <where they keep it>, kubernetes.user: ${USER_NAME}"
+    if [ -n "$PERSON" ]; then
+        info "hand it to ${PERSON} privately; on their machine it is ~/.config/aidc/users/${USER_NAME}.kubeconfig (mode 0600), and they add --user ${USER_NAME} to a command, or keep it with aidc user use ${USER_NAME}"
+    else info "hand it to ${USER_NAME} privately; in their ~/.config/aidc/config.yaml: kubernetes.kubeconfig: <where they keep it>, kubernetes.user: ${USER_NAME}"; fi
 fi
-info "renew before it expires: aidc user creds ${USER_NAME} (an admin, or ${USER_NAME} with this kubeconfig)"
+info "renew before it expires: aidc user creds ${USER_NAME} (${PERSON:-${USER_NAME}} with this kubeconfig, or an admin${PERSON:+ with --for ${PERSON}})"

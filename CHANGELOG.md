@@ -12,6 +12,10 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Added
+- **A login per person to a shared aidc user, on a cluster.** `aidc user creds <name> --for <person>`
+  makes one, `--list` says who has one and `--for <person> --remove` ends it, without touching anyone
+  else's. Each does what the user's own login may, and renews only itself.
 
 ## [2.0.0-beta.37] - 2026-12-26
 The thirty-seventh 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): `repo_add` works from

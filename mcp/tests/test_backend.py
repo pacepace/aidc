@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -624,19 +625,23 @@ async def test_a_kubernetes_servers_cli_calls_go_to_the_cluster(k8s, monkeypatch
 
     seen = []
 
-    def cli(args, timeout=60.0):
-        seen.append(args)
-        return {"exit": 0, "stdout": "", "stderr": ""}
-    monkeypatch.setattr(com, "run_cli", cli)
-    monkeypatch.setattr(resources, "_run", lambda args: seen.append(args) or "")
+    def ran(argv, **_):
+        assert argv[0] in (com.AIDC, resources.AIDC)
+        seen.append(argv[1:])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+    monkeypatch.setattr(com.subprocess, "run", ran)
     await ses.list_sessions()
     await ses.status("p")
     await resources.list_all_sessions()
     await resources.session_status_resource("p")
     assert seen.count(["list", "--backend", "kubernetes"]) == 2
     assert seen.count(["status", "p", "--backend", "kubernetes"]) == 2
+    for named in (["create", "p", "--backend", "docker"], ["create", "p", "--backend=k8s"]):
+        com.run_cli(named)
+        assert seen[-1] == named, "a backend a caller names is kept"
     monkeypatch.setenv(backend.KIND_ENV, "docker")
-    assert backend.cli_backend_args() == []
+    com.run_cli(["status", "p"])
+    assert seen[-1] == ["status", "p"]
 
 
 async def test_a_cluster_list_with_no_sessions_is_asked_once(kubectl):

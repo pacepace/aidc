@@ -14,7 +14,7 @@ import subprocess
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from aidc_mcp import audit, observability
+from aidc_mcp import audit, backend, observability
 from aidc_mcp.service import state as ss
 
 AIDC = os.environ.get("AIDC_CLI", "/aidc/scripts/aidc")
@@ -50,7 +50,7 @@ def session_changed(name: str) -> None:
 
 def run_cli(args: list[str], timeout: float = 60.0) -> dict[str, Any]:
     """Run `aidc <args>` synchronously, capture stdout/stderr/exit."""
-    cmd = [AIDC, *args]
+    cmd = [AIDC, *backend.cli_args(args)]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         return {
@@ -84,7 +84,7 @@ async def run_cli_streaming(
     After `timeout` seconds the CLI and all it started are told to stop (its scripts clean
     up on TERM), then killed; exit is -1 then.
     """
-    cmd = [AIDC, *args]
+    cmd = [AIDC, *backend.cli_args(args)]
     audit.log_event("cli_exec_streaming", argv=cmd)
     proc = await asyncio.create_subprocess_exec(
         *cmd,

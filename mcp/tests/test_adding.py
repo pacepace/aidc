@@ -165,7 +165,7 @@ async def test_a_cli_that_hangs_is_stopped_with_what_it_started_and_may_clean_up
 @pytest.mark.parametrize(("kind", "ran"), [("kubernetes", "k8s"), ("docker", "docker")])
 async def test_the_real_cli_adds_on_this_servers_backend_with_no_config_to_name_it(
         monkeypatch, tmp_path, kind, ran):
-    """A cluster's server has no config file, so the CLI on its own takes Docker."""
+    """A cluster's server has no config file under HOME, so the CLI on its own takes Docker."""
     scripts = tmp_path / "aidc" / "scripts"
     root = Path(__file__).parents[2]
     shutil.copytree(root / "scripts", scripts)

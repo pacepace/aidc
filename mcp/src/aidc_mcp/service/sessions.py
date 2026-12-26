@@ -328,8 +328,7 @@ async def list_sessions() -> dict[str, Any]:
     audit.log_event("tool_call", tool="session_list")
     # The CLI runs in a thread; the per-session facts below read state the event
     # loop owns (send queues, watchers), so they are gathered here on the loop.
-    result, rows = await asyncio.gather(asyncio.to_thread(com.run_cli,
-                                                          ["list", *backend.cli_backend_args()]),
+    result, rows = await asyncio.gather(asyncio.to_thread(com.run_cli, ["list"]),
                                         sf.dev_containers())
     if result["exit"] != 0:
         return com.envelope_err(result["stderr"] or "list failed", result, code="cli_failed")
@@ -356,7 +355,7 @@ async def status(name: str) -> dict[str, Any]:
     audit.log_event("tool_call", tool="session_status", session=name)
     # The CLI call runs in a thread; the send queue below is read back here on
     # the event loop, the only thread that changes it.
-    result = await asyncio.to_thread(com.run_cli, ["status", name, *backend.cli_backend_args()])
+    result = await asyncio.to_thread(com.run_cli, ["status", name])
     if result["exit"] != 0:
         # A session that does not exist is no_such_session, as every other tool says it,
         # whichever backend's CLI refused; any other failure, or one where whether the

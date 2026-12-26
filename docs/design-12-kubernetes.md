@@ -1857,7 +1857,7 @@ namespace (TRS-23, MCP-02/03 as amended):
   start puts it on an image rebuilt since. A cluster that does not say which digest the running
   server has stops start before anything is changed. The kubeconfig's server URL is read for
   this only when some cluster has a record of the image.
-- **Adding repos (MCP-52):** `repo_add` runs `aidc repo add <owner/name>` in the server's pod, only
+- **Adding repos (MCP-52):** `repo_add` runs `aidc repo add <owner/name> --backend kubernetes` in the server's pod, only
   for a repo `mcp.repo_add` lists (passed as `AIDC_MCP_REPO_ADD`; empty, the tool is not
   registered). Two steps differ from a person's, so that the ServiceAccount needs no new right: the
   root folder step is a one-replica Deployment, `repo-step`, instead of a bare pod (the same script,

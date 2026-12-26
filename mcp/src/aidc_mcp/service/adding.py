@@ -9,7 +9,7 @@ import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from aidc_mcp import audit, backend, scope
+from aidc_mcp import audit, scope
 from aidc_mcp.service import common as com
 from aidc_mcp.service import state as ss
 
@@ -64,13 +64,13 @@ async def _add(
         with contextlib.suppress(Exception):  # prawduct:allow prawduct/broad-except -- cosmetic
             await tell("waiting: another repository is being added")
     async with _lock:
-        result = await com.run_cli_streaming(
-            ["repo", "add", slug, *backend.cli_backend_args()], tell, _PHASES,
-            timeout=ADD_TIMEOUT_S)
+        result = await com.run_cli_streaming(["repo", "add", slug], tell, _PHASES,
+                                             timeout=ADD_TIMEOUT_S)
     log = _REFUSED.sub("", result["stdout"]).strip()
     if result["exit"] != 0:
         said = _REFUSED.findall(result["stdout"])
-        audit.log_event("repo_add_failed", repo=slug, refused=said, exit=result["exit"])
+        audit.log_event("repo_add_failed", repo=slug, refused=said, exit=result["exit"],
+                        said="" if said else log[-500:])
         return _refusal(said[-1] if said else "", log or "aidc repo add failed")
     return com.envelope_ok({"repo": slug, "log": log})
 

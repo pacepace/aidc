@@ -51,6 +51,7 @@ assert_has() {
 #   auth can-i ...            namespaces ${K_CANI_NS:-yes}, nodes ${K_CANI_NODES:-yes},
 #                             deployments (the registry's) ${K_CANI_REG:-yes}
 #   get deployment registry   ${K_REGISTRY_READY} or fails when unset
+#   auth whoami               "$K_ME", else system:admin
 #   api-resources             lists validatingadmissionpolicies unless K_NO_VAP=1
 cat > "$SCRATCH/bin/kubectl" <<'STUB'
 #!/bin/sh
@@ -79,7 +80,7 @@ case "$*" in
             # Every right but creating pods (and a create named for one pod only, which is not it).
             echo '{"status":{"resourceRules":[{"apiGroups":["*"],"resources":["*"],"verbs":["get","list","watch","patch","update","delete"]},{"apiGroups":["*"],"resources":["pods"],"verbs":["create"],"resourceNames":["only-this"]},{"apiGroups":["*"],"resources":["services","configmaps","persistentvolumeclaims","events","serviceaccounts/token","pods/exec","pods/portforward","secrets","deployments","statefulsets","networkpolicies","ingresses","middlewares"],"verbs":["create"]}]}}'
         else echo '{"status":{"resourceRules":[{"apiGroups":["*"],"resources":["*"],"verbs":["*"]}]}}'; fi ;;
-    *"auth whoami"*) printf 'system:admin' ;;
+    *"auth whoami"*) printf '%s' "${K_ME:-system:admin}" ;;
     *"api-resources"*) [ "${K_NO_VAP:-}" = 1 ] || echo validatingadmissionpolicies.admissionregistration.k8s.io ;;
     *"auth can-i list nodes"*) echo "${K_CANI_NODES:-yes}" ;;
     *"auth can-i get deployments"*) echo "${K_CANI_REG:-yes}" ;;
@@ -205,6 +206,14 @@ assert_has "the user's Role covers everything aidc does in their namespace" "ok:
 assert_has "and the shared ClusterRole its cluster-wide reads and the volume patch" "ok:      cluster-wide you may read runtime classes" "$out"
 assert_has "the registry they cannot see is a note, not missing" "note:    the registry in aidc-system is an admin's" "$out"
 assert_has "a user's credentials can run sessions" "This cluster can run aidc sessions." "$out"
+
+# A person's own login to that area (K8S-29) renews itself; one that could renew only the user's
+# would be short of what it needs.
+ANN=system:serviceaccount:aidc-u-alice:aidc-user-ann
+out=$(K_NODES='n1 True\n' K_ME=$ANN K_RULES="$(granted | sed 's/"aidc-user"/"aidc-user-ann"/')" K_CANI_NS=no K_CANI_REG=no run_check)
+assert_has "a person's own login lacks nothing" "ok:      your credentials (${ANN}) may do everything aidc does in aidc-u-" "$out"
+out=$(K_NODES='n1 True\n' K_ME=$ANN K_RULES="$(granted)" K_CANI_NS=no K_CANI_REG=no run_check)
+assert_has "...and one that could renew only the user's lacks its own" "missing: permission to create serviceaccounts/token in" "$out"
 
 # A cluster without ValidatingAdmissionPolicy: aidc issues no user credentials there (nothing
 # would narrow a user's Services, Ingresses, Secrets, Middlewares or volumes), so it is missing.

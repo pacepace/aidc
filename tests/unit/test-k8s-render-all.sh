@@ -81,6 +81,7 @@ k8s_render_sync_claim
 k8s_render_sync_config ''
 k8s_render_sync '$SEL' ''
 k8s_render_user_access alice
+k8s_render_person_access alice ann
 k8s_render_network_clusterrole
 k8s_render_network_access alice other-ns
 k8s_render_user_shared

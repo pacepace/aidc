@@ -1384,9 +1384,9 @@ aidc user creds team --for ann --remove     # ends hers; everyone else's still w
 
 Ann keeps hers as `~/.config/aidc/users/team.kubeconfig` and renews it with `aidc user creds team`.
 It may do all the team's own may, so everyone approves git requests with their own; it renews only
-itself, so once removed it is over. Removing it does not take back what she could read in the area:
-for someone no longer trusted, also replace the MCP server's token (`aidc mcp token rotate --user
-team`) and the GitHub and Claude logins the area holds.
+itself. Removing it ends it, and does not take back what she could reach in the area: for someone no
+longer trusted, also replace the MCP server's token (`aidc mcp token rotate --user team`), the
+team's own login (`aidc user creds team --revoke`) and the GitHub and Claude logins the area holds.
 
 A shared user's settings (`orchestrator`, `mcp`, `git`, `claude_accounts` and the rest) are kept in
 that user's namespace for everyone who works as them, so nobody's own config replaces them. What

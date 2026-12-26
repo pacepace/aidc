@@ -32,7 +32,30 @@ k8s_shared_policies_current() {
         | length == 5 and all(.[]; .spec.matchConditions | length == 1 and all(.[]; .expression | contains("endsWith") | not))' >/dev/null
 }
 
+# apply_policies: the shared policies as this version renders them, but for which pages users may
+# make: that stays as the cluster has it (its domain is the config's of the admin who added the
+# users, and this one's may name another, or none, which would end everyone's pages).
+apply_policies() {
+    local pages now all
+    pages=$(k8s_user_ingress_policy)
+    now=$(k8s_kubectl get validatingadmissionpolicy "$pages" --ignore-not-found -o json --request-timeout=10s) || return 1
+    [ -z "$AIDC_K8S_INGRESS_DOMAIN" ] || k8s_valid_domain "$AIDC_K8S_INGRESS_DOMAIN" || [ -n "$now" ] \
+        || die "kubernetes.ingress.domain '${AIDC_K8S_INGRESS_DOMAIN}' is not a domain name; nothing was made"
+    all=$(k8s_render_user_shared) || return 1
+    if [ -n "$now" ]; then
+        PAGES="$pages" yq ea 'select((.kind == "ValidatingAdmissionPolicy" and .metadata.name == strenv(PAGES)) | not)' - <<<"$all" \
+            | k8s_kubectl apply -f - >&2 || return 1
+        PAGES="$pages" yq ea -o=json -I=0 'select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == strenv(PAGES)) | .spec.matchConditions' - <<<"$all" \
+            | jq --argjson now "$now" '. as $who | $now | {apiVersion, kind, metadata: {name: .metadata.name, labels: .metadata.labels},
+                spec: (.spec + {matchConditions: $who})}' | k8s_kubectl apply -f - >&2 || return 1
+    else
+        [ -n "$AIDC_K8S_INGRESS_DOMAIN" ] || info "no kubernetes.ingress.domain in this config: users may make no pages (aidc create --expose) until it is set and aidc user add runs again"
+        k8s_kubectl apply -f - <<<"$all" >&2 || return 1
+    fi
+}
+
 list() {
+    local out
     out=$(k8s_kubectl -n "$ns" get serviceaccount -l aidc/person -o json --request-timeout=10s) \
         || die "could not list the logins of ${USER_NAME}'s area (listing takes an admin)"
     printf '%s' "$out" | jq -r --arg u "$USER_NAME" 'if (.items | length) == 0 then "nobody has a login of their own to \($u)\u0027s area (aidc user creds \($u) --for <person>)"
@@ -40,15 +63,14 @@ list() {
 }
 
 make() {
+    local rc=0 nets n
     # The policies first: one that does not match this login would narrow nothing it does.
-    rc=0; k8s_shared_policies_current || rc=$?
+    k8s_shared_policies_current || rc=$?
     case "$rc" in
         0) ;;
         1)
-            [ -z "$AIDC_K8S_INGRESS_DOMAIN" ] || k8s_valid_domain "$AIDC_K8S_INGRESS_DOMAIN" \
-                || die "kubernetes.ingress.domain '${AIDC_K8S_INGRESS_DOMAIN}' is not a domain name; nothing was made"
             info "applying the shared policies: the cluster's do not cover people's own logins yet"
-            k8s_render_user_shared | k8s_kubectl apply -f - >&2 || die "could not apply the shared policies (a login for a person takes an admin); nothing was made" ;;
+            apply_policies || die "could not apply the shared policies (a login for a person takes an admin); no login was made" ;;
         *) die "cannot read the cluster's admission policies (a login for a person takes an admin); nothing was made" ;;
     esac
     k8s_render_person_access "$USER_NAME" "$PERSON" | k8s_kubectl apply -f - >&2 \
@@ -63,19 +85,23 @@ make() {
 }
 
 remove() {
-    have=$(k8s_kubectl -n "$ns" get serviceaccount "$sa" --ignore-not-found -o name --request-timeout=10s) \
+    local have crb
+    crb=$(k8s_person_crb "$USER_NAME" "$PERSON")
+    # Its last piece too: with only that left, an earlier removal stopped half way.
+    have=$(k8s_kubectl -n "$ns" get serviceaccount "$sa" --ignore-not-found -o name --request-timeout=10s \
+        && k8s_kubectl get clusterrolebinding "$crb" --ignore-not-found -o name --request-timeout=10s) \
         || die "the cluster did not answer (or removing takes an admin); nothing removed"
     # Each is asked for even when the account is gone: an earlier removal may have stopped half way.
     # The account first, which ends every token of it.
     k8s_kubectl -n "$ns" delete serviceaccount "$sa" --ignore-not-found --wait=true >&2 \
         && k8s_kubectl -n "$ns" delete rolebinding "$sa" --ignore-not-found >&2 \
         && k8s_kubectl -n "$ns" delete role "$sa" --ignore-not-found >&2 \
-        && k8s_kubectl delete clusterrolebinding "$(k8s_person_crb "$USER_NAME" "$PERSON")" --ignore-not-found >&2 \
+        && k8s_kubectl delete clusterrolebinding "$crb" --ignore-not-found >&2 \
         || die "${PERSON}'s login to ${USER_NAME}'s area is not completely removed (see above); run this again"
     rm -f "$HOME/.config/aidc/users/${USER_NAME}.${PERSON}.kubeconfig"
     [ -n "$have" ] || die "${PERSON} has no login of their own to ${USER_NAME}'s area (aidc user creds ${USER_NAME} --list)"
     info "${PERSON}'s login to ${USER_NAME}'s area is removed; everyone else's still works"
-    info "it does not take back what they could read there: if they were not to be trusted, also replace the MCP server's token (aidc mcp token rotate --user ${USER_NAME}), the shared login if they had it (aidc user creds ${USER_NAME} --revoke), and the GitHub and Claude logins the area holds"
+    info "it does not take back what they could read there: if they were not to be trusted, also replace the MCP server's token (aidc mcp token rotate --user ${USER_NAME}), ${USER_NAME}'s own login (aidc user creds ${USER_NAME} --revoke), and the GitHub and Claude logins the area holds"
 }
 
 case "$DO" in

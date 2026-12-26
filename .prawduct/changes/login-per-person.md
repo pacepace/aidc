@@ -13,5 +13,5 @@ only itself; `--list` and `--remove`. The admission policies now match every Ser
 applied again before a person's login is made where they are older. Docker has no users, so nothing changes there.
 
 ## Consumer note
-Making the first person's login on a cluster applies the shared admission policies again, with the page domain of the
-admin's config, as `aidc user add` does.
+Making the first person's login on a cluster applies the shared admission policies again, so that they cover it. The pages
+users may make stay as they were.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Unit tests for a login per person in one aidc user's area (K8S-29): `aidc user creds <name>
-# --for <person>`, --list, --remove, renewing one's own, and what `aidc user add|remove` and
-# `aidc k8s check`'s rules do about them.
+# --for <person>`, --list, --remove, renewing one's own, and what `aidc user add|remove` do about
+# them (`aidc k8s check` with one: test-k8s-check.sh).
 #
 # kubectl is a PATH stub that keeps the ServiceAccounts it is given; HOME holds the config. Needs
 # yq and jq; skips without them. What the cluster lets each login do is tried on a real one.
@@ -41,7 +41,7 @@ cat > "$SCRATCH/bin/kubectl" <<'STUB'
 #!/bin/bash
 printf '%s\n' "$*" >> "$K_LOG"
 if [ -n "${K_FAIL:-}" ]; then case "$*" in *"$K_FAIL"*) echo "Error from server (Forbidden)" >&2; exit 1 ;; esac; fi
-policy() { printf '{"kind":"ValidatingAdmissionPolicy","spec":{"matchConditions":[{"name":"aidc-user","expression":"%s"}]}}' "$1"; }
+policy() { printf '{"apiVersion":"admissionregistration.k8s.io/v1","kind":"ValidatingAdmissionPolicy","metadata":{"name":"%s","labels":{"l":"v"},"resourceVersion":"7"},"spec":{"validations":[{"expression":"the cluster'"'"'s own page rule"}],"matchConditions":[{"name":"aidc-user","expression":"%s"}]}}' "${2:-p}" "$1"; }
 case "$*" in
     *"apply -f -"*)
         in=$(cat); printf '\n---\n%s\n' "$in" >> "$K_APPLIED"
@@ -54,6 +54,7 @@ case "$*" in
             old) e="request.userInfo.username.endsWith(':aidc-user')" ;;
             none) exit 0 ;;
         esac
+        case "$*" in *"policy aidc-user-ingresses --"*) policy "$e" aidc-user-ingresses; exit 0 ;; esac
         printf '{"kind":"List","items":['; for i in 1 2 3 4; do policy "$e"; printf ','; done; policy "$e"; printf ']}' ;;
     *"create token"*)
         sa=$(printf '%s' "$*" | sed 's/.*create token \([^ ]*\).*/\1/')
@@ -69,6 +70,7 @@ case "$*" in
         printf ']}' ;;
     *"get serviceaccount -l aidc/person"*|*"get clusterrolebinding -l aidc/user=team,aidc/person"*)
         for f in "$K_SA"/aidc-user-*; do [ ! -e "$f" ] || echo "${f##*/aidc-user-}"; done ;;
+    *"get clusterrolebinding aidc-u-team."*) [ -z "${K_LEFT:-}" ] || echo "clusterrolebinding/$K_LEFT" ;;
     *"get serviceaccount "*) n=$(printf '%s' "$*" | sed 's/.*get serviceaccount \([^ ]*\).*/\1/'); [ ! -e "$K_SA/$n" ] || echo "serviceaccount/$n" ;;
     *"get rolebinding -A"*) printf '%s' "${K_NETS:-}" ;;
     *"get runtimeclass"*) echo '{"scheduling":{"nodeSelector":{}}}' ;;
@@ -126,6 +128,18 @@ for p in old none; do
     assert_eq "${p}: applied first, before her account" "ValidatingAdmissionPolicy ServiceAccount" \
         "$(yq -N ea '.kind' "$K_APPLIED" | grep -xE 'ValidatingAdmissionPolicy|ServiceAccount' | uniq | paste -sd' ' -)"
 done
+# The page domain is the config's of whoever added the users; this admin's names another, or none.
+pages() { k 'select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "aidc-user-ingresses") | [.spec.validations[0].expression, .spec.matchConditions[0].expression, (.metadata.resourceVersion // "unset")]'; }
+every="request.userInfo.username.startsWith('system:serviceaccount:aidc-u-')"
+for d in "" other.example.org; do
+    admin_config; [ -z "$d" ] || printf '  ingress: {domain: %s}\n' "$d" >> "$CFG"
+    out=$(K_POLICIES=old aidc creds team --for ann)
+    assert_eq "with ${d:-no} domain here: the pages users may make stay as the cluster has them, for her too" \
+        "[\"the cluster's own page rule\",\"${every}\",\"unset\"]" "$(pages)"
+done
+admin_config
+out=$(K_POLICIES=none aidc creds team --for ann)
+assert_has "with no such policy yet and no domain here: says that users may make no pages" "users may make no pages" "$out"
 rm -f "$K_SA/aidc-user-cat"
 out=$(K_FAIL="get validatingadmissionpolicy" aidc creds team --for cat)
 assert_has "policies that cannot be read: no login" "cannot read the cluster's admission policies" "$out"
@@ -180,8 +194,9 @@ assert_has "a name nobody has is an error, not a success" "anne has no login of 
 assert_has "..." "exit=1" "$out"
 out=$(K_FAIL="delete rolebinding" aidc creds team --for bob --remove)
 assert_has "stopped half way: says to run it again" "not completely removed" "$out"
-out=$(aidc creds team --for bob --remove)
+out=$(K_LEFT=aidc-u-team.bob aidc creds team --for bob --remove)
 assert_has "...which takes away what was left" "delete clusterrolebinding aidc-u-team.bob" "$(cat "$K_LOG")"
+assert_has "...and is a success" "exit=0" "$out"
 out=$(aidc creds team --list)
 assert_has "nobody left: says so" "nobody has a login of their own" "$out"
 

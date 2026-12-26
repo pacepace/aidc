@@ -705,7 +705,7 @@ call needs a verb the Role lacks, or the Role grants one no call uses and no rea
 | persistentvolumeclaims | get list watch create patch delete | create, kill (annotate the kept trail), audit list and trim |
 | events | get list watch | `kubectl describe`, which aidc's errors point to |
 | secrets | create delete | a page's login (`--expose --login`): made with `kubectl create`, removed by name; no get or list |
-| serviceaccounts/token (aidc-user only) | create | `aidc user creds`: the user renews their own kubeconfig |
+| serviceaccounts/token (aidc-user only; a person's own login, only its own) | create | `aidc user creds`: the user renews their own kubeconfig |
 | deployments, statefulsets | get list watch create patch delete | create, kill, list, upgrade (patch the proxy Deployment and the dev StatefulSet, rollout status), git setup |
 | networkpolicies | get list watch create patch delete | create, kill, status, git setup, relays, `--network` |
 | ingresses | get list watch create patch delete | the pages (`--expose`): apply, the login check, status, kill |
@@ -842,8 +842,8 @@ name holds a dot) of its own.
   With the user's, a person could make themselves a login that outlives their removal.
 - **The admission policies match every ServiceAccount of a user's namespace**, not two by name: one
   left out would be narrowed by nothing. Policies applied before this do name two, so a person's
-  login is made only after they are checked, and applied again when they are old; when they cannot be
-  read, none is made.
+  login is made only after they are checked, and applied again when they are old, but for the pages
+  users may make, which stay as the cluster has them; when they cannot be read, none is made.
 - **Whose login is in use** is the cluster's answer (`kubectl auth whoami`), so `aidc user creds <name>`
   with a person's login renews theirs. A machine configured for another aidc user does it with the
   file it keeps for this one, and an admin's own login is never overwritten by a person's.

@@ -13,6 +13,19 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.34] - 2026-12-25
+The thirty-fourth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): a git mode per repo.
+From a 2.0 beta, `aidc update`, then `aidc rebuild` (on a cluster its admin's `aidc k8s build`), then
+`aidc upgrade --all`.
+### Added
+- **A git mode per repo, and `own-branch`.** `git.repo_modes` in the config gives a repo its own mode,
+  used before yours. The new mode `own-branch`, for a repo, for you or for one session, lets a session
+  push the branches it creates and open pull requests for them without your approval. A branch it did
+  not create, or that someone else has changed, waits for you, and so does every merge. `aidc git start` applies it.
+### Fixed
+- **`aidc images prune` keeps every image of a version that still runs anywhere.** It removed the session
+  images of an older version while no session ran, and that user's MCP server could then start none.
+
 ## [2.0.0-beta.33] - 2026-12-25
 The thirty-third 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): whom a session commits as,
 and volumes that fill up. From a 2.0 beta, `aidc update`, then `aidc rebuild` (on a cluster its admin's
@@ -2741,7 +2754,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.33...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.34...HEAD
+[2.0.0-beta.34]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.33...v2.0.0-beta.34
 [2.0.0-beta.33]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.32...v2.0.0-beta.33
 [2.0.0-beta.32]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.31...v2.0.0-beta.32
 [2.0.0-beta.31]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.30...v2.0.0-beta.31

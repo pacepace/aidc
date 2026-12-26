@@ -324,6 +324,7 @@ k8s_load_settings() {
     fi
     AIDC_K8S_GIT_MODE="${AIDC_K8S_GIT_MODE:-ask}"
     AIDC_K8S_GIT_ADMIN_MERGE=$(aidc_git_admin_merge) || AIDC_K8S_GIT_ADMIN_MERGE="!bad"
+    AIDC_K8S_GIT_REPO_MODES=$(aidc_git_repo_modes) || AIDC_K8S_GIT_REPO_MODES="!bad"
     AIDC_K8S_GIT_ORCHESTRATOR=$(aidc_git_orchestrator) || AIDC_K8S_GIT_ORCHESTRATOR="!bad"
     AIDC_K8S_USER_TOKEN_TTL=$(_k8s_cfg '.kubernetes.user_token_ttl'); AIDC_K8S_USER_TOKEN_TTL="${AIDC_K8S_USER_TOKEN_TTL:-720h}"
     AIDC_K8S_CPU_REQUEST=$(_k8s_cfg '.kubernetes.cpu'); AIDC_K8S_CPU_REQUEST="${AIDC_K8S_CPU_REQUEST:-2}"
@@ -347,7 +348,7 @@ k8s_load_settings() {
         AIDC_K8S_RUNTIME_CLASS AIDC_K8S_STORAGE_CLASS AIDC_K8S_NODE_SELECTOR AIDC_K8S_TOLERATIONS \
         AIDC_K8S_REGISTRY_PORT AIDC_K8S_REGISTRY_PUSH AIDC_K8S_REGISTRY_PULL \
         AIDC_K8S_REGISTRY_STORAGE_CLASS AIDC_K8S_REGISTRY_SIZE AIDC_K8S_USER_DISK_SIZE \
-        AIDC_K8S_SESSION_STORAGE_CLASS AIDC_K8S_HOME_SIZE AIDC_K8S_SCRATCH_SIZE AIDC_K8S_OWN_STORAGE AIDC_K8S_MCP_STATE_SIZE AIDC_K8S_SYNC_SIZE AIDC_K8S_TRANSCRIPTS_SIZE AIDC_K8S_CLAUDE_CONFIG_SIZE AIDC_K8S_GIT_STORE_SIZE AIDC_K8S_GIT_STORAGE_WARN AIDC_K8S_GIT_STORAGE_WARN_KEY AIDC_K8S_GIT_MODE AIDC_K8S_GIT_MODE_KEY AIDC_K8S_GIT_ADMIN_MERGE AIDC_K8S_GIT_ORCHESTRATOR AIDC_K8S_USER_TOKEN_TTL \
+        AIDC_K8S_SESSION_STORAGE_CLASS AIDC_K8S_HOME_SIZE AIDC_K8S_SCRATCH_SIZE AIDC_K8S_OWN_STORAGE AIDC_K8S_MCP_STATE_SIZE AIDC_K8S_SYNC_SIZE AIDC_K8S_TRANSCRIPTS_SIZE AIDC_K8S_CLAUDE_CONFIG_SIZE AIDC_K8S_GIT_STORE_SIZE AIDC_K8S_GIT_STORAGE_WARN AIDC_K8S_GIT_STORAGE_WARN_KEY AIDC_K8S_GIT_MODE AIDC_K8S_GIT_MODE_KEY AIDC_K8S_GIT_REPO_MODES AIDC_K8S_GIT_ADMIN_MERGE AIDC_K8S_GIT_ORCHESTRATOR AIDC_K8S_USER_TOKEN_TTL \
         AIDC_K8S_CPU_REQUEST AIDC_K8S_MEMORY_REQUEST \
         AIDC_K8S_CPU_LIMIT AIDC_K8S_MEMORY_LIMIT \
         AIDC_K8S_INGRESS_DOMAIN AIDC_K8S_INGRESS_CLASS AIDC_K8S_INGRESS_TLS_SECRET \
@@ -459,7 +460,8 @@ k8s_require() {
     k8s_valid_label "$AIDC_K8S_PREFIX" || { err "kubernetes.namespace_prefix '${AIDC_K8S_PREFIX}' is not a DNS label"; bad=1; }
     k8s_valid_label "$AIDC_K8S_USER" || { err "kubernetes.user '${AIDC_K8S_USER}' is not a DNS label"; bad=1; }
     [ -n "$AIDC_K8S_STORAGE_CLASS" ] || { err "kubernetes.storage_class is not set"; bad=1; }
-    case "$AIDC_K8S_GIT_MODE" in ask|rules) ;; *) err "${AIDC_K8S_GIT_MODE_KEY} '${AIDC_K8S_GIT_MODE}' is not ask or rules"; bad=1 ;; esac
+    aidc_git_mode_ok "$AIDC_K8S_GIT_MODE" || { err "${AIDC_K8S_GIT_MODE_KEY} '${AIDC_K8S_GIT_MODE}' is not ask, own-branch or rules"; bad=1; }
+    [ "$AIDC_K8S_GIT_REPO_MODES" != "!bad" ] || { err "git.repo_modes: a map of owner/name to ask, own-branch or rules"; bad=1; }
     [ "$AIDC_K8S_GIT_ADMIN_MERGE" != "!bad" ] || { err "git.admin_merge: a list of owner/name"; bad=1; }
     [ "$AIDC_K8S_GIT_ORCHESTRATOR" != "!bad" ] || { err "git.orchestrator_approve: true or false"; bad=1; }
     [ "$bad" = 0 ]
@@ -1173,7 +1175,7 @@ gb_repos() { bash "$AIDC_SCRIPTS/k8s/repo-list.sh" | tail -n +2 | awk '{ print $
 gb_repo_ok() { k8s_repo_path_ok "$1"; }
 # shellcheck disable=SC2034  # GB_* are read by scripts/git/git-*.sh
 gb_settings() {
-    GB_MODE="$AIDC_K8S_GIT_MODE" GB_MODE_KEY="$AIDC_K8S_GIT_MODE_KEY" GB_ORCHESTRATOR="$AIDC_K8S_GIT_ORCHESTRATOR"
+    GB_REPO_MODES="$AIDC_K8S_GIT_REPO_MODES" GB_MODE="$AIDC_K8S_GIT_MODE" GB_MODE_KEY="$AIDC_K8S_GIT_MODE_KEY" GB_ORCHESTRATOR="$AIDC_K8S_GIT_ORCHESTRATOR"
     # shellcheck disable=SC2034  # read by scripts/git/git-status.sh
     GB_STORAGE_WARN="$AIDC_K8S_GIT_STORAGE_WARN" GB_STORAGE_KEY="$AIDC_K8S_GIT_STORAGE_WARN_KEY"
 }

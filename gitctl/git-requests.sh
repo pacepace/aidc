@@ -34,7 +34,8 @@
 #                     read, the watcher's lock
 #
 # Settings, installed: /etc/aidc/git-settings/settings (lines key=value: requests, disk, mode,
-# admin_merge: the repos in admin merge mode, owner/name, space-separated, and orchestrator=no
+# admin_merge: the repos in admin merge mode, owner/name, space-separated, repo_modes: the repos
+# given a mode of their own, owner/name:mode, space-separated, and orchestrator=no
 # when an orchestrator may decide nothing),
 # written only from the user's machine and mounted read-only (on Docker a file under
 # ~/.config/aidc, on Kubernetes the git-settings ConfigMap). sudo drops the environment, and
@@ -44,7 +45,15 @@
 # Modes (the settings' mode: the user's git.mode, or in a cluster the 2.0 betas' kubernetes.git_mode): "ask"
 # (default) holds a request that changes GitHub until the user approves it (`aidc git
 # approve`); "rules" runs it at once by gitctl's rules, the check done here, out of the agent's
-# reach, except a merge in a repo in admin merge mode, which waits for the user in both. Reading a pull request runs at once in both. So does every issue call (action api,
+# reach, except a merge in a repo in admin merge mode, which waits for the user in every mode. "own-branch" runs a session's push, or push and pull request,
+# at once when the branch is the session's own, and holds everything else as ask does. A branch is
+# a session's own when that session's push created it on GitHub (approved or not) and it is still
+# at the commit the session pushed last, or when GitHub has no branch of that name: gitctl makes
+# sure of that as it pushes (--expect-remote), and otherwise the push waits for the user after all.
+# So a name deleted and used again by someone else, or a branch someone else pushed to, is no
+# longer the session's. What is on the disk says nothing here: every
+# session of a user can write every branch of a working copy. Kept as lines "<owner/name>
+# <branch> <commit>" in state/branches/<the token's SHA-256>, so it goes with the session. Reading a pull request runs at once in every mode. So does every issue call (action api,
 # GIT-07: gh api and gh issue, through gitctl api's table of issue endpoints), read or write,
 # once the holder's checks pass: issue writes never wait for approval (owner ruling 2026-11-26,
 # Q-G1).
@@ -53,10 +62,11 @@
 # session, its token's SHA-256 and its mode (state/modes/<session>: "<mode> <sha256>", mode
 # default, rules or ask): `aidc create` registers a new session (default), `aidc git start`
 # brings the records in line with the sessions there are (sync: a record whose session is gone
-# is pruned), `aidc kill` forgets the session, and `aidc git mode <session> <rules|ask|default>`
+# is pruned), `aidc kill` forgets the session, and `aidc git mode <session> <mode>`
 # sets its own. A request is run by:
-#   - its session's own mode (rules or ask) when it carries that session's recorded token;
-#   - the user's mode when it carries that token and the session has none of its own (default);
+#   - its session's own mode (rules, own-branch or ask) when it carries that session's recorded token;
+#   - the repo's mode (git.repo_modes), else the user's, when it carries that token and the
+#     session has none of its own (default);
 #   - ask, always, when it carries no token, a token that is not the session's recorded one, or
 #     names a session with no record: a session cannot take another's mode by naming it, and a
 #     session held to ask gains nothing by leaving its token out. The git agent holds no
@@ -113,7 +123,7 @@
 #   git-requests handoff              the waiting request to hand to the git agent now, if any
 #   git-requests handed <id>          that request was typed into the git agent's terminal
 #   git-requests modes                the user's git mode and the sessions given their own
-#   git-requests mode <session> <rules|ask|default>   a session's own mode (its token on stdin)
+#   git-requests mode <session> <rules|own-branch|ask|default>   a session's own mode (its token on stdin)
 #   git-requests register <session>   a new session's token (on stdin), with the user's mode
 #   git-requests forget <session>     the session is gone (aidc kill): its record goes
 #   git-requests sync                 "<session> <token>" lines on stdin, every session there is:
@@ -136,6 +146,7 @@ if [ "$GITCTL_LIB" = /opt/aidc/lib/gitctl ]; then
     # real uid and drops the rest of the environment, so a caller cannot choose it.
     ME=$(id -un) VIA_SUDO="${SUDO_USER:-}"
     AIDC_GIT_REQUESTS=$(setting requests) MODE=$(setting mode) ADMIN_MERGE=$(setting admin_merge)
+    REPO_MODES=$(setting repo_modes)
     ORCHESTRATOR=$(setting orchestrator)
     # The user's disk: /home/<user> on Kubernetes; on Docker the user's home on their machine,
     # where only the repos they added are mounted.
@@ -150,11 +161,11 @@ else
     INSTALLED=0 GITCTL="${AIDC_GITREQ_GITCTL:-$GITCTL_LIB/gitctl.sh}" REAL_GIT=$(command -v git)
     ME="${AIDC_GITREQ_TEST_USER:-gitreq}" VIA_SUDO="${AIDC_GITREQ_TEST_SUDO_USER:-}"
     MODE="${AIDC_GIT_MODE:-ask}" ADMIN_MERGE="${AIDC_GIT_ADMIN_MERGE:-}"
-    ORCHESTRATOR="${AIDC_GIT_ORCHESTRATOR:-}"
+    ORCHESTRATOR="${AIDC_GIT_ORCHESTRATOR:-}" REPO_MODES="${AIDC_GIT_REPO_MODES:-}"
     DISK_ROOT="${AIDC_GITREQ_DISK_ROOT:-/nonexistent}" SESSION_GID=""
     TEST_FORGE="${AIDC_GITCTL_TEST_FORGE:-}"
 fi
-case "$MODE" in ask|rules) ;; *) MODE=ask ;; esac
+case "$MODE" in ask|own-branch|rules) ;; *) MODE=ask ;; esac
 # Requests and results are kept 30 days, then deleted: nothing piles up unnoticed.
 EXPIRE_MIN=$((30 * 24 * 60))
 MAX_LOG_BYTES=1048576 MAX_REQUEST_BYTES=262144 MAX_TITLE_BYTES=256 MAX_BODY_BYTES=65536 MAX_OUTPUT_BYTES=65536
@@ -173,6 +184,18 @@ admin_merge() {
     return 1
 }
 BY_USER=0
+# repo_mode OWNER/NAME: the mode for a request in this repo: its own (git.repo_modes), else the
+# user's. A mode nobody knows is ask.
+repo_mode() {
+    local r n
+    for r in $REPO_MODES; do
+        n="${r%%:*}"
+        [ "${n,,}" = "${1,,}" ] || continue
+        case "${r#*:}" in rules|own-branch) printf '%s' "${r#*:}" ;; *) printf ask ;; esac
+        return
+    done
+    printf '%s' "$MODE"
+}
 # approve or deny decided nothing: the request was not waiting (decided or gone already), or
 # another answer holds it or got there first. Its own status, so a caller (the MCP server
 # carrying out an orchestrator's answer) tells this from a run that failed (exit 1).
@@ -311,21 +334,68 @@ FIELDS=(version id session action repo worktree branch base title body number st
 # headers (1: read with its headers) and etag are an api request's (GIT-07: the issue-scoped
 # GitHub API passthrough). The field is not "include", a word jq keeps for itself.
 Q_version="" Q_id="" Q_session="" Q_action="" Q_repo="" Q_worktree="" Q_branch="" Q_base=""
-Q_title="" Q_body="" Q_number="" Q_state="" Q_head="" Q_token="" Q_received="" Q_slug="" Q_sha="" Q_mode=""
+Q_title="" Q_body="" Q_number="" Q_state="" Q_head="" Q_token="" Q_received="" Q_slug="" Q_sha="" Q_mode="" Q_owner=""
 Q_method="" Q_path="" Q_input="" Q_headers="" Q_etag="" Q_kind=""
 MAX_API_BYTES=8388608
 
 # In the request folder (relative: every verb that reads it enters the folder first).
 MODES_DIR=state/modes
 sha256() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
-# mode_for SESSION TOKEN: the mode that applies to a request (the comment at the top): ask unless
-# the token is the one recorded for the session; then the session's own mode, or the user's.
+# owner_of SESSION TOKEN: the token's SHA-256 when it is the one recorded for the session, else
+# nothing: who a request is from, as far as anything here decides by it.
+owner_of() {
+    local h=""
+    { [ -n "$2" ] && [ -f "${MODES_DIR}/${1}" ]; } || return 0
+    read -r _ h < "${MODES_DIR}/${1}" || return 0
+    [ "$h" != "$(sha256 "$2")" ] || printf '%s' "$h"
+}
+# mode_for SESSION OWNER SLUG: the mode that applies to a request (the comment at the top): ask
+# without an owner; then the session's own mode, or the repo's, or the user's.
 mode_for() {
-    local m="" h=""
-    { [ -n "$2" ] && [ -f "${MODES_DIR}/${1}" ]; } || { printf ask; return; }
-    read -r m h < "${MODES_DIR}/${1}" || { printf ask; return; }
-    [ "$h" = "$(sha256 "$2")" ] || { printf ask; return; }
-    case "$m" in rules) printf rules ;; ask) printf ask ;; default) printf '%s' "$MODE" ;; *) printf ask ;; esac
+    local m=""
+    [ -n "$2" ] || { printf ask; return; }
+    read -r m _ < "${MODES_DIR}/${1}" || { printf ask; return; }
+    case "$m" in rules|own-branch|ask) printf '%s' "$m" ;; default) repo_mode "$3" ;; *) printf ask ;; esac
+}
+# The branches a session's pushes created on GitHub, each with the commit it pushed last (the
+# own-branch mode): lines "<owner/name> <branch> <commit>" (no branch name has a space).
+BRANCHES_DIR=state/branches
+branch_sha() { # OWNER SLUG BRANCH: that commit, or none
+    local s=""
+    [ -z "$1" ] || s=$(awk -v r="${2,,}" -v b="$3" '$1 == r && $2 == b { print $3; exit }' "${BRANCHES_DIR}/${1}" 2>/dev/null)
+    printf '%s' "${s:-none}"
+}
+# record_push SESSION OWNER SLUG BRANCH SHA OUT: after every push, whoever approved it. The branch
+# is the session's when this push created it, or found it as the session had left it (gitctl's
+# "created" and "from" lines in OUT); else it is nobody's. Every older record of it goes. One at a
+# time: the watcher and an approval are two processes, and one's half-written file taken for the
+# other's would give a session another's branches. Without the lock nothing is recorded.
+record_push() {
+    mkdir -p -- "$BRANCHES_DIR" || return 1
+    ( flock -w 30 9 || exit 1; record_push_locked "$@" ) 9> state/branches.lock
+}
+record_push_locked() {
+    local f h="" had was
+    had=$(branch_sha "$2" "$3" "$4")
+    for f in "$BRANCHES_DIR"/*; do
+        [ -f "$f" ] || continue
+        awk -v r="${3,,}" -v b="$4" '!($1 == r && $2 == b)' "$f" > "${BRANCHES_DIR}/.tmp" \
+            && mv -f -- "${BRANCHES_DIR}/.tmp" "$f" || return 1
+    done
+    was=$(printf '%s\n' "$6" | awk '$1 == "from" { print $2; exit }')
+    printf '%s\n' "$6" | grep -Fx -- "created ${4}" >/dev/null \
+        || { [ "$had" != none ] && [ "$was" = "$had" ]; } || return 0
+    # Only while the session is there: a request can be approved after it is gone.
+    { [ -n "$2" ] && [ -f "${MODES_DIR}/${1}" ] && read -r _ h < "${MODES_DIR}/${1}" && [ "$h" = "$2" ]; } || return 0
+    printf '%s %s %s\n' "${3,,}" "$4" "$5" >> "${BRANCHES_DIR}/${2}"
+}
+# prune_branches: the records of tokens no session has any more go.
+prune_branches() {
+    local f
+    for f in "$BRANCHES_DIR"/*; do
+        [ -f "$f" ] || continue
+        cat -- "$MODES_DIR"/* 2>/dev/null | grep -F -- " ${f##*/}" >/dev/null || rm -f -- "$f"
+    done
 }
 # record_mode SESSION MODE HASH: the session's record, written whole and renamed into place.
 record_mode() {
@@ -339,7 +409,7 @@ register() {
     local h m="" old=""
     h=$(sha256 "$2")
     if [ -f "${MODES_DIR}/${1}" ]; then read -r m old < "${MODES_DIR}/${1}" || true; fi
-    [ "$old" = "$h" ] && case "$m" in rules|ask|default) return 0 ;; esac
+    [ "$old" = "$h" ] && case "$m" in rules|own-branch|ask|default) return 0 ;; esac
     record_mode "$1" default "$h"
 }
 session_ok() { [[ "${1:-}" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; }
@@ -380,7 +450,8 @@ check() {
     [ "$Q_id" = "$id" ] || { WHY="its id is not its file's"; return 1; }
     [[ "$Q_session" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || { WHY="session: not a session name"; return 1; }
     if [ -n "$Q_token" ]; then [[ "$Q_token" =~ ^[0-9a-f]{64}$ ]] || { WHY="token: not a session token"; return 1; }; fi
-    Q_mode=$(mode_for "$Q_session" "$Q_token") Q_token=""
+    # An api call names no working copy, and runs at once in every mode.
+    Q_owner=$(owner_of "$Q_session" "$Q_token") Q_token="" Q_mode=$(mode_for "$Q_session" "$Q_owner" "")
     case "$Q_action" in push|pr-create|pr-merge|pr-view|pr-list|fetch|api) ;; *) WHY="action: not one of push, pr-create, pr-merge, pr-view, pr-list, fetch, api"; return 1 ;; esac
     if [ "$Q_action" = api ]; then check_api; return; fi
     for i in method path input headers etag; do
@@ -391,6 +462,7 @@ check() {
     url=$(origin_url "$Q_repo") || { WHY="repo: no origin"; return 1; }
     url_slug "$url" 2>/dev/null || { WHY="repo: origin is not https://github.com/<owner>/<name>"; return 1; }
     Q_slug="$GITCTL_SLUG" Q_sha=""
+    Q_mode=$(mode_for "$Q_session" "$Q_owner" "$Q_slug")
     if [ -n "$Q_worktree" ]; then path_ok "$Q_worktree" || { WHY="worktree: not a folder on the user's disk"; return 1; }; fi
     for i in branch base head; do
         v="Q_${i}"
@@ -442,11 +514,11 @@ check_api() {
 save() {
     local a=() f v
     for f in "${FIELDS[@]}"; do v="Q_${f}"; a+=(--arg "$f" "${!v}"); done
-    jq -n "${a[@]}" --arg received "$(now)" --arg slug "$Q_slug" --arg sha "$Q_sha" --arg mode "$Q_mode" --arg kind "$Q_kind" \
+    jq -n "${a[@]}" --arg received "$(now)" --arg slug "$Q_slug" --arg sha "$Q_sha" --arg mode "$Q_mode" --arg kind "$Q_kind" --arg owner "$Q_owner" \
         '{version: 1, id: $id, session: $session, action: $action, repo: $repo, worktree: $worktree,
           branch: $branch, base: $base, title: $title, body: $body, number: $number, state: $state,
           head: $head, method: $method, path: $path, input: $input, headers: $headers, etag: $etag,
-          received: $received, slug: $slug, sha: $sha, mode: $mode, kind: $kind}' > "work/${1}.json.tmp" \
+          received: $received, slug: $slug, sha: $sha, mode: $mode, kind: $kind, owner: $owner}' > "work/${1}.json.tmp" \
         && mv -f -- "work/${1}.json.tmp" "work/${1}.json"
 }
 
@@ -456,7 +528,7 @@ load() {
     [ -f "work/${1}.json" ] || return 1
     # One jq, every field as a quoted assignment (the file is the holder's own, written by save).
     assigns=$(jq -r '. as $r | $ARGS.positional[] | "Q_\(.)=\($r[.] // "" | tostring | @sh)"' \
-        --args "${FIELDS[@]}" received slug sha mode kind < "work/${1}.json") || return 1
+        --args "${FIELDS[@]}" received slug sha mode kind owner < "work/${1}.json") || return 1
     eval "$assigns"
 }
 
@@ -536,11 +608,12 @@ take_lock() {
     rmdir -- "work/${1}.lock" 2>/dev/null; mkdir -- "work/${1}.lock" 2>/dev/null
 }
 
-# run ID WANT: run the request when its state is WANT ("pending" for an approval, "" for the
-# watcher's new one), read under its lock. Returns 2, running nothing, when another approver
+# run ID WANT [own]: run the request when its state is WANT ("pending" for an approval, "" for the
+# watcher's new one), read under its lock. With own (a push nobody approved, in own-branch mode) a
+# branch that is not the session's own leaves it waiting for the user. Returns 2, running nothing, when another approver
 # moved it first (denied, or already run).
 run() {
-    local id="$1" want="${2-pending}" out rc note expect now_state
+    local id="$1" want="${2-pending}" own="${3:-}" out rc note expect now_state
     test_hook BEFORE_LOCK "$id"
     take_lock "$id" || { echo "request ${id} is already running, or being decided" >&2; return 2; }
     now_state=$(result_state "$id")
@@ -589,7 +662,16 @@ run() {
                     result "$id" failed "$R_OUTPUT"; rmdir -- "work/${id}.lock" 2>/dev/null || true; return 1
                 fi
             fi
-            out=$("$GITCTL" push "$Q_repo" "$Q_branch" "${expect[@]}" --expect-commit "$Q_sha" "${ASK[@]}" 2>&1 </dev/null) || rc=$?
+            local remote=()
+            [ -z "$own" ] || remote=(--expect-remote "$(branch_sha "$Q_owner" "$Q_slug" "$Q_branch")")
+            out=$("$GITCTL" push "$Q_repo" "$Q_branch" "${expect[@]}" --expect-commit "$Q_sha" ${remote[@]+"${remote[@]}"} "${ASK[@]}" 2>&1 </dev/null) || rc=$?
+            if [ -n "$own" ] && [ "$rc" != 0 ] && printf '%s\n' "$out" | grep -Fx -- "exists ${Q_branch}" >/dev/null; then
+                result "$id" pending "waiting for the user's approval (aidc git requests): ${Q_branch} is on GitHub already, and not as this session's own push left it"
+                log "${id} waits for the user (${Q_action} ${Q_slug} ${Q_branch}: not the session's own branch)"
+                rmdir -- "work/${id}.lock" 2>/dev/null || true; return 0
+            fi
+            [ "$rc" != 0 ] || record_push "$Q_session" "$Q_owner" "$Q_slug" "$Q_branch" "$Q_sha" "$out" \
+                || log "${id}: could not record whose branch ${Q_branch} is"
             R_OUTPUT=$(printf '%s' "$out" | printable)
             if [ "$rc" = 0 ]; then
                 R_BRANCH="$Q_branch"
@@ -732,6 +814,8 @@ take() {
                 result "$id" pending "waiting for the user's approval: ${Q_slug} is in admin merge mode, so only the user approves this merge (aidc git approve on their own machine), and it then runs past the branch's protection"
                 log "${id} waits for the user (admin merge ${Q_slug} #${Q_number})"
            elif [ "$Q_mode" = rules ]; then run "$id" ""
+           elif [ "$Q_mode" = own-branch ] && [ "$Q_action" != pr-merge ]; then
+                run "$id" "" own
            else result "$id" pending "waiting for the user's approval (aidc git requests)"
                 log "${id} waits for the user (${Q_action} ${Q_slug} ${Q_branch:-#$Q_number})"; fi ;;
     esac
@@ -948,6 +1032,9 @@ case "$cmd" in
         protect_line="run gitctl protection on its working copy now"
         [ -z "$Q_repo" ] || protect_line="run  gitctl protection ${Q_repo}  now"
         mode_line="Mode: ask, so the user decides."
+        if [ "$Q_mode" = own-branch ]; then
+            mode_line="Mode: own-branch. A session's own branches go without asking; this waits because $([ "$Q_action" = pr-merge ] && printf 'every merge does' || printf '%s is on GitHub already and is not as this session left it (someone else made it or pushed to it)' "$Q_branch"), so the user decides. Say so in your question."
+        fi
         if [ "$Q_action" = pr-merge ] && admin_merge "$Q_slug"; then
             mode_line="Admin merge: ${Q_slug} is in the user's admin merge mode, so only the user approves this merge, with aidc git approve on their own machine (an orchestrator's Approve is refused), and it then runs past the branch's protection. Say so in your question."
         elif orchestrator_off; then
@@ -984,27 +1071,28 @@ EOF
             { : > "work/${1}.handed" && mark_open "$1" && log "${1} handed to the git agent"; } || die "cannot record ${1} as handed"
         fi ;;
     modes)
-        # The user's mode, then each session given its own (rules or ask). Sessions with none of
+        # The user's mode, the repos given theirs, then each session given its own. Sessions with none of
         # their own (default) follow the user's and are not listed.
         [ $# = 0 ] || die "usage: git-requests modes"
         enter
         printf 'default %s\n' "$MODE"
+        for f in $REPO_MODES; do printf '%s %s\n' "${f%%:*}" "$(repo_mode "${f%%:*}")"; done
         for f in "$MODES_DIR"/*; do
             [ -f "$f" ] || continue
             read -r m _ < "$f" || continue
-            case "$m" in rules|ask) printf '%s %s\n' "${f##*/}" "$m" ;; esac
+            case "$m" in rules|own-branch|ask) printf '%s %s\n' "${f##*/}" "$m" ;; esac
         done ;;
     mode)
         # A session's own mode: rules, ask, or default (the user's), keyed on its token (stdin,
         # kept as its SHA-256). Run by `aidc git mode` from the user's machine.
-        [ $# = 2 ] || die "usage: git-requests mode <session> <rules|ask|default>"
+        [ $# = 2 ] || die "usage: git-requests mode <session> <rules|own-branch|ask|default>"
         session_ok "$1" || die "${1}: not a session name"
-        case "$2" in rules|ask|default) ;; *) die "${2}: not rules, ask or default" ;; esac
+        case "$2" in rules|own-branch|ask|default) ;; *) die "${2}: not rules, own-branch, ask or default" ;; esac
         enter
         read_token
         record_mode "$1" "$2" "$(sha256 "$TOK")" || die "cannot record ${1}'s mode"
         case "$2" in
-            default) echo "${1}: ${MODE} (the user's mode)" ;;
+            default) echo "${1}: ${MODE} (the user's mode)$([ -z "$REPO_MODES" ] || printf ', or the repo'"'"'s own')" ;;
             *) echo "${1}: ${2} (its own; the user's mode is ${MODE})" ;;
         esac ;;
     register)
@@ -1021,6 +1109,7 @@ EOF
         enter
         session_ok "$1" || die "${1}: not a session name"
         rm -f -- "${MODES_DIR:?}/${1}" || die "cannot forget ${1}"
+        prune_branches
         echo "forgot ${1}" ;;
     sync)
         # Every session there is, as "<session> <token>" lines on stdin (aidc git start): each is
@@ -1040,6 +1129,7 @@ EOF
             [ -n "${live[${f##*/}]:-}" ] && continue
             rm -f -- "$f" && pruned=$((pruned + 1))
         done
+        prune_branches
         echo "sessions: ${n} registered, ${pruned} gone pruned" ;;
     first-use)
         [ $# = 1 ] || die "usage: git-requests first-use <repo>"

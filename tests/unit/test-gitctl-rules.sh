@@ -177,6 +177,30 @@ G -C "$W" commit -q --allow-empty -m "More of the thing"
 ctl push "$W" feature
 assert_eq "a fast-forward is pushed" "$(git -C "$W" rev-parse feature)" "$(remote_sha feature)"
 before=$(remote_sha feature)
+# --expect-remote: the push nobody approved, which must not touch a branch someone else has.
+G -C "$W" commit -q --allow-empty -m "Even more"
+ctl push "$W" feature --expect-remote none
+assert_eq "--expect-remote none leaves a branch GitHub has as it is, though it could be fast-forwarded" "1 $before" "$RC $(remote_sha feature)"
+assert_has "...and says so in a line of its own" "exists feature" "$OUT"
+ctl push "$W" feature --expect-remote "$(git -C "$W" rev-parse main)"
+assert_eq "...and so does a commit it is not at" "1 $before" "$RC $(remote_sha feature)"
+G -C "$W" branch brandnew feature
+ctl push "$W" brandnew --expect-remote none
+assert_eq "...and pushes one GitHub does not have" "0 $(git -C "$W" rev-parse brandnew)" "$RC $(remote_sha brandnew)"
+assert_has "a push that creates a branch says so" "created brandnew" "$OUT"
+ctl push "$W" feature --expect-remote "$before"
+assert_eq "...and one still at the commit named" "0 $(git -C "$W" rev-parse feature)" "$RC $(remote_sha feature)"
+assert_has "...saying which that was" "from $before" "$OUT"
+before=$(remote_sha feature)
+assert_eq "...and not that it created it" 0 "$(printf '%s\n' "$OUT" | grep -c '^created')"
+ctl fetch "$W" --expect-remote none
+assert_eq "only a push takes it" 1 "$RC"
+# Someone makes the branch between gitctl's look at GitHub and its push.
+G -C "$W" branch raced feature
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = push ] && %s -C %s update-ref refs/heads/raced %s; done\nexec %s "$@"\n' \
+    "$AIDC_GITCTL_REAL_GIT" "$R" "$(git -C "$R" rev-parse main)" "$AIDC_GITCTL_REAL_GIT" > "$S/bin/git-race"; chmod +x "$S/bin/git-race"
+OUT=$(AIDC_GITCTL_REAL_GIT="$S/bin/git-race" bash "$GITCTL/gitctl.sh" push "$W" raced --expect-remote none 2>&1); RC=$?
+assert_eq "a branch made in between is left as it is, though it could be fast-forwarded" "1 $(git -C "$R" rev-parse main)" "$RC $(remote_sha raced)"
 
 G -C "$W" commit -q --allow-empty -m "Fix it" -m "Thanks. Co-Authored-By: Claude <noreply@anthropic.com>"
 ctl push "$W" feature
@@ -1464,5 +1488,45 @@ assert_has "with the api write check removed, the agent writes an issue (so the 
     "api --method POST repos/o/r/issues" "$(cat "$S/bin/calls.log")"
 
 echo ""
+echo ""
+echo "=== the request holder and gitctl together: the own-branch mode ==="
+# test-git-requests.sh stands a stub in for gitctl; here both are the real ones, on the forge.
+cat > "$S/holder.sh" <<'HOLDER_x1'
+set -u
+REQ="$S/hreq"; mkdir -p "$REQ"; chmod 0755 "$REQ"
+export AIDC_GIT_REQUESTS="$REQ" AIDC_GITREQ_GITCTL="$GITCTL/gitctl.sh" AIDC_GITREQ_DISK_ROOT="$S" AIDC_GIT_MODE=own-branch
+GR="$GITCTL/git-requests.sh"
+A=$(printf 'a%.0s' $(seq 64)) B=$(printf 'b%.0s' $(seq 64))
+printf '%s\n' "$A" | bash "$GR" register one >/dev/null; printf '%s\n' "$B" | bash "$GR" register two >/dev/null
+ask() { # SESSION TOKEN BRANCH: its request to push; prints the state
+    id=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+    jq -n --arg id "$id" --arg s "$1" --arg t "$2" --arg b "$3" --arg r "$W" \
+        '{version: 1, id: $id, session: $s, action: "push", repo: $r, worktree: $r, branch: $b, token: $t}' > "$REQ/requests/$id.json"
+    bash "$GR" once >/dev/null 2>&1; jq -r .state "$REQ/results/$id.json"
+}
+more() { git -C "$W" switch -q "$1" && git -C "$W" -c user.name=A -c user.email=a@example.com commit -q --allow-empty -m "more"; }
+bash "$GR" once
+git -C "$W" branch own1 main
+echo "new=$(ask one "$A" own1)"; more own1
+echo "again=$(ask one "$A" own1)"; more own1
+echo "other=$(ask two "$B" own1)"
+git -C "$W" push -q "$R" own1:own1; more own1
+echo "moved=$(ask one "$A" own1)"
+git -C "$R" update-ref -d refs/heads/own1
+echo "gone=$(ask one "$A" own1)"
+git -C "$W" branch own2 main; git -C "$W" branch own3 main
+# Two approvals at once: neither record is lost or taken for the other session's.
+export AIDC_GIT_MODE=ask
+ask one "$A" own2 >/dev/null; i1=$id; ask two "$B" own3 >/dev/null; i2=$id
+bash "$GR" approve "$i1" >/dev/null 2>&1 & bash "$GR" approve "$i2" >/dev/null 2>&1 & wait
+for t in "$A" "$B"; do echo "owns=$(cut -d' ' -f2 "$REQ/state/branches/$(printf '%s' "$t" | sha256sum | cut -d' ' -f1)" | sort | paste -sd, -)"; done
+HOLDER_x1
+G -C "$W" switch -q main 2>/dev/null || true
+# shellcheck disable=SC2097,SC2098  # S is read by the script, and expanded here first
+OUT=$(S="$S" W="$W" R="$R" GITCTL="$GITCTL" bash "$S/holder.sh" 2>&1)
+assert_eq "a new branch goes, and goes again; another session's push, and one after someone else moved it, wait; gone from GitHub it goes" \
+    "new=done again=done other=pending moved=pending gone=done" "$(printf '%s\n' "$OUT" | grep -v '^owns=' | paste -sd' ' -)"
+assert_eq "two approvals at once: each branch is recorded as its own session's" "owns=own1,own2 owns=own3" "$(printf '%s\n' "$OUT" | grep '^owns=' | paste -sd' ' -)"
+
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

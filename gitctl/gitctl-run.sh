@@ -102,9 +102,13 @@ run_fetch() {
 # unbundled there, and only its refs/heads/<branch> is used. What a push carries is decided
 # from what origin says it has (ls-remote). Each commit is read whole (cat-file), on its own:
 # author, committer, any other header and the message.
+# With a third argument (none, or a commit) it pushes nothing, and says "exists <branch>", when
+# origin has the branch at any other commit than that one.
 run_push() {
+    local expected=""
+    if [ $# = 3 ] && [[ "$3" =~ ^(none|[0-9a-f]{40}|[0-9a-f]{64})$ ]]; then expected="$3"; set -- "$1" "$2"; fi
     nargs $# 2; no_options "$@"
-    local slug="$1" branch="$2" b local_sha heads remote_sha sha ref nots=() raw ids listed
+    local slug="$1" branch="$2" b local_sha heads remote_sha sha ref nots=() raw ids listed lease=()
     gitctl_slug_ok "$slug" || die "$GITCTL_REASON"
     gitctl_branch_ok "$REAL_GIT" "$branch" || die "$GITCTL_REASON"
     for b in $PROTECTED_BRANCHES; do
@@ -145,6 +149,13 @@ run_push() {
         [ "$ref" = "refs/heads/${branch}" ] && remote_sha="$sha"
         g cat-file -e "${sha}^{commit}" 2>/dev/null && nots+=("^${sha}")
     done <<<"$heads"
+    if [ -n "$expected" ] && [ -n "$remote_sha" ] && [ "$remote_sha" != "$expected" ]; then
+        echo "exists ${branch}"
+        die "${branch} is on origin already, not as this session left it: nothing pushed"
+    fi
+    # A new branch is pushed only while origin still has none of that name (made meanwhile, it is
+    # someone else's).
+    [ -n "$remote_sha" ] || lease=("--force-with-lease=refs/heads/${branch}:")
     if [ -n "$remote_sha" ]; then
         g cat-file -e "${remote_sha}^{commit}" 2>/dev/null \
             || die "origin's ${branch} has commits the private copy lacks: try again"
@@ -167,11 +178,13 @@ run_push() {
             die "commit ${sha:0:12} adds AI attribution to a file (${GITCTL_HIT:0:120}); no attribution trailers or \"Generated with\" footers in code or docs. Take it out, or build such text from parts where it is test data"
         fi
     done < <(g rev-list "$local_sha" "${nots[@]}" --)
-    if ! g push --no-recurse-submodules --no-follow-tags "$ORIGIN_URL" "${local_sha}:refs/heads/${branch}"; then
+    if ! g push --no-recurse-submodules --no-follow-tags ${lease[@]+"${lease[@]}"} "$ORIGIN_URL" "${local_sha}:refs/heads/${branch}"; then
         action push "$slug" "$branch" "$local_sha" failed
         die "the push of ${branch} failed"
     fi
     action push "$slug" "$branch" "$local_sha" ok
+    # Whose branch it is follows from who created it, and what it was before (git-requests, the own-branch mode).
+    if [ -n "$remote_sha" ]; then echo "from ${remote_sha}"; else echo "created ${branch}"; fi
     # The one line a caller reads back (a session's request result, which sets its upstream).
     echo "pushed ${branch} ${local_sha}"
 }

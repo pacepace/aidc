@@ -34,7 +34,10 @@ printf '%s\n' "$*" >> "$D_LOG"
 case "$1" in
     info) exit 0 ;;
     ps) printf 'cid1\ncid2\n' ;;
-    inspect) case "$*" in *cid2*) echo sha256:labinuse ;; *) echo sha256:inuse ;; esac ;;
+    inspect)
+        # cid1 runs v1.9.9; cid2 a build of v1.9.8 whose image a rebuild has left with no tag.
+        case "$*" in *Config.Image*cid2*) echo aidc/dev:v1.9.8; exit 0 ;; *Config.Image*) echo aidc/dev-base:v1.9.9; exit 0 ;; esac
+        case "$*" in *cid2*) echo sha256:labinuse ;; *) echo sha256:inuse ;; esac ;;
     images)
         case "$*" in
             *"label=org.aidc.image"*)
@@ -45,7 +48,8 @@ case "$1" in
                     "<none>|<none>|sha256:labstuck000000000cc" "<none>|<none>|sha256:cur" ;;
             *)
                 printf '%s\n' "aidc/mcp|${V}|sha256:cur" "aidc/mcp|v1.9.10|sha256:old" \
-                    "aidc/dev-base|v1.9.9|sha256:inuse" "aidc/squid|<none>|sha256:dang" \
+                    "aidc/dev-base|v1.9.9|sha256:inuse" "aidc/squid|<none>|sha256:dang" "aidc/proxy|v1.9.9|sha256:sib" \
+                    "aidc/proxy|v1.9.8|sha256:sib8" "aidc/dev-base|v1.9.7|sha256:inuse" "aidc/proxy|v1.9.7|sha256:sib7" \
                     "other/thing|v1|sha256:x" "aidc/broker|v1.9.10|sha256:stuck" "aidc/gitctl|v9.0.0|sha256:new" \
                     "<none>|<none>|sha256:unlabelled" "<none>|<none>|sha256:labdang0000000000aa" ;;
         esac ;;
@@ -100,6 +104,9 @@ out=$(run images prune --dry-run)
 check "dry run: an old version's image would go" has "remove  aidc/mcp:v1.9.10" "$out"
 check "...this version's stays" hasnt "aidc/mcp:${V}" "$out"
 check "...one a container uses is kept, saying why" has "keep    aidc/dev-base:v1.9.9 (a container uses it)" "$out"
+check "...and the other images of that version, which what runs starts containers of" has "keep    aidc/proxy:v1.9.9 (a container runs another part of v1.9.9)" "$out"
+check "...also when a rebuild left the image it runs with no tag" has "keep    aidc/proxy:v1.9.8 (a container runs another part of v1.9.8)" "$out"
+check "...but not those of an older version that only shares an image with it" has "remove  aidc/proxy:v1.9.7" "$out"
 check "...an untagged aidc/ image without aidc's label (built before it) is not touched" hasnt "squid" "$out"
 check "...nor anything not aidc's" hasnt "other/thing" "$out"
 check "...a newer version's is kept, saying why" has "keep    aidc/gitctl:v9.0.0 (newer than this aidc" "$out"
@@ -111,7 +118,7 @@ check "...one with an aidc/ name and no tag too" has "remove  <none> labrepo0000
 check "...one a container uses is kept, saying why" has "keep    <none> labinuse (untagged; a container uses it)" "$out"
 check "...an id that still has a tag is not an untagged image" hasnt "<none> cur" "$out"
 check "...an untagged image with no aidc label (built before it, or not aidc's) is not touched" hasnt "unlabelled" "$out"
-check "...counted with the others" has "would remove 5 image(s); keeping ${V} and 3 other(s)" "$out"
+check "...counted with the others" has "would remove 6 image(s); keeping ${V} and 6 other(s)" "$out"
 check "...asking docker for aidc's label" has "images --no-trunc --filter label=org.aidc.image" "$(cat "$D_LOG")"
 out=$(run images prune)
 check "an untagged image aidc built is removed by its id" has "rmi sha256:labdang0000000000aa" "$(cat "$D_LOG")"
@@ -120,7 +127,7 @@ check "...not one a container uses" hasnt "rmi sha256:labinuse" "$(cat "$D_LOG")
 check "...not an id with a tag" hasnt "rmi sha256:cur" "$(cat "$D_LOG")"
 check "...not one without aidc's label" hasnt "rmi sha256:unlabelled" "$(cat "$D_LOG")"
 check "...one docker refuses is reported" has "failed  <none> labstuck0000 (docker rmi refused it)" "$out"
-check "...counted" has "removed 3 image(s); kept ${V} and 3 other(s)" "$out"
+check "...counted" has "removed 4 image(s); kept ${V} and 6 other(s)" "$out"
 check "...and the failures with the others" has "2 image(s) could not be removed" "$out"
 check "an old version's image is removed by its tag" has "rmi aidc/mcp:v1.9.10" "$(cat "$D_LOG")"
 check "...not this version's" hasnt "rmi aidc/mcp:${V}" "$(cat "$D_LOG")"
@@ -140,7 +147,7 @@ kubernetes:
   storage_class: shared-disk
 CFG_PRUNE_x70
 h() { printf '%064d' "$1"; }   # a digest's hex
-I1=$(h 1) C1=$(h 2) C2=$(h 3) O1=$(h 4) U1=$(h 5) UC=$(h 6) X1=$(h 7) S1=$(h 8) N1=$(h 10)
+I1=$(h 1) C1=$(h 2) C2=$(h 3) O1=$(h 4) U1=$(h 5) UC=$(h 6) X1=$(h 7) S1=$(h 8) N1=$(h 10) D1=$(h 11)
 make_registry() {
     rm -rf "$K_REG"
     local R="$K_REG/docker/registry/v2/repositories" B="$K_REG/docker/registry/v2/blobs/sha256"
@@ -157,6 +164,8 @@ make_registry() {
     blob "$C1" '{"layers":[]}'; blob "$C2" '{"layers":[]}'; blob "$UC" '{"layers":[]}'
     tag aidc/squid "$V" "$S1"; rev aidc/squid "$S1"; blob "$S1" '{}'
     gone aidc/squid "$(h 9)"
+    # The session image of the version whose control server runs, while no session does.
+    tag aidc/dev v1.9.9 "$D1"; rev aidc/dev "$D1"; blob "$D1" '{}'
 }
 R="$K_REG/docker/registry/v2/repositories/aidc/mcp/_manifests"
 export K_IMAGES="localhost:5000/aidc/mcp:v1.9.9 nginx:1.27 localhost:5000/aidc/mcp:${V}"
@@ -170,6 +179,7 @@ make_registry
 out=$(run images prune --backend kubernetes --dry-run)
 check "dry run: the old version's tag would go" has "aidc/mcp:v1.9.10" "$out"
 check "...one a pod uses is kept, saying why" has "keep    aidc/mcp:v1.9.9 (a workload in the cluster uses it)" "$out"
+check "...and the other images of that version: a control server starts sessions of its own" has "keep    aidc/dev:v1.9.9 (the cluster runs parts of v1.9.9, which start others of it)" "$out"
 check "...a newer version's is kept (an older CLI must not remove it)" has "keep    aidc/mcp:v9.0.0 (newer than this aidc" "$out"
 check "...two untagged builds counted (not the kept images' parts, nor one the registry already deleted)" has "would remove 1 tag(s) and 2 untagged build(s)" "$out"
 check "...nothing removed" test -d "$R/tags/v1.9.10"
@@ -236,7 +246,7 @@ check "...exit 0" has "exit=0" "$out"
 # A check that cannot run (the registry pod does not answer) is said as such, never as a broken image.
 make_registry; write_record
 out=$(K_EXEC_CHECK_FAIL=1 run images prune --backend kubernetes)
-check "a check that could not run: said so, and how to look" has "could not check that these kept images are whole: mcp squid" "$out"
+check "a check that could not run: said so, and how to look" has "could not check that these kept images are whole: dev mcp squid" "$out"
 check "...never as missing parts, with no rebuild advised" hasnt "mend:" "$out"
 check "...and the prune fails" has "exit=1" "$out"
 

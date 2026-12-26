@@ -733,3 +733,9 @@ The owner, on being told what "comes later": "you should do all this work and ge
 ## 2026-12-25: the owner's storage waits for them after a restart
 
 Asked whether a machine of theirs or the cluster should keep the key, or their storage wait for the passphrase: "I'm going to have it wait for me to bring it up". So no machine keeps it and aidc does not hold it: after a restart of the server their work there is down until `aidc storage unlock`. Don't offer `keys keep` or `keys hold` again unasked. The old unencrypted copies were deleted the same day on their word.
+
+## 2026-12-25 (later): git approvals per repo, and a session's own branch
+
+- The second orchestrator's sessions may push without an approval each: its aidc user goes to git mode `rules`, with its repo in admin merge mode and orchestrator approvals off. Answered on its issue.
+- "this should be a setting other users can use, but should it be a per repo setting rather than per user?" Agreed: a git mode per repo, which beats the user's default; a session set to `ask` always asks. Three modes: `ask` (stays the default), `own-branch` (a session pushes its own branch and opens a pull request for it at once; everything else, merges included, waits for a person), `rules` (as today). The same on Docker and Kubernetes. For the release after beta.33.
+- `aidc images prune` must keep the images a user's control server would start sessions from, also while none runs.

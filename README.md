@@ -903,13 +903,32 @@ setting. With `--user <name>` it is one of that user's settings kept on the clus
 global edit --user <name>`). It holds for the MCP server aidc runs; the server can run programs in
 the git container, so it is no barrier against a server that has itself been taken over.
 
-**Modes.** `rules` lets gitctl's rules decide at once. Your mode is `git.mode` in the global
-config, on Docker and in a cluster alike (applied by `aidc git start`; a cluster still reads the
+**Modes.** Three, from the most asking to the least:
+
+- `ask` (the default): each push, pull request and merge waits for you.
+- `own-branch`: a session pushes its own branches, and opens pull requests for them, at once.
+  Everything else waits as in `ask`: other branches, and every merge. A branch is a session's own
+  when that session's push created it on GitHub and nobody else has changed it there since.
+- `rules`: gitctl's rules decide at once. A session may push any branch but the protected ones,
+  and merge, except in a repo in `git.admin_merge`.
+
+No mode allows a push to main, master, develop or the repo's default branch, or a forced one.
+
+A repo can have its own mode, which is used before yours:
+
+```yaml
+git:
+  mode: ask
+  repo_modes:
+    you/side-project: own-branch
+```
+
+Both are applied by `aidc git start`. Your mode is `git.mode` in the global config, on Docker and in a cluster alike (a cluster still reads the
 2.0 betas' `kubernetes.git_mode` when `git.mode` is not set).
-`aidc git mode` lists it and the sessions given their own. Per session, both ways: `aidc git mode
+`aidc git mode` lists it, the repos' and the sessions given their own. A session's own mode is used before both, so one set to `ask` always asks. Per session, both ways: `aidc git mode
 <session> rules` lets one session's requests run at once while your mode is `ask`; `aidc git mode
 <session> ask` holds one session's requests for your approval while your mode is `rules`; `aidc
-git mode <session> default` gives it your mode again. Each session sends a random token only it
+git mode <session> default` gives it the repo's mode or yours again; `own-branch` can be given the same way. Each session sends a random token only it
 has, and every mode is keyed on it: a request without its session's token (or naming a session
 the git container does not know) always waits for you, so another session cannot claim a mode
 and a held session gains nothing by leaving its token out. `aidc create` registers a session's
@@ -964,7 +983,7 @@ with `aidc git approve|deny`.
 | `aidc restart <name>` | Restart the dev container in place from its existing image (proxy stack stays; adhoc forwards do NOT survive). Does **not** pick up image rebuilds — use `upgrade` for that. |
 | `aidc rebuild [--backend docker\|kubernetes]` | Rebuild all `aidc/*` images at the current VERSION, always fetching the current Claude Code release into `dev-base`. Does NOT touch any running session. Pair with `aidc upgrade`. On the kubernetes backend (the flag, or `backend: kubernetes`) it runs `aidc k8s build --force`; from a cluster user's kubeconfig, which cannot build (the admin's step), it says whether this version's images are in the cluster. |
 | `aidc update [--check]` | Update the aidc CLI itself to the latest release, by whichever method installed it (install.sh, Homebrew, or git). Then `aidc rebuild`, then `aidc upgrade --all`. |
-| `aidc images prune [--dry-run] [--backend docker\|kubernetes]` | Remove aidc's images of older versions (and of no version), keeping this version's, any newer version's and any a container or pod uses. On Docker, `docker rmi`, aidc's untagged images too (a rebuild under the same version leaves the old one untagged; aidc labels its builds `org.aidc.image`, and a one-time `docker image prune` clears untagged ones built before that label); on a cluster, the old tags and builds in the shared registry, then its garbage collection and a restart, then a check that every image it kept is whole (a kept image missing a part fails the prune, naming the `aidc k8s build --force --only <image>` that mends it; it waits for no build to be running, and needs the cluster credentials `aidc k8s build` uses). `--dry-run` only says what would go. |
+| `aidc images prune [--dry-run] [--backend docker\|kubernetes]` | Remove aidc's images of older versions (and of no version), keeping this version's, any newer version's and those of any version a container or pod runs a part of. On Docker, `docker rmi`, aidc's untagged images too (a rebuild under the same version leaves the old one untagged; aidc labels its builds `org.aidc.image`, and a one-time `docker image prune` clears untagged ones built before that label); on a cluster, the old tags and builds in the shared registry, then its garbage collection and a restart, then a check that every image it kept is whole (a kept image missing a part fails the prune, naming the `aidc k8s build --force --only <image>` that mends it; it waits for no build to be running, and needs the cluster credentials `aidc k8s build` uses). `--dry-run` only says what would go. |
 | `aidc upgrade <name> [--yes]` | Move a session onto this version's images: its proxy sidecars (squid, refresher, policy, audit) first, when any is on another image (the session has no network for the seconds it takes; their state, the taint flag included, is kept), then its dev container. A tainted session is refused: look at it, then kill it. Adhoc forwards removed. Recreates from the compose file rendered at create time, kept in `~/.local/state/aidc/sessions/<name>.yaml`. A session made before v1.9.9 kept it in `/tmp`: if that copy is still there it is moved into place and the upgrade goes ahead; if a reboot or a cleanup took it, the session can only be recreated. Does **not** replace the session's Claude Code: it lives in the dev-home volume and auto-updates in-session. Prompts before interrupting an in-flight claude conversation. |
 | `aidc upgrade git\|mcp\|broker\|sync [--yes]` | Move one of aidc's own running parts onto this version: your git container, MCP server, account broker or the cluster's Syncthing. What it keeps stays; one that is off stays off. |
 | `aidc upgrade --all [--yes]` | Everything that runs an older version, on this machine and in your cluster (`--backend` for one): lists it, asks, then the parts first and the sessions last. A tainted session is left; one failure does not stop the others. |
@@ -1483,8 +1502,10 @@ notify_webhook: ""                    # POSTed to on taint events
 # kubernetes.git_mode and kubernetes.git_storage_warn, the 2.0 betas' keys, are read when these
 # are not set):
 git:
-  mode: ask                           # sessions' push/PR/merge requests: ask (you approve each) or
-                                      # rules (gitctl's rules decide); applied by `aidc git start`
+  mode: ask                           # sessions' push/PR/merge requests: ask (you approve each),
+                                      # own-branch (a session's own branches go at once) or rules
+                                      # (gitctl's rules decide); applied by `aidc git start`
+  repo_modes: {}                      # a mode for one repo, before the one above: {owner/name: own-branch}
   storage_warn: 1Gi                   # `aidc git status` warns when its private copies take more
   admin_merge: []                     # owner/name repos whose merges you approve past the base
                                       # branch's protection (see "Admin merge"); none by default

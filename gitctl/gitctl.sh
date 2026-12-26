@@ -55,7 +55,9 @@
 # missing from that list, whoever asks; every verb that reaches GitHub refuses any other repo,
 # reads included. A private copy alone is not "added": the agent can ask gitrun for one. A verb on a <repo> may end with `--expect-repo <owner/name>`: it is refused unless
 # the working copy's origin is that repo (the request watcher passes what the user approved).
-# push may also end with `--expect-commit <sha>`: refused unless that is the branch's commit;
+# push may also end with `--expect-remote <none|sha>`: nothing is pushed when GitHub has the
+# branch at any other commit;
+# and with `--expect-commit <sha>`: refused unless that is the branch's commit;
 # pr-merge with `--expect-head <sha>`: refused unless that is the pull request's head now, and the
 # merge is GitHub's only while it still is (--match-head-commit); with `--admin-merge yes` as
 # well (the request holder's, for a merge the user approved), past the base branch's protection

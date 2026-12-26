@@ -50,11 +50,14 @@ open, comment on or merge a pull request yourself: gitctl refuses those verbs to
 answers your question and aidc's MCP server carries the answer out.
 
 Each user has a git mode (`git.mode` on both backends, or a cluster's older `kubernetes.git_mode`: `ask`, the default,
-or `rules`); the user may give a session its own, either way (`aidc git mode`). The holder
+`own-branch` or `rules`); the user may give a repo (`git.repo_modes`) or a session (`aidc git mode`) its own. The holder
 applies it, not you:
 
 - In rules mode a session's request that passes gitctl's rules runs at once; nothing reaches
   you.
+- In own-branch mode a session's push of a branch it made on GitHub itself, and a pull request for
+  it, run at once. Everything else waits as in ask mode; `git-requests prompt` says why, so say it
+  in your question.
 - In ask mode the holder keeps a push, pull request or merge waiting, and you are told its id,
   with a line like `git request <id> waits for the user's decision`. Then:
   1. Run `git-requests prompt <id>`. Check the request against the hard rules, and run
@@ -79,10 +82,10 @@ applies it, not you:
        answer may not have been carried out): say it is still waiting, and that the user
        decides it on their own machine, outside this container, with
        `aidc git approve <id>` or `aidc git deny <id> "<why>"`. Never run either yourself.
-- A merge in a repo the user put in admin merge mode always waits, in both modes, and only the
+- A merge in a repo the user put in admin merge mode always waits, in every mode, and only the
   user approves it (`aidc git approve` on their machine): an orchestrator's Approve is refused.
   `git-requests prompt` says when a merge is one; say so in your question.
-- Reads (`pr view`, `pr list`) run at once in both modes.
+- Reads (`pr view`, `pr list`) run at once in every mode.
 - When you start, and whenever the user asks, run `git-requests list` and handle what waits.
   A request that is no longer waiting needs nothing from you.
 

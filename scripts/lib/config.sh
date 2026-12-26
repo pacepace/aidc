@@ -791,6 +791,29 @@ aidc_git_admin_merge() {
     printf '%s' "$out" | tr '\n' ' ' | sed 's/ *$//'
 }
 
+# aidc_git_mode_ok <mode>: a git mode a user or a repo can have.
+aidc_git_mode_ok() { case "$1" in ask|own-branch|rules) ;; *) return 1 ;; esac; }
+
+# aidc_git_repo_modes: the repos given a git mode of their own (git.repo_modes, a map of owner/name
+# to a mode), as "owner/name:mode", space-separated, or nothing. Returns 1, saying why, for a bad
+# entry, so a typo never leaves a repo at another mode than the one meant.
+aidc_git_repo_modes() {
+    local cfg out r low seen=" "
+    cfg=$(_aidc_global_config_file)
+    [ -n "$cfg" ] || return 0
+    out=$(aidc_yq '(.git.repo_modes // {}) | (select(type == "!!map") // error("not a map")) | to_entries | .[] | .key + ":" + (.value | tostring)' "$cfg" 2>/dev/null) \
+        || { printf 'git.repo_modes: not a map of owner/name to a mode\n' >&2; return 1; }
+    while IFS= read -r r; do
+        [ -n "$r" ] || continue
+        [[ "${r%:*}" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { printf 'git.repo_modes: %s is not owner/name\n' "${r%:*}" >&2; return 1; }
+        aidc_git_mode_ok "${r##*:}" || { printf "git.repo_modes: %s: '%s' is not ask, own-branch or rules\n" "${r%:*}" "${r##*:}" >&2; return 1; }
+        low=$(printf '%s' "${r%:*}" | tr '[:upper:]' '[:lower:]')
+        case "$seen" in *" $low "*) printf 'git.repo_modes: %s is there twice\n' "${r%:*}" >&2; return 1 ;; esac
+        seen="${seen}${low} "
+    done <<<"$out"
+    printf '%s' "$out" | tr '\n' ' ' | sed 's/ *$//'
+}
+
 # aidc_git_orchestrator: whether an orchestrator may approve this aidc user's git requests
 # (git.orchestrator_approve, K8S-31): "yes" (unset too) or "no". Returns 1, saying why, for any
 # other value or a config that cannot be read, so a typo never leaves approvals on.

@@ -269,13 +269,24 @@ run git setup >/dev/null
 assert_eq "git.mode reaches the request holder's settings" "mode=rules" "$(grep '^mode=' "$HOMEP/.config/aidc/git-settings/settings")"
 printf 'git:\n  mode: yolo\n' > "$HOME/.config/aidc/config.yaml"
 out=$(run git setup)
-assert_has "a git.mode that is not ask or rules is refused" "git.mode 'yolo' is not ask or rules" "$out"
+assert_has "a git.mode that is none of them is refused" "git.mode 'yolo' is not ask, own-branch or rules" "$out"
 printf 'git:\n  admin_merge: [o/r, Other/Repo.js]\n' > "$HOME/.config/aidc/config.yaml"
 run git setup >/dev/null
 assert_eq "git.admin_merge reaches the request holder's settings, one line" "admin_merge=o/r Other/Repo.js" "$(grep '^admin_merge=' "$HOMEP/.config/aidc/git-settings/settings")"
 printf 'git:\n  admin_merge: [o/r, "x y"]\n' > "$HOME/.config/aidc/config.yaml"
 out=$(run git setup)
 assert_has "an entry that is not owner/name is refused" "git.admin_merge: x is not owner/name" "$out"
+printf 'git:\n  mode: own-branch\n  repo_modes:\n    o/r: own-branch\n    Other/Repo.js: ask\n' > "$HOME/.config/aidc/config.yaml"
+run git setup >/dev/null
+assert_eq "git.repo_modes reaches the request holder's settings, one line, beside the user's mode" "mode=own-branch|repo_modes=o/r:own-branch Other/Repo.js:ask" \
+    "$(grep -E '^(mode|repo_modes)=' "$HOMEP/.config/aidc/git-settings/settings" | paste -sd'|' -)"
+assert_has "...and aidc git status names them" "o/r own-branch Other/Repo.js ask" "$(run git status)"
+printf 'git:\n  repo_modes: {o/r: sometimes}\n' > "$HOME/.config/aidc/config.yaml"
+assert_has "a mode that is none of them is refused" "git.repo_modes: o/r: 'sometimes' is not ask, own-branch or rules" "$(run git setup)"
+printf 'git:\n  repo_modes: {o/r: ask, O/R: rules}\n' > "$HOME/.config/aidc/config.yaml"
+assert_has "...and a repo there twice" "git.repo_modes: O/R is there twice" "$(run git setup)"
+printf 'git:\n  repo_modes: [o/r]\n' > "$HOME/.config/aidc/config.yaml"
+assert_has "...and a list" "git.repo_modes: not a map" "$(run git setup)"
 printf 'git:\n  admin_merge: o/r\n' > "$HOME/.config/aidc/config.yaml"
 out=$(run git setup)
 assert_has "...and so is a value that is not a list" "git.admin_merge: not a list of owner/name" "$out"

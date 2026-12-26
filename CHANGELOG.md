@@ -12,6 +12,11 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+
+## [2.0.0-beta.35] - 2026-12-26
+The thirty-fifth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): a release's pull request
+from a session. From a 2.0 beta, `aidc update`, then `aidc rebuild` (on a cluster its admin's
+`aidc k8s build`), then `aidc upgrade --all`.
 ### Fixed
 - **A pull request from `develop` into `main` can be opened through the git container.** It pushed the
   branch first, which `develop`, `main` and `master` never allow, so a release's pull request was
@@ -2758,7 +2763,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.34...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.35...HEAD
+[2.0.0-beta.35]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.34...v2.0.0-beta.35
 [2.0.0-beta.34]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.33...v2.0.0-beta.34
 [2.0.0-beta.33]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.32...v2.0.0-beta.33
 [2.0.0-beta.32]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.31...v2.0.0-beta.32

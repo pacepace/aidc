@@ -175,9 +175,10 @@ def claude_account(name: str) -> dict[str, Any] | None:
             "at": at if isinstance(at, str) else None}
 
 
-#: How long a create may take with no progress to report: a cluster create waits up to five
-#: minutes for the session's proxy and ten for its dev pod (scripts/k8s/session-create.sh).
-CREATE_TIMEOUT_S = {backend.DOCKER: 300.0, backend.KUBERNETES: 960.0}
+#: How long a create may take with no progress to report: a cluster create waits up to two
+#: minutes for an earlier session's storage to go, five for its proxy and ten for its dev pod
+#: (scripts/k8s/session-create.sh).
+CREATE_TIMEOUT_S = {backend.DOCKER: 300.0, backend.KUBERNETES: 1080.0}
 
 
 def _create_backend_of(args: list[str]) -> str:

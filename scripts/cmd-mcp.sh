@@ -139,6 +139,8 @@ mcp_start() {
     else
         info "session_create: not offered (set mcp.session_create: true to enable; it mounts your home)"
     fi
+    [ -z "$(aidc_mcp_repo_add_list 2>/dev/null || true)" ] \
+        || info "repo_add: not offered on Docker, so mcp.repo_add changes nothing here (add a working copy yourself: aidc repo add <path>)"
     [ "${AIDC_MCP_RECREATE:-}" != 1 ] || docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
     docker run -d \
         --name "$CONTAINER" \

@@ -87,6 +87,10 @@ case "$*" in
     *"get deployment aidc-mcp"*"AIDC_MCP_SESSION_CREATE"*)
         [ "${K_SC_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
         printf '%s' "${K_HELD_SC:-}" ;;
+    # the repos the running server may add (K_HELD_RA), read when this machine's config names none
+    *"get deployment aidc-mcp"*"AIDC_MCP_REPO_ADD"*)
+        [ "${K_RA_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
+        printf '%s' "${K_HELD_RA:-}" ;;
     # the Deployment's generation: an apply that changes its template raises it (K_GEN_MOVES=1)
     *"get deployment aidc-mcp"*"metadata.generation"*)
         if [ "${K_GEN_MOVES:-}" = 1 ] && grep -q 'aidc/image-digest' "$K_APPLIED"; then printf 8; else printf 7; fi ;;
@@ -924,6 +928,32 @@ assert_eq "...and the pod's kubectl goes to the first of them" '"https://198.51.
 assert_not_has "...and the kubeconfig is not asked" "config view" "$(cat "$K_LOG")"
 assert_eq "session_create is offered when mcp.session_create is true" '"true"' \
     "$(pod '.containers[0].env[] | select(.name == "AIDC_MCP_SESSION_CREATE") | .value')"
+echo "=== mcp.repo_add: the repos the server may add by itself (MCP-52) ==="
+ra() { dep '.spec.template.spec.containers[0].env[] | select(.name == "AIDC_MCP_REPO_ADD") | .value' | tr -d '"'; }
+write_config
+out=$(K_NO_STATE=1 run start)
+assert_eq "none by default" "" "$(ra)"
+assert_has "...and start says so" "repo_add: not offered" "$out"
+yq -i '.mcp.repo_add = ["Octo/Hello", "acme/*"]' "$CFG"
+out=$(K_NO_STATE=1 run start)
+assert_eq "those listed, lower-case" "octo/hello acme/*" "$(ra)"
+assert_has "...and start names them" "repo_add: offered, for octo/hello acme/*" "$out"
+for bad in '["*/*"]' '["*"]' '["octo"]' '["octo/a b"]' '["octo/he*"]' '"octo/hello"' '{"octo/hello": true}'; do
+    write_config; yq -i ".mcp.repo_add = $bad" "$CFG"
+    out=$(K_NO_STATE=1 run start)
+    assert_has "$bad is refused" "mcp.repo_add" "$out"
+    assert_eq "...before anything is made" "" "$(cat "$K_APPLIED")"
+done
+write_config
+out=$(K_RUNNING=1 K_HELD_RA="octo/hello" run start)
+assert_eq "not set here, the running server has some: it keeps them" "octo/hello" "$(ra)"
+assert_has "...saying so, and what stops it" "repo_add: [] in this machine's config stops it" "$out"
+yq -i '.mcp.repo_add = []' "$CFG"
+out=$(K_RUNNING=1 K_HELD_RA="octo/hello" run start)
+assert_eq "an empty list here: none" "" "$(ra)"
+write_config
+out=$(K_RUNNING=1 K_RA_READ_FAIL=1 run start)
+assert_has "unread: refused, never changed" "cannot tell which repos your MCP server may add" "$out"
 yq -i '.kubernetes.api_endpoints = ["api.example.org:6443"]' "$CFG"
 out=$(K_NO_STATE=1 run start)
 assert_has "an endpoint that is not <ipv4>:<port> is refused" "kubernetes.api_endpoints: api.example.org:6443 is not <ipv4>:<port>" "$out"

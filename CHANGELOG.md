@@ -13,6 +13,21 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.36] - 2026-12-26
+The thirty-sixth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): an orchestrator can add
+the repos you list. From a 2.0 beta, `aidc update`, then `aidc rebuild` (on a cluster its admin's
+`aidc k8s build`), then `aidc upgrade --all`.
+### Added
+- **An orchestrator can add a repo on a cluster, if you list it.** `mcp.repo_add` in your config names
+  repos (`owner/name`, or `owner/*`) that your MCP server's new `repo_add` tool may put on your disk.
+  Nothing is listed by default, and then the tool is not offered: you add each repo yourself with
+  `aidc repo add`, as before. `aidc mcp start` applies it.
+### Fixed
+- **On a cluster a session can be made again right after it was ended.** Its storage takes up to a minute
+  to be deleted, and `aidc create` (and `session_create`) refused until then. It now waits for that.
+- **`aidc repo add` on a cluster finishes an add that was stopped half way.** Run again, it said the
+  repo was already there while the folder still belonged to the git container.
+
 ## [2.0.0-beta.35] - 2026-12-26
 The thirty-fifth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): a release's pull request
 from a session. From a 2.0 beta, `aidc update`, then `aidc rebuild` (on a cluster its admin's
@@ -2763,7 +2778,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.35...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.36...HEAD
+[2.0.0-beta.36]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.35...v2.0.0-beta.36
 [2.0.0-beta.35]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.34...v2.0.0-beta.35
 [2.0.0-beta.34]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.33...v2.0.0-beta.34
 [2.0.0-beta.33]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.32...v2.0.0-beta.33

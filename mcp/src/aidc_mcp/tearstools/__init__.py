@@ -17,7 +17,8 @@ from aidc_mcp.tearstools.base import (
 )
 
 #: every tool class, in the order 1.x registered them. session_create is offered only where
-#: the operator turned it on (MCP-38), which the face decides
+#: the operator turned it on (MCP-38), and repo_add only where they listed repos (MCP-52),
+#: which the face decides
 TOOL_CLASSES: tuple[type[AidcTool], ...] = (
     sessions.SessionCreate,
     sessions.SessionEnd,
@@ -39,6 +40,7 @@ TOOL_CLASSES: tuple[type[AidcTool], ...] = (
     repository.RepoDiff,
     repository.RepoLog,
     repository.RepoBranches,
+    repository.RepoAdd,
     sessions.SessionTranscript,
     sessions.SessionInterrupt,
     talk.SessionQueueCancel,
@@ -47,10 +49,12 @@ TOOL_CLASSES: tuple[type[AidcTool], ...] = (
 )
 
 
-def build_tools(hooks: ToolHooks | None = None, *, include_create: bool = True) -> list[AidcTool]:
+def build_tools(hooks: ToolHooks | None = None, *, include_create: bool = True,
+                include_repo_add: bool = True) -> list[AidcTool]:
     """One instance of every tool, sharing the face's hooks."""
     return [cls(hooks) for cls in TOOL_CLASSES
-            if include_create or cls is not sessions.SessionCreate]
+            if (include_create or cls is not sessions.SessionCreate)
+            and (include_repo_add or cls is not repository.RepoAdd)]
 
 
 __all__ = ["MESH_PREFIX", "PLATFORM_CODES", "TOOL_CLASSES", "AidcTool", "ToolHooks", "build_tools",

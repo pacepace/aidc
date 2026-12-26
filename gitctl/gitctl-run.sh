@@ -24,7 +24,7 @@ g() {
 }
 
 # run_listed OWNER/NAME: whether the repo is on the user's list of added repos (ADDED_LIST,
-# gitctl.sh), compared without case. The list is written from the user's laptop only and is
+# gitctl.sh), compared without case. The list is written outside this container and is
 # mounted read-only here, so no one in this container can put a repo on it. No list, no repo.
 run_listed() {
     local want="${1,,}" line

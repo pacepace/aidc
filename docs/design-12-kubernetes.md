@@ -173,7 +173,8 @@ gitctl only), so a caller who reaches gitcred through sudo directly cannot act o
 either. `requires-encryption` asks the list alone, as `aidc repo add` needs the answer before
 anything is cloned. "Added" is not "gitrun holds a copy": the agent can ask gitrun for a copy (sudo to its
 `add-copy`, its own `gitctl clone`, `gitctl adopt` on an origin it set). It is the list of added
-repos, one owner/name a line, which only the user's machine writes: on Kubernetes the
+repos, one owner/name a line, which only the user's machine writes, and their MCP server for a
+repo `mcp.repo_add` names (MCP-52): on Kubernetes the
 `git-repos` ConfigMap in the user's namespace (written by `aidc repo add|remove` and created
 empty by `aidc git start` with the user's kubectl), mounted read-only at `/etc/aidc/git-repos`
 in the git container, whose pod, like every pod aidc makes, has no service account token; on
@@ -799,7 +800,7 @@ them.
 StatefulSets and Deployments (the proxy is a Deployment, so Q-M2's list gains it), Services,
 NetworkPolicies, ConfigMaps, claims, pods (get, list, watch, delete: restart), exec and logs,
 and, so that its `aidc kill` removes a page the user made, list, watch and delete Ingresses and
-delete Secrets and Middlewares (by name). No bare pods, no repo list, no tokens, no volumes, no
+delete Secrets and Middlewares (by name). No bare pods, no tokens, no volumes, no
 tunnels (a port-forward ends on the machine that runs it), no pages of its own; its ClusterRole
 reads runtime classes, and storage classes and nodes for what an admin declares encrypted
 (`require_encryption`), only. A test fails if it ever grants what the user's Role does not.
@@ -1801,8 +1802,8 @@ namespace (TRS-23, MCP-02/03 as amended):
   its pod where the held one opens (both let out for the asking, just before the apply that
   replaces the policy; never when `mcp.kubernetes.callback_address` names the address).
 - **One server, any of the user's machines:** each start applies that machine's config, so
-  what a start would take from a running server is decided per setting. `mcp.kubernetes.expose`
-  and `mcp.session_create`, unset in this machine's config, keep the running server's (the
+  what a start would take from a running server is decided per setting. `mcp.kubernetes.expose`,
+  `mcp.session_create` and `mcp.repo_add` (`[]` takes it back), unset in this machine's config, keep the running server's (the
   Ingress left exactly as it is, never re-made from this machine's settings); set, they are
   applied, off as much as on. The callback, the mesh face's NATS and the Postgres state store,
   unset here while the running server has their egress, refuse the start, naming each
@@ -1856,6 +1857,14 @@ namespace (TRS-23, MCP-02/03 as amended):
   start puts it on an image rebuilt since. A cluster that does not say which digest the running
   server has stops start before anything is changed. The kubeconfig's server URL is read for
   this only when some cluster has a record of the image.
+- **Adding repos (MCP-52):** `repo_add` runs `aidc repo add <owner/name>` in the server's pod, only
+  for a repo `mcp.repo_add` lists (passed as `AIDC_MCP_REPO_ADD`; empty, the tool is not
+  registered). Two steps differ from a person's, so that the ServiceAccount needs no new right: the
+  root folder step is a one-replica Deployment, `repo-step`, instead of a bare pod (the same script,
+  container and capabilities; it prints its result and waits to be deleted), and the `git-repos`
+  ConfigMap is changed by a merge patch that names the `resourceVersion` it read, which the API
+  server refuses as a conflict like a replace. `repo-add.sh` prints `[aidc] refused: <code>` for
+  the server, which returns the code. One add runs at a time.
 - **Creating sessions (MCP-38/39, TRS-23):** with `mcp.session_create: true` the server's
   `session_create` runs `aidc create --backend kubernetes` in its pod, under its ServiceAccount:
   no repo or workspace (refused), the session starting at `/home/<user>` (the pod's home and

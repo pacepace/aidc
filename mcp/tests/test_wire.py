@@ -331,6 +331,7 @@ pathlib.Path(tmp, "token").write_text("t\n")
 os.environ["AIDC_MCP_TOKEN_FILE"] = str(pathlib.Path(tmp, "token"))
 os.environ["AIDC_MCP_AUDIT_LOG"] = str(pathlib.Path(tmp, "access.log"))
 os.environ["AIDC_MCP_SESSION_CREATE"] = "true"
+os.environ["AIDC_MCP_REPO_ADD"] = "octo/hello"
 # the state store in a dir of its own; startup resumes from it (empty: nothing to resume)
 os.environ["AIDC_MCP_WATCHER_STATE"] = str(pathlib.Path(tmp, "watcher-state"))
 from starlette.testclient import TestClient

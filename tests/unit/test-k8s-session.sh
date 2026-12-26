@@ -155,7 +155,12 @@ case "$*" in
     *"get pvc claude-config"*) [ "${K_NO_CLAUDE_CONFIG:-}" = 1 ] || echo "persistentvolumeclaim/claude-config" ;;
     *"get deployment claude-broker"*) [ "${K_BROKER:-}" = 1 ] && printf 'claude-broker|1' ;;
     *"exec deployment/claude-broker -c broker -- claude-broker"*) [ -z "${K_BROKER_EXEC_FAIL:-}" ] || exit "$K_BROKER_EXEC_FAIL" ;;
-    *"get pvc demo-home demo-state"*) [ "${K_LEFTOVER:-}" = 1 ] && echo "persistentvolumeclaim/demo-home" ;;
+    *"get pvc demo-home demo-state"*) # K_LEFTOVER: 1, left as it is; going, being deleted; file, so for as many reads as K_LEFTOVER_READS has lines
+        case "${K_LEFTOVER:-}" in
+            1) echo "demo-home " ;;
+            going) echo "demo-home 2026-12-26T04:05:39Z" ;;
+            file) if [ -s "$K_LEFTOVER_READS" ]; then sed -i 1d "$K_LEFTOVER_READS"; printf 'demo-home 2026-12-26T04:05:39Z\ndemo-state 2026-12-26T04:05:39Z\n'; fi ;;
+        esac ;;
     *"get pvc -l"*"aidc/kept=audit"*) [ "${K_TWO_AUDITS:-}" = 1 ] && echo "persistentvolumeclaim/demo-audit-20261123040000"
         echo "persistentvolumeclaim/demo-audit-20261124050000" ;;
     *"get statefulset demo-dev -o jsonpath={.metadata.annotations.aidc/audit}"*) printf '%s' "${K_OWN_AUDIT:-}" ;;
@@ -673,6 +678,14 @@ out=$(K_LEFTOVER=1 run create demo --backend kubernetes)
 assert_has "a create while an earlier session's claims are still there is refused, saying why" \
     "the claims of an earlier session 'demo' are still there" "$out"
 assert_eq "  and applies nothing" "" "$(cat "$K_APPLIED")"
+assert_not_has "  without waiting for claims nobody is deleting" "waiting for the storage" "$out"
+out=$(K_LEFTOVER=going AIDC_K8S_CLAIMS_WAIT=2 run create demo --backend kubernetes)
+assert_has "claims being deleted are waited for, and refused when they stay" "the claims of an earlier session 'demo' are still there" "$out"
+assert_has "  saying it waits" "waiting for the storage of the earlier session 'demo' to be deleted" "$out"
+assert_eq "  and nothing is applied" "" "$(cat "$K_APPLIED")"
+printf '1\n1\n' > "$SCRATCH/leftover-reads"
+out=$(K_LEFTOVER=file K_LEFTOVER_READS="$SCRATCH/leftover-reads" run create demo --backend kubernetes)
+assert_has "...and once they are gone the session is made" "session demo is ready" "$out"
 out=$(: > "$K_APPLIED"; cd / && "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
 assert_has "a create run outside the home directory is refused (the session starts at the same place on the disk)" \
     "run aidc create from under your home directory" "$out"

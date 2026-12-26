@@ -27,9 +27,9 @@ V1 = json.loads((pathlib.Path(__file__).parent / "fixtures" / "published-tools-1
 V1_BY_NAME = {t["name"]: t for t in V1}
 
 
-# What 2.0 adds to the 1.x list, by name (MCP-48, MCP-49): everything else stays as it was, and the
+# What 2.0 adds to the 1.x list, by name (MCP-48, MCP-49, MCP-52): everything else stays as it was, and the
 # tests below hold it there. An added parameter is optional, so a 1.x caller is unchanged.
-ADDED_TOOLS = {"session_send_status", "session_end"}
+ADDED_TOOLS = {"session_send_status", "session_end", "repo_add"}
 ADDED_PARAMETERS = {"session_send": {"request_key"}, "file_get": {"ref"}, "file_list": {"ref"},
                     "file_search": {"ref"},
                     # MCP-51: nobody is at the terminal of a session an orchestrator makes

@@ -1,3 +1,3 @@
 """aidc-mcp: MCP control plane for the aidc sandbox."""
 
-__version__ = "2.0.0b35"
+__version__ = "2.0.0b36"

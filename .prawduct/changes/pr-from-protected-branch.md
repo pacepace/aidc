@@ -12,7 +12,7 @@ closes: []
 refused otherwise. A request whose own copy of the branch is not origin's is refused before anybody is asked.
 
 **Tried:** the request holder and gitctl together against real git repos. Found by a real release. A real pull request
-from develop through the git container is owed once a release has it.
+from develop was opened through the git container on GitHub 2026-12-26 with v2.0.0-beta.35; a push to develop was refused.
 
 ## Consumer note
 `aidc rebuild` (on a cluster `aidc k8s build`), then `aidc upgrade git`.

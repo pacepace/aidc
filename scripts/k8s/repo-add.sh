@@ -25,6 +25,13 @@ set -euo pipefail
 # shellcheck source=../lib/config.sh
 . "$AIDC_SCRIPTS/lib/config.sh"
 
+# refuse <code> <why>: die, and under the user's MCP server (its repo_add tool, MCP-52) first say
+# which refusal it is, on a line the server reads (mcp/src/aidc_mcp/service/adding.py).
+refuse() {
+    [ -z "${AIDC_MCP_BACKEND:-}" ] || printf '[aidc] refused: %s\n' "$1" >&2
+    die "$2"
+}
+
 SRC="" PATH_ARG=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -57,7 +64,7 @@ rc=0
 pod=$(k8s_git_pod "$ns") || rc=$?
 case "$rc" in
     0) ;;
-    1) die "no running git container in ${ns}: run \`aidc git start\` first" ;;
+    1) refuse git_container_down "no running git container in ${ns}: run \`aidc git start\` first" ;;
     *) die "cannot reach the git container: the cluster did not answer: ${pod#unknown }" ;;
 esac
 
@@ -79,6 +86,27 @@ unlist_repo() {
     k8s_git_repos_change "$ns" remove "$slug" || info "warning: ${slug} is still on the list of added repos (aidc repo remove ${slug})"
 }
 
+# fetch_failed <what gitctl said> <why>: only GitHub saying the login cannot read the repo, or that
+# there is none, is repo_unreadable; anything else (the network, a full disk) may pass, tried again.
+fetch_failed() {
+    case "$1" in
+        *"not found"*|*"could not read Username"*|*"Authentication failed"*|*"has no branches"*) refuse repo_unreadable "$2" ;;
+    esac
+    die "$2"
+}
+
+# half_added: whether the working copy at $path is one an add left before it gave it to the
+# session user: "no", "clone" (it is still the git agent's, whole) or "part" (its clone did not
+# finish, whoever's it is now: git writes the index last). Nothing when the git container did not answer.
+half_added() {
+    # shellcheck disable=SC2016  # expanded by the container's shell
+    k8s_kubectl -n "$ns" exec "$pod" -c git -- sh -c '
+        if [ ! -f "$1/.git/index" ]; then echo half=part
+        elif [ "$(stat -c %u "$1")" != "$2" ]; then echo half=no
+        elif [ -e "$1/.git/index.lock" ]; then echo half=part
+        else echo half=clone; fi' sh "$path" "$K8S_GIT_AGENT_UID" </dev/null 2>/dev/null | sed -n 's/^half=//p' || true
+}
+
 state=$(k8s_repo_state "$ns" "$pod" "$path")
 # require_encryption (SEC-10), asked once the repo is listed (gitctl reads no other repo) and
 # before anything of it is fetched. Exit 3: aidc create must not go on without the repo after it.
@@ -88,19 +116,34 @@ check_encryption() {
     [ "$AIDC_REQUIRE_ENCRYPTION" != true ] || who="your aidc config"
     k8s_enc_check "$who" "$ns" "$pod" "$slug" && return 0
     unlist_repo
+    [ -z "${AIDC_MCP_BACKEND:-}" ] || printf '[aidc] refused: encryption_required\n' >&2
     exit 3
 }
 case "$state" in
     "repo $(printf 'https://github.com/%s' "$slug")"|"repo $(printf 'https://github.com/%s.git' "$slug")")
         # Already there (added earlier, or before the list existed): make sure it is listed and
-        # gitrun holds its copy (gitctl adopt reads the working copy's origin, changes nothing).
+        # gitrun holds its copy (gitctl adopt reads the working copy's origin, changes nothing). One
+        # an earlier add left half way is finished, or refused: never called added as it is.
+        half=$(half_added)
+        case "$half" in
+            no|clone) ;;
+            part) refuse path_in_use "${path} holds a clone of ${slug} that is not finished: another add is making it, or one was stopped (then: aidc repo remove ${path} --delete-working-copy, and add it again)" ;;
+            *) die "cannot tell whose ${path} is: the git container did not answer" ;;
+        esac
         list_repo
         check_encryption
-        k8s_kubectl -n "$ns" exec "$pod" -c git -- gitctl adopt "$path" </dev/null >&2 \
-            || die "${path} is a working copy of ${slug}, but the git container could not take it (a private repo needs its GitHub login: aidc git attach, then gitctl login)"
+        said=$(k8s_kubectl -n "$ns" exec "$pod" -c git -- gitctl adopt "$path" </dev/null 2>&1) \
+            || { printf '%s\n' "$said" >&2; fetch_failed "$said" "${path} is a working copy of ${slug}, but the git container could not take it (a private repo needs its GitHub login: aidc git attach, then gitctl login)"; }
+        printf '%s\n' "$said" >&2
+        if [ "$half" = clone ]; then
+            sel=$(k8s_node_selector) || exit 1
+            k8s_repo_dir_step "$ns" "$path" own "$sel" >/dev/null \
+                || die "${path} could not be given to the session user; run aidc repo add again to retry"
+            info "finished an earlier add of ${slug}: ${path} is the session user's now"
+        fi
         info "${path} is already a working copy of ${slug} (aidc repo list)"; exit 0 ;;
-    repo*) die "${path} is already a git working copy, of ${state#repo }" ;;
-    folder) die "${path} is not empty" ;;
+    repo*) refuse path_in_use "${path} is already a git working copy, of ${state#repo }" ;;
+    folder) refuse path_in_use "${path} is not empty" ;;
     empty) ;;
     *) die "cannot tell what is at ${path}: ${state#unknown }" ;;
 esac
@@ -112,11 +155,13 @@ sel=$(k8s_node_selector) || exit 1
 info "making ${path} for the git container"
 k8s_repo_dir_step "$ns" "$path" make "$sel" >/dev/null || { unlist_repo; die "could not make ${path}"; }
 info "cloning https://github.com/${slug} into ${path} (through the git container's private copy)"
-if ! k8s_kubectl -n "$ns" exec "$pod" -c git -- gitctl clone "$slug" "$path" </dev/null >&2; then
+if ! said=$(k8s_kubectl -n "$ns" exec "$pod" -c git -- gitctl clone "$slug" "$path" </dev/null 2>&1); then
+    printf '%s\n' "$said" >&2
     k8s_repo_dir_step "$ns" "$path" own "$sel" >/dev/null || true
     unlist_repo
-    die "the git container could not clone ${slug} (a private repo needs its GitHub login: aidc git attach, then gitctl login)"
+    fetch_failed "$said" "the git container could not clone ${slug} (a private repo needs its GitHub login: aidc git attach, then gitctl login)"
 fi
+printf '%s\n' "$said" >&2
 k8s_repo_dir_step "$ns" "$path" own "$sel" >/dev/null \
     || die "cloned, but ${path} could not be given to the session user; run aidc repo add again to retry"
 info "added ${slug} at ${path}. Sessions see it on the disk; one works on it in its own worktree:"

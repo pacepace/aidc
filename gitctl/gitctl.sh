@@ -49,8 +49,8 @@
 #                                                        the user's own; gitrun makes its private copy)
 #
 # <repo> is a working copy (or a worktree of one) whose origin is
-# https://github.com/<owner>/<name>, a repo the user added: `aidc repo add`, run on the user's
-# laptop, writes it into the list of added repos (ADDED_LIST, mounted read-only here), then has
+# https://github.com/<owner>/<name>, a repo the user added: `aidc repo add`, run outside this
+# container, writes it into the list of added repos (ADDED_LIST, mounted read-only here), then has
 # gitctl clone or adopt give gitrun its private copy. gitrun makes a copy of, and acts on, no repo
 # missing from that list, whoever asks; every verb that reaches GitHub refuses any other repo,
 # reads included. A private copy alone is not "added": the agent can ask gitrun for one. A verb on a <repo> may end with `--expect-repo <owner/name>`: it is refused unless
@@ -94,7 +94,7 @@ if [ "$GITCTL_LIB" = /opt/aidc/lib/gitctl ]; then
     REAL_GIT=/usr/bin/git REAL_GH=/usr/local/bin/gh REAL_CURL=/usr/bin/curl
     RUN_HOME=/home/gitrun CRED_HOME=/var/lib/gitctl/gitcred RUN_STORE=/var/lib/gitctl/gitrun
     # The repos the user added (aidc repo add), one owner/name a line, written only from the
-    # user's laptop and mounted read-only here: on Kubernetes the git-repos ConfigMap (the pod
+    # user's laptop (and by their MCP server for repos they named, mcp.repo_add) and mounted read-only here: on Kubernetes the git-repos ConfigMap (the pod
     # holds no API token), on Docker ~/.config/aidc/git-added bind-mounted :ro. Nothing in this
     # container, gitrun included, can write it.
     ADDED_LIST=/etc/aidc/git-repos/repos

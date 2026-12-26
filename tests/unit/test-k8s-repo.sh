@@ -71,9 +71,23 @@ case "$*" in
             *) [ "$(printf '%s' "$j" | jq -r '.metadata.resourceVersion')" = "$old" ] || { echo 'Error from server (Conflict)' >&2; exit 1; } ;;
         esac
         printf '%s' "$j" | jq -c --arg rv "$((old + 1))" '.metadata.resourceVersion = $rv' > "$K_CM" ;;
+    # A merge patch that names a resourceVersion is held to it, as the API server does.
+    *"patch configmap git-repos --type merge -p "*)
+        for j in "$@"; do :; done
+        [ "$(printf '%s' "$j" | jq -r '.metadata.resourceVersion')" = "$(jq -r '.metadata.resourceVersion' "$K_CM")" ] \
+            && [ "${K_PATCH_CONFLICT:-}" != 1 ] || { echo 'Error from server (Conflict)' >&2; exit 1; }
+        jq -c --argjson p "$j" '. * $p | .metadata.resourceVersion = ((.metadata.resourceVersion | tonumber) + 1 | tostring)' "$K_CM" > "$K_CM.n" && mv "$K_CM.n" "$K_CM" ;;
+    # The server's folder step: its log ends with the run's own result line (K_STEP_SILENT=1: none).
+    *"logs deployment/repo-step"*)
+        id=$(yq -N ea 'select(.metadata.name == "repo-step") | .spec.template.spec.containers[0].command[4]' "$K_APPLIED" | tail -n1)
+        echo "repo-step make-older-1 exit=0"
+        echo "${K_DIR_LOG:-ready: /home/alice/x}"
+        [ "${K_STEP_SILENT:-}" = 1 ] && exit 0
+        case "$id" in "${K_FAIL_STEP:-none}-"*) echo "repo-step $id exit=3" ;; *) echo "repo-step $id exit=0" ;; esac ;;
     *"exec git-7d9f-abc -c git -- cat /etc/aidc/git-repos/repos"*)
         [ "${K_LIST_STALE:-}" = 1 ] && exit 1
         [ -s "$K_CM" ] && jq -r '.data.repos' "$K_CM"; exit 0 ;;
+    *"get pod -l app=repo-step -o"*) printf '%s' "${K_STEP_WHY:-}" ;;
     *"get pod -l app=git"*)
         if [ "${K_NO_POD:-}" = 1 ]; then echo '{"items":[]}'
         else echo '{"items":[{"metadata":{"name":"git-7d9f-abc"}}]}'; fi ;;
@@ -92,6 +106,12 @@ case "$*" in
             other) echo "state=repo https://github.com/someone/else" ;;
             *) echo "state=${K_STATE:-empty}" ;;
         esac ;;
+    # whose the working copy is (K_HALF: clone or part, one an earlier add left; "": no answer;
+    # K_HALF_REAL: asked of that folder, K_HALF_AGENT the agent's uid)
+    *"exec git-7d9f-abc -c git -- sh -c"*"half="*)
+        if [ -z "${K_HALF_REAL:-}" ]; then [ -z "${K_HALF-no}" ] || echo "half=${K_HALF-no}"; exit 0; fi
+        while [ "$1" != -- ]; do shift; done
+        exec sh -c "$4" sh "$K_HALF_REAL" "$K_HALF_AGENT" ;;
     *"exec git-7d9f-abc -c git -- gitctl requires-encryption"*)
         case "${K_ENC:-no}" in
             old) echo 'gitctl: refused: requires-encryption: not a gitctl verb (gitctl --help)' >&2; exit 1 ;;
@@ -103,7 +123,8 @@ case "$*" in
     *"get nodes"*"-o json"*) printf '%s' "${K_NODES:-{\"items\":[]\}}" ;;
     *"get pvc -o json"*) printf '%s' "${K_PVCS:-}" ;;
     *"exec git-7d9f-abc -c git -- gitctl clone"*)
-        [ "${K_CLONE_FAIL:-}" = 1 ] && { echo 'gitctl: refused: cannot fetch https://github.com/o/r' >&2; exit 1; }
+        [ "${K_CLONE_FAIL:-}" = net ] && { echo 'gitctl: refused: cannot fetch https://github.com/o/r' >&2; exit 1; }
+        [ "${K_CLONE_FAIL:-}" = 1 ] && { echo 'remote: Repository not found.' >&2; echo 'gitctl: refused: cannot fetch https://github.com/o/r' >&2; exit 1; }
         echo "cloned" ;;
     *"exec git-7d9f-abc -c git -- gitctl unpushed"*)
         [ "${K_EXEC_FAIL_UNPUSHED:-}" = 1 ] && { echo 'gitctl: refused: cannot fetch https://github.com/octo/hello' >&2; exit 1; }
@@ -199,6 +220,27 @@ out=$(K_STATE=repo run repo add octo/hello)
 assert_has "a working copy of the same repo already there is said so" "already a working copy of octo/hello" "$out"
 assert_has "and is not an error" "exit=0" "$out"
 assert_eq "and nothing is made again" "" "$(cat "$K_APPLIED")$(grep 'gitctl clone' "$K_LOG")"
+out=$(K_STATE=repo K_HALF=clone run repo add octo/hello)
+assert_has "one an earlier add cloned and never gave to the session user is finished" "finished an earlier add of octo/hello" "$out"
+assert_eq "...given to the session user, not cloned again" "own" "$(pods)$(grep 'gitctl clone' "$K_LOG")"
+out=$(K_STATE=repo K_HALF=clone K_FAIL_STEP=own run repo add octo/hello)
+assert_has "...and not called added when that fails again" "exit=1" "$out"
+out=$(K_STATE=repo K_HALF=part run repo add octo/hello)
+assert_has "one whose clone never finished is refused, with what to do" "aidc repo remove /home/alice/hello --delete-working-copy" "$out"
+assert_eq "...and nothing is touched" "" "$(cat "$K_APPLIED")$(grep 'gitctl adopt' "$K_LOG")"
+# The question itself, asked of real folders: the owner alone does not make a clone whole.
+mkdir -p "$SCRATCH/half/.git"; me=$(id -u)
+half() { K_STATE=repo K_HALF_REAL="$SCRATCH/half" K_HALF_AGENT="$1" run repo add octo/hello; }
+assert_has "no index: its clone failed, also once it is the session user's" "is not finished" "$(half 99999)"
+assert_has "...and while it is the agent's" "is not finished" "$(half "$me")"
+: > "$SCRATCH/half/.git/index"
+assert_has "whole and the session user's: already added" "already a working copy of octo/hello" "$(half 99999)"
+assert_has "whole and the agent's: finished" "finished an earlier add" "$(half "$me")"
+: > "$SCRATCH/half/.git/index.lock"
+assert_has "being checked out by the agent: not finished" "is not finished" "$(half "$me")"
+assert_not_has "a session's own git command under way is no half add" "is not finished" "$(half 99999)"
+out=$(K_STATE=repo K_HALF='' run repo add octo/hello)
+assert_has "no answer is not taken for a finished one" "cannot tell whose /home/alice/hello is" "$out"
 out=$(K_STATE=other run repo add octo/hello)
 assert_has "a working copy of another repo there is refused" "already a git working copy, of https://github.com/someone/else" "$out"
 out=$(K_STATE=folder run repo add octo/hello)
@@ -269,6 +311,55 @@ assert_eq "before gitrun's copy is removed" yes "$([ "${off_line:-99}" -lt "${rm
 out=$(K_STATE=repo K_CM_FAIL=1 run repo remove /home/alice/hello)
 assert_has "a list that cannot be changed stops the remove, saying so" "nothing was removed" "$out"
 assert_not_has "before the copy is removed" "remove-copy" "$(cat "$K_LOG")"
+rm -f "$K_CM"
+
+echo "=== aidc repo add, run by the user's MCP server (MCP-52) ==="
+# The same script under the server's ServiceAccount, which may make no bare pod and replace no
+# ConfigMap; each refusal is named for the server on a line of its own.
+export AIDC_MCP_BACKEND=kubernetes AIDC_K8S_REPO_STEP_TRIES=1
+steps() { yq -N ea 'select(.kind == "Deployment") | .spec.template.spec.containers[0].command[8]' "$K_APPLIED" | paste -sd' ' -; }
+out=$(run repo add octo/hello)
+assert_has "a repo is added" "added octo/hello at /home/alice/hello" "$out"
+assert_has "exit 0" "exit=0" "$out"
+assert_eq "the folder steps are the same two" "make own" "$(steps)"
+assert_eq "as Deployments, never a bare pod" "Deployment" "$(q '.kind' | sort -u | tr -d '"')"
+assert_eq "with the same script, arguments and rights as the pod's" \
+    "$(AIDC_MCP_BACKEND='' bash -c '. "$AIDC_SCRIPTS/k8s/lib.sh"; . "$AIDC_SCRIPTS/k8s/manifests.sh"; k8s_load_settings; k8s_render_repo_dir p /home/alice/hello make "{}"' | yq -o=json '.spec' | jq -c '[.containers[0].command[2], .containers[0].command[4:], .containers[0].securityContext, .containers[0].volumeMounts, .volumes, .automountServiceAccountToken]')" \
+    "$(q 'select(.kind == "Deployment") | .spec.template.spec' | head -n1 | jq -c '[.containers[0].command[5], .containers[0].command[6:], .containers[0].securityContext, .containers[0].volumeMounts, .volumes, .automountServiceAccountToken]')"
+assert_eq "each is deleted before (one left behind) and after" 4 "$(grep -c "delete deployment repo-step" "$K_LOG")"
+assert_eq "it is on the list" "octo/hello" "$(cm_repos)"
+out=$(run repo add octo/other)
+assert_eq "a second repo joins it" $'octo/hello\nocto/other' "$(cm_repos)"
+assert_has "by a patch at the version read" '"resourceVersion":"1"' "$(tr -d ' \n' < "$K_LOG")"
+assert_not_has "...never a replace" "replace -f -" "$(cat "$K_LOG")"
+out=$(K_PATCH_CONFLICT=1 run repo add octo/third)
+assert_has "a list changed meanwhile every time stops the add" "could not update the list of added repos" "$out"
+assert_eq "...the list as it was" $'octo/hello\nocto/other' "$(cm_repos)"
+code() { printf '%s\n' "$1" | sed -n 's/^\[aidc\] refused: //p'; }
+assert_eq "another repo there" path_in_use "$(code "$(K_STATE=other run repo add octo/hello)")"
+assert_eq "other files there" path_in_use "$(code "$(K_STATE=folder run repo add octo/hello)")"
+assert_eq "no git container" git_container_down "$(code "$(K_NO_POD=1 run repo add octo/hello)")"
+assert_eq "the clone fails" repo_unreadable "$(code "$(K_CLONE_FAIL=1 run repo add octo/new)")"
+assert_eq "GitHub not reached is no refusal of its own: it can be tried again" "" "$(code "$(K_CLONE_FAIL=net run repo add octo/new)")"
+assert_eq "a clone that did not finish is in the way" path_in_use "$(code "$(K_STATE=repo K_HALF=part run repo add octo/hello)")"
+assert_eq "...off the list again" $'octo/hello\nocto/other' "$(cm_repos)"
+assert_eq "encrypted storage required" encryption_required "$(code "$(K_ENC=yes run repo add octo/hello)")"
+assert_eq "a cluster that does not answer is no refusal of its own" "" "$(code "$(K_DOWN=1 run repo add octo/hello)")"
+out=$(K_FAIL_STEP=make K_DIR_LOG="refused: /home/alice/new is a symlink" run repo add octo/new)
+assert_has "a folder step that fails gives its reason" "is a symlink" "$out"
+assert_not_has "and nothing is cloned" "gitctl clone" "$(cat "$K_LOG")"
+out=$(K_STEP_SILENT=1 run repo add octo/new)
+assert_has "one that says nothing did not finish (an earlier run's line is not its own)" "did not finish" "$out"
+assert_has "...with the last thing it said" "(last: ready: /home/alice/x)" "$out"
+out=$(K_STEP_SILENT=1 K_STEP_WHY="0/3 nodes are available" run repo add octo/new)
+assert_has "...and why no pod ran it, when the cluster says" "; 0/3 nodes are available)" "$out"
+assert_eq "...and is deleted all the same" 2 "$(grep -c "delete deployment repo-step" "$K_LOG")"
+# The container's wrapper, run for real: the result line follows the script's output.
+wrap=$(. "$AIDC_SCRIPTS/k8s/lib.sh"; . "$AIDC_SCRIPTS/k8s/manifests.sh"; printf '%s' "$K8S_REPO_STEP_WRAP" | sed '$d')
+assert_eq "the wrapper prints the script's output, then its exit" $'a b\nrepo-step id1 exit=3' \
+    "$(sh -c "$wrap" repo-step id1 'echo "$1 $2" >&2; exit 3' a b)"
+unset AIDC_MCP_BACKEND AIDC_K8S_REPO_STEP_TRIES
+assert_eq "a person's own add names no code" "" "$(code "$(K_STATE=folder run repo add octo/hello)")"
 rm -f "$K_CM"
 
 echo "=== aidc repo list ==="

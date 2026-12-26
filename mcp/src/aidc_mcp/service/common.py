@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
+import signal
 import subprocess
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -62,14 +64,25 @@ def run_cli(args: list[str], timeout: float = 60.0) -> dict[str, Any]:
         return {"exit": -1, "stdout": "", "stderr": f"aidc CLI not found at {AIDC}"}
 
 
+# A GitHub repo as session_create (on a cluster) and repo_add take it: owner/name, the group, or
+# its https URL.
+GITHUB_REPO = re.compile(
+    r"(?:https://github\.com/)?([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+?)(?:\.git)?/?")
+# How long a CLI told to stop has to clean up before it is killed.
+STOP_WAIT_SECONDS = 20.0
+
+
 async def run_cli_streaming(
-    args: list[str], progress: Callable[[str], Awaitable[Any]], phase_keywords: dict[str, str]
+    args: list[str], progress: Callable[[str], Awaitable[Any]], phase_keywords: dict[str, str],
+    *, timeout: float | None = None,
 ) -> dict[str, Any]:
     """Run aidc CLI with live progress notifications.
 
     `phase_keywords` maps substrings-in-output to progress phase names.
     Whenever a stdout/stderr line contains a key, `progress` is called with
     the corresponding name and the line (the MCP tool passes its Context's info).
+    After `timeout` seconds the CLI and all it started are told to stop (its scripts clean
+    up on TERM), then killed; exit is -1 then.
     """
     cmd = [AIDC, *args]
     audit.log_event("cli_exec_streaming", argv=cmd)
@@ -77,21 +90,42 @@ async def run_cli_streaming(
         *cmd,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,  # merge streams to keep order
+        start_new_session=timeout is not None,  # a group of its own, to stop as one
     )
     out_chunks: list[str] = []
     assert proc.stdout is not None
-    async for raw in proc.stdout:
-        line = raw.decode("utf-8", errors="replace").rstrip("\n")
-        out_chunks.append(line)
-        for needle, phase in phase_keywords.items():
-            if needle in line:
-                try:
-                    await progress(f"{phase}: {line}")
-                except Exception:  # prawduct:allow prawduct/broad-except -- progress is cosmetic
-                    pass
-                break
-    rc = await proc.wait()
+    try:
+        async with asyncio.timeout(timeout):
+            async for raw in proc.stdout:
+                line = raw.decode("utf-8", errors="replace").rstrip("\n")
+                out_chunks.append(line)
+                for needle, phase in phase_keywords.items():
+                    if needle in line:
+                        try:
+                            await progress(f"{phase}: {line}")
+                        except Exception:  # prawduct:allow prawduct/broad-except -- cosmetic
+                            pass
+                        break
+            rc = await proc.wait()
+    except TimeoutError:
+        await _stop_group(proc)
+        out_chunks.append(f"stopped: not finished after {timeout:.0f}s")
+        rc = -1
     return {"exit": rc, "stdout": "\n".join(out_chunks), "stderr": ""}
+
+
+async def _stop_group(proc: asyncio.subprocess.Process) -> None:
+    """Stop a process started in a session of its own, with all it started: TERM, then KILL."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            break
+        try:
+            await asyncio.wait_for(proc.wait(), STOP_WAIT_SECONDS)
+        except TimeoutError:
+            continue
+        break
 
 
 def envelope_ok(data: Any = None) -> dict[str, Any]:
@@ -125,9 +159,16 @@ ERROR_CODE_DESCRIPTIONS: dict[str, str] = {
                             "container could not read the session's repository"),
     "queue_full": "too many prompts already waiting; the session is wedged",
     "out_of_scope": "a scoped server refusing another session",
-    "create_not_allowed": "session_create on a scoped server",
+    "create_not_allowed": "session_create or repo_add on a scoped server",
     "invalid_argument": "a required argument is missing or invalid",
     "invoke_busy": "session_invoke(_async): a headless run is already going there",
+    "repo_not_allowed": "repo_add: the user's mcp.repo_add does not list the repo",
+    "path_in_use": "repo_add: another repo or other files are where the repo would go",
+    "encryption_required": ("repo_add: the repo needs encrypted storage and the user's is not "
+                            "shown to be, or whether it needs it could not be told"),
+    "repo_unreadable": ("repo_add: the git container could not fetch the repo (its GitHub login "
+                        "cannot read it, or there is no such repo)"),
+    "git_container_down": "repo_add: the user's git container is not running",
     "not_configured": "the aidc config lacks what the call needs (callback_url)",
     "cli_failed": "an aidc CLI call exited non-zero",
     "command_failed": "a command inside the session failed (file_get, claude, ...)",

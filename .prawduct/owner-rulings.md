@@ -739,3 +739,10 @@ Asked whether a machine of theirs or the cluster should keep the key, or their s
 - The second orchestrator's sessions may push without an approval each: its aidc user goes to git mode `rules`, with its repo in admin merge mode and orchestrator approvals off. Answered on its issue.
 - "this should be a setting other users can use, but should it be a per repo setting rather than per user?" Agreed: a git mode per repo, which beats the user's default; a session set to `ask` always asks. Three modes: `ask` (stays the default), `own-branch` (a session pushes its own branch and opens a pull request for it at once; everything else, merges included, waits for a person), `rules` (as today). The same on Docker and Kubernetes. For the release after beta.33.
 - `aidc images prune` must keep the images a user's control server would start sessions from, also while none runs.
+
+## 2026-12-26: which repos the control server may add
+
+"agree, default to needing things added one at a time". Said to a tool that adds only repos on a list a person keeps, off by default.
+
+- By default the control server adds nothing: a person adds each repo.
+- A person may list `owner/name` or `owner/*`; the server refuses any other.

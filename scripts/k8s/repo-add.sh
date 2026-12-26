@@ -25,6 +25,13 @@ set -euo pipefail
 # shellcheck source=../lib/config.sh
 . "$AIDC_SCRIPTS/lib/config.sh"
 
+# refuse <code> <why>: die, and under the user's MCP server (its repo_add tool, MCP-52) first say
+# which refusal it is, on a line the server reads (mcp/src/aidc_mcp/service/adding.py).
+refuse() {
+    [ -z "${AIDC_MCP_BACKEND:-}" ] || printf '[aidc] refused: %s\n' "$1" >&2
+    die "$2"
+}
+
 SRC="" PATH_ARG=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -57,7 +64,7 @@ rc=0
 pod=$(k8s_git_pod "$ns") || rc=$?
 case "$rc" in
     0) ;;
-    1) die "no running git container in ${ns}: run \`aidc git start\` first" ;;
+    1) refuse git_container_down "no running git container in ${ns}: run \`aidc git start\` first" ;;
     *) die "cannot reach the git container: the cluster did not answer: ${pod#unknown }" ;;
 esac
 
@@ -88,6 +95,7 @@ check_encryption() {
     [ "$AIDC_REQUIRE_ENCRYPTION" != true ] || who="your aidc config"
     k8s_enc_check "$who" "$ns" "$pod" "$slug" && return 0
     unlist_repo
+    [ -z "${AIDC_MCP_BACKEND:-}" ] || printf '[aidc] refused: encryption_required\n' >&2
     exit 3
 }
 case "$state" in
@@ -97,10 +105,10 @@ case "$state" in
         list_repo
         check_encryption
         k8s_kubectl -n "$ns" exec "$pod" -c git -- gitctl adopt "$path" </dev/null >&2 \
-            || die "${path} is a working copy of ${slug}, but the git container could not take it (a private repo needs its GitHub login: aidc git attach, then gitctl login)"
+            || refuse repo_unreadable "${path} is a working copy of ${slug}, but the git container could not take it (a private repo needs its GitHub login: aidc git attach, then gitctl login)"
         info "${path} is already a working copy of ${slug} (aidc repo list)"; exit 0 ;;
-    repo*) die "${path} is already a git working copy, of ${state#repo }" ;;
-    folder) die "${path} is not empty" ;;
+    repo*) refuse path_in_use "${path} is already a git working copy, of ${state#repo }" ;;
+    folder) refuse path_in_use "${path} is not empty" ;;
     empty) ;;
     *) die "cannot tell what is at ${path}: ${state#unknown }" ;;
 esac
@@ -115,7 +123,7 @@ info "cloning https://github.com/${slug} into ${path} (through the git container
 if ! k8s_kubectl -n "$ns" exec "$pod" -c git -- gitctl clone "$slug" "$path" </dev/null >&2; then
     k8s_repo_dir_step "$ns" "$path" own "$sel" >/dev/null || true
     unlist_repo
-    die "the git container could not clone ${slug} (a private repo needs its GitHub login: aidc git attach, then gitctl login)"
+    refuse repo_unreadable "the git container could not clone ${slug} (a private repo needs its GitHub login: aidc git attach, then gitctl login)"
 fi
 k8s_repo_dir_step "$ns" "$path" own "$sel" >/dev/null \
     || die "cloned, but ${path} could not be given to the session user; run aidc repo add again to retry"

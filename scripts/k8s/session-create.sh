@@ -409,7 +409,7 @@ if [ -n "$REPO_SLUG" ]; then
     if [ -n "${AIDC_MCP_BACKEND:-}" ]; then
         # The list of added repos holds names, not places: the git container is asked what is
         # at the path the session would start in, and it must be that repo.
-        _not_there="${REPO_SLUG} is not at ${REPO_DISK_PATH} on your disk: add it once from your machine (aidc create <name> --repo ${REPO_SLUG}, or aidc repo add ${REPO_SLUG}); nothing of the session was made"
+        _not_there="${REPO_SLUG} is not at ${REPO_DISK_PATH} on your disk: add it once from your machine (aidc create <name> --repo ${REPO_SLUG}, or aidc repo add ${REPO_SLUG}), or with repo_add when your mcp.repo_add lists it; nothing of the session was made"
         k8s_git_repos_read "$ns" || exit 1
         printf '%s\n' "$K8S_GIT_REPOS" | grep -ixF -- "$REPO_SLUG" >/dev/null || die "$_not_there"
         _gpod=$(k8s_git_pod "$ns") || die "cannot reach the git container to find ${REPO_SLUG} on your disk; nothing of the session was made"

@@ -1,0 +1,109 @@
+"""repo_add (MCP-52): only a repository the user listed is added, and each refusal of
+`aidc repo add` has a code of its own."""
+
+from __future__ import annotations
+
+import pytest
+
+from aidc_mcp import faces, scope, server
+from aidc_mcp.service import adding
+from aidc_mcp.service import common as com
+
+
+@pytest.fixture
+def cli(monkeypatch):
+    """The CLI's answer, and what it was run with."""
+    ran: list[list[str]] = []
+    answer = {"exit": 0, "stdout": "[aidc] added octo/hello at /home/alice/hello", "stderr": ""}
+
+    async def run(args, progress, phases):
+        ran.append(args)
+        for line in answer["stdout"].splitlines():
+            for needle, phase in phases.items():
+                if needle in line:
+                    await progress(phase)
+                    break
+        return dict(answer)
+    monkeypatch.setattr(com, "run_cli_streaming", run)
+    monkeypatch.setenv(scope.REPO_ADD_ENV, "octo/hello acme/*")
+    monkeypatch.delenv(scope.ENV, raising=False)
+    return ran, answer
+
+
+@pytest.mark.parametrize("listed", [None, "", "octo/hello acme/*"])
+def test_offered_only_where_the_user_listed_repos(monkeypatch, listed):
+    if listed is None:
+        monkeypatch.delenv(scope.REPO_ADD_ENV, raising=False)
+    else:
+        monkeypatch.setenv(scope.REPO_ADD_ENV, listed)
+    names = {t.name for t in server.Face().listing()}
+    assert ("repo_add" in names) is bool(listed)
+    assert "session_send" in names
+
+
+@pytest.mark.parametrize("given", ["octo/hello", "https://github.com/octo/hello",
+                                   "https://github.com/octo/hello.git", "octo/hello/"])
+async def test_a_listed_repo_is_added(cli, given):
+    ran, _ = cli
+    phases = []
+
+    async def progress(said):
+        phases.append(said)
+    result = await adding.add(given, progress=progress)
+    assert result["ok"] is True and result["data"]["repo"] == "octo/hello"
+    assert ran == [["repo", "add", "octo/hello"]]
+    assert phases == ["added"]
+
+
+@pytest.mark.parametrize(("given", "allowed"), [
+    ("Octo/Hello", True), ("acme/anything", True), ("ACME/x", True),
+    ("octo/hello2", False), ("octo/hell", False), ("acme-two/x", False), ("other/acme", False),
+])
+async def test_only_what_is_listed(cli, given, allowed):
+    ran, _ = cli
+    result = await adding.add(given)
+    assert result["ok"] is allowed
+    assert bool(ran) is allowed
+    if not allowed:
+        assert result["error_code"] == "repo_not_allowed"
+        assert "mcp.repo_add" in result["error"]
+
+
+@pytest.mark.parametrize("bad", ["", "octo", "octo/*", "acme/*", "acme/..", "acme/.", "--path/x",
+                                 "acme/x y", "acme/x\n", "acme/x/y", "/home/alice/x",
+                                 "http://github.com/acme/x", "https://gitlab.com/acme/x",
+                                 "git@github.com:acme/x"])
+async def test_what_is_no_github_repo_is_refused_before_anything_runs(cli, bad):
+    ran, _ = cli
+    result = await adding.add(bad)
+    assert (result["ok"], result["error_code"]) == (False, "invalid_argument")
+    assert ran == []
+
+
+async def test_a_server_limited_to_named_sessions_adds_nothing(cli, monkeypatch):
+    ran, _ = cli
+    monkeypatch.setenv(scope.ENV, "proj")
+    result = await adding.add("octo/hello")
+    assert (result["error_code"], ran) == ("create_not_allowed", [])
+
+
+@pytest.mark.parametrize(("said", "code"), [
+    ("[aidc] refused: path_in_use\n[aidc] error: /home/alice/hello is not empty", "path_in_use"),
+    ("[aidc] refused: encryption_required", "encryption_required"),
+    ("[aidc] refused: repo_unreadable\n[aidc] error: could not clone", "repo_unreadable"),
+    ("[aidc] refused: git_container_down\n[aidc] error: none", "git_container_down"),
+    ("[aidc] error: the cluster did not answer", "cli_failed"),
+    ("[aidc] refused: something_new", "cli_failed"),
+    ("a clone that prints [aidc] refused: path_in_use in a line", "cli_failed"),
+])
+async def test_each_refusal_has_its_code(cli, said, code):
+    _, answer = cli
+    answer.update(exit=1, stdout=said)
+    result = await adding.add("octo/hello")
+    assert (result["ok"], result["error_code"]) == (False, code)
+    if "error: " in said:
+        assert "refused: " not in result["error"] and "error: " in result["error"]
+
+
+def test_the_mesh_offers_it_too():
+    assert "repo_add" not in faces.NOT_ON_THE_MESH

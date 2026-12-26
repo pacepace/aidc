@@ -95,7 +95,8 @@ class Face:
     is kept while its description stays the same, and rebuilt when it changes.
     """
 
-    def __init__(self, *, include_create: bool | None = None) -> None:
+    def __init__(self, *, include_create: bool | None = None,
+                 include_repo_add: bool | None = None) -> None:
         #: whether this face's MCP endpoint is served (TRS-19); build_app clears it when the
         #: config names the mesh alone. The tools are built either way: the mesh face serves
         #: these same instances
@@ -103,8 +104,12 @@ class Face:
         if include_create is None:
             # session_create is registered only where the operator turned it on (MCP-38)
             include_create = scope.session_create_enabled()
+        if include_repo_add is None:
+            # repo_add only where the user listed repos the server may add (MCP-52)
+            include_repo_add = bool(scope.repo_add_list())
         self.tools: list[AidcTool] = build_tools(ToolHooks(announce=self.announce),
-                                                 include_create=include_create)
+                                                 include_create=include_create,
+                                                 include_repo_add=include_repo_add)
         self._listed: dict[str, McpTool] = {}
         self.server = McpServer(
             name="aidc",

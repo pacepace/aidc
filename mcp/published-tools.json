@@ -175,6 +175,23 @@
     "name": "file_search"
   },
   {
+    "description": "Add a GitHub repository to the user's disk, so session_create can start in it.\n\nThe user's git container clones it to /home/<user>/<name>. Only repositories the user\nlisted for this server; a person adds any other. Up to three minutes and the clone's\nown time. Streams progress. Safe to repeat: an added repository answers ok again.\n\nRefused, with error_code saying why: repo_not_allowed (not listed: ask the person),\npath_in_use (something else is at /home/<user>/<name>), encryption_required (the\nrepository needs encrypted storage), repo_unreadable (the git container's GitHub login\ncannot read it, or it does not exist), git_container_down (the person starts it with\n`aidc git start`). cli_failed: try again.\n\nReturns repo (owner/name, as session_create takes it) and log.\n",
+    "input_schema": {
+      "properties": {
+        "repo": {
+          "description": "The GitHub repository: owner/name, or https://github.com/owner/name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo"
+      ],
+      "type": "object"
+    },
+    "mesh_name": "aidc.repo_add",
+    "name": "repo_add"
+  },
+  {
     "description": "The branches of the session's repository: current, each local branch with its\nnewest commit, date, subject and upstream, and the remote branches. Read-only.",
     "input_schema": {
       "properties": {

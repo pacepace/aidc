@@ -20,6 +20,10 @@ ENV = "AIDC_MCP_ALLOWED_SESSIONS"
 ENABLE_CREATE_ENV = "AIDC_MCP_SESSION_CREATE"
 
 
+# Set by `aidc mcp start` on a cluster from mcp.repo_add: owner/name and owner/*, lower-case.
+REPO_ADD_ENV = "AIDC_MCP_REPO_ADD"
+
+
 def allowed_sessions() -> frozenset[str] | None:
     """The allowed session names, or None when the server is not scoped. Read at
     call time, so the setting cannot be half-applied."""
@@ -40,7 +44,7 @@ def refusal(name: str) -> str | None:
 def create_refusal() -> str | None:
     if allowed_sessions() is None:
         return None
-    return "this MCP server is limited to named sessions and cannot create sessions"
+    return "this MCP server is limited to named sessions and cannot create sessions or add repos"
 
 
 def session_create_enabled() -> bool:
@@ -53,6 +57,24 @@ def session_create_enabled() -> bool:
     something that cannot work. A scoped server never offers it (create_refusal).
     """
     return os.environ.get(ENABLE_CREATE_ENV, "").strip().lower() == "true"
+
+
+def repo_add_list() -> tuple[str, ...]:
+    """The repos this server may add to the user's git container by itself (MCP-52), as the user
+    listed them: owner/name, or owner/* for every repo of an owner. Empty (the default), a
+    person adds each repo and the tool is not registered."""
+    return tuple(os.environ.get(REPO_ADD_ENV, "").lower().split())
+
+
+def repo_add_refusal(slug: str) -> str | None:
+    """Why this server may not add the repo `slug` (owner/name): it is not listed. Or None."""
+    owner, _, name = slug.lower().partition("/")
+    listed = repo_add_list()
+    if f"{owner}/{name}" in listed or f"{owner}/*" in listed:
+        return None
+    return (f"the user has not said this server may add {slug}: they add it "
+            f"(aidc repo add {slug}), or list it in mcp.repo_add in their aidc config "
+            "and run aidc mcp start")
 
 
 def filter_list(raw: str) -> str:

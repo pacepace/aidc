@@ -57,6 +57,7 @@ printf 'kubernetes:\n  storage_class: s\n  user: alice\n' > "$HOME/.config/aidc/
         printf 'RENDER k8s_render_session %s\n' "$(k8s_render_session s1 /home/alice/r default '{}' s1-audit-1 10.0.0.1 | kinds)"
         printf 'RENDER k8s_render_git %s\n' "$(k8s_render_git '{}' | kinds)"
         printf 'RENDER k8s_render_repo_dir %s\n' "$(k8s_render_repo_dir p /home/alice/r make '{}' | kinds)"
+        printf 'RENDER k8s_render_repo_step %s\n' "$(k8s_render_repo_step repo-step i /home/alice/r make '{}' | kinds)"
         printf 'RENDER k8s_render_image_check %s\n' "$(k8s_render_image_check s1 '{}' | kinds)"
         printf 'RENDER k8s_render_git_repos %s\n' "$(k8s_render_git_repos aidc-u-alice 'a/b' | yq -p=json '.kind')"
         printf 'RENDER k8s_render_relay %s\n' "$(k8s_render_relay s1 db.example.org 192.0.2.7 declared s1-audit-1 '{}' 5432 | kinds)"
@@ -221,12 +222,13 @@ def res_of(word):
 needs, other_needs, problems, calls = {}, {}, [], 0
 other = False
 # The user's MCP server runs the CLI under its own ServiceAccount (K8S_MCP_RULES) for
-# session_create, session_end, session_list and session_status (and their resources): `aidc
+# session_create, session_end, repo_add, session_list and session_status (and their resources): `aidc
 # create|kill|list|status --backend kubernetes`, with no --port or --expose (its config has no ports:). Every
 # call those reach must be within the MCP's rules: the scripts of those verbs, minus their
 # page and tunnel lines, and the helpers they call in the libraries.
 MCP_SCRIPTS = {"k8s/session-create.sh", "k8s/session-kill.sh", "k8s/session-list.sh", "k8s/session-status.sh",
-               "k8s/session-where.sh"}
+               "k8s/session-where.sh",
+               "k8s/repo-add.sh"}   # repo_add, for a repo mcp.repo_add lists (MCP-52)
 # The helpers in scope are every function those scripts call, and every function those call
 # in turn: read from the scripts, not listed by hand, so a helper a verb starts calling is held
 # to the MCP's rules too. Left out: the functions that make pages and tunnels (defined in
@@ -260,7 +262,9 @@ MCP_USER_ONLY_FUNCS = {fn for fn, f in _defined_in.items()
 MCP_USER_ONLY_FUNCS |= {"k8s_claude_token_secret"}
 # Refused to the server on purpose (no bare pods): with no account broker running, a kill removes
 # the session's Claude config dir with a one-shot pod. The server's kill says it could not.
-MCP_REFUSED = ("k8s_render_claude_forget",)
+# The repo folder step is a bare pod from a person's machine and a Deployment from the server
+# (k8s_repo_dir_step_mcp), and the repo list is replaced there and patched here (k8s_git_repos_write).
+MCP_REFUSED = ("k8s_render_claude_forget", 'k8s_render_repo_dir "$name"', 'k8s_kubectl "$verb" -f -')
 def _user_only(line):
     return bool(_called(line) & MCP_USER_ONLY_FUNCS)
 _seed = set(["aidc_audit_warn_k8s"])

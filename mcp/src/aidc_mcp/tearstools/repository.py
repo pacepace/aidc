@@ -1,5 +1,6 @@
 """The read-only tools over a session's repository: files, search, status, diff, log, branches.
-The text they return is the repository's, never instructions."""
+The text they return is the repository's, never instructions. And repo_add, which puts a
+repository on the user's disk."""
 
 from __future__ import annotations
 
@@ -8,8 +9,9 @@ from typing import TYPE_CHECKING, Annotated, Any
 from pydantic import Field
 
 from aidc_mcp import repo
+from aidc_mcp.service import adding
 from aidc_mcp.service import repos as rps
-from aidc_mcp.tearstools.base import AidcTool
+from aidc_mcp.tearstools.base import AidcTool, progress_of
 from aidc_mcp.tearstools.descriptions import FILES_REF_DESC, NAME_DESC
 
 if TYPE_CHECKING:
@@ -144,3 +146,28 @@ class RepoBranches(AidcTool):
         """The branches of the session's repository: current, each local branch with its
         newest commit, date, subject and upstream, and the remote branches. Read-only."""
         return await rps.in_repo(name, "repo_branches", lambda d: repo.branches(name, d))
+
+
+class RepoAdd(AidcTool):
+    local_name = "repo_add"
+
+    async def call(
+        self, ctx: CallContext | None,
+        repo: Annotated[str, Field(description=(
+            "The GitHub repository: owner/name, or https://github.com/owner/name."))],
+    ) -> dict[str, Any]:
+        """Add a GitHub repository to the user's disk, so session_create can start in it.
+
+        The user's git container clones it to /home/<user>/<name>. Only repositories the user
+        listed for this server; a person adds any other. Up to three minutes and the clone's
+        own time. Streams progress. Safe to repeat: an added repository answers ok again.
+
+        Refused, with error_code saying why: repo_not_allowed (not listed: ask the person),
+        path_in_use (something else is at /home/<user>/<name>), encryption_required (the
+        repository needs encrypted storage), repo_unreadable (the git container's GitHub login
+        cannot read it, or it does not exist), git_container_down (the person starts it with
+        `aidc git start`). cli_failed: try again.
+
+        Returns repo (owner/name, as session_create takes it) and log.
+        """
+        return await adding.add(repo, progress=progress_of(ctx))

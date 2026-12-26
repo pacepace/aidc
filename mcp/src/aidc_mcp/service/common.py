@@ -125,9 +125,16 @@ ERROR_CODE_DESCRIPTIONS: dict[str, str] = {
                             "container could not read the session's repository"),
     "queue_full": "too many prompts already waiting; the session is wedged",
     "out_of_scope": "a scoped server refusing another session",
-    "create_not_allowed": "session_create on a scoped server",
+    "create_not_allowed": "session_create or repo_add on a scoped server",
     "invalid_argument": "a required argument is missing or invalid",
     "invoke_busy": "session_invoke(_async): a headless run is already going there",
+    "repo_not_allowed": "repo_add: the user's mcp.repo_add does not list the repo",
+    "path_in_use": "repo_add: another repo or other files are where the repo would go",
+    "encryption_required": ("repo_add: the repo needs encrypted storage and the user's is not "
+                            "shown to be, or whether it needs it could not be told"),
+    "repo_unreadable": ("repo_add: the git container could not fetch the repo (its GitHub login "
+                        "cannot read it, or there is no such repo)"),
+    "git_container_down": "repo_add: the user's git container is not running",
     "not_configured": "the aidc config lacks what the call needs (callback_url)",
     "cli_failed": "an aidc CLI call exited non-zero",
     "command_failed": "a command inside the session failed (file_get, claude, ...)",

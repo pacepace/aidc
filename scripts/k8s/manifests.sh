@@ -1058,7 +1058,9 @@ core persistentvolumes get,list,watch,patch'
 # The user's MCP server (W-M2; plan-aidc-2.0 Q-M2): its ServiceAccount drives the session
 # lifecycle in its own namespace only (create, kill, status, list, attach and send by exec,
 # logs, restart, upgrade, refresh, audit list) and the git container's request registration by
-# exec. No bare pods (sessions are StatefulSets and Deployments), no repo list, no tokens, no
+# exec. It puts a repo on the user's list of added repos only for one mcp.repo_add names (MCP-52),
+# with the ConfigMap rights it has anyway: a patch held to a resourceVersion, no update. No bare
+# pods (sessions are StatefulSets and Deployments; so is its repo folder step), no tokens, no
 # volumes, no tunnels (they end on the machine that runs them), no pages of its own: it may
 # list and delete Ingresses and delete a page's login (by name) so its aidc kill removes pages
 # the user made. Pod Security "baseline" bounds what any pod it makes may do.
@@ -2147,6 +2149,27 @@ spec:
 EOF
 }
 
+# k8s_render_repo_step <name> <run-id> <cluster-path> <mode> <node-selector-json>: the repo folder
+# pod's script, container and disk (k8s_render_repo_dir) in a Deployment, for the user's MCP server
+# (lib.sh, k8s_repo_dir_step_mcp). A Deployment starts a container that ends again, so this one
+# prints the script's result, "repo-step <run-id> exit=<n>", and waits to be deleted.
+# shellcheck disable=SC2016  # run by the pod's shell
+K8S_REPO_STEP_WRAP='id="$1" script="$2"; shift 2; rc=0
+sh -c "$script" repo-dir "$@" 2>&1 || rc=$?
+echo "repo-step $id exit=$rc"
+while :; do sleep 3600; done'
+k8s_render_repo_step() {
+    local name="$1" id="$2"
+    k8s_render_repo_dir "$name" "$3" "$4" "$5" | yq -o=json '.' \
+        | jq --arg id "$id" --arg wrap "$K8S_REPO_STEP_WRAP" '
+            (.metadata.labels.app = "repo-step") as $pod
+            | ($pod.spec | del(.restartPolicy) | .terminationGracePeriodSeconds = 0
+               | .containers[0].command |= (["sh", "-c", $wrap, "repo-step", $id, .[2]] + .[4:])) as $spec
+            | {apiVersion: "apps/v1", kind: "Deployment", metadata: $pod.metadata,
+               spec: {replicas: 1, strategy: {type: "Recreate"}, selector: {matchLabels: {app: "repo-step"}},
+                      template: {metadata: {labels: $pod.metadata.labels}, spec: $spec}}}'
+}
+
 # The aidc images a session's pods run (k8s_render_session, and its relays: net.sh), each
 # under this version's tag. k8s_images_check (lib.sh) has the node pull every one before a
 # create applies anything.
@@ -2555,6 +2578,7 @@ spec:
             - {name: AIDC_MCP_WATCHER_STATE, value: ${K8S_MCP_STATE_DIR}/watcher-state}
             - {name: AIDC_MCP_TRANSCRIPTS, value: ${K8S_MCP_STATE_DIR}/transcripts}
             - {name: AIDC_MCP_SESSION_CREATE, value: "${session_create}"}
+            - {name: AIDC_MCP_REPO_ADD, value: "${AIDC_MCP_REPO_ADD:-}"}
             - {name: AIDC_MCP_TAINT_PORT, value: "${K8S_MCP_TAINT_PORT}"}
             - {name: KUBECONFIG, value: ${K8S_MCP_KUBECONFIG}}
 ${face_env}          ports:

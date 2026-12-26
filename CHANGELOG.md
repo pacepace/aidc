@@ -12,6 +12,11 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Added
+- **An orchestrator can add a repo on a cluster, if you list it.** `mcp.repo_add` in your config names
+  repos (`owner/name`, or `owner/*`) that your MCP server's new `repo_add` tool may put on your disk.
+  Nothing is listed by default, and then the tool is not offered: you add each repo yourself with
+  `aidc repo add`, as before. `aidc mcp start` applies it.
 ### Fixed
 - **On a cluster a session can be made again right after it was ended.** Its storage takes up to a minute
   to be deleted, and `aidc create` (and `session_create`) refused until then. It now waits for that.

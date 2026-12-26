@@ -226,7 +226,7 @@ def test_every_aidc_code_is_mapped_to_a_platform_code_or_deliberately_not():
     # the meanings this table is held to: a call to fix, and the authorizer's refusals
     assert PLATFORM_CODES["invalid_argument"] == "MALFORMED_REQUEST"
     assert {c for c, p in PLATFORM_CODES.items() if p == "PERMISSION_DENIED"} == {
-        "out_of_scope", "create_not_allowed", "tainted"}
+        "out_of_scope", "create_not_allowed", "repo_not_allowed", "tainted"}
 
 
 @pytest.fixture

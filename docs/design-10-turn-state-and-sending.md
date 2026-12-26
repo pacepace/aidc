@@ -388,7 +388,12 @@ missing a code or uses one outside the set:
 | `session_unknown` | `session_end`: whether the session exists, or left work behind, could not be told; nothing was removed (S12) | retry | yes |
 | `branches_unreadable` | a repo or file tool on a session that has ended: the git container could not read its repository; the message says what to do (S12) | tell the person | no |
 | `out_of_scope` | a scoped server refusing another session (MCP-31) | tell the person, no retry | no |
-| `create_not_allowed` | `session_create` on a scoped server | tell the person, no retry | no |
+| `create_not_allowed` | `session_create` or `repo_add` on a scoped server | tell the person, no retry | no |
+| `repo_not_allowed` | `repo_add`: the user's `mcp.repo_add` does not list the repo (MCP-52) | ask the person to add it or list it | no |
+| `path_in_use` | `repo_add`: another repo or other files are at `/home/<user>/<name>` | tell the person | no |
+| `encryption_required` | `repo_add`: the repo needs encrypted storage and the user's is not shown to be, or whether it needs it could not be told | tell the person | no |
+| `repo_unreadable` | `repo_add`: the git container could not fetch the repo: its GitHub login cannot read it, or there is no such repo | tell the person | no |
+| `git_container_down` | `repo_add`: the user's git container is not running | tell the person (`aidc git start`) | no |
 | `invalid_argument` | a required argument is missing or invalid | fix the call | no |
 | `not_configured` | the aidc config lacks what the call needs (`orchestrator.callback_url`) | tell the person | no |
 | `cli_failed` | an `aidc` CLI call exited non-zero | transient: retry once | yes |

@@ -215,6 +215,13 @@ sessions wrote, runs git with no credential and reaches the login only through g
 runs with the login in a repo anyone else can write: commits cross as bundles into private
 copies. Its network reaches public addresses only. What remains, by design or not yet closed:
 
+- **Your MCP server adds only repos you listed** (`mcp.repo_add`, cluster only, MCP-52): with none
+  listed, the default, it has no tool to add one. `owner/*` lets whoever holds the server's token
+  bring any repo of that owner your GitHub login can read onto your disk, where every session of
+  yours sees it. The server itself checks the list, so, like the setting above, it limits what an
+  orchestrator can ask for, not what a compromised server can do: its rights in your namespace
+  already cover the list and your git container.
+
 - **What a session asks for is code it wrote.** A pushed branch is the session's work; gitctl
   scans commit messages, authors and the lines each commit adds for attribution (in files, by
   shape: an attribution trailer or a "Generated with" footer line, so a file may state the
@@ -222,7 +229,8 @@ copies. Its network reaches public addresses only. What remains, by design or no
 - **The git agent is not a boundary.** Its allow list and instructions are courtesies; it can run
   gitctl itself (and reach gitcred through sudo directly), so a session that talks it into acting
   gets what gitctl's rules allow, no more: only repos you added, and "added" is a list written
-  only from your machine by `aidc repo add|remove` (on Kubernetes the `git-repos` ConfigMap, on
+  only from your machine by `aidc repo add|remove`, and by your MCP server for repos you listed in
+  `mcp.repo_add` (none by default; see below) (on Kubernetes the `git-repos` ConfigMap, on
   Docker `~/.config/aidc/git-added/repos`), mounted read-only in the git container; no pod there
   holds an API token. gitrun copies no repo off that list and `has-copy`, which gitcred asks
   before every gh call on a repo, answers no for one (only `requires-encryption`, a read of the repo's

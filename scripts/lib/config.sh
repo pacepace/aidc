@@ -794,6 +794,23 @@ aidc_git_admin_merge() {
 # aidc_git_mode_ok <mode>: a git mode a user or a repo can have.
 aidc_git_mode_ok() { case "$1" in ask|own-branch|rules) ;; *) return 1 ;; esac; }
 
+# aidc_mcp_repo_add_list: the repos the user's MCP server may add by itself (mcp.repo_add, a list of
+# owner/name, or owner/* for every repo of an owner), lower-case, space-separated; nothing when none
+# is listed. Returns 1, saying why, for a bad entry: it is never read as a wider one than was meant.
+aidc_mcp_repo_add_list() {
+    local cfg out r
+    cfg=$(_aidc_global_config_file)
+    [ -n "$cfg" ] || return 0
+    out=$(aidc_yq '(.mcp.repo_add // []) | (select(type == "!!seq") // error("not a list")) | .[]' "$cfg" 2>/dev/null) \
+        || { printf 'mcp.repo_add: not a list of owner/name\n' >&2; return 1; }
+    while IFS= read -r r; do
+        [ -n "$r" ] || continue
+        [[ "$r" =~ ^[A-Za-z0-9][A-Za-z0-9-]*/([A-Za-z0-9._-]+|\*)$ ]] \
+            || { printf 'mcp.repo_add: %s is not owner/name or owner/*\n' "$r" >&2; return 1; }
+    done <<<"$out"
+    printf '%s' "$out" | tr '[:upper:]\n' '[:lower:] ' | sed 's/ *$//'
+}
+
 # aidc_git_repo_modes: the repos given a git mode of their own (git.repo_modes, a map of owner/name
 # to a mode), as "owner/name:mode", space-separated, or nothing. Returns 1, saying why, for a bad
 # entry, so a typo never leaves a repo at another mode than the one meant.

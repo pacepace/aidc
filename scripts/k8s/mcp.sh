@@ -489,6 +489,8 @@ mcp_start() {
     tok="${local_tok:-$secret_tok}"
     # The faces (TRS-19, TRS-23): a mesh face it cannot start is refused before anything changes
     mcp_load_settings
+    AIDC_MCP_REPO_ADD=$(aidc_mcp_repo_add_list) || die "cannot start with this mcp.repo_add (see above)"
+    export AIDC_MCP_REPO_ADD
     mcp_state_l3_check || die "cannot keep the state on Postgres: mcp.state_l3_url_file (see above)"
     mcp_faces_check || die "cannot serve mcp.faces: ${AIDC_MCP_FACES} (see above)"
     mcp_nats || exit 1
@@ -539,6 +541,15 @@ mcp_start() {
                 AIDC_MCP_SESSION_CREATE=true
                 export AIDC_MCP_SESSION_CREATE
                 info "mcp.session_create is not set here: the server keeps offering session_create (session_create: false in this machine's config stops it)"
+            fi
+        fi
+        if [ -z "$(_k8s_cfg '.mcp.repo_add')" ]; then
+            known=$(k8s_get "$ns" deployment "$K8S_MCP_NAME" \
+                -o 'jsonpath={.spec.template.spec.containers[0].env[?(@.name=="AIDC_MCP_REPO_ADD")].value}') \
+                || die "cannot tell which repos your MCP server may add: the cluster did not answer (${known}; nothing was changed)"
+            if [ -n "$known" ]; then
+                AIDC_MCP_REPO_ADD="$known"
+                info "mcp.repo_add is not set here: the server may still add ${known} (repo_add: [] in this machine's config stops it)"
             fi
         fi
     fi
@@ -630,6 +641,11 @@ mcp_start() {
         info "session_create: offered (mcp.session_create; sessions are made in ${ns}, in a repo already on your disk when one is named)"
     else
         info "session_create: not offered (set mcp.session_create: true to enable)"
+    fi
+    if [ -n "$AIDC_MCP_REPO_ADD" ]; then
+        info "repo_add: offered, for ${AIDC_MCP_REPO_ADD} (mcp.repo_add); every other repo you add yourself (aidc repo add)"
+    else
+        info "repo_add: not offered (you add each repo yourself: aidc repo add; mcp.repo_add lists those the server may add)"
     fi
     # Never moved onto an image the cluster cannot pull: a running server would stop serving.
     k8s_images_check "$ns" "$K8S_MCP_NAME" "$sel" mcp || die "your MCP server is left as it is"

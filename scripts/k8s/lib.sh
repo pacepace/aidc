@@ -939,6 +939,7 @@ k8s_repo_state() {
 # failed or did not finish. The pod is deleted either way.
 k8s_repo_dir_step() {
     local ns="$1" path="$2" mode="$3" sel="$4" name phase="" logs
+    if [ -n "${AIDC_MCP_BACKEND:-}" ]; then k8s_repo_dir_step_mcp "$@"; return; fi
     name="repo-dir-${mode}-$(date -u +%Y%m%d%H%M%S)-$$"
     # shellcheck source=manifests.sh
     declare -F k8s_render_repo_dir >/dev/null || . "$AIDC_SCRIPTS/k8s/manifests.sh"
@@ -961,6 +962,41 @@ k8s_repo_dir_step() {
         Succeeded) printf '%s\n' "$logs" | tail -n1 ;;
         Failed) printf '[aidc] error: %s\n' "$(printf '%s' "$logs" | tail -n1)" >&2; return 1 ;;
         *) printf '[aidc] error: the folder step for %s did not finish (phase: %s)\n' "$path" "${phase:-unknown}" >&2; return 1 ;;
+    esac
+}
+
+# k8s_repo_dir_step_mcp <the same arguments>: the same step from the user's MCP server, which may
+# make Deployments and no bare pod (K8S_MCP_RULES): the same script in the same container, in a
+# one-replica Deployment that then waits to be deleted, its result on a line of its own
+# (manifests.sh, k8s_render_repo_step). One name, so one an interrupted run left goes first.
+k8s_repo_dir_step_mcp() {
+    local ns="$1" path="$2" mode="$3" sel="$4" name=repo-step id logs="" rc="" said
+    id="${mode}-$(date -u +%Y%m%d%H%M%S)-$$"
+    # shellcheck source=manifests.sh
+    declare -F k8s_render_repo_step >/dev/null || . "$AIDC_SCRIPTS/k8s/manifests.sh"
+    k8s_kubectl -n "$ns" delete deployment "$name" --ignore-not-found --cascade=foreground --wait=true >/dev/null 2>&1 || true
+    # shellcheck disable=SC2064  # $ns and $name are this call's, fixed now
+    trap "k8s_kubectl -n '$ns' delete deployment '$name' --ignore-not-found --wait=false >/dev/null 2>&1 || true; exit 130" INT TERM HUP
+    if ! k8s_render_repo_step "$name" "$id" "$path" "$mode" "$sel" | k8s_kubectl apply -f - >/dev/null; then
+        trap - INT TERM HUP
+        printf '[aidc] error: could not start the folder step for %s\n' "$path" >&2
+        return 1
+    fi
+    for _ in $(seq "${AIDC_K8S_REPO_STEP_TRIES:-90}"); do
+        # No log yet, or no answer: not finished yet.
+        logs=$(k8s_kubectl -n "$ns" logs "deployment/${name}" 2>/dev/null || true)
+        rc=$(printf '%s\n' "$logs" | sed -n "s/^repo-step ${id} exit=\([0-9][0-9]*\)\$/\1/p" | tail -n1)
+        [ -z "$rc" ] || break
+        sleep 2
+    done
+    trap - INT TERM HUP
+    k8s_kubectl -n "$ns" delete deployment "$name" --ignore-not-found --wait=false >/dev/null 2>&1 \
+        || printf '[aidc] WARNING: the folder step could not be removed: kubectl -n %s delete deployment %s\n' "$ns" "$name" >&2
+    said=$(printf '%s\n' "$logs" | grep -v '^repo-step ' | tail -n1 || true)
+    case "$rc" in
+        0) printf '%s\n' "$said" ;;
+        "") printf '[aidc] error: the folder step for %s did not finish\n' "$path" >&2; return 1 ;;
+        *) printf '[aidc] error: %s\n' "$said" >&2; return 1 ;;
     esac
 }
 
@@ -1053,7 +1089,7 @@ k8s_images_check() {
 
 # The list of repos the user added: the ConfigMap git-repos in the user's namespace, key repos,
 # one lower-case owner/name a line, written here only (aidc repo add|remove and git setup, with
-# the user's kubectl). The git pod mounts it read-only at K8S_GIT_REPOS_FILE's folder; gitctl's
+# the user's kubectl; and aidc repo add run by the user's MCP server, for a repo mcp.repo_add lists). The git pod mounts it read-only at K8S_GIT_REPOS_FILE's folder; gitctl's
 # gitrun copies, and gitcred acts on, only a repo on it. No pod in the namespace holds an API
 # token (automountServiceAccountToken: false), so neither the git agent nor a session can
 # change it.
@@ -1079,12 +1115,18 @@ k8s_git_repos_read() {
 
 # k8s_git_repos_write <namespace> <list>: the ConfigMap with <list>: created when there is none
 # (K8S_GIT_REPOS_RV empty), else replaced at the resourceVersion just read, so a change made in
-# between is refused (a conflict), never overwritten.
+# between is refused (a conflict), never overwritten. The user's MCP server, which may patch and
+# not replace (K8S_MCP_RULES), patches it: one that names a resourceVersion is held to it too.
 k8s_git_repos_write() {
     local verb=create
     [ -z "$K8S_GIT_REPOS_RV" ] || verb=replace
     # shellcheck source=manifests.sh
     declare -F k8s_render_git_repos >/dev/null || . "$AIDC_SCRIPTS/k8s/manifests.sh"
+    if [ -n "${AIDC_MCP_BACKEND:-}" ] && [ -n "$K8S_GIT_REPOS_RV" ]; then
+        k8s_kubectl -n "$1" patch configmap "$K8S_GIT_REPOS_CM" --type merge \
+            -p "$(k8s_render_git_repos "$1" "$2" "$K8S_GIT_REPOS_RV")" >/dev/null
+        return
+    fi
     k8s_render_git_repos "$1" "$2" "$K8S_GIT_REPOS_RV" | k8s_kubectl "$verb" -f - >/dev/null
 }
 

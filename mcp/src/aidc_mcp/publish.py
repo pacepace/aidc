@@ -9,7 +9,7 @@ with the code, as `mcp/published-tools.json`, and an orchestrator keeps a copy t
 its rows against. A test holds the file equal to what this code produces, so it cannot
 go stale. Regenerate it with `uv run python scripts/publish_tools.py`.
 
-Built with session_create on, so the list holds every tool a server can offer. The
+Built with session_create and repo_add on, so the list holds every tool a server can offer. The
 schemas are 3tears' self-contained form of 1.x's (TRS-11).
 """
 
@@ -27,7 +27,7 @@ def published_tools() -> list[dict[str, Any]]:
     no session watched)."""
     from aidc_mcp import faces, server
 
-    face = server.Face(include_create=True)
+    face = server.Face(include_create=True, include_repo_add=True)
     mesh = {t.local_name: None if t.local_name in faces.NOT_ON_THE_MESH else t.mcp_name()
             for t in face.tools}
     return sorted(({"name": t.name, "mesh_name": mesh[t.name], "description": t.description,

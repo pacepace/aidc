@@ -72,6 +72,8 @@ BROKER_USAGE_FRESH_S="${BROKER_USAGE_FRESH_S:-1800}"
 BROKER_CLAUDE_WINDOW_S="${BROKER_CLAUDE_WINDOW_S:-240}"
 # A rate limit with no reset time is taken to last this long.
 BROKER_LIMIT_S="${BROKER_LIMIT_S:-3600}"
+# How long before a login ends the sessions and the list start to say so (three days).
+BROKER_LOGIN_WARN_S="${BROKER_LOGIN_WARN_S:-259200}"
 
 ACCOUNTS="${BROKER_HOME}/accounts"
 STATE="${BROKER_HOME}/state.json"
@@ -240,6 +242,18 @@ expires_s() {
     printf '%s' $((ms / 1000))
 }
 
+# login_ends_s <account>: when the login itself ends, epoch seconds (0 when Claude Code did not say).
+# A renewal does not move it: only logging in again does.
+login_ends_s() {
+    local ms
+    ms=$(jq -r '.claudeAiOauth.refreshTokenExpiresAt // 0 | floor' "$(account_creds "$1")" 2>/dev/null) || ms=0
+    case "$ms" in ''|*[!0-9]*) ms=0 ;; esac
+    printf '%s' $((ms / 1000))
+}
+
+# day_hhmm <epoch-s>: a day and time, UTC, for people.
+day_hhmm() { date -u -d "@${1}" '+%b %-d %H:%M UTC' 2>/dev/null || printf '%s' "$1"; }
+
 # access_only <account>: the account's credentials with the refresh token left out, on stdout.
 access_only() {
     jq -c '{claudeAiOauth: (.claudeAiOauth | del(.refreshToken))}
@@ -287,6 +301,13 @@ renew() {
             log "${name}: its access token is renewed already (it expires at $(hhmm "$exp"))"
         fi
         return 0
+    fi
+    # A login past its end cannot be renewed, and its last try said so: only a new login helps.
+    local ends
+    ends=$(login_ends_s "$name")
+    if [ "$ends" -gt 0 ] && [ "$ends" -le "$now" ] && [ "$exp" -le "$now" ] \
+        && [ -n "$(state_json | jq -r --arg n "$name" '.accounts[$n].renew_error // ""')" ]; then
+        return 1
     fi
     next=$(state_json | jq -r --arg n "$name" '.accounts[$n].renew_next_s // 0')
     case "$next" in ''|*[!0-9]*) next=0 ;; esac
@@ -475,6 +496,33 @@ hard_limit_until() {
 # spent <account>: 0 when it cannot be used now (spent_reason), 1 when it can.
 spent() { [ -n "$(spent_reason "$1")" ]; }
 
+# ended_logins: the accounts whose login ended, in the order, on one line; "" when none did.
+ended_logins() {
+    local n out=""
+    while IFS= read -r n; do
+        [ -n "$n" ] && [ "$(spent_reason "$n")" = login_ended ] && out="${out}${out:+ }${n}"
+    done < <(cycle)
+    printf '%s' "$out"
+}
+
+# login_notice [<account>]: what to say of the logins (that account's only, when given): one that
+# ended, else the one that ends first within BROKER_LOGIN_WARN_S; "" when neither.
+login_notice() {
+    local n ends now first="" first_ends=0
+    now=$(now_s)
+    while IFS= read -r n; do
+        [ -n "$n" ] || continue
+        if [ "$(spent_reason "$n")" = login_ended ]; then
+            printf "%s's login ended: aidc claude account add %s" "$n" "$n"
+            return 0
+        fi
+        ends=$(login_ends_s "$n")
+        [ "$ends" -gt 0 ] && [ "$ends" -le $((now + BROKER_LOGIN_WARN_S)) ] || continue
+        [ -n "$first" ] && [ "$ends" -ge "$first_ends" ] || { first="$n" first_ends="$ends"; }
+    done < <(if [ -n "${1:-}" ]; then printf '%s\n' "$1"; else cycle; fi)
+    [ -z "$first" ] || printf "%s's login ends %s: aidc claude account add %s" "$first" "$(day_hhmm "$first_ends")" "$first"
+}
+
 # at_limit <account>: 0 when a session on its own account must move on from it: its login ended,
 # or it is at its limit (weekly or rate limit hit, weekly usage 100% or at its stop_at); not at its switch_at.
 at_limit() { [ -n "$(spent_reason "$1" 100)" ]; }
@@ -579,8 +627,10 @@ decide() {
         local was
         was=$(state_json | jq -r '.none_usable // ""')
         state_update '.none_usable = $w | del(.waiting)' --arg w "$what" || return 1
+        local gone
+        gone=$(ended_logins)
         [ "$was" = "$what" ] \
-            || log "no account can be used ($( [ "$what" = logins_ended ] && echo "every login ended: aidc claude account add <name> again for each" || echo "every one at a limit" )): $( [ -n "$hard" ] && echo "sessions pause on" || echo "staying on" ) ${active}"
+            || log "no account can be used ($( if [ "$what" = logins_ended ]; then echo "every login ended: aidc claude account add <name> again for each"; elif [ -n "$gone" ]; then echo "login ended: ${gone}; the others at a limit"; else echo "every one at a limit"; fi )): $( [ -n "$hard" ] && echo "sessions pause on" || echo "staying on" ) ${active}"
         return 0
     fi
     # An account whose login ended serves nothing: the switch does not wait for the user.
@@ -641,7 +691,12 @@ write_session() {
     notice=""
     case "$(state_json | jq -r '.none_usable // ""')" in
         logins_ended) notice="every Claude account's login has ended: aidc claude account add <name> again for each (aidc claude account list)" ;;
-        limits) notice="every Claude account is at a limit: staying on ${active} (aidc claude account list)" ;;
+        limits)
+            notice="every Claude account is at a limit: staying on ${active} (aidc claude account list)"
+            # Not at a limit but logged out: the user can put that right.
+            local gone
+            gone=$(ended_logins)
+            [ -z "$gone" ] || notice="$(login_notice "${gone%% *}") (no other has room: staying on ${active})" ;;
     esac
     if [ -n "$own" ]; then
         # Its notice is its own account's: the shared account's state (a waiting switch, every
@@ -651,6 +706,8 @@ write_session() {
             notice="${own}: renewal failing, see aidc claude account list"
         elif at_limit "$own"; then
             notice="${own} is at its limit and no other account can be used: aidc claude account use <name> ${name}"
+        else
+            notice=$(login_notice "$own")
         fi
     elif [ -n "$notice" ]; then
         :
@@ -658,6 +715,8 @@ write_session() {
         notice="${active} at its threshold: aidc claude account use ${waiting}"
     elif [ -n "$(state_json | jq -r --arg a "$active" '.accounts[$a].renew_error // ""')" ]; then
         notice="${active}: renewal failing, see aidc claude account list"
+    else
+        notice=$(login_notice)
     fi
     # Written last: a session that goes on finds its new account's credentials already there.
     local until
@@ -818,6 +877,10 @@ do_use() {
         say "${name} is at its hard limit ($(stop_at "$name")%): nothing was changed. Use another account, or raise its stop_at in claude_accounts and run aidc claude broker start"
         return 1
     fi
+    if [ "$(spent_reason "$name")" = login_ended ]; then
+        say "${name}'s login ended: nothing was changed. Log it in again with aidc claude account add ${name}, then switch to it"
+        return 1
+    fi
     if [ -n "$session" ]; then
         valid_name "$session" && [ -d "${BROKER_ACCESS}/${session}" ] \
             || { say "no session ${session} uses the broker (a session uses it when it was made while the broker ran)"; return 1; }
@@ -866,12 +929,16 @@ do_list() {
         reason=$(spent_reason "$n")
         rows="${rows}$(printf '%s' "$st" | jq -c --arg n "$n" --arg active "$active" --arg waiting "$waiting" \
             --argjson at "$(switch_at "$n")" --argjson exp "$exp" --argjson spent "$([ -n "$reason" ] && echo true || echo false)" \
-            --arg stop "$(stop_at "$n")" --arg reason "$reason" --arg why "$(reason_text "$n" "$reason")" --argjson now "$(now_s)" '
+            --argjson ends "$(login_ends_s "$n")" --argjson warn "$BROKER_LOGIN_WARN_S" \
+            --arg stop "$(stop_at "$n")" --arg reason "$reason" --arg why "$(reason_text "$n" "$reason")" --argjson now "$(now_s)" "${JQ_EPOCH}"'
             (.accounts[$n] // {}) as $a
+            | ($a.resets_at | epoch) as $reset
             | {name: $n, active: ($n == $active), next: ($n == $waiting), switch_at: $at,
                stop_at: (if $stop == "" then null else ($stop | tonumber) end),
                expires_at: (if $exp > 0 then ($exp | todateiso8601) else null end),
-               usage: ($a.usage // null), resets_at: ($a.resets_at // null),
+               login_ends_at: (if $ends > 0 then ($ends | todateiso8601) else null end),
+               login_ends_soon: ($ends > $now and $ends <= $now + $warn),
+               usage: ($a.usage // null), usage_reset: ($a.usage != null and $reset != null and $reset <= $now), resets_at: ($a.resets_at // null),
                usage_source: (if $a.usage == null then null else ($a.usage_source // "statusline") end),
                usage_at: (if $a.usage_at_s == null then null else ($a.usage_at_s | todateiso8601) end),
                usage_age_s: (if $a.usage_at_s == null then null else ($now - $a.usage_at_s) end), spent: $spent,
@@ -891,10 +958,11 @@ do_list() {
     printf '%s' "$json" | jq -r '
         "switch: \(.switch)",
         (if (.accounts | length) == 0 then "no accounts: aidc claude account add <name>" else
-          (.accounts[] | "\(if .active then "*" elif .next then ">" else " " end) \(.name)  switch at \(.switch_at)%\(if .stop_at then "  stop at \(.stop_at)%" else "" end)  usage \(if .usage == null then "?" else "\(.usage)% (\(if .usage_source == "limit" then "a session hit its limit" else "status line" end), \(.usage_age_s | if . < 60 then "just now" elif . < 3600 then "\(. / 60 | floor)m ago" elif . < 86400 then "\(. / 3600 | floor)h ago" else "\(. / 86400 | floor)d ago" end))" end)\(if .spent then " (\(.why))" else "" end)  expires \(.expires_at // "?")\(if .renew_error then "  RENEWAL FAILING: \(.renew_error)" else "" end)")
+          (.accounts[] | "\(if .active then "*" elif .next then ">" else " " end) \(.name)  switch at \(.switch_at)%\(if .stop_at then "  stop at \(.stop_at)%" else "" end)  usage \(if .usage == null then "?" elif .usage_reset then "? (its week has reset since it was last seen)" else "\(.usage)% (\(if .usage_source == "limit" then "a session hit its limit" else "status line" end), \(.usage_age_s | if . < 60 then "just now" elif . < 3600 then "\(. / 60 | floor)m ago" elif . < 86400 then "\(. / 3600 | floor)h ago" else "\(. / 86400 | floor)d ago" end))" end)\(if .spent then " (\(.why))" else "" end)  expires \(.expires_at // "?")\(if .login_ends_soon then "  LOGIN ENDS \(.login_ends_at): aidc claude account add \(.name)" else "" end)\(if .renew_error then "  RENEWAL FAILING: \(.renew_error)" else "" end)")
          end),
         (if .none_usable == "logins_ended" then "NO ACCOUNT CAN BE USED: every login ended; aidc claude account add <name> again for each"
          elif .paused then "SESSIONS ARE PAUSED: the active account is at its hard limit; they go on when its week resets or another account has room"
+         elif .none_usable == "limits" and any(.accounts[]; .spent_reason == "login_ended") then "no account can be used: \([.accounts[] | select(.spent_reason == "login_ended") | .name] | join(", ")) must be logged in again, and the others are at a limit: staying on the active one"
          elif .none_usable == "limits" then "no account is under its limit: staying on the active one" else empty end),
         (if any(.accounts[]; .next) then "> waiting: aidc claude account use \([.accounts[] | select(.next) | .name][0])" else empty end),
         (.own | to_entries[] | "session \(.key) is on its own account: \(.value) (aidc claude account use <name> \(.key) moves it; aidc claude account use <name> moves every session)")'

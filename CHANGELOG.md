@@ -12,6 +12,11 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+
+## [2.0.0-beta.39] - 2026-12-28
+The thirty-ninth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): aidc says when a Claude
+account's login is about to end. From a 2.0 beta, `aidc update`, then `aidc rebuild` (on a cluster its
+admin's `aidc k8s build`), then `aidc upgrade broker`. Sessions need no restart.
 ### Fixed
 - **aidc tells you when a Claude account's login ends.** From three days before, every session's status line and
   `aidc claude account list` name the account and the command to run. Before, a login ended silently, and once the
@@ -2817,7 +2822,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.38...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.39...HEAD
+[2.0.0-beta.39]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.38...v2.0.0-beta.39
 [2.0.0-beta.38]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.37...v2.0.0-beta.38
 [2.0.0-beta.37]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.36...v2.0.0-beta.37
 [2.0.0-beta.36]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.35...v2.0.0-beta.36

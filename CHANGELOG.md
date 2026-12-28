@@ -18,6 +18,7 @@ Each release also has full notes on the [GitHub releases page](https://github.co
   other accounts were at their limits aidc said every account was at a limit, even one with nearly its whole week left.
 - `aidc claude account use` refuses an account whose login has ended and says how to log it in. The list no longer
   shows a usage from before the account's week reset.
+- `aidc upgrade` for another cluster user who keeps no settings there refuses before it lists the parts and asks, not after.
 - **`aidc k8s build` says when the cluster's image registry is full.** It warns before it builds from 80%, and a
   failed push names the command that makes room: `aidc images prune --backend kubernetes`. Before, it only said
   "push failed".

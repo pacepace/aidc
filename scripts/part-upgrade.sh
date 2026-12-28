@@ -62,6 +62,7 @@ parts_require
 state=$(part_state "$PART") || die "cannot tell whether ${WHAT} runs ${WHERE}: ${state}"
 [ "$state" != "NOT RUNNING" ] \
     || die "${WHAT} is not running ${WHERE}, so there is nothing to upgrade: ${ON} --backend ${BACKEND} turns it on, on this version"
+if [ "$BACKEND" = kubernetes ]; then parts_settings_ready "part:${PART}" || die "nothing was changed"; fi
 if [ "$YES" != 1 ]; then
     printf 'Move %s %s onto aidc %s:\n  - it restarts: %s\nProceed? [y/N] ' "$WHAT" "$WHERE" "$AIDC_VERSION_TAG" "$CUTS" >&2
     read -r answer || answer=""

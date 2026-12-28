@@ -14,7 +14,9 @@ session's status line and the list. A login that ended is named as that, never a
 tried once, not every minute. A usage from before the week's reset is no longer shown.
 
 **Seen on the real cluster (2026-12-28, the released broker):** logging the account in again moved both sessions to it within
-the same pass. A renewal does not move the login's end: accounts renewed that day still carried the end set at login.
+the same pass. This
+code's list and notice, run read-only against six real logins on a cluster and on Docker, gave each one's true end and the
+right command; a new login lasts 30 days. A renewal does not move the login's end: accounts renewed that day still carried the end set at login.
 
 ## Consumer note
 `aidc claude broker start` after upgrading. `account list --json` gains `login_ends_at`, `login_ends_soon` and `usage_reset`.

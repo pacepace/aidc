@@ -92,6 +92,9 @@ TODO=$(printf '%s' "$TODO" | sort)   # "part" sorts before "session"
 for on in docker kubernetes; do
     these=()
     while IFS='|' read -r kind b name _; do [ "$b" != "$on" ] || these+=("${kind}:${name}"); done <<<"$TODO"
+    if [ "$on" = kubernetes ] && [ "${#these[@]}" != 0 ]; then
+        in_backend "$on" parts_settings_ready "${these[@]}" || die "nothing was changed"
+    fi
     [ "${#these[@]}" = 0 ] || in_backend "$on" parts_images_ready "${these[@]}" \
         || die "nothing was changed: build the images first (aidc rebuild --backend ${on})"
 done

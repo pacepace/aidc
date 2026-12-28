@@ -51,6 +51,7 @@ printf 'kubectl %s\n' "$*" >> "$LOG"
 [ "${K_DOWN:-}" != 1 ] || { echo "Unable to connect to the server: timeout" >&2; exit 1; }
 case "$*" in
     *"aidc/session="*) for s in ${K_SESSIONS:-}; do case "$*" in *"aidc/session=$s,"*) echo "statefulset.apps/$s-dev" ;; esac; done ;;
+    *"get pvc disk "*) [ -z "${K_USER:-}" ] || echo persistentvolumeclaim/disk ;;   # K_USER=1: another user is there
     *"get deployment,statefulset,pod -o json"*) cat "$K_JSON" 2>/dev/null ;;
     *"get deployment "*) for d in ${K_UP:-}; do case "$*" in *"get deployment $d "*) printf '%s|1|1' "$d" ;; esac; done
         for d in ${K_ZERO:-}; do case "$*" in *"get deployment $d "*) printf '%s|0|' "$d" ;; esac; done ;;
@@ -217,6 +218,14 @@ D_RUN="" aidc upgrade --all --yes --backend docker; assert_eq "nothing behind: n
 aidc upgrade --all --help; assert_eq "--help does nothing" "0 " "$rc $(cat "$LOG")"
 aidc upgrade --all s1; assert_eq "names and --all do not mix" "1 " "$rc $ran"
 unset D_RUN
+
+echo "=== another user with no settings on the cluster: refused before it asks ==="
+K_USER=1 K_UP=aidc-mcp aidc upgrade mcp --user bob --yes; assert_eq "one part: not rolled" "1 " "$rc $ran"
+assert_has "...saying what to make first" "aidc config global edit --user bob" "$out"
+: > "$LOG"; out=$(echo y | K_USER=1 bash "$R/scripts/aidc" upgrade --all --backend kubernetes --user bob 2>&1); rc=$?
+assert_eq "--all: nothing rolled" "1 " "$rc $(grep '^RAN' "$LOG")"
+assert_has "...the same" "aidc config global edit --user bob" "$out"
+case "$out" in *"Proceed?"*|*"Onto aidc"*) fail "...before it lists or asks" ;; *) pass "...before it lists or asks" ;; esac
 
 echo "=== aidc git start and stop ==="
 for b in docker kubernetes; do

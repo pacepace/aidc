@@ -702,10 +702,15 @@ write_session() {
         # Its notice is its own account's: the shared account's state (a waiting switch, every
         # account at a limit) is not this session's.
         notice=""
-        if [ -n "$(state_json | jq -r --arg a "$own" '.accounts[$a].renew_error // ""')" ]; then
+        if [ "$(spent_reason "$own")" = login_ended ]; then
+            notice="$(login_notice "$own")"
+        elif [ -n "$(state_json | jq -r --arg a "$own" '.accounts[$a].renew_error // ""')" ]; then
             notice="${own}: renewal failing, see aidc claude account list"
         elif at_limit "$own"; then
             notice="${own} is at its limit and no other account can be used: aidc claude account use <name> ${name}"
+            local out_of
+            out_of=$(ended_logins)
+            [ -z "$out_of" ] || notice="${own} is at its limit; $(login_notice "${out_of%% *}")"
         else
             notice=$(login_notice "$own")
         fi
@@ -727,6 +732,10 @@ write_session() {
             notice="${notice}; to go on now: aidc claude account use ${waiting}"
         else
             notice="${notice}; it goes on by itself then, or when another account has room"
+            # One the user can give it now: an account that is only logged out.
+            local logged_out
+            logged_out=$(ended_logins)
+            [ -z "$logged_out" ] || notice="${notice}. $(login_notice "${logged_out%% *}")"
         fi
         jq -n -c --arg why "$notice" --argjson u "$until" '{why: $why, until_s: $u}' \
             | _write_if_changed "${dir}/.aidc-paused" "$mode" || return 1
@@ -961,7 +970,7 @@ do_list() {
           (.accounts[] | "\(if .active then "*" elif .next then ">" else " " end) \(.name)  switch at \(.switch_at)%\(if .stop_at then "  stop at \(.stop_at)%" else "" end)  usage \(if .usage == null then "?" elif .usage_reset then "? (its week has reset since it was last seen)" else "\(.usage)% (\(if .usage_source == "limit" then "a session hit its limit" else "status line" end), \(.usage_age_s | if . < 60 then "just now" elif . < 3600 then "\(. / 60 | floor)m ago" elif . < 86400 then "\(. / 3600 | floor)h ago" else "\(. / 86400 | floor)d ago" end))" end)\(if .spent then " (\(.why))" else "" end)  expires \(.expires_at // "?")\(if .login_ends_soon then "  LOGIN ENDS \(.login_ends_at): aidc claude account add \(.name)" else "" end)\(if .renew_error then "  RENEWAL FAILING: \(.renew_error)" else "" end)")
          end),
         (if .none_usable == "logins_ended" then "NO ACCOUNT CAN BE USED: every login ended; aidc claude account add <name> again for each"
-         elif .paused then "SESSIONS ARE PAUSED: the active account is at its hard limit; they go on when its week resets or another account has room"
+         elif .paused then "SESSIONS ARE PAUSED: the active account is at its hard limit; they go on when its week resets or another account has room\([.accounts[] | select(.spent_reason == "login_ended") | .name] | if length > 0 then "; log in again: \(join(", "))" else "" end)"
          elif .none_usable == "limits" and any(.accounts[]; .spent_reason == "login_ended") then "no account can be used: \([.accounts[] | select(.spent_reason == "login_ended") | .name] | join(", ")) must be logged in again, and the others are at a limit: staying on the active one"
          elif .none_usable == "limits" then "no account is under its limit: staying on the active one" else empty end),
         (if any(.accounts[]; .next) then "> waiting: aidc claude account use \([.accounts[] | select(.next) | .name][0])" else empty end),

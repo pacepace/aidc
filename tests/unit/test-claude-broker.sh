@@ -273,6 +273,26 @@ assert_eq "an unused account's login that ended is said at once, before it is ne
 broker use a s1 2>/dev/null
 assert_has "a session on its own account hears of that account's login only" "a's login ends " "$(cat "$BROKER_ACCESS/s1/.aidc-notice")"
 
+echo "== a login that ended is said to a paused session, and to one on its own account"
+fresh 62 '{"accounts":[{"name":"a","stop_at":50},{"name":"b"}]}'
+broker login a >/dev/null 2>&1; broker login b >/dev/null 2>&1
+broker session s1 2>/dev/null; broker session s2 2>/dev/null
+broker use b s2 2>/dev/null
+login_end b -60 ended
+usage s1 a 60 "$(( $(date +%s) + 86400 ))"
+C_RENEW_FAIL=1 broker pass 2>/dev/null
+assert_has "paused: it says which account to log in again" "another account has room. b's login ended: aidc claude account add b" "$(cat "$BROKER_ACCESS/s1/.aidc-notice")"
+assert_has "...and so does what its hook shows" "aidc claude account add b" "$(jq -r .why "$BROKER_ACCESS/s1/.aidc-paused")"
+assert_has "...and the list" "SESSIONS ARE PAUSED: the active account is at its hard limit; they go on when its week resets or another account has room; log in again: b" "$(broker list 2>/dev/null)"
+assert_eq "its own account's login ended: its notice says that, with the command" "b's login ended: aidc claude account add b" "$(cat "$BROKER_ACCESS/s2/.aidc-notice")"
+broker login b >/dev/null 2>&1
+assert_eq "logged in again, the paused session goes on with it" "b no" "$(cat "$BROKER_ACCESS/s1/.aidc-account") $([ -e "$BROKER_ACCESS/s1/.aidc-paused" ] && echo yes || echo no)"
+broker use b 2>/dev/null; broker use b s2 2>/dev/null
+login_end a -60 ended
+usage s2 b 100 "$(( $(date +%s) + 86400 ))"
+C_RENEW_FAIL=1 broker pass 2>/dev/null
+assert_eq "its own account at its limit, the other logged out: it says which to log in" "b is at its limit; a's login ended: aidc claude account add a" "$(cat "$BROKER_ACCESS/s2/.aidc-notice")"
+
 echo "== a failure is cleared when the token is found renewed already"
 fresh 20
 C_LOGIN_EXP_S=200 C_RENEW_FAIL=1 broker login work >/dev/null 2>&1

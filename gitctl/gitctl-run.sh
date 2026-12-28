@@ -96,6 +96,37 @@ run_fetch() {
     else g bundle create -q - --branches || die "cannot bundle ${ORIGIN_URL}"; fi
 }
 
+# only_base_merged OLD NEW HEADS: whether all that happened to a branch between the commits OLD and
+# NEW is that its base was merged into it (GitHub's "Update branch"), once or more. Each step from
+# NEW back to OLD is a merge of two parents: the branch as it was, then a commit that a branch which
+# changes only by merges (a protected name, or origin's default) has in HEADS, origin's own list. And
+# its content is exactly git's own merge of the two, so nobody resolved a conflict by hand or added
+# anything. Who made the merge does not matter: it holds nothing of theirs. Anything unread or
+# unsure is no.
+only_base_merged() {
+    local at="$2" parents tree sha ref steps=0 b bases=()
+    [ "$1" != none ] || return 1
+    while read -r sha ref; do
+        for b in $PROTECTED_BRANCHES "$ORIGIN_HEAD"; do
+            [ -n "$b" ] && [ "$ref" = "refs/heads/${b}" ] && bases+=("$sha")
+        done
+    done <<<"$3"
+    while [ "$at" != "$1" ]; do
+        steps=$((steps + 1)); [ "$steps" -le 100 ] || return 1
+        read -r -a parents < <(g rev-parse -q --verify "${at}^@" 2>/dev/null | paste -sd' ' -) || return 1
+        [ "${#parents[@]}" = 2 ] || return 1
+        b=""
+        for sha in ${bases[@]+"${bases[@]}"}; do
+            g merge-base --is-ancestor "${parents[1]}" "$sha" 2>/dev/null && { b=yes; break; }
+        done
+        [ -n "$b" ] || return 1
+        # A conflict ends it with 1, an older git without --write-tree with 129.
+        tree=$(g merge-tree --write-tree --no-messages "${parents[0]}" "${parents[1]}" 2>/dev/null) || return 1
+        [ "$tree" = "$(g rev-parse -q --verify "${at}^{tree}" 2>/dev/null)" ] || return 1
+        at="${parents[0]}"
+    done
+}
+
 # push: the one branch, from the bundle on stdin (the agent made it from the working copy), by
 # the exact commit that was checked, never forced, never deleting. The bundle is data: it is
 # saved in gitrun's store, verified (its prerequisites must already be in the private copy) and
@@ -103,7 +134,8 @@ run_fetch() {
 # from what origin says it has (ls-remote). Each commit is read whole (cat-file), on its own:
 # author, committer, any other header and the message.
 # With a third argument (none, or a commit) it pushes nothing, and says "exists <branch>", when
-# origin has the branch at any other commit than that one.
+# origin has the branch at any other commit than that one, unless only its base was merged into
+# it since (only_base_merged).
 run_push() {
     local expected=""
     if [ $# = 3 ] && [[ "$3" =~ ^(none|[0-9a-f]{40}|[0-9a-f]{64})$ ]]; then expected="$3"; set -- "$1" "$2"; fi
@@ -154,7 +186,8 @@ run_push() {
     # refusal comes before "exists", which would have the user asked about a push that cannot be.
     [ -z "$guard" ] || [ "$remote_sha" = "$local_sha" ] \
         || die "pushing to ${branch} directly is refused: ${guard} by pull request merges (gitctl pr-merge)"
-    if [ -n "$expected" ] && [ -n "$remote_sha" ] && [ "$remote_sha" != "$expected" ]; then
+    if [ -n "$expected" ] && [ -n "$remote_sha" ] && [ "$remote_sha" != "$expected" ] \
+            && ! only_base_merged "$expected" "$remote_sha" "$heads"; then
         echo "exists ${branch}"
         die "${branch} is on origin already, not as this session left it: nothing pushed"
     fi
@@ -190,7 +223,10 @@ run_push() {
     fi
     action push "$slug" "$branch" "$local_sha" ok
     # Whose branch it is follows from who created it, and what it was before (git-requests, the own-branch mode).
-    if [ -n "$remote_sha" ]; then echo "from ${remote_sha}"; else echo "created ${branch}"; fi
+    # Where only the base was merged into it since the expected commit, it was still as that push left it.
+    if [ -n "$remote_sha" ] && [ -n "$expected" ]; then echo "from ${expected}"
+    elif [ -n "$remote_sha" ]; then echo "from ${remote_sha}"
+    else echo "created ${branch}"; fi
     # The one line a caller reads back (a session's request result, which sets its upstream).
     echo "pushed ${branch} ${local_sha}"
 }

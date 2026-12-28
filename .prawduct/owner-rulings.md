@@ -746,3 +746,7 @@ Asked whether a machine of theirs or the cluster should keep the key, or their s
 
 - By default the control server adds nothing: a person adds each repo.
 - A person may list `owner/name` or `owner/*`; the server refuses any other.
+
+## 2026-12-28: a base merged into a session's branch
+
+- In `own-branch` mode a branch stays the session's when the only change someone else made on GitHub is a clean merge of its base into it. aidc checks the merge itself (its parents and its content); no account is trusted by name and there is no setting. A conflict resolved by hand, or anything added, still waits for a person. Answered on the second orchestrator's issue; for the version after beta.39.

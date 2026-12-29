@@ -530,7 +530,10 @@ branch" does (owner decision 2026-12-28). gitrun checks the merge, not who made 
 two parents, the branch first, then a commit that main, master, develop or the default branch has;
 and its content is what `git merge-tree` makes of the two. So a conflict resolved by hand, a line
 added, another commit, or a base that is any other branch still ends it. The session takes the
-merge in before it pushes: gitctl refuses a push that is no fast-forward. The record goes with the session: one made again under the same name owns nothing.
+merge in before it pushes: gitctl refuses a push that is no fast-forward. An approved push, or one in
+rules mode, keeps the branch the session's in the same way (`gitctl push --last-push`).
+
+The record of a session's branches goes with the session: one made again under the same name owns nothing.
 
 ### The git container on Docker
 

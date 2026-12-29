@@ -113,7 +113,7 @@ only_base_merged() {
     done <<<"$3"
     while [ "$at" != "$1" ]; do
         steps=$((steps + 1)); [ "$steps" -le 100 ] || return 1
-        read -r -a parents < <(g rev-parse -q --verify "${at}^@" 2>/dev/null | paste -sd' ' -) || return 1
+        read -r -a parents < <(g rev-parse "${at}^@" 2>/dev/null | paste -sd' ' -) || return 1
         [ "${#parents[@]}" = 2 ] || return 1
         b=""
         for sha in ${bases[@]+"${bases[@]}"}; do
@@ -135,10 +135,12 @@ only_base_merged() {
 # author, committer, any other header and the message.
 # With a third argument (none, or a commit) it pushes nothing, and says "exists <branch>", when
 # origin has the branch at any other commit than that one, unless only its base was merged into
-# it since (only_base_merged).
+# it since (only_base_merged). As "was:<commit>" it holds nothing back: it is only what the session
+# pushed last, for the "from" line.
 run_push() {
-    local expected=""
-    if [ $# = 3 ] && [[ "$3" =~ ^(none|[0-9a-f]{40}|[0-9a-f]{64})$ ]]; then expected="$3"; set -- "$1" "$2"; fi
+    local expected="" was=""
+    if [ $# = 3 ] && [[ "$3" =~ ^(none|[0-9a-f]{40}|[0-9a-f]{64})$ ]]; then expected="$3"; set -- "$1" "$2"
+    elif [ $# = 3 ] && [[ "$3" =~ ^was:([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then was="${3#was:}"; set -- "$1" "$2"; fi
     nargs $# 2; no_options "$@"
     local slug="$1" branch="$2" b guard="" local_sha heads remote_sha sha ref nots=() raw ids listed lease=()
     gitctl_slug_ok "$slug" || die "$GITCTL_REASON"
@@ -223,7 +225,8 @@ run_push() {
     fi
     action push "$slug" "$branch" "$local_sha" ok
     # Whose branch it is follows from who created it, and what it was before (git-requests, the own-branch mode).
-    # Where only the base was merged into it since the expected commit, it was still as that push left it.
+    # Where only the base was merged into it since the session's last push, it was still as that push left it.
+    [ -z "$was" ] || [ -z "$remote_sha" ] || ! only_base_merged "$was" "$remote_sha" "$heads" || expected="$was"
     if [ -n "$remote_sha" ] && [ -n "$expected" ]; then echo "from ${expected}"
     elif [ -n "$remote_sha" ]; then echo "from ${remote_sha}"
     else echo "created ${branch}"; fi

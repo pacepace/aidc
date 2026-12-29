@@ -15,7 +15,7 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 ### Changed
 - **A session's branch stays its own when someone merges the base into it on GitHub.** In the `own-branch` git mode,
   "Update branch" on a pull request no longer makes the session's later pushes wait for you. It must be a clean
-  merge: with a conflict resolved by hand or anything added, they still wait.
+  merge of main, master, develop or the default branch: with a conflict resolved by hand or anything added, they still wait.
 
 ## [2.0.0-beta.39] - 2026-12-28
 The thirty-ninth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): aidc says when a Claude

@@ -87,13 +87,17 @@ r update-ref refs/heads/trunk main; r symbolic-ref HEAD refs/heads/trunk; set_on
 ask one "$A" upd; assert_eq "and so is the default branch, whatever its name" "done" "$GOT"
 r symbolic-ref HEAD refs/heads/main
 merge_in upd main; take upd; more upd
-ask two "$B" upd; assert_eq "another session's push of it still waits" pending "$GOT"
+AIDC_GIT_MODE=rules ask one "$A" upd; assert_eq "in rules mode it goes, as any branch does" "done" "$GOT"
+more upd; ask one "$A" upd; assert_eq "...and is the session's own afterwards" "done" "$GOT"
+more upd; ask two "$B" upd; assert_eq "another session's push of it still waits" pending "$GOT"
 
 echo ""
 echo "=== anything else: no longer the session's ==="
 waits() { take "$2"; more "$2"; ask one "$A" "$2"; assert_eq "$1 waits" pending "$GOT"; }
 new added; set_on main b6 x; merge_in added main extra "slipped in"
 waits "a merge of the base that adds a file" added
+AIDC_GIT_MODE=rules ask one "$A" added; more added; ask one "$A" added
+assert_eq "...and after a push in rules mode it is still not the session's" pending "$GOT"
 new changed; set_on main b7 x; merge_in changed main b7 "not what the base has"
 waits "a merge that changes what the base brought" changed
 new conflict; set_on main f-conflict theirs; merge_in conflict main f-conflict "by hand"

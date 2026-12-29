@@ -57,6 +57,8 @@
 # the working copy's origin is that repo (the request watcher passes what the user approved).
 # push may also end with `--expect-remote <none|sha>`: nothing is pushed when GitHub has the
 # branch at any other commit, unless only its base was merged into it since that one;
+# or with `--last-push <sha>`, the commit the session pushed last, which holds nothing back: the
+# push then says whether the branch was still as that push left it;
 # and with `--expect-commit <sha>`: refused unless that is the branch's commit;
 # pr-merge with `--expect-head <sha>`: refused unless that is the pull request's head now, and the
 # merge is GitHub's only while it still is (--match-head-commit); with `--admin-merge yes` as

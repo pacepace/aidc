@@ -948,8 +948,8 @@ the git container, so it is no barrier against a server that has itself been tak
 - `own-branch`: a session pushes its own branches, and opens pull requests for them, at once.
   Everything else waits as in `ask`: other branches, and every merge. A branch is a session's own
   when that session's push created it on GitHub and nobody else has changed it there since. Merging
-  the base into it (GitHub's "Update branch") doesn't count as a change, whoever does it, unless
-  someone resolved a conflict by hand or added something.
+  main, master, develop or the default branch into it (GitHub's "Update branch") doesn't count as a
+  change, whoever does it, unless someone resolved a conflict by hand or added something.
 - `rules`: gitctl's rules decide at once. A session may push any branch but the protected ones,
   and merge, except in a repo in `git.admin_merge`.
 

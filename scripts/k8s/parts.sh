@@ -89,6 +89,20 @@ parts_versions() {
     done | parts_merge
 }
 
+# parts_settings_ready <part or session...>: whether the settings these parts are started with are
+# the ones that belong there (k8s_settings_ready), asked before anything is listed or confirmed.
+# Sessions and Syncthing send none.
+parts_settings_ready() {
+    local w
+    for w in "$@"; do
+        case "$w" in
+            part:git|part:mcp|part:broker)
+                k8s_settings_ready "$(k8s_user_ns "$AIDC_K8S_USER")" "aidc upgrade"
+                return ;;
+        esac
+    done
+}
+
 # parts_blind: 0 when this machine has no record of this version's builds, so that one built again
 # elsewhere shows as current.
 parts_blind() { [ -z "$(k8s_image_digest "aidc/dev-base:${AIDC_VERSION_TAG}")" ]; }

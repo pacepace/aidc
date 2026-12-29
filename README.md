@@ -520,6 +520,8 @@ Two things to know. An account can end slightly over its limit, because the requ
 
 Sessions made before 2.0.0-beta.38 change accounts but do not pause: run `aidc upgrade --all` once.
 
+**A login ends after a while, and only you can renew it.** Three days before, every session's status line and `aidc claude account list` say which one and when. Run `aidc claude account add <name>` again (with `--backend kubernetes` for a cluster's). An account whose login ended is skipped until you do; if the others are at their limits, sessions move to it as soon as you log in.
+
 **Switch by hand:**
 
 ```bash

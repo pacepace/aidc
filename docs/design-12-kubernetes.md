@@ -1356,7 +1356,13 @@ account spent after its week reset, 2026-12-04). An account whose access token
 expired while its renewal keeps failing is spent too (its login ended), and the switch from it
 never waits (main, 2026-11-26). With every account spent it stays, and every session's status
 line says so: that every account's login ended (`aidc claude account add <name>` again for
-each) or that every one is at a limit. `aidc claude account list` gives each spent account's
+each) or that every one is at a limit. With some logins ended and the rest at a limit it names the
+account to log in again, never a limit (2026-12-28: an account at 3% whose login had ended was
+reported as "at a limit", and nobody had been told its login ended). Claude Code keeps the login's own
+end (`refreshTokenExpiresAt`), which a renewal does not move: from three days before it
+(`BROKER_LOGIN_WARN_S`), and once it has ended, sessions' status lines and the list say so, whether
+or not the account is in use. `account use` refuses an account whose login ended, and the broker
+stops trying to renew one past its end. `aidc claude account list` gives each spent account's
 reason; the broker's log (`aidc claude broker logs`) says each account's change of state once.
 An orchestrator sees it too: the session's status line leaves the account and the notice in
 its mirror folder (`claude-account.json`), which the user's MCP server gives as

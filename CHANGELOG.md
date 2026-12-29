@@ -13,6 +13,21 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.39] - 2026-12-28
+The thirty-ninth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): aidc says when a Claude
+account's login is about to end. From a 2.0 beta, `aidc update`, then `aidc rebuild` (on a cluster its
+admin's `aidc k8s build`), then `aidc upgrade broker`. Sessions need no restart.
+### Fixed
+- **aidc tells you when a Claude account's login ends.** From three days before, every session's status line and
+  `aidc claude account list` name the account and the command to run. Before, a login ended silently, and once the
+  other accounts were at their limits aidc said every account was at a limit, even one with nearly its whole week left.
+- `aidc claude account use` refuses an account whose login has ended and says how to log it in. The list no longer
+  shows a usage from before the account's week reset.
+- `aidc upgrade` for another cluster user who keeps no settings there refuses before it lists the parts and asks, not after.
+- **`aidc k8s build` says when the cluster's image registry is full.** It warns before it builds from 80%, and a
+  failed push names the command that makes room: `aidc images prune --backend kubernetes`. Before, it only said
+  "push failed".
+
 ## [2.0.0-beta.38] - 2026-12-26
 The thirty-eighth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): a hard limit per Claude
 account, and a login per person. From a 2.0 beta, `aidc update`, then `aidc rebuild` (on a cluster its
@@ -2807,7 +2822,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.38...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.39...HEAD
+[2.0.0-beta.39]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.38...v2.0.0-beta.39
 [2.0.0-beta.38]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.37...v2.0.0-beta.38
 [2.0.0-beta.37]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.36...v2.0.0-beta.37
 [2.0.0-beta.36]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.35...v2.0.0-beta.36

@@ -268,7 +268,12 @@ login_end a 172800; login_end b 86400; broker pass 2>/dev/null
 assert_has "within three days the sessions are told, the first to end named" "b's login ends " "$(cat "$BROKER_ACCESS/s1/.aidc-notice")"
 assert_has "...with the command" "aidc claude account add b" "$(cat "$BROKER_ACCESS/s1/.aidc-notice")"
 assert_eq "the list warns of both" "2" "$(broker list 2>/dev/null | grep -c 'LOGIN ENDS ')"
+login_end b -60; broker pass 2>/dev/null
+assert_eq "ended, with its last token still good: the sessions are told it ended" "b's login ended: aidc claude account add b" "$(cat "$BROKER_ACCESS/s1/.aidc-notice")"
+assert_has "...and so does the list say" ": aidc claude account add b" "$(broker list 2>/dev/null | grep '  b  .*  LOGIN ENDED ')"
+assert_eq "...and list --json" "false true" "$(broker list --json | jq -r '[.accounts[].login_ended] | join(" ")')"
 login_end b -60 ended; C_RENEW_FAIL=1 broker pass 2>/dev/null
+assert_eq "...and the list says it once when the token is gone too" "0 1" "$(broker list 2>/dev/null | grep -c 'LOGIN ENDED ') $(broker list 2>/dev/null | grep -c 'its login ended')"
 assert_eq "an unused account's login that ended is said at once, before it is needed" "b's login ended: aidc claude account add b" "$(cat "$BROKER_ACCESS/s1/.aidc-notice")"
 broker use a s1 2>/dev/null
 assert_has "a session on its own account hears of that account's login only" "a's login ends " "$(cat "$BROKER_ACCESS/s1/.aidc-notice")"

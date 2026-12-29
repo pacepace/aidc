@@ -12,6 +12,11 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+
+## [2.0.0-beta.40] - 2026-12-29
+The fortieth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): in the `own-branch` git mode a
+session's branch stays its own when the base is merged into it. From a 2.0 beta, `aidc update`, then `aidc rebuild`
+(on a cluster its admin's `aidc k8s build`), then `aidc upgrade git` and `aidc upgrade broker`. Sessions need no restart.
 ### Changed
 - **A session's branch stays its own when someone merges the base into it on GitHub.** In the `own-branch` git mode,
   "Update branch" on a pull request no longer makes the session's later pushes wait for you. It must be a clean
@@ -2829,7 +2834,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.39...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.40...HEAD
+[2.0.0-beta.40]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.39...v2.0.0-beta.40
 [2.0.0-beta.39]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.38...v2.0.0-beta.39
 [2.0.0-beta.38]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.37...v2.0.0-beta.38
 [2.0.0-beta.37]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.36...v2.0.0-beta.37

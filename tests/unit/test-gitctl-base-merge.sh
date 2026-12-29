@@ -22,6 +22,9 @@ umask 022
 assert_eq() { if [ "$2" = "$3" ]; then echo "  PASS: $1"; PASS=$((PASS + 1)); else echo "  FAIL: $1 (want '$2', got '$3')"; FAIL=$((FAIL + 1)); fi; }
 
 F="$S/forge" R="$S/forge/o/r.git" W="$S/work" REQ="$S/req"
+# shellcheck source=lib/stub-tools.sh
+. "$SCRIPT_DIR/lib/stub-tools.sh"
+stub_tools "$S/bin"
 mkdir -p "$S/bin" "$S/cred" "$S/added" "$F/o" "$REQ"; mkdir -m 0700 "$S/store"
 printf '#!/bin/sh\nexit 0\n' > "$S/bin/gh"; chmod +x "$S/bin/gh"
 AIDC_GITCTL_REAL_GIT=$(command -v git)

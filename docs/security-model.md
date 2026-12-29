@@ -252,7 +252,9 @@ copies. Its network reaches public addresses only. What remains, by design or no
 - **In `own-branch` mode a session's own branches reach GitHub, and get pull requests, with nobody
   asked** (GIT-09), so whatever runs on a push there (CI, with whatever secrets it holds) runs code
   no person has read. Merges still wait. A branch is the session's own while GitHub has it as that
-  session's push left it, or does not have it. What this does not stop: your sessions share your
+  session's push left it, or with only main, master, develop or the
+  default branch merged in since (git's own merge, nothing added),
+  or does not have it. What this does not stop: your sessions share your
   disk, so one can be the first to push a branch another made and never pushed.
 - **Branch protection is GitHub's backstop,** except in a repo the user puts in admin merge mode
   (`git.admin_merge`, owner ruling 2026-12-17). There a merge always waits for the user and runs

@@ -520,6 +520,11 @@ login_notice() {
         [ "$ends" -gt 0 ] && [ "$ends" -le $((now + BROKER_LOGIN_WARN_S)) ] || continue
         [ -n "$first" ] && [ "$ends" -ge "$first_ends" ] || { first="$n" first_ends="$ends"; }
     done < <(if [ -n "${1:-}" ]; then printf '%s\n' "$1"; else cycle; fi)
+    # Past its end it still serves until its last access token runs out: it cannot be renewed any more.
+    if [ -n "$first" ] && [ "$first_ends" -le "$now" ]; then
+        printf "%s's login ended: aidc claude account add %s" "$first" "$first"
+        return 0
+    fi
     [ -z "$first" ] || printf "%s's login ends %s: aidc claude account add %s" "$first" "$(day_hhmm "$first_ends")" "$first"
 }
 
@@ -947,6 +952,7 @@ do_list() {
                expires_at: (if $exp > 0 then ($exp | todateiso8601) else null end),
                login_ends_at: (if $ends > 0 then ($ends | todateiso8601) else null end),
                login_ends_soon: ($ends > $now and $ends <= $now + $warn),
+               login_ended: ($ends > 0 and $ends <= $now),
                usage: ($a.usage // null), usage_reset: ($a.usage != null and $reset != null and $reset <= $now), resets_at: ($a.resets_at // null),
                usage_source: (if $a.usage == null then null else ($a.usage_source // "statusline") end),
                usage_at: (if $a.usage_at_s == null then null else ($a.usage_at_s | todateiso8601) end),
@@ -967,7 +973,7 @@ do_list() {
     printf '%s' "$json" | jq -r '
         "switch: \(.switch)",
         (if (.accounts | length) == 0 then "no accounts: aidc claude account add <name>" else
-          (.accounts[] | "\(if .active then "*" elif .next then ">" else " " end) \(.name)  switch at \(.switch_at)%\(if .stop_at then "  stop at \(.stop_at)%" else "" end)  usage \(if .usage == null then "?" elif .usage_reset then "? (its week has reset since it was last seen)" else "\(.usage)% (\(if .usage_source == "limit" then "a session hit its limit" else "status line" end), \(.usage_age_s | if . < 60 then "just now" elif . < 3600 then "\(. / 60 | floor)m ago" elif . < 86400 then "\(. / 3600 | floor)h ago" else "\(. / 86400 | floor)d ago" end))" end)\(if .spent then " (\(.why))" else "" end)  expires \(.expires_at // "?")\(if .login_ends_soon then "  LOGIN ENDS \(.login_ends_at): aidc claude account add \(.name)" else "" end)\(if .renew_error then "  RENEWAL FAILING: \(.renew_error)" else "" end)")
+          (.accounts[] | "\(if .active then "*" elif .next then ">" else " " end) \(.name)  switch at \(.switch_at)%\(if .stop_at then "  stop at \(.stop_at)%" else "" end)  usage \(if .usage == null then "?" elif .usage_reset then "? (its week has reset since it was last seen)" else "\(.usage)% (\(if .usage_source == "limit" then "a session hit its limit" else "status line" end), \(.usage_age_s | if . < 60 then "just now" elif . < 3600 then "\(. / 60 | floor)m ago" elif . < 86400 then "\(. / 3600 | floor)h ago" else "\(. / 86400 | floor)d ago" end))" end)\(if .spent then " (\(.why))" else "" end)  expires \(.expires_at // "?")\(if .login_ends_soon then "  LOGIN ENDS \(.login_ends_at): aidc claude account add \(.name)" elif .login_ended and .spent_reason != "login_ended" then "  LOGIN ENDED \(.login_ends_at): aidc claude account add \(.name)" else "" end)\(if .renew_error then "  RENEWAL FAILING: \(.renew_error)" else "" end)")
          end),
         (if .none_usable == "logins_ended" then "NO ACCOUNT CAN BE USED: every login ended; aidc claude account add <name> again for each"
          elif .paused then "SESSIONS ARE PAUSED: the active account is at its hard limit; they go on when its week resets or another account has room\([.accounts[] | select(.spent_reason == "login_ended") | .name] | if length > 0 then "; log in again: \(join(", "))" else "" end)"

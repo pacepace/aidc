@@ -13,6 +13,18 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.40] - 2026-12-29
+The fortieth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): in the `own-branch` git mode a
+session's branch stays its own when the base is merged into it. From a 2.0 beta, `aidc update`, then `aidc rebuild`
+(on a cluster its admin's `aidc k8s build`), then `aidc upgrade git` and `aidc upgrade broker`. Sessions need no restart.
+### Changed
+- **A session's branch stays its own when someone merges the base into it on GitHub.** In the `own-branch` git mode,
+  "Update branch" on a pull request no longer makes the session's later pushes wait for you. It must be a clean
+  merge of main, master, develop or the default branch: with a conflict resolved by hand or anything added, they still wait.
+### Fixed
+- **`aidc claude account list` names a login that has just ended.** For up to eight hours after a login ends its last
+  token still works, and the list said nothing in that time.
+
 ## [2.0.0-beta.39] - 2026-12-28
 The thirty-ninth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): aidc says when a Claude
 account's login is about to end. From a 2.0 beta, `aidc update`, then `aidc rebuild` (on a cluster its
@@ -2822,7 +2834,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.39...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.40...HEAD
+[2.0.0-beta.40]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.39...v2.0.0-beta.40
 [2.0.0-beta.39]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.38...v2.0.0-beta.39
 [2.0.0-beta.38]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.37...v2.0.0-beta.38
 [2.0.0-beta.37]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.36...v2.0.0-beta.37

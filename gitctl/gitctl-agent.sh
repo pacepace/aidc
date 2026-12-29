@@ -505,6 +505,7 @@ agent_push() {
             || die "${branch} moved since it was approved (approved ${EXPECT_SHA:0:12}, now ${b:0:12}): nothing pushed; ask again"
     fi
     if [ -n "$EXPECT_REMOTE" ]; then as_run push "$SLUG" "$branch" "$EXPECT_REMOTE" < "$BUNDLE"
+    elif [ -n "$LAST_PUSH" ]; then as_run push "$SLUG" "$branch" "was:${LAST_PUSH}" < "$BUNDLE"
     else as_run push "$SLUG" "$branch" < "$BUNDLE"; fi
 }
 
@@ -623,7 +624,7 @@ agent_side() {
 # --expect-repo <owner/name> [--expect-commit <sha>], at the end of a verb on a working copy:
 # what the caller (the request watcher) recorded and the user approved. Taken off here, checked
 # against what the verb reads (agent_slug, agent_push); never passed on.
-EXPECT_SLUG="" EXPECT_SHA="" EXPECT_HEAD="" ADMIN_MERGE_ASKED="" EXPECT_REMOTE=""
+EXPECT_SLUG="" EXPECT_SHA="" EXPECT_HEAD="" ADMIN_MERGE_ASKED="" EXPECT_REMOTE="" LAST_PUSH=""
 expect_args() {
     ARGS=("$@")
     while [ ${#ARGS[@]} -ge 2 ]; do
@@ -643,6 +644,10 @@ expect_args() {
             # branch is not there, or still at the commit the session pushed last.
             --expect-remote) [ -z "$EXPECT_REMOTE" ] || die "--expect-remote given twice"; EXPECT_REMOTE="${ARGS[-1]}"
                 [[ "$EXPECT_REMOTE" =~ ^(none|[0-9a-f]{40}|[0-9a-f]{64})$ ]] || die "${EXPECT_REMOTE}: not none or a full commit id" ;;
+            # --last-push <sha>: the request holder's, for any other push of a branch that is the
+            # session's own: the commit it pushed last. It holds nothing back.
+            --last-push) [ -z "$LAST_PUSH" ] || die "--last-push given twice"; LAST_PUSH="${ARGS[-1]}"
+                [[ "$LAST_PUSH" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || die "${LAST_PUSH}: not a full commit id" ;;
             *) break ;;
         esac
         unset 'ARGS[-1]'; unset 'ARGS[-1]'
@@ -655,6 +660,7 @@ expect_args() {
     fi
     [ -z "$EXPECT_SHA" ] || [ "$verb" = push ] || die "only push takes --expect-commit"
     [ -z "$EXPECT_REMOTE" ] || [ "$verb" = push ] || die "only push takes --expect-remote"
+    [ -z "$LAST_PUSH" ] || [ "$verb" = push ] || die "only push takes --last-push"
     [ -z "$EXPECT_HEAD" ] || [ "$verb" = pr-merge ] || die "only pr-merge takes --expect-head"
     [ -z "$ADMIN_MERGE_ASKED" ] || [ "$verb" = pr-merge ] || die "only pr-merge takes --admin-merge"
     [ -z "$ADMIN_MERGE_ASKED" ] || [ -n "$EXPECT_HEAD" ] || die "--admin-merge needs --expect-head (the head the user approved)"

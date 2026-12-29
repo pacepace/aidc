@@ -48,7 +48,8 @@
 # reach, except a merge in a repo in admin merge mode, which waits for the user in every mode. "own-branch" runs a session's push, or push and pull request,
 # at once when the branch is the session's own, and holds everything else as ask does. A branch is
 # a session's own when that session's push created it on GitHub (approved or not) and it is still
-# at the commit the session pushed last, or when GitHub has no branch of that name: gitctl makes
+# at the commit the session pushed last (or only its base, a protected or default branch, was merged into it since, by anyone), or
+# when GitHub has no branch of that name: gitctl makes
 # sure of that as it pushes (--expect-remote), and otherwise the push waits for the user after all.
 # So a name deleted and used again by someone else, or a branch someone else pushed to, is no
 # longer the session's. What is on the disk says nothing here: every
@@ -670,8 +671,10 @@ run() {
                     result "$id" failed "$R_OUTPUT"; rmdir -- "work/${id}.lock" 2>/dev/null || true; return 1
                 fi
             fi
-            local remote=()
-            [ -z "$own" ] || remote=(--expect-remote "$(branch_sha "$Q_owner" "$Q_slug" "$Q_branch")")
+            local remote=() last
+            last=$(branch_sha "$Q_owner" "$Q_slug" "$Q_branch")
+            if [ -n "$own" ]; then remote=(--expect-remote "$last")
+            elif [ "$last" != none ]; then remote=(--last-push "$last"); fi
             out=$("$GITCTL" push "$Q_repo" "$Q_branch" "${expect[@]}" --expect-commit "$Q_sha" ${remote[@]+"${remote[@]}"} "${ASK[@]}" 2>&1 </dev/null) || rc=$?
             if [ -n "$own" ] && [ "$rc" != 0 ] && printf '%s\n' "$out" | grep -Fx -- "exists ${Q_branch}" >/dev/null; then
                 result "$id" pending "waiting for the user's approval (aidc git requests): ${Q_branch} is on GitHub already, and not as this session's own push left it"

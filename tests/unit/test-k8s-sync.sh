@@ -273,7 +273,7 @@ for bad in '~/.claude/.credentials.json' '~/.claude/scripts/line.sh' '~/.claude/
     out=$(K_RUNNING=1 run push-settings)
     assert_has "a status line naming $bad: the settings go" "exit=0" "$out"
     assert_has "...said to stay empty" "WARNING: the status line stays empty in cluster sessions" "$out"
-    assert_eq "...and only the template is copied" "1 0" "$(ls "$K_PUSHED".* | grep -vc from) $(cat "$K_PUSHED".* | grep -c sekrit)"
+    assert_eq "...and only the template is copied" "1 0" "$(set -- "$K_PUSHED".*; echo $#) $(cat "$K_PUSHED".* | grep -c sekrit)"
 done
 rm -f "$HOME/.claude/.credentials.json" "$HOME/.claude/statusline-command.sh"
 # A hook runs in a session as written: one whose script the cluster does not have fails every

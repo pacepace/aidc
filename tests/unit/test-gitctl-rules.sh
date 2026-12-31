@@ -55,7 +55,11 @@ cat > "$S/bin/gh" <<'STUB'
 d=$(dirname "$0")
 { printf '%q ' "$@"; echo; } >> "$d/calls.log"
 case "$1 $2" in
-    "pr view") case " $* " in *" --json "*) cat "$d/prview.json"; exit 0 ;; esac ;;
+    "pr view") case " $* " in
+        *mergeStateStatus*) cat "$d/prwhy.json" 2>/dev/null; exit $? ;;
+        *" --json "*) cat "$d/prview.json"; exit 0 ;; esac ;;
+    "pr merge") [ -e "$d/merge.refused" ] || exit 0
+        echo "X Pull request is not mergeable. To use administrator privileges, add the --admin flag." >&2; exit 1 ;;
     "auth status") cat "$d/authstatus.out" 2>/dev/null; exit "$(cat "$d/authstatus.rc" 2>/dev/null || echo 0)" ;;
     "auth login") exit "$(cat "$d/login.rc" 2>/dev/null || echo 0)" ;;
 esac
@@ -516,6 +520,32 @@ ctl pr-merge "$H" 5
 assert_eq "pr-merge reads the PR, then merges with a merge commit bound to the head it checked, nothing else" \
     "pr view 5 --repo o/r --json title\\,body\\,commits\\,headRefOid 
 pr merge 5 --repo o/r --merge --match-head-commit $(printf 'a%.0s' $(seq 40)) " "$CALLS"
+# gh names no rule and offers --admin; a session guessed "out of date" from that and ran CI again
+# for nothing (2026-12-31).
+why() {   # <why json> [arg]...: the last line of a merge GitHub refuses
+    printf '%s' "$1" > "$S/bin/prwhy.json"; shift
+    : > "$S/bin/merge.refused"; ctl pr-merge "$H" 5 "$@"; rm -f "$S/bin/merge.refused"
+    printf '%s\n' "$OUT" | grep -v '^$' | tail -n1
+}
+BASEWHY='"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","isDraft":false,"baseRefName":"develop"'
+GREEN='{"name":"unit","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"skip","status":"COMPLETED","conclusion":"SKIPPED"}'
+assert_eq "a merge refused for want of a review says so, and the one way past it" \
+    "pull request 5 not merged: it needs an approving review, which its author cannot give (to approve its merges without one, the user adds o/r to git.admin_merge and runs aidc git start)" \
+    "$(why "{${BASEWHY},\"reviewDecision\":\"REVIEW_REQUIRED\",\"statusCheckRollup\":[${GREEN}]}")"
+assert_eq "...checks that failed or still run are named, control characters gone, and no more than three" \
+    "pull request 5 not merged: checks not passed: a b, two, three and 1 more; checks still running: lint" \
+    "$(why "{${BASEWHY},\"reviewDecision\":\"\",\"statusCheckRollup\":[${GREEN},{\"name\":\"a\\nb\",\"conclusion\":\"FAILURE\"},{\"context\":\"two\",\"state\":\"ERROR\"},{\"name\":\"three\",\"conclusion\":\"TIMED_OUT\"},{\"name\":\"four\",\"conclusion\":\"CANCELLED\"},{\"name\":\"lint\",\"status\":\"IN_PROGRESS\",\"conclusion\":\"\"}]}")"
+assert_eq "...a branch behind its base, and changes asked for" \
+    "pull request 5 not merged: develop must be merged into it first; a review asked for changes" \
+    "$(why '{"mergeable":"MERGEABLE","mergeStateStatus":"BEHIND","isDraft":false,"baseRefName":"develop","reviewDecision":"CHANGES_REQUESTED","statusCheckRollup":[]}')"
+assert_eq "...a draft in conflict" "pull request 5 not merged: it is a draft; it conflicts with develop" \
+    "$(why '{"mergeable":"CONFLICTING","mergeStateStatus":"DIRTY","isDraft":true,"baseRefName":"develop","reviewDecision":null,"statusCheckRollup":null}')"
+assert_eq "...a rule GitHub does not name is not guessed at" "pull request 5 not merged: GitHub did not say which of its rules is unmet" \
+    "$(why "{${BASEWHY},\"reviewDecision\":null,\"statusCheckRollup\":[${GREEN}]}")"
+assert_eq "...nor is an answer that cannot be read" "pull request 5 not merged: could not read why from GitHub" "$(why 'not json')"
+AIDC_GIT_ADMIN_MERGE="o/r" why "{${BASEWHY},\"reviewDecision\":\"REVIEW_REQUIRED\",\"statusCheckRollup\":[]}" --expect-head "$(printf 'a%.0s' $(seq 40))" --admin-merge yes > "$S/why.out"
+assert_eq "...in admin merge mode it does not send the user to a setting that is on" \
+    "pull request 5 not merged: it needs an approving review, which its author cannot give" "$(cat "$S/why.out")"
 for extra in --squash "--squash=t" "--merge=0" --rebase -s; do
     ctl pr-merge "$H" 5 "$extra"; refused "pr-merge takes no '$extra'"
 done

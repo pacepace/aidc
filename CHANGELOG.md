@@ -13,6 +13,26 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.41] - 2026-12-31
+The forty-first 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): your git settings per repo are the
+same on all your machines. From a 2.0 beta, `aidc update`, then `aidc rebuild` (on a cluster its admin's `aidc k8s
+build`). With `aidc sync`: `aidc sync pair` on each machine, then once `aidc sync start`. Then `aidc upgrade git`.
+Running sessions keep working; those made from the new image get the `--admin` hint and the branch tracking.
+### Added
+- **`git.admin_merge` and `git.repo_modes` sync between your machines.** `aidc sync pair` puts them in
+  `~/.config/aidc/synced/git.yaml`, which Syncthing shares between your machines and never with the cluster. Once it is
+  there the config's own two are not read. Without `aidc sync` nothing changes.
+- `aidc git start` warns for each repo whose admin merge or own mode it takes away. Before, starting it from a machine
+  that lacked the setting dropped it without a word.
+### Changed
+- **A merge GitHub refuses says what is missing:** a review, checks by name, the base branch merged in first, or a conflict.
+  Before, a session saw only GitHub's advice to use `--admin`, which it cannot. `--admin` now names the setting to use.
+- `~/.claude/statusline-command.sh` syncs like your hooks: both ways between your machines, and to the cluster.
+### Fixed
+- **The status line shows in cluster sessions however its command is written.** `aidc sync push-settings` skipped the script
+  of a command like `bash $HOME/.claude/statusline-command.sh` and said nothing. It now warns when a script cannot get there.
+- A branch made from `origin/develop` tracks its own branch once `gh aidc push` has pushed it, so tools no longer call it diverged.
+
 ## [2.0.0-beta.40] - 2026-12-29
 The fortieth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): in the `own-branch` git mode a
 session's branch stays its own when the base is merged into it. From a 2.0 beta, `aidc update`, then `aidc rebuild`
@@ -2834,7 +2854,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.40...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.41...HEAD
+[2.0.0-beta.41]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.40...v2.0.0-beta.41
 [2.0.0-beta.40]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.39...v2.0.0-beta.40
 [2.0.0-beta.39]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.38...v2.0.0-beta.39
 [2.0.0-beta.38]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.37...v2.0.0-beta.38

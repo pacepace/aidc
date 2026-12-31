@@ -53,7 +53,7 @@ managed() { [ -f "${dir}/.aidc-account" ] && [ ! -L "${dir}/.aidc-account" ]; }
 account_now() { managed && head -n1 -- "${dir}/.aidc-account" 2>/dev/null; }
 
 # user_statusline: the user's own statusLine command from the session's settings.json, its
-# ~/.claude/ or /Users/<name>/.claude/ path (a status line from a laptop) made the shared
+# ~/.claude/, /Users/<name>/.claude/ or /home/<name>/.claude/ path (a status line from a machine) made the shared
 # Claude folder's; "" when there is none or it is this one.
 user_statusline() {
     local cmd
@@ -61,7 +61,7 @@ user_statusline() {
     case "$cmd" in ""|*aidc-claude-usage*) return 0 ;; esac
     # shellcheck disable=SC2016  # the literal $HOME a settings file may hold
     cmd=$(printf '%s' "$cmd" | sed -e "s#~/\\.claude/#${shared}/#g" -e "s#\\\$HOME/\\.claude/#${shared}/#g" \
-        -e "s#\\\${HOME}/\\.claude/#${shared}/#g" -e "s#/Users/[^/ ]*/\\.claude/#${shared}/#g")
+        -e "s#\\\${HOME}/\\.claude/#${shared}/#g" -e "s#/Users/[^/ ]*/\\.claude/#${shared}/#g" -e "s#/home/[^/ ]*/\\.claude/#${shared}/#g")
     printf '%s' "$cmd"
 }
 

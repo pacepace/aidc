@@ -249,6 +249,33 @@ assert_eq "what was sent is this machine's" "2" "$(cat "$K_PUSHED".* | grep -c -
 tmpl=$(for f in "$K_PUSHED".*; do jq -c 'select(type == "object")' "$f" 2>/dev/null; done)
 assert_eq "...the template without the hooks aidc sync setup added (this machine's paths), its own kept" \
     '{"SessionEnd":[{"hooks":[{"type":"command","command":"mine"}]}]}' "$(printf '%s' "$tmpl" | jq -c .hooks)"
+# The script Claude Code's own /statusline writes, named as it names it: this form was skipped
+# unsaid, and every cluster session's line stayed empty (2026-12-31). It is synced, not copied:
+# written into the receive-only folder too, the two would be a conflict.
+# shellcheck disable=SC2016  # the literal $HOME a settings file holds
+line() { jq -n --arg c "$1" '{model: "opus", statusLine: {type: "command", command: $c}}' > "$HOME/.claude/settings.json"; rm -f "$K_PUSHED".*; : > "$K_LOG"; }
+copied() { cat "$K_PUSHED".* | grep -c 'echo mine'; }
+printf '#!/bin/sh\necho mine\n' > "$HOME/.claude/statusline-command.sh"
+# shellcheck disable=SC2016
+line 'bash $HOME/.claude/statusline-command.sh'
+out=$(K_RUNNING=1 run push-settings)
+assert_eq "the synced status line script is said and not copied" "yes 0" "$(case "$out" in *"status line: statusline-command.sh (synced"*) echo yes ;; esac) $(copied)"
+assert_has "...one that has not arrived is named" "not in the cluster yet: ~/.claude/statusline-command.sh" \
+    "$(K_RUNNING=1 K_MISSING="statusline-command.sh" run push-settings)"
+# shellcheck disable=SC2016
+line 'sh $HOME/.claude/statusline.sh'
+out=$(K_RUNNING=1 run push-settings)
+assert_eq "another script directly under ~/.claude is copied, however its path is written" "1" "$(copied)"
+printf 'sekrit\n' > "$HOME/.claude/.credentials.json"
+# shellcheck disable=SC2088,SC2016
+for bad in '~/.claude/.credentials.json' '~/.claude/scripts/line.sh' '~/.claude/gone.sh' '~/bin/line' '~/.claude/settings.json'; do
+    line "sh $bad"
+    out=$(K_RUNNING=1 run push-settings)
+    assert_has "a status line naming $bad: the settings go" "exit=0" "$out"
+    assert_has "...said to stay empty" "WARNING: the status line stays empty in cluster sessions" "$out"
+    assert_eq "...and only the template is copied" "1 0" "$(ls "$K_PUSHED".* | grep -vc from) $(cat "$K_PUSHED".* | grep -c sekrit)"
+done
+rm -f "$HOME/.claude/.credentials.json" "$HOME/.claude/statusline-command.sh"
 # A hook runs in a session as written: one whose script the cluster does not have fails every
 # call it guards (seen 2026-12-14: a pushed PreToolUse hook stopped every Bash call).
 mkdir -p "$HOME/.claude/hooks" "$HOME/.claude/scripts" "$HOME/bin"

@@ -750,3 +750,13 @@ Asked whether a machine of theirs or the cluster should keep the key, or their s
 ## 2026-12-28: a base merged into a session's branch
 
 - In `own-branch` mode a branch stays the session's when the only change someone else made on GitHub is a clean merge of its base into it. aidc checks the merge itself (its parents and its content); no account is trusted by name and there is no setting. A conflict resolved by hand, or anything added, still waits for a person. Answered on the second orchestrator's issue; for the version after beta.39.
+
+## 2026-12-31: the git settings per repo are the same on every machine
+
+Asked for as "syncing repo settings with syncthing", and "we need it sync'd so it shows up on" both his Linux machine and a Mac. "1. yes" to five things as one release:
+
+- `git.admin_merge` and `git.repo_modes` in a small file of their own that Syncthing shares between his machines only, never the cluster. The rest of the config stays each machine's own.
+- A refused merge says which of GitHub's rules is unmet; `--admin` refused with a pointer to the setting; a pushed branch tracks its own.
+- The status line's script syncs the way hooks do: both ways between machines, to the cluster and never from it. Amends 2026-11-24 "What Syncthing syncs". `push-settings` says when a script cannot get to the cluster.
+
+Agents as GitHub Apps belong to the second orchestrator's project: "only in discussion phase right now, not even in design yet". Nothing is designed or built for it until he raises it.

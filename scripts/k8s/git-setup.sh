@@ -64,7 +64,14 @@ elif [ -n "$have" ] && hb=$(aidc_bytes "$have") && db=$(aidc_bytes "$K8S_GIT_HOM
     fi
 fi
 export K8S_GIT_HOME_SIZE
-applied=$(k8s_render_git "$sel" | k8s_kubectl apply -f -) || die "could not apply the git container"
+while IFS= read -r note; do [ -z "$note" ] || info "note: ${note}"; done < <(aidc_git_synced_notes)
+rendered=$(k8s_render_git "$sel") || die "could not make the git container's manifests"
+# What the settings in force give a repo and these would take away is said, never silent: they may
+# have been applied from another machine, whose config has it.
+in_force=$(k8s_get "$ns" configmap git-settings -o 'jsonpath={.data.settings}') || in_force=""
+while IFS= read -r note; do [ -z "$note" ] || info "WARNING: ${note}"; done \
+    < <(aidc_git_settings_lost "$in_force" "$(printf 'admin_merge=%s\nrepo_modes=%s' "$AIDC_K8S_GIT_ADMIN_MERGE" "$AIDC_K8S_GIT_REPO_MODES")")
+applied=$(printf '%s\n' "$rendered" | k8s_kubectl apply -f -) || die "could not apply the git container"
 printf '%s\n' "$applied" >&2
 # The image tag is aidc's version, so `aidc k8s build --force` replaces the image under the same
 # tag and an unchanged Deployment would keep running the old one. Setup restarts it then: the

@@ -157,6 +157,31 @@ assert_eq "each shared with the two machines and the pod" "$want $want" \
 assert_eq "the ignore lists are written before any folder is added" "yes" \
     "$([ "$(tail -1 "$H/.claude/.stignore")" = '*' ] && [ -f "$H/.claude/projects/.stignore" ] && echo yes)"
 assert_has "this machine's device ID is said" "$ME" "$out"
+want=$(printf '%s\n' "$P1" "$P2" | sort | jq -R -s -c 'split("\n") | map(select(length > 0))')
+# The cluster runs the sessions: with this folder it could put a repo in admin merge mode.
+assert_eq "the git settings: ~/.config/aidc/synced, with the two machines and never the pod" \
+    "[\"$H/.config/aidc/synced\",\"sendreceive\",$want]" "$(folder aidc-settings '[.path, .type, [.devices[].deviceID]]')"
+assert_eq "...only git.yaml leaves it" '!/git.yaml *' "$(grep -v '^//' "$H/.config/aidc/synced/.stignore" | paste -sd' ' -)"
+# An empty one made here could win over the one another machine is about to send.
+assert_eq "...and with no git settings per repo here, none is written" "no" "$([ -e "$H/.config/aidc/synced/git.yaml" ] && echo yes || echo no)"
+
+echo "== the git settings per repo, from this machine's config once"
+printf 'git:\n  mode: rules\n  admin_merge: [o/r]\n  repo_modes: {o/x: ask}\n' >> "$H/.config/aidc/config.yaml"
+jq -c --arg p "$POD" '.devices += [{deviceID: $p}]' "$SCRATCH/st/folder.aidc-settings.json" > "$SCRATCH/st/f" && mv "$SCRATCH/st/f" "$SCRATCH/st/folder.aidc-settings.json"
+out=$(pair; echo "|$?")
+assert_eq "git.yaml has the two that are per repo" '{"git":{"admin_merge":["o/r"],"repo_modes":{"o/x":"ask"}}}' \
+    "$(yq -o json -I0 '.' "$H/.config/aidc/synced/git.yaml")"
+assert_has "...said" "are read from it now" "$out"
+assert_eq "...a pod someone gave the folder to is taken off it" "$want" "$(folder aidc-settings '[.devices[].deviceID]')"
+echo '{git: {admin_merge: [a/b]}}' > "$H/.config/aidc/synced/git.yaml"
+out=$(pair)
+assert_eq "one that is there is never written over" '{git: {admin_merge: [a/b]}}' "$(cat "$H/.config/aidc/synced/git.yaml")"
+rm -f "$H/.config/aidc/synced/git.yaml"
+config "    - {name: linux, device_id: $P1, address: 10.0.0.2}"
+printf 'git:\n  admin_merge: [nope]\n' >> "$H/.config/aidc/config.yaml"
+out=$(pair; echo "|$?")
+assert_has "a bad entry is refused, not given to every machine" "git.admin_merge: nope is not owner/name" "$out"
+assert_eq "...nothing written" "no" "$([ -e "$H/.config/aidc/synced/git.yaml" ] && echo yes || echo no)"
 
 echo "== run again after sync.peers changed, with the cluster not answering"
 config "    - {name: mac, device_id: $ME, address: 10.0.0.1, port: 22001}

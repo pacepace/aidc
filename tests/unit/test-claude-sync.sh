@@ -156,7 +156,7 @@ assert_eq "the template leaves out a hook by where it is, and writes this machin
 
 echo "== two folders: conversations both ways; the Claude files a Claude loads between the machines and to the cluster"
 ig=$(aidc_sync_stignore_shared)
-for n in /CLAUDE.md /rules /skills /agents /commands /output-styles /hooks /keybindings.json; do
+for n in /CLAUDE.md /rules /skills /agents /commands /output-styles /hooks /keybindings.json /statusline-command.sh; do
     assert_has "$n is in the shared folder" "!$n" "$ig"
 done
 assert_eq "everything else of ~/.claude is not (last line)" "*" "$(printf '%s\n' "$ig" | tail -1)"
@@ -167,6 +167,19 @@ pj=$(aidc_sync_stignore_projects)
 assert_has "a Mac's alias folders are never synced (projects folder)" "/-Users-*" "$pj"
 assert_eq "...and nothing else of projects is left out" "0" "$(printf '%s\n' "$pj" | grep -c '^\*$')"
 assert_eq "the two folder ids" "aidc-claude-projects aidc-claude-shared" "$AIDC_SYNC_PROJECTS_ID $AIDC_SYNC_SHARED_ID"
+assert_eq "the settings folder lets git.yaml in and nothing else (a copy set aside stays where it is)" '!/git.yaml *' \
+    "$(aidc_sync_stignore_settings | grep -v '^//' | paste -sd' ' -)"
+# shellcheck disable=SC2016,SC2088  # the literal text a settings file holds
+while IFS='|' read -r cmd want; do
+    assert_eq "the status line script of: ${cmd}" "$want" "$(aidc_sync_statusline_file "$cmd" /home/alice/.claude)"
+done <<'CASES'
+bash $HOME/.claude/statusline-command.sh|statusline-command.sh
+~/.claude/line.sh --wide|line.sh
+bash "${HOME}/.claude/a/line.sh"; true|a/line.sh
+'/home/alice/.claude/line.sh'|line.sh
+/home/bob/.claude/line.sh|
+jq -r .model * |
+CASES
 mkdir -p "$SCRATCH/home/.claude/projects"
 aidc_sync_write_ignore "$SCRATCH/home/.claude" shared
 aidc_sync_write_ignore "$SCRATCH/home/.claude/projects" projects

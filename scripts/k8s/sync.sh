@@ -194,33 +194,48 @@ sync_push_settings() {
     printf '%s\n' "$tmpl" | k8s_kubectl -n "$ns" exec -i "deployment/${K8S_SYNC_NAME}" -c syncthing -- \
         sh -c "$SYNC_TEMPLATE_WRITE" sh "$me" || die "could not copy settings.json"
     info "settings.json: the template new cluster sessions start from (pushed from ${me#* })"
-    cmd=$(jq -r '.statusLine.command // empty' "${src}/settings.json" 2>/dev/null || true)
-    script=""
-    # shellcheck disable=SC2088  # the literal ~ a settings file holds
-    case "$cmd" in
-        "~/.claude/"*) script="${src}/${cmd#\~/.claude/}" ;;
-        "${src}/"*) script="$cmd" ;;
+    # The status line's script: a synced name arrives by sync, and any other file directly under
+    # ~/.claude is copied. What does neither leaves the sessions' line empty, so it is said.
+    cmd=$(jq -r '.statusLine.command // empty | select(type == "string")' "${src}/settings.json" 2>/dev/null || true)
+    script=$(aidc_sync_statusline_file "$cmd" "$src")
+    case " ${AIDC_SYNC_SHARED_NAMES} " in
+        *" ${script%%/*} "*)
+            files="${files}${script}"$'\n'
+            info "status line: ${script} (synced; cluster sessions run it through aidc, which reads its usage)" ;;
+        *)
+            case "$script" in
+                '')
+                    # shellcheck disable=SC2016,SC2088  # the literal text a settings file holds
+                    case "$cmd" in
+                        *'~/'*|*'$HOME/'*|*'${HOME}/'*|*"${HOME}/"*)
+                            info "WARNING: the status line stays empty in cluster sessions: its command names a file outside ~/.claude (${cmd}); keep the script as ~/.claude/statusline-command.sh, which is synced" ;;
+                    esac ;;
+                .*|*/*|settings.*|*[!A-Za-z0-9._-]*)
+                    info "WARNING: the status line stays empty in cluster sessions: ~/.claude/${script} does not go to the cluster; keep the script as ~/.claude/statusline-command.sh, which is synced" ;;
+                *)
+                    if [ -f "${src}/${script}" ]; then
+                        k8s_kubectl -n "$ns" exec -i "deployment/${K8S_SYNC_NAME}" -c syncthing -- \
+                            sh -c 'umask 022 && n="$1" && t=$(mktemp "/var/syncthing/shared/.$n.XXXXXX") && cat > "$t" && chmod 0755 "$t" && mv -f "$t" "/var/syncthing/shared/$n"' \
+                            sh "$script" < "${src}/${script}" || die "could not copy the status line script"
+                        info "status line: ${script} (cluster sessions run it through aidc, which reads its usage)"
+                    else
+                        info "WARNING: the status line stays empty in cluster sessions: there is no ~/.claude/${script} here"
+                    fi ;;
+            esac ;;
     esac
-    script="${script%% *}"
-    if [ -n "$script" ] && [ -f "$script" ]; then
-        k8s_kubectl -n "$ns" exec -i "deployment/${K8S_SYNC_NAME}" -c syncthing -- \
-            sh -c 'umask 022 && n="$1" && t=$(mktemp "/var/syncthing/shared/.$n.XXXXXX") && cat > "$t" && chmod 0755 "$t" && mv -f "$t" "/var/syncthing/shared/$n"' \
-            sh "$(basename -- "$script")" < "$script" || die "could not copy the status line script"
-        info "status line: $(basename -- "$script") (cluster sessions run it through aidc, which reads its usage)"
-    fi
-    # The scripts the template's hooks run reach the cluster by sync, not by this push: say which
+    # These scripts reach the cluster by sync, not by this push: say which
     # are not there yet.
     files=$(printf '%s' "$files" | sort -u)
     if [ -n "$files" ]; then
         # shellcheck disable=SC2086,SC2016  # one argument a path; $f is the pod's
         if ! missing=$(k8s_kubectl -n "$ns" exec "deployment/${K8S_SYNC_NAME}" -c syncthing -- \
             sh -c 'for f do test -e "/var/syncthing/shared/$f" || printf "%s\n" "$f"; done' sh $files </dev/null 2>/dev/null); then
-            info "note: could not ask the cluster whether the hooks' scripts are there yet (aidc sync status)"
+            info "note: could not ask the cluster whether these scripts are there yet (aidc sync status)"
             missing=""
         fi
         while IFS= read -r f2; do
             [ -n "$f2" ] || continue
-            info "note: a hook's script is not in the cluster yet: ~/.claude/${f2} (it arrives by sync: aidc sync status; a session started before it does fails that hook's calls)"
+            info "note: this script is not in the cluster yet: ~/.claude/${f2} (it arrives by sync: aidc sync status; until then a hook that runs it fails, or the status line is empty)"
         done <<<"$missing"
     fi
     # Last, so a session that cannot be written stops nothing above.

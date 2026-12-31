@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # This machine's own Syncthing, configured over its REST API (`aidc sync pair`): the options
 # that keep it to the LAN or VPN, the cluster's pod and the user's other machines as devices,
-# and the two folders of lib/claude-sync.sh. The API is asked on the GUI address Syncthing's
+# and the folders of lib/claude-sync.sh. The API is asked on the GUI address Syncthing's
 # own config file names, with that file's API key, the way `aidc sync status` asks the pod's.
 # Sourced by cmd-sync.sh after lib/claude-sync.sh; self-contained
 # (tests/unit/test-lib-self-contained.sh): failures are said here, on stderr.

@@ -924,7 +924,8 @@ days.
 
 **Admin merge.** The git container acts as you, so a pull request it opens is yours, and GitHub
 never counts its author's own review: where a base branch requires an approving review, nothing
-it opens can be merged. A repo listed in `git.admin_merge` (owner/name, applied by `aidc git
+it opens can be merged. When GitHub refuses a merge, the session is told what is missing: a review, a
+check, or the base branch merged in first. A repo listed in `git.admin_merge` (owner/name, applied by `aidc git
 start`) is in admin merge mode: a merge there always waits for you, in every git mode, and runs
 with GitHub's administrator override, past the branch's protection, when you approve it with
 `aidc git approve <id>`. Only that approves it: an orchestrator's answer through aidc's MCP
@@ -963,6 +964,12 @@ git:
   repo_modes:
     you/side-project: own-branch
 ```
+
+**The same on all your machines.** With `aidc sync`, `git.repo_modes` and `git.admin_merge` live in one file that
+your machines share: `~/.config/aidc/synced/git.yaml`, written like the config above. `aidc sync pair` makes it from
+the config of the first machine that has any; from then on the config's own two are not read. Edit it on any machine,
+then run `aidc git start` once. The cluster and its sessions never get the file. Without it, each machine
+applies its own config, and `aidc git start` warns when that takes a repo's setting away.
 
 Both are applied by `aidc git start`. Your mode is `git.mode` in the global config, on Docker and in a cluster alike (a cluster still reads the
 2.0 betas' `kubernetes.git_mode` when `git.mode` is not set).
@@ -1181,19 +1188,21 @@ why. On a cluster:
   Each session made after that gets the token, which has no Remote Control. Once a broker runs, new
   sessions use the broker instead.
 - **One Claude history per repo, on every machine** (`aidc sync`): a Syncthing pod in your
-  namespace keeps two folders in step with your own machines, at the LAN or VPN addresses you
+  namespace keeps folders in step with your own machines, at the LAN or VPN addresses you
   list (`sync.peers`), with no discovery and no relays: `aidc-claude-projects` (every session's
   conversations and memory, your disk's `.claude/projects` and each machine's
   `~/.claude/projects`, both ways) and `aidc-claude-shared` (`CLAUDE.md`, `rules/`, `skills/`,
-  `agents/`, `commands/`, `output-styles/`, `hooks/`, `keybindings.json`: each machine's `~/.claude`,
+  `agents/`, `commands/`, `output-styles/`, `hooks/`, `keybindings.json`, `statusline-command.sh`: each machine's `~/.claude`,
   between your machines both ways, and to the cluster, never from it; sessions read them and
   cannot change them, so nothing a session writes reaches what a Claude on your machine loads).
+  A third, `aidc-settings`, holds your git settings per repo and goes between your machines only
+  (see "The same on all your machines").
   Never synced: credentials, `.claude.json`, live state.
   On each machine, with Syncthing installed and running (aidc does not install it):
-  `aidc sync setup --hooks` writes the two ignore lists and adds aidc's hooks to your
+  `aidc sync setup --hooks` writes the ignore lists and adds aidc's hooks to your
   `~/.claude/settings.json` (`aidc sync lease-hook`, the conversation lease, so two machines
   never write one conversation at once; on a Mac `aidc sync reconcile --hook`); then
-  `aidc sync pair` configures that machine's Syncthing: the two folders, the pod and your other
+  `aidc sync pair` configures that machine's Syncthing: the folders, the pod and your other
   machines as devices, and LAN/VPN only (one TCP listener; no discovery, relays, NAT traversal,
   usage or crash reports; `--keep-options` leaves Syncthing's own options alone, for one that
   serves other folders too). It prints the machine's device ID: add it under `sync.peers`, the
@@ -1207,8 +1216,9 @@ why. On a cluster:
   A machine the cluster reaches at another address than your other machines do (another VPN
   network) gives both: `address` for the machines, `cluster_address` for the pod. The pod's verbs (`start`, `stop`, `status`, `logs`, `push-settings`) are the cluster's alone: `--backend docker` is refused, since a Docker
   session already uses this machine's own history (`share_memory`). `aidc sync push-settings` copies this machine's `settings.json` (the template new
-  cluster sessions start from, aidc's own hooks left out) and its status line script to the
-  cluster, one way. A running session keeps its own copy: each one that is not the template
+  cluster sessions start from, aidc's own hooks left out) to the
+  cluster, one way. The status line's script is synced when it is `~/.claude/statusline-command.sh` (what Claude's `/statusline`
+  writes); another file directly under `~/.claude` is copied by the push, and it says when a script cannot get there. A running session keeps its own copy: each one that is not the template
   is listed (saying whether it was changed in the session) and, when you say so, the template
   is written into them, each one's copy kept as `settings.json.aidc-before`; its Claude reads
   it at its next start (`--sessions` without asking, `--no-sessions` to only list). The
@@ -1552,6 +1562,8 @@ git:
                                       # (gitctl's rules decide); applied by `aidc git start`
   repo_modes: {}                      # a mode for one repo, before the one above: {owner/name: own-branch}
   storage_warn: 1Gi                   # `aidc git status` warns when its private copies take more
+                                      # (with aidc sync, repo_modes and admin_merge are read from
+                                      # ~/.config/aidc/synced/git.yaml, the same on all your machines)
   admin_merge: []                     # owner/name repos whose merges you approve past the base
                                       # branch's protection (see "Admin merge"); none by default
   orchestrator_approve: true          # false: only a person approves (aidc git approve), never an

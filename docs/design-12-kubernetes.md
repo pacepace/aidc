@@ -524,6 +524,11 @@ pushed to, or made again under a deleted one's name, is no longer the session's,
 push of it does not change that. A session can publish another's branch that was never pushed, and
 it is then the first one's.
 
+After a push the stand-in sets the branch to track its own on GitHub, also when it tracked another
+(one made from `origin/develop` does), as `git push -u` would. A merge GitHub refuses comes back with
+what is unmet, read from the pull request (`merge_why`, gitctl-cred.sh), because gh's words name no
+rule and offer `--admin`, which no session has. It names what GitHub reports and guesses at nothing else.
+
 One change by someone else leaves it the session's: its base merged into it, as GitHub's "Update
 branch" does (owner decision 2026-12-28). gitrun checks the merge, not who made it
 (`only_base_merged`): each step back from GitHub's commit to the session's last push is a merge of
@@ -1659,18 +1664,19 @@ conflict name.
 What to sync (ruled 2026-11-24): `projects/` (transcripts, memory), `CLAUDE.md`, `rules/`,
 `skills/`, `agents/`, `commands/`, `output-styles/` (ruled 2026-12-13), `hooks/` (ruled 2026-12-14: the
 scripts the settings template's hooks run, without which every tool call such a hook guards
-fails in a session), `keybindings.json`, and the status bar (`statusLine` and its
-script, laptop to cluster only; on the cluster aidc wraps it to read usage, and fixes its path). Never: `.credentials.json`, `.claude.json`, and live-process
+fails in a session), `keybindings.json`, and the status line's script `statusline-command.sh` (ruled
+2026-12-31, as `hooks/`; before, laptop to cluster only). The `statusLine` setting itself goes with
+`settings.json`; on the cluster aidc wraps it to read usage, and fixes its path. Never: `.credentials.json`, `.claude.json`, and live-process
 state (`sessions/`, `shell-snapshots/`, caches). `settings.json` only as a template, laptop to
 cluster, because it carries hooks that run code on the receiving machine. One machine at a time
 resumes a given conversation; aidc holds a lease so two machines do not both append.
 
 As built (chunk 19; Q-K11: the user's own machines only):
-- **Two folders, two directions** (`scripts/lib/claude-sync.sh`). `aidc-claude-projects` is the
+- **The Claude folders, two directions** (`scripts/lib/claude-sync.sh`). `aidc-claude-projects` is the
   conversations and memory (a machine's `~/.claude/projects`, the cluster disk's
   `.claude/projects`), both ways, under the lease. `aidc-claude-shared` is the Claude files a
   Claude loads, `CLAUDE.md`, `rules/`, `skills/`, `agents/`, `commands/`, `output-styles/`,
-  `hooks/` and `keybindings.json` (a machine's `~/.claude`, Send & Receive; the cluster disk's
+  `hooks/`, `keybindings.json` and `statusline-command.sh` (a machine's `~/.claude`, Send & Receive; the cluster disk's
   `.claude-shared`, Receive Only): between the user's machines both ways (ruled 2026-12-13, so
   one machine's skills and output styles reach the others), and to the cluster, never from it.
   The 2026-11-24 ruling sent `settings.json` one way because it carries hooks that run code on
@@ -1681,7 +1687,7 @@ As built (chunk 19; Q-K11: the user's own machines only):
   git agent, which mounts the disk) is a Receive Only folder's local change, never sent. Since
   2026-12-13 that rests on the cluster's side alone: a machine's folder accepts changes from its
   devices, the pod among them, so it is the pod's Receive Only setting, which aidc writes on
-  every start, that keeps the cluster from sending; see docs/security-model.md. `settings.json` and the status line go by `aidc sync push-settings`
+  every start, that keeps the cluster from sending; see docs/security-model.md. `settings.json` goes by `aidc sync push-settings`
   (laptop to cluster, not Syncthing, the machine's own aidc hooks left out): the template becomes
   a new session's `settings.json` once, and the copy's SHA-256 is kept beside it
   (`.aidc-settings-from-template`). A later push reaches a running session only when asked
@@ -1706,9 +1712,26 @@ As built (chunk 19; Q-K11: the user's own machines only):
   that cannot run stops the push, each named with why; `--skip-hooks` pushes the template
   without them, naming each (never silently: a hook may be a guard). After the push, a script
   the sync has not brought to the cluster yet is named. Words are split on blanks, so a path
-  with a blank in it is not seen. The status line script stays in `.claude-shared`, where
-  `aidc-claude-usage` runs it from (`AIDC_SHARED_CLAUDE`). What still flows from the cluster to
+  with a blank in it is not seen. The status line script is in `.claude-shared`, where
+  `aidc-claude-usage` runs it from (`AIDC_SHARED_CLAUDE`): `statusline-command.sh` by sync, another
+  file directly under `~/.claude` copied by the push. A script that can get there neither way is
+  named with a warning (seen 2026-12-31: a command written `bash $HOME/.claude/...` was skipped
+  unsaid, and every session's line was empty). A synced name is never copied too: the copy would
+  be a local change in a Receive Only folder. What still flows from the cluster to
   the machines is `projects/` (transcripts and memory); see docs/security-model.md.
+- **The git settings per repo** (GIT-10, ruled 2026-12-31): a third folder, `aidc-settings`,
+  `~/.config/aidc/synced` on each machine, holding `git.yaml` alone (`git.admin_merge` and
+  `git.repo_modes`, in the config's own shape). `aidc sync pair` shares it with the user's machines
+  and never with the pod, and takes a pod out that was put there: the cluster runs the sessions, and
+  this file decides what a session's request may do. Once it exists it is read alone, not merged
+  with the config's: merged, a repo taken off admin merge on one machine would come back from
+  another's config. Pair writes it from this machine's config when that has any such setting, and
+  otherwise writes nothing, since an empty file could win over the one about to arrive; `aidc git
+  start` says when it is not there yet, when Syncthing set a copy aside, and when the config still
+  has settings that are not read. It is never used while a command acts as another aidc user.
+- **A setting is not lost unsaid.** `aidc git start` writes the whole of the git container's settings
+  from the machine it runs on, so it compares them with those in force first and warns for each repo
+  that loses admin merge or its own mode, on both backends.
 - **The pod** (`aidc sync start`, `scripts/k8s/sync.sh`): `syncthing` in the user's namespace,
   the pinned official image, as uid 1000, read-only root, no API token, no DNS. aidc writes its
   whole `config.xml` from `sync.peers` on every start (the two folders; global discovery, local

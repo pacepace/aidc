@@ -281,6 +281,22 @@ run git setup >/dev/null
 assert_eq "git.repo_modes reaches the request holder's settings, one line, beside the user's mode" "mode=own-branch|repo_modes=o/r:own-branch Other/Repo.js:ask" \
     "$(grep -E '^(mode|repo_modes)=' "$HOMEP/.config/aidc/git-settings/settings" | paste -sd'|' -)"
 assert_has "...and aidc git status names them" "o/r own-branch Other/Repo.js ask" "$(run git status)"
+SY="$HOME/.config/aidc/synced"; mkdir -p "$SY"
+gset() { grep -E '^(admin_merge|repo_modes)=' "$HOMEP/.config/aidc/git-settings/settings" | paste -sd'|' -; }
+out=$(run git setup)
+assert_eq "paired, the synced git settings not here yet: this machine's own are used" "admin_merge=|repo_modes=o/r:own-branch Other/Repo.js:ask" "$(gset)"
+assert_has "...and it says the file may be on its way" "let Syncthing bring the file" "$out"
+printf 'git:\n  admin_merge: [o/s]\n  repo_modes: {o/r: rules}\n' > "$SY/git.yaml"; : > "$SY/git.sync-conflict-20261231-1-ABC.yaml"
+out=$(run git setup)
+assert_eq "the synced git.yaml is used, and it alone" "admin_merge=o/s|repo_modes=o/r:rules" "$(gset)"
+assert_has "...the config's are said not to be read" "are not read any more" "$out"
+assert_has "...a repo that had a mode of its own and has none now is named" "other/repo.js no longer has a git mode of its own (it was ask)" "$out"
+assert_not_has "...one that still has one is not" "o/r no longer" "$out"
+assert_has "...and a copy Syncthing set aside" "git.sync-conflict-20261231-1-ABC.yaml" "$out"
+printf 'git: {}\n' > "$SY/git.yaml"
+assert_has "a repo taken out of admin merge mode is named" "WARNING: o/s is no longer in admin merge mode" "$(run git setup)"
+assert_not_has "...once" "no longer in admin merge mode" "$(run git setup)"
+rm -rf "$HOME/.config/aidc/synced"
 printf 'git:\n  repo_modes: {o/r: sometimes}\n' > "$HOME/.config/aidc/config.yaml"
 assert_has "a mode that is none of them is refused" "git.repo_modes: o/r: 'sometimes' is not ask, own-branch or rules" "$(run git setup)"
 printf 'git:\n  repo_modes: {o/r: ask, O/R: rules}\n' > "$HOME/.config/aidc/config.yaml"

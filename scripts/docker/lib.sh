@@ -373,6 +373,9 @@ dk_git_start() {
     added=$(dk_git_added_dir)
     { mkdir -p "$added" && { [ -f "$added/repos" ] || : > "$added/repos"; }; } || die "cannot make ${added}"
     settings=$(dk_git_settings_dir)
+    while IFS= read -r p; do [ -z "$p" ] || info "note: ${p}"; done < <(aidc_git_synced_notes)
+    while IFS= read -r p; do [ -z "$p" ] || info "WARNING: ${p}"; done \
+        < <(aidc_git_settings_lost "$(cat -- "$settings/settings" 2>/dev/null)" "$(printf 'admin_merge=%s\nrepo_modes=%s' "$AIDC_DK_GIT_ADMIN_MERGE" "$AIDC_DK_GIT_REPO_MODES")")
     { mkdir -p "$settings" \
         && printf 'requests=%s\ndisk=%s\nmode=%s\nadmin_merge=%s\n' "$DK_GIT_REQUESTS" "$disk" "$AIDC_DK_GIT_MODE" "$AIDC_DK_GIT_ADMIN_MERGE" > "$settings/settings.tmp" \
         && { [ -z "$AIDC_DK_GIT_REPO_MODES" ] || printf 'repo_modes=%s\n' "$AIDC_DK_GIT_REPO_MODES" >> "$settings/settings.tmp"; } \

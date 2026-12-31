@@ -353,13 +353,16 @@ addresses it asks for and what its containers print stay on the node's own disk
 with Syncthing (docs/design-12-kubernetes.md, "One history per repo"). What holds:
 
 - The Claude files a Claude loads and that can run code or steer it, `CLAUDE.md`, `rules/`,
-  `skills/`, `agents/`, `commands/`, `output-styles/`, `hooks/`, `keybindings.json`, `settings.json` and
-  the status line, go to the cluster and never from it: a Receive Only folder in the cluster,
+  `skills/`, `agents/`, `commands/`, `output-styles/`, `hooks/`, `keybindings.json`, `statusline-command.sh` and
+  `settings.json`, go to the cluster and never from it: a Receive Only folder in the cluster,
   mounted read-only in sessions; settings by `aidc sync push-settings`. A session,
   prompt-injected or tainted, cannot write one that reaches a machine.
-- Between the user's own machines those files (not `settings.json` or the status line) go both
+- Between the user's own machines those files (not `settings.json`) go both
   ways, so a skill or an output style written on one is on the others. Each machine therefore
   trusts every other machine in `sync.peers` with what its Claude loads.
+- The git settings per repo (`~/.config/aidc/synced/git.yaml`: admin merge and the repo modes) go
+  between the user's machines only, never to the cluster, so nothing there can loosen what its
+  own requests need. Each machine trusts the others with them; they take effect only when the user runs `aidc git start`.
 - A machine's Syncthing, as `aidc sync pair` sets it, uses no discovery or relay servers and
   dials only the addresses in `sync.peers`.
 - The Syncthing pod reaches only the machines in `sync.peers`, at their private addresses, and

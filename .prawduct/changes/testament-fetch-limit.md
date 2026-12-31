@@ -10,6 +10,8 @@ closes: []
 five-minute limit sent one TERM, which git did not end on, and `timeout` then waited for it without end.
 
 **What:** the limit kills what has not ended 10 seconds after being asked (`timeout -k`), for testament's tag list, clone and build.
+The smoke test's list of the MCP tools offered by default leaves out `repo_add`, which is served only with repos in `mcp.repo_add`
+(README); it had expected it since the tool was added.
 
 ## Consumer note
 

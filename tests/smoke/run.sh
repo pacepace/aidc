@@ -1010,8 +1010,8 @@ assert "aidc-mcp answers initialize as aidc ${MCP_VERSION} (image ${MCP_IMAGE})"
 assert "aidc-mcp names an MCP session" "[ -n \"\$MCP_SID\" ]"
 assert "aidc-mcp refuses a call without its token" \
     "[ \"\$(curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \"\$MCP_URL\" -d '{}')\" = 401 ]"
-assert "tools/list offers what mcp/published-tools.json lists (session_create is opt-in)" \
-    "diff <(printf '%s' \"\$MCP_TOOLS\" | jq -S '[.result.tools[] | {name, input_schema: .inputSchema}] | sort_by(.name)') <(jq -S '[.[] | select(.name != \"session_create\") | {name, input_schema}] | sort_by(.name)' \"$AIDC_ROOT/mcp/published-tools.json\")"
+assert "tools/list offers what mcp/published-tools.json lists (session_create and repo_add are opt-in)" \
+    "diff <(printf '%s' \"\$MCP_TOOLS\" | jq -S '[.result.tools[] | {name, input_schema: .inputSchema}] | sort_by(.name)') <(jq -S '[.[] | select(.name != \"session_create\" and .name != \"repo_add\") | {name, input_schema}] | sort_by(.name)' \"$AIDC_ROOT/mcp/published-tools.json\")"
 assert "session_list, run by the aidc CLI inside aidc-mcp, lists $SESSION" \
     "printf '%s' \"\$MCP_LIST\" | jq -e --arg s '${SESSION}' '.ok and (.data.raw | test(\"(^|\\\\n)\" + \$s + \" \"))'"
 assert "session_status reports $SESSION, tainted" \

@@ -261,7 +261,7 @@ assert_eq "one line" 1 "$(printf '%s\n' "$ERR" | grep -c .)"
 echo "=== a fetch that ignores its time limit is killed ==="
 if command -v timeout >/dev/null 2>&1; then
     t0=$(date +%s)
-    AIDC_TESTAMENT_KILL_S=1 _aidc_testament_run 1 bash -c 'trap "" TERM; for i in $(seq 1 100); do sleep 0.2; done' 2>/dev/null; RC=$?
+    AIDC_TESTAMENT_KILL_S=1 _aidc_testament_run 1 bash -c "trap '' TERM; for i in {1..100}; do sleep 0.2; done" 2>/dev/null; RC=$?
     assert_eq "it ends as killed, not by itself 20 s later" "137 yes" "$RC $([ $(( $(date +%s) - t0 )) -lt 10 ] && echo yes || echo no)"
 else
     echo "  SKIP: no timeout(1) here"

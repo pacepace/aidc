@@ -72,9 +72,11 @@ aidc_testament_repo() {
 
 # _aidc_testament_run <seconds> <cmd...>: the command, ended after <seconds> where timeout(1)
 # exists (it does not on stock macOS; there git's own ssh ConnectTimeout bounds the wait).
+# One that does not end when asked is killed 10 s later: a git clone whose connection dropped spun
+# on through the first signal for an hour, and the image build with it (2026-12-31).
 _aidc_testament_run() {
     local t="$1"; shift
-    if command -v timeout >/dev/null 2>&1; then timeout "$t" "$@"; else "$@"; fi
+    if command -v timeout >/dev/null 2>&1; then timeout -k "${AIDC_TESTAMENT_KILL_S:-10}" "$t" "$@"; else "$@"; fi
 }
 
 # aidc_testament_newest_tag <repo> [stderr-file]: the newest vX.Y.Z tag (numeric order), or

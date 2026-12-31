@@ -33,6 +33,7 @@ Running sessions keep working; those made from the new image get the `--admin` h
 - **The status line shows in cluster sessions however its command is written.** `aidc sync push-settings` skipped the script
   of a command like `bash $HOME/.claude/statusline-command.sh` and said nothing. It now warns when a script cannot get there.
 - A branch made from `origin/develop` tracks its own branch once `gh aidc push` has pushed it, so tools no longer call it diverged.
+- An image build no longer hangs when the connection drops while testament is fetched: the fetch's time limit now ends it.
 
 ## [2.0.0-beta.40] - 2026-12-29
 The fortieth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): in the `own-branch` git mode a

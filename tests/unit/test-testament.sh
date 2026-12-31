@@ -258,6 +258,15 @@ assert_eq "the clone fails: no wheel" "1 " "$RC $OUT"
 assert_has "the note gives git's last stderr line" "cannot fetch v0.13.0 (fatal: Remote branch v0.13.0 not found in upstream origin); going on without it" "$ERR"
 assert_eq "one line" 1 "$(printf '%s\n' "$ERR" | grep -c .)"
 
+echo "=== a fetch that ignores its time limit is killed ==="
+if command -v timeout >/dev/null 2>&1; then
+    t0=$(date +%s)
+    AIDC_TESTAMENT_KILL_S=1 _aidc_testament_run 1 bash -c 'trap "" TERM; for i in $(seq 1 100); do sleep 0.2; done' 2>/dev/null; RC=$?
+    assert_eq "it ends as killed, not by itself 20 s later" "137 yes" "$RC $([ $(( $(date +%s) - t0 )) -lt 10 ] && echo yes || echo no)"
+else
+    echo "  SKIP: no timeout(1) here"
+fi
+
 echo
 echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ]

@@ -26,25 +26,29 @@ usage() {
 aidc sync <verb>
 
 One Claude history per repo across the cluster and your machines (Mac, Linux, WSL), synced
-by Syncthing over your LAN or VPN only, as two folders:
+by Syncthing over your LAN or VPN only, as three folders:
   aidc-claude-projects  ~/.claude/projects: conversations and memory, both ways (the lease
                         keeps two machines from writing one conversation at once)
   aidc-claude-shared    ~/.claude's CLAUDE.md, rules/, skills/, agents/, commands/,
-                        output-styles/, hooks/, keybindings.json: between your machines both ways, and
-                        to the cluster, never from it; sessions read them and cannot change them
-Never: credentials, .claude.json, live state. settings.json and the status line: push-settings.
+                        output-styles/, hooks/, keybindings.json and statusline-command.sh:
+                        between your machines both ways, and to the cluster, never from it;
+                        sessions read them and cannot change them
+  aidc-settings         ~/.config/aidc/synced: git.yaml, your git settings per repo
+                        (git.admin_merge, git.repo_modes): between your machines only
+Never: credentials, .claude.json, live state. settings.json: push-settings.
 
 On this machine:
   setup [--hooks]    Write the folders' ignore lists (~/.claude/.stignore, ~/.claude/projects/
-                     .stignore); on a Mac, alias
+                     .stignore, ~/.config/aidc/synced/.stignore); on a Mac, alias
                      the cluster's history folders (reconcile). With --hooks, also add aidc's
                      hooks to ~/.claude/settings.json: the conversation lease (two machines never
                      write one conversation at once) and, on a Mac, the alias reconciler
   pair [--keep-options]
-                     Configure this machine's own Syncthing (it must be running): the two
+                     Configure this machine's own Syncthing (it must be running): the three
                      folders, the cluster's pod and every other machine under sync.peers as
                      devices, and LAN/VPN only (one TCP listener; no discovery, relays, NAT
-                     traversal, usage or crash reports). Run it again after sync.peers changes.
+                     traversal, usage or crash reports). Once, git.yaml is made from this
+                     machine's config, unless another machine sends one. Run it again after sync.peers changes.
                      --keep-options leaves Syncthing's own options alone (for one that also
                      serves other folders through discovery or relays)
   reconcile          On a Mac: each history folder under its Linux name gets a /Users alias, and
@@ -61,16 +65,16 @@ On this machine:
                      is synced with. (Claude Code removes conversations older than its own
                      cleanupPeriodDays by itself; this is for sooner, or for one project.)
 
-In the cluster (your Syncthing pod in your namespace; the other end of both folders):
+In the cluster (your Syncthing pod in your namespace; the other end of the two Claude folders):
   start              Start it, or apply changed peers (sync.peers in your config)
   stop               Stop it (its identity and your history are kept)
   status             Running state, its device ID (pair your machines with it), each peer
-                     connected or not, each folder's state
+                     connected or not, each folder's state (aidc-settings: this machine's)
   logs [--follow]    Its log
   push-settings [--skip-hooks] [--sessions | --no-sessions] [--replace-template]
                      Copy this machine's Claude settings.json (as the template new sessions
-                     start from) and its status line script to the cluster: laptop to cluster
-                     only, never synced back. A running session keeps its own copy: each one
+                     start from) to the cluster, with a status line script directly under
+                     ~/.claude that is not synced: laptop to cluster only, never back. A running session keeps its own copy: each one
                      that is not the template is listed, with whether it was changed in the
                      session, and you are asked whether to write the template into them (each
                      one's copy kept as settings.json.aidc-before; its Claude reads it at its
@@ -113,6 +117,75 @@ do_reconcile() {
     return 0
 }
 
+# settings_folder: the folder of the git settings the user's machines share (GIT-10), with its
+# ignore list.
+settings_folder() {
+    local dir
+    dir=$(aidc_git_synced_dir)
+    (umask 077 && mkdir -p "$dir") || die "cannot make ${dir}"
+    aidc_sync_write_ignore "$dir" settings || exit 1
+}
+
+# settings_left_out <config> <git.yaml>: each repo with a setting in the config and none in the synced
+# file, which replaces it: adding it there is the user's choice.
+settings_left_out() {
+    local old new note
+    # shellcheck disable=SC2034  # read by the two readers (lib/config.sh)
+    old=$(AIDC_CONFIG_FILE="$1"; printf 'admin_merge=%s\nrepo_modes=%s' "$(aidc_git_admin_merge)" "$(aidc_git_repo_modes)") || return 0
+    new=$(printf 'admin_merge=%s\nrepo_modes=%s' "$(aidc_git_admin_merge)" "$(aidc_git_repo_modes)") || return 0
+    while IFS= read -r note; do [ -z "$note" ] || info "WARNING: ${note} (add it to $2 to keep it)"; done \
+        < <(aidc_git_settings_lost "$old" "$new")
+}
+
+# settings_status: the settings folder as this machine's Syncthing sees it; the pod never has it, so
+# the cluster's status cannot say.
+settings_status() {
+    local dir st
+    dir=$(aidc_git_synced_dir)
+    [ -d "$dir" ] || { printf '%s (this machine): not set up (aidc sync pair)\n' "$AIDC_SYNC_SETTINGS_ID"; return 0; }
+    if ! aidc_st_open 2>/dev/null; then st="unknown (this machine's Syncthing does not answer)"
+    elif ! aidc_st GET "config/folders/${AIDC_SYNC_SETTINGS_ID}" >/dev/null 2>&1; then st="not shared yet (aidc sync pair)"
+    else
+        st=$(aidc_st GET "db/status?folder=${AIDC_SYNC_SETTINGS_ID}" 2>/dev/null | jq -r '
+            "\(.state // "?")\(if ((.errors // 0) + (.pullErrors // 0)) > 0 then ", \((.errors // 0) + (.pullErrors // 0)) ERRORS" else "" end)\(if (.needFiles // 0) > 0 then ", \(.needFiles) files to fetch" else "" end)"' 2>/dev/null) || st=""
+        [ -f "${dir}/git.yaml" ] || st="${st:-unknown}, no git.yaml here"
+    fi
+    printf '%s (this machine, %s): %s\n' "$AIDC_SYNC_SETTINGS_ID" "$dir" "${st:-unknown}"
+}
+
+# settings_file <machines paired with>: git.yaml from this machine's config, once the folder is shared
+# and no other machine has sent one. Written before that, the last machine paired would replace the
+# first one's (Syncthing keeps the newer file). With no such setting here nothing is written: an empty
+# file could win the same way.
+settings_file() {
+    local dir cfg tmp i=0
+    dir=$(aidc_git_synced_dir)
+    cfg=$(_aidc_global_config_file)
+    [ -n "$cfg" ] || return 0
+    [ "$(aidc_yq '((.git.admin_merge // []) | length) + ((.git.repo_modes // {}) | length)' "$cfg" 2>/dev/null)" != 0 ] || return 0
+    if [ "$1" -gt 0 ] && [ ! -e "${dir}/git.yaml" ]; then
+        info "waiting up to ${AIDC_SYNC_SETTLE_S:-20}s for the git settings another of your machines may have"
+        while [ "$i" -lt "${AIDC_SYNC_SETTLE_S:-20}" ] && [ ! -e "${dir}/git.yaml" ]; do sleep 1; i=$((i + 1)); done
+    fi
+    # Whenever it came, before the wait or during it, what it lacks of this config is named.
+    if [ -e "${dir}/git.yaml" ] || [ -L "${dir}/git.yaml" ]; then
+        info "git.admin_merge and git.repo_modes are read from ${dir}/git.yaml, not from ${cfg}"
+        settings_left_out "$cfg" "${dir}/git.yaml"
+        return 0
+    fi
+    # Read as git start reads them, so what it would refuse is never handed to every machine.
+    aidc_git_admin_merge >/dev/null && aidc_git_repo_modes >/dev/null \
+        || die "fix that in ${cfg} first: the git settings per repo are shared with your machines from it"
+    tmp=$(mktemp "${dir}/.git.yaml.XXXXXX") || die "cannot write in ${dir}"
+    if { printf '%s\n' '# Your git settings per repo, the same on each of your machines (aidc sync). Applied by: aidc git start' \
+            && aidc_yq '{"git": {"admin_merge": (.git.admin_merge // []), "repo_modes": (.git.repo_modes // {})}}' "$cfg"; } > "$tmp" \
+        && chmod 0600 "$tmp" && mv -f -- "$tmp" "${dir}/git.yaml"; then
+        info "wrote ${dir}/git.yaml from ${cfg}: git.admin_merge and git.repo_modes are read from it now, on each of your machines (take them out of the config)"
+    else
+        rm -f -- "$tmp"; die "cannot write ${dir}/git.yaml"
+    fi
+}
+
 do_setup() {
     local hooks=0
     case "${1:-}" in --hooks) hooks=1 ;; "") ;; *) die "unknown flag: $1 (aidc sync setup [--hooks])" ;; esac
@@ -121,6 +194,7 @@ do_setup() {
     aidc_sync_write_ignore "$CLAUDE_DIR" shared || exit 1
     aidc_sync_write_ignore "${CLAUDE_DIR}/projects" projects || exit 1
     info "wrote ${CLAUDE_DIR}/.stignore and ${CLAUDE_DIR}/projects/.stignore (what is synced)"
+    settings_folder
     do_reconcile
     if [ "$hooks" = 1 ]; then
         command -v aidc >/dev/null 2>&1 || info "WARNING: no aidc on your PATH: the hooks run \`aidc sync lease-hook\` and will fail until it is"
@@ -138,17 +212,17 @@ do_setup() {
 [aidc]   1. this machine under sync.peers in your aidc config (its Syncthing device ID and its
 [aidc]      LAN/VPN address), in the same list on each of your machines
 [aidc]   2. aidc sync start    the cluster's pod, or its changed peers
-[aidc]   3. aidc sync pair     this machine's Syncthing: the two folders, the pod and your other
+[aidc]   3. aidc sync pair     this machine's Syncthing: the three folders, the pod and your other
 [aidc]      machines (it must be running; aidc does not install it)
 [aidc]   4. aidc sync status   each machine connected or not, each folder's state
 NEXT
 }
 
-# do_pair: this machine's own Syncthing configured for the two folders (lib/syncthing-local.sh).
+# do_pair: this machine's own Syncthing configured for the three folders (lib/syncthing-local.sh).
 # The ignore lists are written first, every time: the shared folder is ~/.claude itself, and
 # without its list Syncthing would offer credentials and live state to every device.
 do_pair() {
-    local keep_options=0 peers me pod keep=0 ids="" name id ip port myport=22000 self=0 n=0
+    local keep_options=0 peers me pod keep=0 ids="" machines="" name id ip port myport=22000 self=0 n=0
     case "${1:-}" in --keep-options) keep_options=1 ;; "") ;; *) die "unknown flag: $1 (aidc sync pair [--keep-options])" ;; esac
     command -v jq >/dev/null 2>&1 || die "jq is needed"
     command -v curl >/dev/null 2>&1 || die "curl is needed (Syncthing is configured over its REST API)"
@@ -159,6 +233,7 @@ do_pair() {
     mkdir -p "${CLAUDE_DIR}/projects"
     aidc_sync_write_ignore "$CLAUDE_DIR" shared || exit 1
     aidc_sync_write_ignore "${CLAUDE_DIR}/projects" projects || exit 1
+    settings_folder
     pod=$(bash "$AIDC_SCRIPTS/k8s/sync.sh" device-id 2>/dev/null) || pod=""
     while read -r name id ip port; do
         [ -n "$id" ] || continue
@@ -168,6 +243,7 @@ do_pair() {
         ids="${ids}${id}"$'\n' n=$((n + 1))
         info "device: ${name} at ${ip}:${port}"
     done <<<"$peers"
+    machines="$ids"
     if [ -n "$pod" ]; then
         aidc_st_device "$pod" "$AIDC_ST_CLUSTER_NAME" dynamic || exit 1
         ids="${ids}${pod}"$'\n'
@@ -184,7 +260,12 @@ do_pair() {
     fi
     aidc_st_folder "$AIDC_SYNC_SHARED_ID" "Claude files (aidc)" "$CLAUDE_DIR" "$ids" "$keep" || exit 1
     aidc_st_folder "$AIDC_SYNC_PROJECTS_ID" "Claude conversations (aidc)" "${CLAUDE_DIR}/projects" "$ids" "$keep" || exit 1
+    # The machines alone, and a pod someone put there goes: what a machine applies from this folder
+    # decides what a session's request may do.
+    aidc_st_folder "$AIDC_SYNC_SETTINGS_ID" "Git settings per repo (aidc)" "$(aidc_git_synced_dir)" "$machines" 0 || exit 1
     info "folders: ${AIDC_SYNC_PROJECTS_ID} (${CLAUDE_DIR}/projects) and ${AIDC_SYNC_SHARED_ID} (${CLAUDE_DIR}), Send & Receive, with ${n} machine(s)$([ -n "$pod" ] && printf ' and the cluster')"
+    info "folder: ${AIDC_SYNC_SETTINGS_ID} ($(aidc_git_synced_dir)), Send & Receive, with your machines only"
+    settings_file "$n"
     info "this machine's device ID: ${me}"
     if [ "$self" = 0 ]; then
         cat >&2 <<NEXT
@@ -266,6 +347,9 @@ case "$VERB" in
             err "aidc sync ${VERB} is for the cluster's Syncthing pod (the kubernetes backend): a Docker session already uses this machine's own Claude history (share_memory bind-mounts it), so Docker needs no sync; drop --backend docker"
             exit 2
         fi
-        exec bash "$AIDC_SCRIPTS/k8s/sync.sh" "$VERB" "$@" ;;
+        [ "$VERB" = status ] || exec bash "$AIDC_SCRIPTS/k8s/sync.sh" "$VERB" "$@"
+        rc=0; bash "$AIDC_SCRIPTS/k8s/sync.sh" status "$@" || rc=$?
+        settings_status
+        exit "$rc" ;;
     *) err "unknown 'aidc sync' verb: ${VERB} (try: aidc sync help)"; exit 2 ;;
 esac

@@ -116,9 +116,9 @@ dk_git_settings() {
     fi
     AIDC_DK_GIT_MODE="${m:-ask}"
     # shellcheck disable=SC2034  # written into the git container's settings (dk_git_start)
-    AIDC_DK_GIT_ADMIN_MERGE=$(aidc_git_admin_merge) || die "fix git.admin_merge in your config"
+    AIDC_DK_GIT_ADMIN_MERGE=$(aidc_git_admin_merge) || die "fix git.admin_merge there first"
     # shellcheck disable=SC2034  # as above
-    AIDC_DK_GIT_REPO_MODES=$(aidc_git_repo_modes) || die "fix git.repo_modes in your config"
+    AIDC_DK_GIT_REPO_MODES=$(aidc_git_repo_modes) || die "fix git.repo_modes there first"
     # shellcheck disable=SC2034  # as above, and read by git-status.sh
     AIDC_DK_GIT_ORCHESTRATOR=$(aidc_git_orchestrator) || die "fix git.orchestrator_approve in your config"
     # shellcheck disable=SC2034  # read by git-status.sh
@@ -373,6 +373,9 @@ dk_git_start() {
     added=$(dk_git_added_dir)
     { mkdir -p "$added" && { [ -f "$added/repos" ] || : > "$added/repos"; }; } || die "cannot make ${added}"
     settings=$(dk_git_settings_dir)
+    while IFS= read -r p; do [ -z "$p" ] || info "note: ${p}"; done < <(aidc_git_synced_notes)
+    while IFS= read -r p; do [ -z "$p" ] || info "WARNING: ${p}"; done \
+        < <(aidc_git_settings_lost "$(cat -- "$settings/settings" 2>/dev/null)" "$(printf 'admin_merge=%s\nrepo_modes=%s' "$AIDC_DK_GIT_ADMIN_MERGE" "$AIDC_DK_GIT_REPO_MODES")")
     { mkdir -p "$settings" \
         && printf 'requests=%s\ndisk=%s\nmode=%s\nadmin_merge=%s\n' "$DK_GIT_REQUESTS" "$disk" "$AIDC_DK_GIT_MODE" "$AIDC_DK_GIT_ADMIN_MERGE" > "$settings/settings.tmp" \
         && { [ -z "$AIDC_DK_GIT_REPO_MODES" ] || printf 'repo_modes=%s\n' "$AIDC_DK_GIT_REPO_MODES" >> "$settings/settings.tmp"; } \

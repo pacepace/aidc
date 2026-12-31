@@ -182,7 +182,9 @@ upstream() {
     [[ "$sha" =~ ^[0-9a-f]{40,64}$ ]] && [ -n "$b" ] || return 0
     git check-ref-format --branch "$b" >/dev/null 2>&1 || return 0
     git update-ref "refs/remotes/origin/${b}" "$sha" 2>/dev/null || return 0
-    if git rev-parse -q --verify "refs/heads/${b}" >/dev/null && [ -z "$(git config --get "branch.${b}.remote" 2>/dev/null)" ]; then
+    # A branch made from origin/develop tracks develop until it is pushed; left so, whatever compares
+    # it with its upstream calls it diverged.
+    if git rev-parse -q --verify "refs/heads/${b}" >/dev/null; then
         git config "branch.${b}.remote" origin && git config "branch.${b}.merge" "refs/heads/${b}"
     fi
 }
@@ -313,7 +315,8 @@ pr_merge() {
             -m|--merge) shift ;;
             -d|--delete-branch) shift ;;  # the git container tidies after every merge anyway
             -s|--squash|-r|--rebase) die "only merge commits: the git container never squashes or rebases a merge" ;;
-            --auto|--admin|--disable-auto) die "$1: not available through the git container" ;;
+            --admin) die "--admin: a session cannot merge past the base branch's rules. To approve such merges themselves, the user adds the repo to git.admin_merge and runs aidc git start; then ask again without --admin" ;;
+            --auto|--disable-auto) die "$1: not available through the git container" ;;
             -*) unsupported "gh pr merge $1" ;;
             *) [ -z "$target" ] || die "one pull request at a time"; target="$1"; shift ;;
         esac

@@ -675,6 +675,14 @@ assert_eq "end to end in rules mode: the stand-in prints the PR URL, exit 0" "0|
 assert_eq "and the branch now tracks origin's, at the pushed commit (as git push -u leaves it)" \
     "origin|$(git rev-parse feat)" \
     "$(git config branch.feat.remote)|$(git rev-parse refs/remotes/origin/feat)"
+# A branch made from origin/develop tracks develop: left so after its push, prawduct's
+# check-branch-pushed called it diverged (2026-12-31).
+git config branch.feat.merge refs/heads/develop
+( sleep 2; AIDC_GIT_MODE=rules bash "$GR" once >/dev/null 2>&1 ) &
+OUT=$(AIDC_GH_WAIT=20 bash "$GH" aidc push 2>&1)
+wait
+assert_eq "a branch that tracked another one tracks its own once pushed" "origin refs/heads/feat" \
+    "$(git config branch.feat.remote) $(git config branch.feat.merge)"
 ( sleep 2; G_FAIL=pr-create AIDC_GIT_MODE=rules bash "$GR" once >/dev/null 2>&1 ) &
 OUT=$(AIDC_GH_WAIT=20 bash "$GH" pr create --title "Add it" --body "Body." 2>&1); RC=$?
 wait
@@ -686,6 +694,7 @@ ghs pr create; assert_eq "no title and no --fill: refused (nothing prompts)" 1 "
 ghs pr create --title $'a\nb'; assert_eq "a two-line title is refused here already" 1 "$RC"
 ghs pr merge 12 --squash; assert_eq "squash merges are refused" 1 "$RC"; assert_has "..." "only merge commits" "$OUT"
 ghs pr merge 12 --rebase; assert_eq "rebase merges are refused" 1 "$RC"
+ghs pr merge 12 --merge --admin; assert_eq "--admin is refused" 1 "$RC"; assert_has "...saying what the user does instead" "the user adds the repo to git.admin_merge and runs aidc git start" "$OUT"
 ghs release list; assert_eq "other gh commands are refused, saying what works" 1 "$RC"; assert_has "..." "pr create" "$OUT"
 ghs api user -f x=y; assert_eq "gh api with a field option is refused (only --method, --input, -i and If-None-Match pass)" 1 "$RC"
 ( sleep 2; bash "$GR" once >/dev/null 2>&1 ) &

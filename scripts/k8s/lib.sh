@@ -461,8 +461,8 @@ k8s_require() {
     k8s_valid_label "$AIDC_K8S_USER" || { err "kubernetes.user '${AIDC_K8S_USER}' is not a DNS label"; bad=1; }
     [ -n "$AIDC_K8S_STORAGE_CLASS" ] || { err "kubernetes.storage_class is not set"; bad=1; }
     aidc_git_mode_ok "$AIDC_K8S_GIT_MODE" || { err "${AIDC_K8S_GIT_MODE_KEY} '${AIDC_K8S_GIT_MODE}' is not ask, own-branch or rules"; bad=1; }
-    [ "$AIDC_K8S_GIT_REPO_MODES" != "!bad" ] || { err "git.repo_modes: a map of owner/name to ask, own-branch or rules"; bad=1; }
-    [ "$AIDC_K8S_GIT_ADMIN_MERGE" != "!bad" ] || { err "git.admin_merge: a list of owner/name"; bad=1; }
+    [ "$AIDC_K8S_GIT_REPO_MODES" != "!bad" ] || { err "git.repo_modes: a map of owner/name to ask, own-branch or rules ($(aidc_git_repo_settings_file))"; bad=1; }
+    [ "$AIDC_K8S_GIT_ADMIN_MERGE" != "!bad" ] || { err "git.admin_merge: a list of owner/name ($(aidc_git_repo_settings_file))"; bad=1; }
     [ "$AIDC_K8S_GIT_ORCHESTRATOR" != "!bad" ] || { err "git.orchestrator_approve: true or false"; bad=1; }
     [ "$bad" = 0 ]
 }

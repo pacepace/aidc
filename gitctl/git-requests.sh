@@ -746,7 +746,7 @@ run() {
         case "$R_OUTPUT$out" in
             *"could not read Username for 'https://github.com'"*|*"gh auth login"*)
                 result "$id" failed "the git container is not logged in to GitHub (the user runs: aidc git login)" ;;
-            *) result "$id" failed "$(printf '%s\n' "$out" | grep -v '^$' | tail -n1 | printable 300)" ;;
+            *) result "$id" failed "$(printf '%s\n' "$out" | grep -v '^$' | tail -n1 | printable 600)" ;;
         esac
     fi
     rmdir -- "work/${id}.lock" 2>/dev/null || true

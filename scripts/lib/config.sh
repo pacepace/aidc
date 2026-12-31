@@ -777,18 +777,77 @@ aidc_bind() {
     fi
 }
 
+# aidc_git_synced_dir: the folder whose git.yaml the user's machines share (GIT-10; aidc sync setup
+# makes it, aidc sync pair gives it to their Syncthing): beside the global config. Nothing while a
+# command acts as another aidc user (AIDC_CONFIG_FILE): their settings are never this user's file.
+aidc_git_synced_dir() {
+    local cfg
+    [ -z "${AIDC_CONFIG_FILE:-}" ] || return 0
+    cfg=$(_aidc_global_config_file)
+    printf '%s/synced' "$(dirname -- "${cfg:-${HOME}/.config/aidc/config.yaml}")"
+}
+
+# aidc_git_repo_settings_file: the file git.admin_merge and git.repo_modes are read from: the synced
+# one when it is there (it alone, so a repo taken off it on one machine is off on all), else the
+# global config. Nothing when there is neither.
+aidc_git_repo_settings_file() {
+    local dir
+    dir=$(aidc_git_synced_dir)
+    if [ -n "$dir" ] && [ -f "${dir}/git.yaml" ]; then printf '%s/git.yaml' "$dir"; return 0; fi
+    _aidc_global_config_file
+}
+
+# aidc_git_synced_notes: what a person applying the per-repo git settings should know about where
+# they came from, one line each: a synced file that has not arrived, a copy Syncthing set aside, or
+# settings in the global config that the synced file has replaced.
+aidc_git_synced_notes() {
+    local dir cfg f
+    dir=$(aidc_git_synced_dir)
+    [ -n "$dir" ] && [ -d "$dir" ] || return 0
+    if [ ! -f "${dir}/git.yaml" ]; then
+        printf 'no %s/git.yaml: the repo git settings (git.admin_merge, git.repo_modes) come from this machine'"'"'s config alone; if another of your machines has them, let Syncthing bring the file, then run this again\n' "$dir"
+        return 0
+    fi
+    for f in "$dir"/git.sync-conflict-*.yaml; do
+        [ -e "$f" ] || continue
+        printf 'two machines changed the repo git settings at once: %s/git.yaml is used; compare it with %s, then delete that copy\n' "$dir" "$f"
+    done
+    cfg=$(_aidc_global_config_file)
+    [ -n "$cfg" ] && _aidc_has_yq || return 0
+    if [ "$(aidc_yq '((.git.admin_merge // []) | length) + ((.git.repo_modes // {}) | length)' "$cfg" 2>/dev/null)" != 0 ]; then
+        printf 'git.admin_merge and git.repo_modes in %s are not read any more: %s/git.yaml has them, for all your machines (take them out of the config)\n' "$cfg" "$dir"
+    fi
+}
+
+# aidc_git_settings_lost <settings in force> <settings to apply>: each repo that has an admin merge or
+# a mode of its own in the first and not in the second, one line each. Both are the request holder's
+# settings text. A machine whose config lacks a repo would otherwise take its setting away unsaid.
+aidc_git_settings_lost() {
+    local old new r
+    old=$(printf '%s\n' "$1" | sed -n 's/^admin_merge=//p' | tr '[:upper:]' '[:lower:]')
+    new=" $(printf '%s\n' "$2" | sed -n 's/^admin_merge=//p' | tr '[:upper:]' '[:lower:]') "
+    for r in $old; do
+        case "$new" in *" $r "*) ;; *) printf '%s is no longer in admin merge mode: it was, and the settings here do not list it\n' "$r" ;; esac
+    done
+    old=$(printf '%s\n' "$1" | sed -n 's/^repo_modes=//p' | tr '[:upper:]' '[:lower:]')
+    new=" $(printf '%s\n' "$2" | sed -n 's/^repo_modes=//p' | tr '[:upper:]' '[:lower:]')"
+    for r in $old; do
+        case "$new" in *" ${r%:*}:"*) ;; *) printf '%s no longer has a git mode of its own (it was %s), and the settings here do not give it one\n' "${r%:*}" "${r##*:}" ;; esac
+    done
+}
+
 # aidc_git_admin_merge: the repos the user put in admin merge mode (git.admin_merge, a list of
 # owner/name), space-separated, or nothing. A merge there always waits for the user, and runs
 # past the branch's protection when the user approves it (owner ruling 2026-12-17). Returns 1,
 # saying why, for an entry that is not owner/name, or a list yq cannot read.
 aidc_git_admin_merge() {
     local cfg out r
-    cfg=$(_aidc_global_config_file)
+    cfg=$(aidc_git_repo_settings_file)
     [ -n "$cfg" ] || return 0
     out=$(aidc_yq '(.git.admin_merge // []) | (select(type == "!!seq") // error("not a list")) | .[]' "$cfg" 2>/dev/null) \
-        || { printf 'git.admin_merge: not a list of owner/name\n' >&2; return 1; }
+        || { printf 'git.admin_merge: not a list of owner/name (in %s)\n' "$cfg" >&2; return 1; }
     for r in $out; do
-        [[ "$r" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { printf 'git.admin_merge: %s is not owner/name\n' "$r" >&2; return 1; }
+        [[ "$r" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { printf 'git.admin_merge: %s is not owner/name (in %s)\n' "$r" "$cfg" >&2; return 1; }
     done
     printf '%s' "$out" | tr '\n' ' ' | sed 's/ *$//'
 }
@@ -818,16 +877,16 @@ aidc_mcp_repo_add_list() {
 # entry, so a typo never leaves a repo at another mode than the one meant.
 aidc_git_repo_modes() {
     local cfg out r low seen=" "
-    cfg=$(_aidc_global_config_file)
+    cfg=$(aidc_git_repo_settings_file)
     [ -n "$cfg" ] || return 0
     out=$(aidc_yq '(.git.repo_modes // {}) | (select(type == "!!map") // error("not a map")) | to_entries | .[] | .key + ":" + (.value | tostring)' "$cfg" 2>/dev/null) \
-        || { printf 'git.repo_modes: not a map of owner/name to a mode\n' >&2; return 1; }
+        || { printf 'git.repo_modes: not a map of owner/name to a mode (in %s)\n' "$cfg" >&2; return 1; }
     while IFS= read -r r; do
         [ -n "$r" ] || continue
-        [[ "${r%:*}" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { printf 'git.repo_modes: %s is not owner/name\n' "${r%:*}" >&2; return 1; }
-        aidc_git_mode_ok "${r##*:}" || { printf "git.repo_modes: %s: '%s' is not ask, own-branch or rules\n" "${r%:*}" "${r##*:}" >&2; return 1; }
+        [[ "${r%:*}" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { printf 'git.repo_modes: %s is not owner/name (in %s)\n' "${r%:*}" "$cfg" >&2; return 1; }
+        aidc_git_mode_ok "${r##*:}" || { printf "git.repo_modes: %s: '%s' is not ask, own-branch or rules (in %s)\n" "${r%:*}" "${r##*:}" "$cfg" >&2; return 1; }
         low=$(printf '%s' "${r%:*}" | tr '[:upper:]' '[:lower:]')
-        case "$seen" in *" $low "*) printf 'git.repo_modes: %s is there twice\n' "${r%:*}" >&2; return 1 ;; esac
+        case "$seen" in *" $low "*) printf 'git.repo_modes: %s is there twice (in %s)\n' "${r%:*}" "$cfg" >&2; return 1 ;; esac
         seen="${seen}${low} "
     done <<<"$out"
     printf '%s' "$out" | tr '\n' ' ' | sed 's/ *$//'

@@ -109,6 +109,34 @@ apply_protection() {
     fi
 }
 
+# merge_why OWNER/NAME NUMBER <admin or ""> <gh's words>: after GitHub refused a merge, one line saying what is unmet, as
+# GitHub reports it: gh's own words name no rule and offer --admin, which no session has. Check names
+# are the repo's text: control characters go, and three of each are named. "Not passed" is all that is
+# known of a check: GitHub does not say here which are required. With nothing unmet to name (the
+# network, a head that moved), the first line of gh's own words is the answer.
+merge_why() {
+    local why
+    why=$(gh_ pr view "$2" --repo "$1" --json mergeable,mergeStateStatus,reviewDecision,isDraft,baseRefName,statusCheckRollup 2>/dev/null \
+        | jq -r --arg repo "$1" --arg admin "${3:-}" '
+            def names: map((.name // .context // "a check") | gsub("[[:cntrl:]]"; " ") | .[0:60])
+                | (.[0:3] | join(", ")) + (if length > 3 then " and \(length - 3) more" else "" end);
+            [.statusCheckRollup[]? | . + {r: ((.conclusion | select(. != null and . != "")) // .state // .status // "")}] as $c
+            | [$c[] | select(.r | IN("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"))] as $bad
+            | [$c[] | select(.r | IN("PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED"))] as $run
+            | [ (if .isDraft == true then "it is a draft" else empty end),
+                (if .mergeable == "CONFLICTING" then "it conflicts with \(.baseRefName)" else empty end),
+                (if .mergeStateStatus == "BEHIND" then "\(.baseRefName) must be merged into it first" else empty end),
+                (if .reviewDecision == "CHANGES_REQUESTED" then "a review asked for changes" else empty end),
+                (if ($bad | length) > 0 then "checks not passed: \($bad | names)" else empty end),
+                (if ($run | length) > 0 then "checks still running: \($run | names)" else empty end),
+                (if .reviewDecision == "REVIEW_REQUIRED" then "it needs an approving review, which its author cannot give"
+                    + (if $admin == "" then " (to approve its merges without one, the user adds \($repo) to git.admin_merge and runs aidc git start)" else "" end)
+                 else empty end) ]
+            | join("; ")' 2>/dev/null) || why=""
+    [ -n "$why" ] || why=$(printf '%s\n' "$4" | grep -v '^[[:space:]]*$' | sed -n '1{s/^X //;p;}' | LC_ALL=C tr -d '\000-\037\177' | head -c 400)
+    printf 'pull request %s not merged: %s\n' "$2" "${why:-GitHub gave no reason}" >&2
+}
+
 # cred_admin_merge OWNER/NAME: the user put the repo in admin merge mode. The list is the git
 # container's settings file, written from the user's machine and mounted read-only; run from a
 # checkout, the tests name it (AIDC_GIT_ADMIN_MERGE).
@@ -317,9 +345,13 @@ run_cred() {
             own_identity
             ids=$(printf '%s' "$pr" | jq -r '.commits[]? | .authors[]? | "\(.name) <\(.email)>"')
             gitctl_ai_identity "$ids" && die "pull request ${2} has a commit authored as an AI tool or bot"
-            if ! gh_ pr merge "$2" --repo "$1" --merge --match-head-commit "$head" "${override[@]}"; then
-                action pr-merge "$1" "#$2" "$head" "failed${override:+ admin}"; exit 1
+            local said
+            if ! said=$(gh_ pr merge "$2" --repo "$1" --merge --match-head-commit "$head" "${override[@]}" 2>&1); then
+                action pr-merge "$1" "#$2" "$head" "failed${override:+ admin}"
+                printf '%s\n' "$said" >&2
+                merge_why "$1" "$2" "${override:+admin}" "$said"; exit 1
             fi
+            [ -z "$said" ] || printf '%s\n' "$said"
             action pr-merge "$1" "#$2" "$head" "ok${override:+ admin}" ;;
     esac
 }

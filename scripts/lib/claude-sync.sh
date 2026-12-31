@@ -5,12 +5,15 @@
 # lease hooks a machine's own Claude runs. Sourced by cmd-sync.sh and scripts/k8s/sync.sh;
 # self-contained (tests/unit/test-lib-self-contained.sh).
 
-# Two Syncthing folders, each side the same (docs/design-12-kubernetes.md, "One history per
-# repo"):
+# Three Syncthing folders (docs/design-12-kubernetes.md, "One history per repo"):
+#   aidc-settings         git.yaml, the user's git settings per repo (GIT-10;
+#                         ~/.config/aidc/synced): between their machines only. The cluster is
+#                         never given it, so nothing there can put a repo in admin merge mode.
 #   aidc-claude-projects  conversations and memory (~/.claude/projects on a machine, the user's
 #                         disk's .claude/projects in the cluster): both ways, under the lease
 #   aidc-claude-shared    CLAUDE.md, rules/, skills/, agents/, commands/, output-styles/,
-#                         hooks/, keybindings.json: between the user's machines both ways (a machine's
+#                         hooks/, keybindings.json, statusline-command.sh: between the user's
+#                         machines both ways (a machine's
 #                         folder is ~/.claude, Send & Receive) and to the cluster, never from it
 #                         (the cluster's .claude-shared, Receive Only, which sessions mount
 #                         read-only). These files are instructions and code a Claude loads; a
@@ -22,15 +25,18 @@
 AIDC_SYNC_PROJECTS_ID="aidc-claude-projects"
 # shellcheck disable=SC2034  # read by the scripts that source this
 AIDC_SYNC_SHARED_ID="aidc-claude-shared"
+# shellcheck disable=SC2034  # read by the scripts that source this
+AIDC_SYNC_SETTINGS_ID="aidc-settings"
 # The shared folder's names, one place: its ignore list lets these in, and a cluster session
 # links each from the shared folder into its own Claude config dir. A name added here reaches a
 # machine by `aidc sync setup` there and the cluster by `aidc sync start` (the pod's ignore list
 # is its ConfigMap's, applied only then): an upgrade note for such a change names both.
 # hooks/ is the scripts a machine's settings.json hooks run (ruled 2026-12-14): the settings
 # template a session starts from names them as ~/.claude/hooks/..., and without the folder every
-# tool call such a hook guards fails in the session.
+# tool call such a hook guards fails in the session. statusline-command.sh is the script Claude
+# Code's own /statusline setup writes (ruled 2026-12-31): code, like hooks/, under the same rule.
 # shellcheck disable=SC2034  # read by the scripts that source this
-AIDC_SYNC_SHARED_NAMES="CLAUDE.md rules skills agents commands output-styles hooks keybindings.json"
+AIDC_SYNC_SHARED_NAMES="CLAUDE.md rules skills agents commands output-styles hooks keybindings.json statusline-command.sh"
 
 # aidc_sync_stignore_projects: the projects folder's .stignore: everything but a Mac's alias
 # folders (each machine's own) and Finder litter. The first pattern that matches decides.
@@ -44,7 +50,7 @@ STIGNORE
 
 # aidc_sync_stignore_shared: the shared folder's .stignore: the ruled set (2026-11-24) let in,
 # everything else of ~/.claude left out (projects/ is its own folder; never credentials,
-# .claude.json or live state; settings.json and the status line go by aidc sync push-settings).
+# .claude.json or live state; settings.json goes by aidc sync push-settings).
 aidc_sync_stignore_shared() {
     local n
     printf '%s\n' '// aidc (K8S-18): your Claude files, between your machines and to the cluster. Written by aidc.' \
@@ -53,7 +59,36 @@ aidc_sync_stignore_shared() {
     printf '*\n'
 }
 
-# aidc_sync_write_ignore <dir> <projects|shared>: that folder's .stignore into <dir> by temp then
+# aidc_sync_stignore_settings: the settings folder's .stignore: git.yaml and nothing else, so a copy
+# Syncthing sets aside, or anything put beside it, stays on its machine.
+aidc_sync_stignore_settings() {
+    printf '%s\n' '// aidc (GIT-10): your git settings per repo, between your machines only. Written by aidc.' '!/git.yaml' '*'
+}
+
+# aidc_sync_statusline_file <command> <claude-dir>: the path under ~/.claude of the script a
+# statusLine command runs ("statusline-command.sh"), however the path is written; nothing when it
+# names none there.
+aidc_sync_statusline_file() {
+    local token rel
+    local -a words
+    read -r -a words <<<"$1"
+    for token in ${words[@]+"${words[@]}"}; do
+        token="${token#[\"\']}"; token="${token%[;|&]}"; token="${token%[\"\']}"
+        # The patterns are the literal text a settings.json carries, not expansions.
+        # shellcheck disable=SC2016,SC2088
+        case "$token" in
+            '$HOME/.claude/'*)   rel="${token#'$HOME/.claude/'}" ;;
+            '${HOME}/.claude/'*) rel="${token#'${HOME}/.claude/'}" ;;
+            '~/.claude/'*)       rel="${token#'~/.claude/'}" ;;
+            "$2/"*)              rel="${token#"$2"/}" ;;
+            *) continue ;;
+        esac
+        printf '%s' "$rel"
+        return 0
+    done
+}
+
+# aidc_sync_write_ignore <dir> <projects|shared|settings>: that folder's .stignore into <dir> by temp then
 # rename. Returns 1, saying why on stderr.
 aidc_sync_write_ignore() {
     local dir="$1" kind="$2" tmp

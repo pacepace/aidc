@@ -185,6 +185,9 @@ assert_eq "it runs, from this Claude config dir, with the same input" "Opus cust
 printf '{"statusLine":{"type":"command","command":"/Users/alice/.claude/statusline.sh"}}' > "$D/settings.json"
 out=$(printf '%s' "$STATUS" | bash "$U" statusline)
 assert_eq "a Mac's path too" "Opus custom  [work]" "$out"
+printf '{"statusLine":{"type":"command","command":"sh /home/alice/.claude/statusline.sh"}}' > "$D/settings.json"
+out=$(printf '%s' "$STATUS" | bash "$U" statusline)
+assert_eq "...and a Linux one" "Opus custom  [work]" "$out"
 printf '{"statusLine":{"type":"command","command":"/usr/local/bin/aidc-claude-usage statusline"}}' > "$D/settings.json"
 out=$(printf '%s' "$STATUS" | bash "$U" statusline)
 assert_eq "itself is never run again (no loop)" "Opus  week 42%  [work]" "$out"

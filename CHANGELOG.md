@@ -21,7 +21,8 @@ Running sessions keep working; those made from the new image get the `--admin` h
 ### Added
 - **`git.admin_merge` and `git.repo_modes` sync between your machines.** `aidc sync pair` puts them in
   `~/.config/aidc/synced/git.yaml`, which Syncthing shares between your machines and never with the cluster. Once it is
-  there the config's own two are not read. Without `aidc sync` nothing changes.
+  there the config's own two are not read. Update aidc on every machine: an older one still applies its own config.
+  Without `aidc sync` nothing changes. `aidc sync status` shows whether the file is in step.
 - `aidc git start` warns for each repo whose admin merge or own mode it takes away. Before, starting it from a machine
   that lacked the setting dropped it without a word.
 ### Changed

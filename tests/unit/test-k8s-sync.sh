@@ -268,7 +268,7 @@ out=$(K_RUNNING=1 run push-settings)
 assert_eq "another script directly under ~/.claude is copied, however its path is written" "1" "$(copied)"
 printf 'sekrit\n' > "$HOME/.claude/.credentials.json"
 # shellcheck disable=SC2088,SC2016
-for bad in '~/.claude/.credentials.json' '~/.claude/scripts/line.sh' '~/.claude/gone.sh' '~/bin/line' '~/.claude/settings.json'; do
+for bad in '~/.claude/.credentials.json' '~/.claude/scripts/line.sh' '~/.claude/gone.sh' '~/bin/line' '~/.claude/settings.json' '/Users/someone/.claude/line.sh'; do
     line "sh $bad"
     out=$(K_RUNNING=1 run push-settings)
     assert_has "a status line naming $bad: the settings go" "exit=0" "$out"

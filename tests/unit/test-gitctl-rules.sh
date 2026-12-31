@@ -540,9 +540,9 @@ assert_eq "...a branch behind its base, and changes asked for" \
     "$(why '{"mergeable":"MERGEABLE","mergeStateStatus":"BEHIND","isDraft":false,"baseRefName":"develop","reviewDecision":"CHANGES_REQUESTED","statusCheckRollup":[]}')"
 assert_eq "...a draft in conflict" "pull request 5 not merged: it is a draft; it conflicts with develop" \
     "$(why '{"mergeable":"CONFLICTING","mergeStateStatus":"DIRTY","isDraft":true,"baseRefName":"develop","reviewDecision":null,"statusCheckRollup":null}')"
-assert_eq "...a rule GitHub does not name is not guessed at" "pull request 5 not merged: GitHub did not say which of its rules is unmet" \
+assert_eq "...with nothing unmet to name, gh's own words, never a guess" "pull request 5 not merged: Pull request is not mergeable. To use administrator privileges, add the --admin flag." \
     "$(why "{${BASEWHY},\"reviewDecision\":null,\"statusCheckRollup\":[${GREEN}]}")"
-assert_eq "...nor is an answer that cannot be read" "pull request 5 not merged: could not read why from GitHub" "$(why 'not json')"
+assert_eq "...and so with an answer that cannot be read" "pull request 5 not merged: Pull request is not mergeable. To use administrator privileges, add the --admin flag." "$(why 'not json')"
 AIDC_GIT_ADMIN_MERGE="o/r" why "{${BASEWHY},\"reviewDecision\":\"REVIEW_REQUIRED\",\"statusCheckRollup\":[]}" --expect-head "$(printf 'a%.0s' $(seq 40))" --admin-merge yes > "$S/why.out"
 assert_eq "...in admin merge mode it does not send the user to a setting that is on" \
     "pull request 5 not merged: it needs an approving review, which its author cannot give" "$(cat "$S/why.out")"

@@ -151,7 +151,9 @@ that ships separately.
 - **Producer and consumer**: `aidc-claude-lease` on every side (cluster sessions from their
   managed settings, a machine through `aidc sync lease-hook`), writing and reading
   `<project>/<session id>.aidc-lease` (`{machine, until_s}`), carried by `aidc-claude-projects`.
-  `aidc-claude-shared` carries the Claude files from the machines to the cluster only.
+  `aidc-claude-shared` carries the Claude files between the machines and to the cluster, never from it. `aidc-settings`
+  carries `git.yaml` (the git settings per repo, read by `aidc git start`) between the machines only:
+  the pod is never given it.
 - **Contract**: `until_s` is the holder's clock, read by another machine against its own: a
   lease is good for its 15 minutes give or take the machines' skew and Syncthing's seconds.
 - **Rule**: a machine may run an older aidc than the cluster image, so a change to the lease's

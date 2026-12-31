@@ -67,7 +67,8 @@ export K8S_GIT_HOME_SIZE
 while IFS= read -r note; do [ -z "$note" ] || info "note: ${note}"; done < <(aidc_git_synced_notes)
 # What the settings in force give a repo and these would take away is said, never silent: they may
 # have been applied from another machine, whose config has it.
-in_force=$(k8s_get "$ns" configmap git-settings -o 'jsonpath={.data.settings}') || in_force=""
+in_force=$(k8s_get "$ns" configmap git-settings -o 'jsonpath={.data.settings}') \
+    || die "cannot read the git settings in force in ${ns}, so not whether this start would take a repo's away: the cluster did not answer (${in_force}); nothing changed"
 while IFS= read -r note; do [ -z "$note" ] || info "WARNING: ${note}"; done \
     < <(aidc_git_settings_lost "$in_force" "$(printf 'admin_merge=%s\nrepo_modes=%s' "$AIDC_K8S_GIT_ADMIN_MERGE" "$AIDC_K8S_GIT_REPO_MODES")")
 applied=$(k8s_render_git "$sel" | k8s_kubectl apply -f -) || die "could not apply the git container"

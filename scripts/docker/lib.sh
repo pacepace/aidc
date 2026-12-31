@@ -116,9 +116,9 @@ dk_git_settings() {
     fi
     AIDC_DK_GIT_MODE="${m:-ask}"
     # shellcheck disable=SC2034  # written into the git container's settings (dk_git_start)
-    AIDC_DK_GIT_ADMIN_MERGE=$(aidc_git_admin_merge) || die "fix git.admin_merge in your config"
+    AIDC_DK_GIT_ADMIN_MERGE=$(aidc_git_admin_merge) || die "fix git.admin_merge there first"
     # shellcheck disable=SC2034  # as above
-    AIDC_DK_GIT_REPO_MODES=$(aidc_git_repo_modes) || die "fix git.repo_modes in your config"
+    AIDC_DK_GIT_REPO_MODES=$(aidc_git_repo_modes) || die "fix git.repo_modes there first"
     # shellcheck disable=SC2034  # as above, and read by git-status.sh
     AIDC_DK_GIT_ORCHESTRATOR=$(aidc_git_orchestrator) || die "fix git.orchestrator_approve in your config"
     # shellcheck disable=SC2034  # read by git-status.sh

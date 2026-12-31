@@ -207,8 +207,8 @@ sync_push_settings() {
                 '')
                     # shellcheck disable=SC2016,SC2088  # the literal text a settings file holds
                     case "$cmd" in
-                        *'~/'*|*'$HOME/'*|*'${HOME}/'*|*"${HOME}/"*)
-                            info "WARNING: the status line stays empty in cluster sessions: its command names a file outside ~/.claude (${cmd}); keep the script as ~/.claude/statusline-command.sh, which is synced" ;;
+                        *'~/'*|*'$HOME/'*|*'${HOME}/'*|*"${HOME}/"*|*/Users/*|*/home/*)
+                            info "WARNING: the status line stays empty in cluster sessions: its command names a file outside this machine's ~/.claude (${cmd}); keep the script as ~/.claude/statusline-command.sh, which is synced" ;;
                     esac ;;
                 .*|*/*|settings.*|*[!A-Za-z0-9._-]*)
                     info "WARNING: the status line stays empty in cluster sessions: ~/.claude/${script} does not go to the cluster; keep the script as ~/.claude/statusline-command.sh, which is synced" ;;

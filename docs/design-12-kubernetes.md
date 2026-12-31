@@ -1349,7 +1349,7 @@ name), each with `switch_at` (default 90); `claude_account_switch: auto|wait` (d
 In a cluster session the managed settings run the status line through `aidc-claude-usage`, which
 leaves `rate_limits.seven_day` (used percentage, reset time) in the Claude config dir
 (`.aidc-usage.json`) and then prints the user's own status line (their `settings.json`
-statusLine, its `~/.claude/` or `/Users/<name>/.claude/` path made the session's) and the
+statusLine, its `~/.claude/` `/Users/<name>/.claude/` or `/home/<name>/.claude/` path made the session's) and the
 broker's notice; a `StopFailure` hook with matcher `rate_limit` leaves `.aidc-limit.json`. The wrapper
 reports numbers only for the account whose credentials produced them: Claude shows the usage of
 its last API call, so a call that began (the transcript entry it answers) no later than the
@@ -1725,8 +1725,10 @@ As built (chunk 19; Q-K11: the user's own machines only):
   and never with the pod, and takes a pod out that was put there: the cluster runs the sessions, and
   this file decides what a session's request may do. Once it exists it is read alone, not merged
   with the config's: merged, a repo taken off admin merge on one machine would come back from
-  another's config. Pair writes it from this machine's config when that has any such setting, and
-  otherwise writes nothing, since an empty file could win over the one about to arrive; `aidc git
+  another's config. Pair shares the folder first and waits a little for another machine's file; only when none
+  comes does it write one from this machine's config, and with no such setting there it writes nothing.
+  Written first, the last machine paired would replace the first one's, since Syncthing keeps the newer
+  file. When one does come, pair names each repo of this config that it lacks. `aidc git
   start` says when it is not there yet, when Syncthing set a copy aside, and when the config still
   has settings that are not read. It is never used while a command acts as another aidc user.
 - **A setting is not lost unsaid.** `aidc git start` writes the whole of the git container's settings
@@ -1734,26 +1736,27 @@ As built (chunk 19; Q-K11: the user's own machines only):
   that loses admin merge or its own mode, on both backends.
 - **The pod** (`aidc sync start`, `scripts/k8s/sync.sh`): `syncthing` in the user's namespace,
   the pinned official image, as uid 1000, read-only root, no API token, no DNS. aidc writes its
-  whole `config.xml` from `sync.peers` on every start (the two folders; global discovery, local
+  whole `config.xml` from `sync.peers` on every start (the two Claude folders; global discovery, local
   announcements, relays, NAT traversal, usage and crash reports off; the GUI on its loopback
   only), so what the config says wins. Its NetworkPolicy lets nothing in and lets it out to each
   peer's address and port only; a peer whose address is public is refused (a name is resolved on
   the user's machine, as a relay's is). Its key and certificate, its identity to the user's
   machines, are on its own claim (retained class). `aidc sync status` gives its device ID for
   pairing, and asks Syncthing itself (its REST API on the loopback) whether each peer is
-  connected and each folder in step or in error.
-- **A machine** (`aidc sync setup [--hooks]`): the two `.stignore` files, a Mac's aliases, and
+  connected and each folder in step or in error; `aidc-settings` it asks this machine's own
+  Syncthing about, since the pod never has it.
+- **A machine** (`aidc sync setup [--hooks]`): the three `.stignore` files, a Mac's aliases, and
   with `--hooks` aidc's hooks in `~/.claude/settings.json`, as the stable `aidc sync lease-hook`
   and `aidc sync reconcile --hook` (the `aidc` on PATH, never a versioned install path); a re-run
   replaces aidc's own entries, an older install path's included.
 - **A machine's own Syncthing** (`aidc sync pair`, `scripts/lib/syncthing-local.sh`; ruled
   2026-12-13): aidc configures it over its REST API, on the GUI address and with the API key of
-  Syncthing's own config file, and does not install or start it. It writes the two `.stignore`
+  Syncthing's own config file, and does not install or start it. It writes the `.stignore`
   files first (the shared folder is `~/.claude` itself), then sets the pod's options (one TCP
   listener; discovery, relays, NAT traversal, usage and crash reports off; `--keep-options`
   leaves them), adds each other machine under `sync.peers` as a device dialed at its address
-  and the pod as one that dials in, and makes both folders Send & Receive with exactly those
-  devices. `sync.peers` is one list, the same on every machine and for the pod: a machine skips
+  and the pod as one that dials in, and makes both Claude folders Send & Receive with exactly those
+  devices, and `aidc-settings` with the machines alone. `sync.peers` is one list, the same on every machine and for the pod: a machine skips
   the entry whose device ID is its own. A folder of either id at another path is refused, never
   repointed. When the cluster cannot be asked for the pod's device ID, the machines are paired
   and the pod stays in the folders if `aidc sync pair` put it there (it knows the pod by the

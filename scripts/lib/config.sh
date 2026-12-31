@@ -845,9 +845,9 @@ aidc_git_admin_merge() {
     cfg=$(aidc_git_repo_settings_file)
     [ -n "$cfg" ] || return 0
     out=$(aidc_yq '(.git.admin_merge // []) | (select(type == "!!seq") // error("not a list")) | .[]' "$cfg" 2>/dev/null) \
-        || { printf 'git.admin_merge: not a list of owner/name\n' >&2; return 1; }
+        || { printf 'git.admin_merge: not a list of owner/name (in %s)\n' "$cfg" >&2; return 1; }
     for r in $out; do
-        [[ "$r" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { printf 'git.admin_merge: %s is not owner/name\n' "$r" >&2; return 1; }
+        [[ "$r" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { printf 'git.admin_merge: %s is not owner/name (in %s)\n' "$r" "$cfg" >&2; return 1; }
     done
     printf '%s' "$out" | tr '\n' ' ' | sed 's/ *$//'
 }
@@ -880,13 +880,13 @@ aidc_git_repo_modes() {
     cfg=$(aidc_git_repo_settings_file)
     [ -n "$cfg" ] || return 0
     out=$(aidc_yq '(.git.repo_modes // {}) | (select(type == "!!map") // error("not a map")) | to_entries | .[] | .key + ":" + (.value | tostring)' "$cfg" 2>/dev/null) \
-        || { printf 'git.repo_modes: not a map of owner/name to a mode\n' >&2; return 1; }
+        || { printf 'git.repo_modes: not a map of owner/name to a mode (in %s)\n' "$cfg" >&2; return 1; }
     while IFS= read -r r; do
         [ -n "$r" ] || continue
-        [[ "${r%:*}" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { printf 'git.repo_modes: %s is not owner/name\n' "${r%:*}" >&2; return 1; }
-        aidc_git_mode_ok "${r##*:}" || { printf "git.repo_modes: %s: '%s' is not ask, own-branch or rules\n" "${r%:*}" "${r##*:}" >&2; return 1; }
+        [[ "${r%:*}" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { printf 'git.repo_modes: %s is not owner/name (in %s)\n' "${r%:*}" "$cfg" >&2; return 1; }
+        aidc_git_mode_ok "${r##*:}" || { printf "git.repo_modes: %s: '%s' is not ask, own-branch or rules (in %s)\n" "${r%:*}" "${r##*:}" "$cfg" >&2; return 1; }
         low=$(printf '%s' "${r%:*}" | tr '[:upper:]' '[:lower:]')
-        case "$seen" in *" $low "*) printf 'git.repo_modes: %s is there twice\n' "${r%:*}" >&2; return 1 ;; esac
+        case "$seen" in *" $low "*) printf 'git.repo_modes: %s is there twice (in %s)\n' "${r%:*}" "$cfg" >&2; return 1 ;; esac
         seen="${seen}${low} "
     done <<<"$out"
     printf '%s' "$out" | tr '\n' ' ' | sed 's/ *$//'

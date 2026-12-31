@@ -71,6 +71,7 @@ case "$method $path" in
     "GET system/ping") echo '{"ping":"pong"}' ;;
     "GET system/status") printf '{"myID":"%s"}\n' "$ST_ME" ;;
     "GET config/devices") cat "$ST_DIR"/device.*.json 2>/dev/null | jq -s -c . ;;
+    "GET db/status?folder=aidc-settings") echo '{"state":"idle","needFiles":1,"errors":0}' ;;
     "GET config/folders/"*) f="$ST_DIR/folder.${path##*/}.json"; [ -f "$f" ] || exit 22; cat "$f" ;;
     "PUT config/devices/"*) printf '%s' "$data" > "$ST_DIR/device.${path##*/}.json" ;;
     "PUT config/folders/"*) [ "$(tail -1 "$HOME/.claude/.stignore" 2>/dev/null)" = '*' ] || exit 22
@@ -125,7 +126,7 @@ YAML
 }
 pair() {
     HOME="$H" AIDC_SYNCTHING_CONFIG="$SCRATCH/st/config.xml" ST_LOG="$SCRATCH/st.log" ST_DIR="$SCRATCH/st" \
-        ST_ME="$ME" K_POD="$POD" "$AIDC_ROOT/scripts/aidc" sync pair "$@" 2>&1
+        ST_ME="$ME" K_POD="$POD" AIDC_SYNC_SETTLE_S="${SETTLE:-0}" "$AIDC_ROOT/scripts/aidc" sync "${VERB:-pair}" "$@" 2>&1
 }
 folder() { jq -c "$2" "$SCRATCH/st/folder.$1.json"; }
 
@@ -174,8 +175,17 @@ assert_eq "git.yaml has the two that are per repo" '{"git":{"admin_merge":["o/r"
 assert_has "...said" "are read from it now" "$out"
 assert_eq "...a pod someone gave the folder to is taken off it" "$want" "$(folder aidc-settings '[.devices[].deviceID]')"
 echo '{git: {admin_merge: [a/b]}}' > "$H/.config/aidc/synced/git.yaml"
+assert_has "status says how the folder stands here (the pod never has it)" "synced): idle, 1 files to fetch" "$(VERB=status pair)"
 out=$(pair)
 assert_eq "one that is there is never written over" '{git: {admin_merge: [a/b]}}' "$(cat "$H/.config/aidc/synced/git.yaml")"
+assert_has "...and what this config has that it lacks is named, however early it came" "WARNING: o/x no longer has a git mode of its own (it was ask)" "$out"
+# The last machine paired would otherwise replace the first one's: Syncthing keeps the newer file.
+rm -f "$H/.config/aidc/synced/git.yaml"
+( sleep 2; echo '{git: {admin_merge: [a/b], repo_modes: {O/X: rules}}}' > "$H/.config/aidc/synced/git.yaml" ) &
+out=$(SETTLE=15 pair); wait
+assert_eq "one another machine sends while pair waits is kept, this config not written" '{git: {admin_merge: [a/b], repo_modes: {O/X: rules}}}' "$(cat "$H/.config/aidc/synced/git.yaml")"
+assert_has "...and what this config had that it lacks is named" "WARNING: o/r is no longer in admin merge mode" "$out"
+assert_eq "...only that" "1" "$(printf '%s\n' "$out" | grep -c 'WARNING:')"
 rm -f "$H/.config/aidc/synced/git.yaml"
 config "    - {name: linux, device_id: $P1, address: 10.0.0.2}"
 printf 'git:\n  admin_merge: [nope]\n' >> "$H/.config/aidc/config.yaml"

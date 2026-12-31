@@ -967,7 +967,8 @@ git:
 
 **The same on all your machines.** With `aidc sync`, `git.repo_modes` and `git.admin_merge` live in one file that
 your machines share: `~/.config/aidc/synced/git.yaml`, written like the config above. `aidc sync pair` makes it from
-the config of the first machine that has any; from then on the config's own two are not read. Edit it on any machine,
+the config of the first machine paired that has any; from then on the config's own two are not read, and pair names what a later
+machine's config had that the file lacks. Update aidc on every machine: an older one still applies its own config. Edit it on any machine,
 then run `aidc git start` once. The cluster and its sessions never get the file. Without it, each machine
 applies its own config, and `aidc git start` warns when that takes a repo's setting away.
 

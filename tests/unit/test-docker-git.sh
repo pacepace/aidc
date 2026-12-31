@@ -293,6 +293,8 @@ assert_has "...the config's are said not to be read" "are not read any more" "$o
 assert_has "...a repo that had a mode of its own and has none now is named" "other/repo.js no longer has a git mode of its own (it was ask)" "$out"
 assert_not_has "...one that still has one is not" "o/r no longer" "$out"
 assert_has "...and a copy Syncthing set aside" "git.sync-conflict-20261231-1-ABC.yaml" "$out"
+printf 'git:\n  admin_merge: [bad]\n' > "$SY/git.yaml"
+assert_has "a bad entry in the synced file names that file" "bad is not owner/name (in ${SY}/git.yaml)" "$(run git setup)"
 printf 'git: {}\n' > "$SY/git.yaml"
 assert_has "a repo taken out of admin merge mode is named" "WARNING: o/s is no longer in admin merge mode" "$(run git setup)"
 assert_not_has "...once" "no longer in admin merge mode" "$(run git setup)"

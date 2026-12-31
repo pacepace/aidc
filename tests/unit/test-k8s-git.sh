@@ -88,7 +88,7 @@ case "$*" in
     *"config view"*) echo '{"clusters":[{"name":"c","cluster":{"server":"https://k.example:6443"}}]}' ;;
     # A cluster with ValidatingAdmissionPolicy (aidc user add needs it).
     *"api-resources"*) echo validatingadmissionpolicies.admissionregistration.k8s.io ;;
-    *"get configmap git-settings"*) printf '%b' "${K_IN_FORCE:-}" ;;
+    *"get configmap git-settings"*) [ "${K_NO_SETTINGS:-}" != 1 ] || { echo 'i/o timeout' >&2; exit 1; }; printf '%b' "${K_IN_FORCE:-}" ;;
     *"get configmap git-repos"*)
         [ "${K_CM_EXISTS:-}" = 1 ] && echo '{"metadata":{"resourceVersion":"7"},"data":{"repos":"o/r\n"}}' ;;
     *"create -f -"*|*"replace -f -"*) cat >> "$K_CMS" ;;
@@ -372,11 +372,17 @@ assert_eq "git.repo_modes reaches the cluster's request holder, beside the other
 out=$(K_IN_FORCE='mode=ask\nadmin_merge=O/R o/keep\nrepo_modes=o/r:own-branch o/z:ask\n' run git setup)
 assert_has "a start that takes a repo out of admin merge mode says so" "WARNING: o/r is no longer in admin merge mode" "$out"
 assert_has "...or its own mode" "WARNING: o/z no longer has a git mode of its own (it was ask)" "$out"
+: > "$K_APPLIED"
+out=$(K_NO_SETTINGS=1 run git setup)
+assert_has "settings in force that cannot be read: nothing is applied, since what would be lost is unknown" "cannot read the git settings in force" "$out"
+assert_not_has "..." "name: git-settings" "$(cat "$K_APPLIED")"
 mkdir -p "$HOME/.config/aidc/synced"; printf 'git:\n  admin_merge: [o/keep, o/r]\n' > "$HOME/.config/aidc/synced/git.yaml"
 out=$(K_IN_FORCE='admin_merge=O/R o/keep\n' run git setup)
 assert_has "the synced git.yaml is used in a cluster too" "admin_merge=o/keep o/r" \
     "$(q 'select(.kind == "ConfigMap" and .metadata.name == "git-settings") | .data.settings')"
 assert_not_has "...nothing lost, nothing said" "no longer" "$out"
+printf 'git:\n  admin_merge: [bad]\n' > "$HOME/.config/aidc/synced/git.yaml"
+assert_has "a bad entry in it names that file, not the config" "bad is not owner/name (in ${HOME}/.config/aidc/synced/git.yaml)" "$(run git setup)"
 rm -rf "$HOME/.config/aidc/synced"
 cp "$SCRATCH/config.bak" "$HOME/.config/aidc/config.yaml"
 printf 'git:\n  repo_modes: {o/r: maybe}\n' >> "$HOME/.config/aidc/config.yaml"

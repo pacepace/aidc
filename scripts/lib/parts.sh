@@ -19,7 +19,8 @@ parts_of() {
         set +e
         case "$1" in
             docker) . "$AIDC_SCRIPTS/docker/parts.sh" ;;
-            kubernetes) . "$AIDC_SCRIPTS/k8s/parts.sh"; k8s_load_settings 2>&1 || exit 2 ;;
+            kubernetes) . "$AIDC_SCRIPTS/k8s/parts.sh"; export AIDC_K8S_LOGIN_QUIET=1
+                { k8s_load_settings && k8s_login_ok; } 2>&1 || exit 2 ;;
         esac
         parts_versions
     )
@@ -41,7 +42,7 @@ parts_note() {
     [ "$1" = kubernetes ] || return 0
     (
         set +e
-        . "$AIDC_SCRIPTS/k8s/parts.sh"; k8s_load_settings 2>/dev/null || exit 0
+        . "$AIDC_SCRIPTS/k8s/parts.sh"; export AIDC_K8S_LOGIN_QUIET=1; k8s_load_settings 2>/dev/null || exit 0
         parts_blind && printf "this machine has no record of building this version's cluster images: one built again under the same version does not show here (aidc upgrade <name> moves onto it)\n"
         exit 0
     )

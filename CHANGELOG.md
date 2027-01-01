@@ -12,7 +12,16 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Added
+- aidc says when your login to the cluster ends within a week, once a day, with the command that renews it.
+
 ### Fixed
+- A cluster login that has ended is said in plain words, with how to fix it, by every cluster command; one the cluster
+  refuses (revoked, say) by `aidc list`, `aidc status` and the commands that name a session. Before, `aidc list`
+  showed kubectl's own "the server has asked for the client to provide credentials" five times and said the cluster did
+  not answer.
+- kubectl's internal log lines (`E0101 ... memcache.go:381] ...`) are no longer shown by any cluster command that does not
+  stream.
 - `aidc sync pair` has Syncthing scan the shared Claude folder, so what a newer aidc newly shares (the status line's script
   in beta.41) syncs at once. Before, it could take an hour on a machine paired earlier.
 

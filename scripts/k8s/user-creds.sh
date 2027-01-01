@@ -126,9 +126,7 @@ printf '%s' "$token" | grep -Ex '[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*'
     || die "the cluster's answer to the token request is not a token"
 
 # When it really expires: the API server may give less than was asked.
-payload=$(printf '%s' "$token" | cut -d. -f2 | tr '_-' '/+')
-case $(( ${#payload} % 4 )) in 2) payload="${payload}==" ;; 3) payload="${payload}=" ;; esac
-exp=$(printf '%s' "$payload" | base64 -d 2>/dev/null | jq -r '.exp // empty' 2>/dev/null || true)
+exp=$(k8s_token_times "$token" | cut -d' ' -f2 || true)
 until=""
 if [ -n "$exp" ]; then
     until=$(date -u -d "@${exp}" +%FT%TZ 2>/dev/null || date -u -r "$exp" +%FT%TZ 2>/dev/null || true)

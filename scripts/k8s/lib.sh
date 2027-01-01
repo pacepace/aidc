@@ -77,6 +77,7 @@ k8s_act_as() {
     if [ -f "$kc" ]; then
         AIDC_K8S_KUBECONFIG="$kc" AIDC_K8S_CONTEXT=$(k8s_user_ns "$AIDC_ACT_AS")
     fi
+    k8s_login_ok || return 1
     if ! raw=$(k8s_get "$(k8s_user_ns "$AIDC_ACT_AS")" configmap "$K8S_SETTINGS_CM" -o json); then
         printf '[aidc] error: cannot read the settings of the aidc user %s: %s%s\n' "$AIDC_ACT_AS" "$raw" \
             "$([ -f "$kc" ] || printf ' (this machine has no login of its own for %s: an admin makes one with aidc user creds %s, for %s)' "$AIDC_ACT_AS" "$AIDC_ACT_AS" "$kc")" >&2
@@ -397,12 +398,32 @@ k8s_ingress_controller_settle() {
     _k8s_ingress_controller_defaults
 }
 
-# k8s_kubectl <args...>: kubectl against the configured cluster.
+# k8s_kubectl <args...>: kubectl against the configured cluster. kubectl's own log lines
+# ("E0101 08:38:31 51206 memcache.go:381] ...", one for each of its tries) are left out of what it
+# says on stderr: its last line says the same in words. A command that streams or is typed into
+# keeps its stderr as it comes.
 k8s_kubectl() {
-    local opts=()
+    local opts=() arg said rc=0
     [ -n "${AIDC_K8S_KUBECONFIG:-}" ] && opts+=(--kubeconfig "$AIDC_K8S_KUBECONFIG")
     [ -n "${AIDC_K8S_CONTEXT:-}" ] && opts+=(--context "$AIDC_K8S_CONTEXT")
-    kubectl ${opts[@]+"${opts[@]}"} "$@"
+    for arg in "$@"; do
+        case "$arg" in
+            --) break ;;
+            exec|attach|logs|port-forward|cp|run|debug|proxy|wait|rollout|edit|-w|--watch|--watch=true)
+                kubectl ${opts[@]+"${opts[@]}"} "$@"; return ;;
+        esac
+    done
+    { said=$(kubectl ${opts[@]+"${opts[@]}"} "$@" 2>&1 >&3 3>&-) || rc=$?; } 3>&1
+    [ -z "$said" ] || printf '%s\n' "$said" | k8s_plain_errors >&2
+    return "$rc"
+}
+
+# k8s_plain_errors: kubectl's stderr without its log lines; the last one's own words when it said
+# nothing else.
+k8s_plain_errors() {
+    awk '/^[EWIF][0-9][0-9][0-9][0-9] [0-9:.]+ +[0-9]+ [A-Za-z0-9_.-]+\.go:[0-9]+\] / { log_line = $0; next }
+         { print; said = 1 }
+         END { if (!said && log_line != "") { sub(/^[^]]*\] /, "", log_line); print log_line } }'
 }
 
 # k8s_has_vap: whether the cluster has ValidatingAdmissionPolicy (Kubernetes 1.30), which narrows
@@ -445,6 +466,113 @@ k8s_valid_label() {
     printf '%s' "$1" | grep -E '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$' >/dev/null && [ "${#1}" -le 63 ]
 }
 
+# k8s_token_times <token>: "<issued> <ends> <whose>" (epoch seconds; 0 for a time it does not
+# give) from what a service account's token says of itself, or return 1 for one that says no end.
+k8s_token_times() {
+    local p
+    p=$(printf '%s' "$1" | cut -s -d. -f2 | tr '_-' '/+')
+    case $(( ${#p} % 4 )) in 2) p="${p}==" ;; 3) p="${p}=" ;; esac
+    printf '%s' "$p" | base64 -d 2>/dev/null \
+        | jq -er 'select(.exp | type == "number") | "\(.iat // 0 | floor) \(.exp | floor) \(.sub // "-")"' 2>/dev/null
+}
+
+# k8s_when <epoch seconds>: that time in UTC, in words (GNU's date or macOS's).
+k8s_when() { date -u -d "@$1" '+%Y-%m-%d %H:%M UTC' 2>/dev/null || date -u -r "$1" '+%Y-%m-%d %H:%M UTC'; }
+
+# k8s_login_file: the kubeconfig in use: aidc's setting, else kubectl's own choice.
+k8s_login_file() {
+    local f="${AIDC_K8S_KUBECONFIG:-${KUBECONFIG:-$HOME/.kube/config}}"
+    printf '%s' "${f%%:*}"
+}
+
+# k8s_login_token: the token the kubeconfig in use logs in with; nothing for any other kind of login.
+k8s_login_token() {
+    local f
+    f=$(k8s_login_file)
+    [ -f "$f" ] && [ -r "$f" ] || return 0
+    CTX="${AIDC_K8S_CONTEXT:-}" aidc_yq '(strenv(CTX) | select(. != "")) // .["current-context"] as $c
+        | (.contexts[] | select(.name == $c) | .context.user) as $u
+        | .users[] | select(.name == $u) | .user.token // ""' "$f" 2>/dev/null || true
+}
+
+# k8s_login_renew <whose>: the command that issues this login again (aidc user creds), or nothing
+# for a login aidc did not make. <whose> is the token's own name for it (K8S_USER_SA in
+# manifests.sh, which not every command loads).
+k8s_login_renew() {
+    local rest person=""
+    rest="${1#"system:serviceaccount:${AIDC_K8S_PREFIX:-aidc}-u-"}"
+    [ "$rest" != "$1" ] || return 0
+    case "${rest#*:}" in
+        aidc-user) ;;
+        aidc-user-*) person=" --for ${rest#*:aidc-user-}" ;;
+        *) return 0 ;;
+    esac
+    printf 'aidc user creds %s%s' "${rest%%:*}" "$person"
+}
+
+# k8s_login_fix <whose>: how to replace a login the cluster no longer takes, to stderr.
+k8s_login_fix() {
+    local cmd
+    cmd=$(k8s_login_renew "$1")
+    if [ -z "$cmd" ]; then
+        info "To fix it: put a new kubeconfig there, from whoever gave you this one."
+        return 0
+    fi
+    info "To fix it:"
+    info "  1. Where aidc uses the cluster admin's login, run: ${cmd}"
+    info "     (not the admin? ask them to)"
+    info "  2. Copy the file it names over $(k8s_login_file)"
+}
+
+# k8s_login_ok: whether the login in use is still in date, read from its own file, with no call to
+# the cluster. One that ended is said, with how to fix it (return 1): kubectl only says "the server
+# has asked for the client to provide credentials". One that ends soon (a week, or the last
+# quarter of a shorter one) is said once a day, and not at all with AIDC_K8S_LOGIN_QUIET set. Any
+# other kind of login passes. K8S_LOGIN_ENDED tells a caller of k8s_load_settings why that failed.
+k8s_login_ok() {
+    local token times from ends whose now soon cmd said
+    token=$(k8s_login_token)
+    [ -n "$token" ] && times=$(k8s_token_times "$token") && [ -n "$times" ] || return 0
+    read -r from ends whose <<<"$times"
+    now=$(date +%s)
+    if [ "$ends" -le "$now" ]; then
+        err "your login to the cluster ended on $(k8s_when "$ends") ($(k8s_login_file))"
+        k8s_login_fix "$whose"
+        # shellcheck disable=SC2034  # session-where.sh reads it
+        K8S_LOGIN_ENDED=1
+        return 1
+    fi
+    soon=604800
+    if [ "$from" -gt 0 ] && [ $(( (ends - from) / 4 )) -lt "$soon" ]; then soon=$(( (ends - from) / 4 )); fi
+    [ $(( ends - now )) -lt "$soon" ] && [ -z "${AIDC_K8S_LOGIN_QUIET:-}" ] || return 0
+    # Kept in a file: one aidc command is many processes, and each would say it again.
+    said="${XDG_STATE_HOME:-${HOME}/.local/state}/aidc/login-ends-said"
+    if [ "$(cat "$said" 2>/dev/null)" != "$(date +%F) ${ends}" ]; then
+        { mkdir -p "${said%/*}" && printf '%s %s\n' "$(date +%F)" "$ends" > "$said"; } 2>/dev/null || true
+        cmd=$(k8s_login_renew "$whose")
+        # A person's login renews itself under the user's name alone.
+        info "your login to the cluster ends on $(k8s_when "$ends")${cmd:+; renew it now, here: ${cmd%% --for *}}"
+    fi
+}
+
+# k8s_login_refused <what kubectl said>: whether the cluster refused the login itself (revoked, say);
+# when it did, says so and how to fix it, to stderr.
+k8s_login_refused() {
+    local times
+    case "$1" in *"must be logged in"*|*"provide credentials"*|*Unauthorized*) ;; *) return 1 ;; esac
+    err "the cluster refused your login: it was revoked or replaced ($(k8s_login_file))"
+    times=$(k8s_token_times "$(k8s_login_token)") || true
+    k8s_login_fix "${times##* }"
+}
+
+# k8s_no_sessions_why <namespace> <what kubectl said>: why the sessions there could not be read, to
+# stderr: a login the cluster refuses, or no answer, in kubectl's own last words.
+k8s_no_sessions_why() {
+    ! k8s_login_refused "$2" || return 0
+    err "the cluster did not answer; its sessions are unknown ($1)"
+    [ -z "$2" ] || info "kubectl says: $(printf '%s\n' "$2" | tail -n 1)"
+}
+
 # k8s_require: the tools and settings every Kubernetes verb needs; prints what is missing
 # to stderr and returns 1.
 k8s_require() {
@@ -464,7 +592,8 @@ k8s_require() {
     [ "$AIDC_K8S_GIT_REPO_MODES" != "!bad" ] || { err "git.repo_modes: a map of owner/name to ask, own-branch or rules ($(aidc_git_repo_settings_file))"; bad=1; }
     [ "$AIDC_K8S_GIT_ADMIN_MERGE" != "!bad" ] || { err "git.admin_merge: a list of owner/name ($(aidc_git_repo_settings_file))"; bad=1; }
     [ "$AIDC_K8S_GIT_ORCHESTRATOR" != "!bad" ] || { err "git.orchestrator_approve: true or false"; bad=1; }
-    [ "$bad" = 0 ]
+    [ "$bad" = 0 ] || return 1
+    k8s_login_ok
 }
 
 # Session size (K8S-19). Quantities are checked here, before anything is rendered: a manifest

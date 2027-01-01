@@ -79,6 +79,7 @@ k8s_act_as() {
     fi
     k8s_login_ok || return 1
     if ! raw=$(k8s_get "$(k8s_user_ns "$AIDC_ACT_AS")" configmap "$K8S_SETTINGS_CM" -o json); then
+        if k8s_login_refused "$raw"; then K8S_LOGIN_ENDED=1; return 1; fi
         printf '[aidc] error: cannot read the settings of the aidc user %s: %s%s\n' "$AIDC_ACT_AS" "$raw" \
             "$([ -f "$kc" ] || printf ' (this machine has no login of its own for %s: an admin makes one with aidc user creds %s, for %s)' "$AIDC_ACT_AS" "$AIDC_ACT_AS" "$kc")" >&2
         return 1
@@ -524,11 +525,32 @@ k8s_login_fix() {
     info "  2. Copy the file it names over $(k8s_login_file)"
 }
 
+# k8s_login_renew_self <issued> <ends> <whose>: the login in use issued again in its own file, for as
+# long as it was made for; says so, or returns 1. Not one made for a week or less: whoever chose
+# that meant it to end. Nor one aidc did not make, or whose context has another name than aidc
+# gives it: aidc user creds would write beside it, and this one would still end.
+k8s_login_renew_self() {
+    local f name rest ctx times
+    [ "$1" -gt 0 ] && [ $(( $2 - $1 )) -gt 604800 ] && [ -n "$(k8s_login_renew "$3")" ] || return 1
+    f=$(k8s_login_file)
+    rest="${3#"system:serviceaccount:"}" name="${3#"system:serviceaccount:${AIDC_K8S_PREFIX:-aidc}-u-"}"
+    ctx="${AIDC_K8S_CONTEXT:-$(aidc_yq '.["current-context"] // ""' "$f" 2>/dev/null)}"
+    [ "$ctx" = "${rest%%:*}" ] && [ -w "$f" ] || return 1
+    # Asked first, briefly: a cluster that is away must not hold the command up.
+    k8s_kubectl auth whoami --request-timeout=5s >/dev/null 2>&1 || return 1
+    AIDC_K8S_LOGIN_QUIET=1 bash "$AIDC_SCRIPTS/k8s/user-creds.sh" "${name%%:*}" --out "$f" --duration "$(( $2 - $1 ))s" \
+        >/dev/null 2>&1 </dev/null || return 1
+    times=$(k8s_token_times "$(k8s_login_token)") && [ -n "$times" ] || return 1
+    times="${times#* }" times="${times%% *}"
+    [ "$times" -gt "$2" ] || return 1
+    info "renewed your login to the cluster: it now ends on $(k8s_when "$times")"
+}
+
 # k8s_login_ok: whether the login in use is still in date, read from its own file, with no call to
 # the cluster. One that ended is said, with how to fix it (return 1): kubectl only says "the server
 # has asked for the client to provide credentials". One that ends soon (a week, or the last
-# quarter of a shorter one) is said once a day, and not at all with AIDC_K8S_LOGIN_QUIET set. Any
-# other kind of login passes. K8S_LOGIN_ENDED tells a caller of k8s_load_settings why that failed.
+# quarter of a shorter one) is renewed (k8s_login_renew_self), or said when it cannot be: tried once a
+# day, and not at all with AIDC_K8S_LOGIN_QUIET set. Any other kind of login passes. K8S_LOGIN_ENDED tells a caller of k8s_load_settings why that failed.
 k8s_login_ok() {
     local token times from ends whose now soon cmd said
     token=$(k8s_login_token)
@@ -549,6 +571,7 @@ k8s_login_ok() {
     said="${XDG_STATE_HOME:-${HOME}/.local/state}/aidc/login-ends-said"
     if [ "$(cat "$said" 2>/dev/null)" != "$(date +%F) ${ends}" ]; then
         { mkdir -p "${said%/*}" && printf '%s %s\n' "$(date +%F)" "$ends" > "$said"; } 2>/dev/null || true
+        if k8s_login_renew_self "$from" "$ends" "$whose"; then return 0; fi
         cmd=$(k8s_login_renew "$whose")
         # A person's login renews itself under the user's name alone.
         info "your login to the cluster ends on $(k8s_when "$ends")${cmd:+; renew it now, here: ${cmd%% --for *}}"

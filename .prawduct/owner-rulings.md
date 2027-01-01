@@ -785,3 +785,7 @@ Asked for because Claude Code's own agent messaging does not cross accounts or p
 **2027-01-01, a cluster login that ended.** Owner, after `aidc list` on a laptop whose login had ended: "it really should give you
 a nice error message with information on how to fix the problem, not whatever that was"; "and those go messages that are cryptic
 should not be displayed to a user four times over".
+
+**2027-01-01, the cluster login renews itself; messaging step 1 merges.** Asked whether aidc should renew the cluster login by
+itself in its last week, and whether to open the pull request for messaging step 1 and merge it into 3tears' `develop` once its
+checks pass (no release), the owner said: "1. yes 2. yes".

@@ -1391,9 +1391,10 @@ kubernetes:
 
 With it they run every session, git and repo command and `aidc audit`; `aidc k8s check` says
 what their credentials may and may not do (the registry is the admin's, so it shows as a note).
-They renew before the token expires with `aidc user creds alice` (their kubeconfig is renewed
-in place); aidc says so once a day in the last week. A login that has ended cannot renew itself: aidc then
-says which file it is and what to run, and an admin issues a new one. A user may bring their own kubeconfig instead; the check says what it lacks.
+aidc renews it by itself: a cluster command run in the login's last week puts a new one, good for as long again, in the
+same file, and says so. One made for a week or less (`--duration`) is not renewed: aidc says once a day when it ends.
+`aidc user creds alice` renews it at any time. A login that has ended cannot be renewed, so a machine left unused for a
+month needs a new one from an admin: aidc says which file it is and what to run. A user may bring their own kubeconfig instead; the check says what it lacks.
 
 **Working as another user.** One aidc user can be shared, say by the people who look after an
 orchestrator that has a user of its own. `--user <name>` on a command makes it about that user's

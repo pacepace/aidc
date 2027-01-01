@@ -47,6 +47,7 @@ k8s_valid_label "$USER_NAME" || die "user name '${USER_NAME}' must be lowercase 
 [ -z "$REMOVE" ] || [ -n "$PERSON" ] || die "--remove ends one person's login: say whose with --for (aidc user remove ${USER_NAME} removes the user)"
 [ -z "$REMOVE$LIST" ] || [ -z "$OUT$DURATION$PRINT_TOKEN$REVOKE" ] || die "--list and --remove issue no login: not with --out, --duration, --token or --revoke"
 [ -z "$LIST" ] || [ -z "$PERSON" ] || die "--list says everyone who has a login: not with --for"
+export AIDC_K8S_LOGIN_QUIET=1   # this renews: the login in use is not renewed, or spoken of, first
 k8s_require || exit 1
 PEOPLE="$AIDC_SCRIPTS/k8s/person-login.sh"
 [ -z "$LIST" ] || exec bash "$PEOPLE" list "$USER_NAME"
@@ -96,6 +97,9 @@ if [ -z "$OUT" ] && [ -z "$PRINT_TOKEN" ]; then
 fi
 if [ -n "$OUT" ]; then
     case "$OUT" in /*) ;; *) OUT="${PWD%/}/${OUT}" ;; esac
+    # A file kept elsewhere behind a link (on an encrypted disk, say) is renewed there: the link stays.
+    NAMED="$OUT"
+    if [ -L "$OUT" ]; then OUT=$(readlink -f "$OUT") && [ -n "$OUT" ] || die "cannot follow the link ${NAMED}"; fi
     # Never into a repo: a kubeconfig committed by mistake is a credential on GitHub. The nearest
     # folder that exists is asked, before anything is made; a path the repo ignores is allowed.
     probe=$(dirname "$OUT")
@@ -214,7 +218,7 @@ if [ "$others" -gt 0 ]; then
 fi
 
 info "kubeconfig for ${WHO} (ServiceAccount ${SA} in ${ns}${until:+, valid until ${until}}): ${OUT}"
-if [ "$OUT" != "$AIDC_K8S_KUBECONFIG" ]; then
+if [ "$NAMED" != "$AIDC_K8S_KUBECONFIG" ]; then
     if [ -n "$PERSON" ]; then
         info "hand it to ${PERSON} privately; on their machine it is ~/.config/aidc/users/${USER_NAME}.kubeconfig (mode 0600), and they add --user ${USER_NAME} to a command, or keep it with aidc user use ${USER_NAME}"
     else info "hand it to ${USER_NAME} privately; in their ~/.config/aidc/config.yaml: kubernetes.kubeconfig: <where they keep it>, kubernetes.user: ${USER_NAME}"; fi

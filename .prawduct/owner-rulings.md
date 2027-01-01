@@ -776,3 +776,4 @@ Asked for because Claude Code's own agent messaging does not cross accounts or p
 - Agents and roles are many to many, and "we need the grant system to make that each [easy] and robust" (the bracketed word is a reading of "each").
 - The owner agreed (2027-01-01) to how roles, groups and users work in the messaging design, sections 5 and 6: an agent and its owner are both checked, a role is filled by group membership, permissions belong to the agent and not the role. Next: independent review, then the plan for the first step.
 - Messaging (2027-01-01): each consuming app chooses its own namespaces; the shared packages fix none. The suggested `mailboxes.` ones are for aidc's service. Mailboxes belong to no one: groups are granted roles on them, and system agents must fit.
+- The owner approved the messaging design as of 3tears `c126a2b21` (2027-01-01). Next is the plan for step 1, requests across pods; no building until he has seen it.

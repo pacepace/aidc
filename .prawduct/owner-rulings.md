@@ -774,3 +774,4 @@ Asked for because Claude Code's own agent messaging does not cross accounts or p
 - A person's own agents may message each other by default; other people's are blocked until that person allows them: "yes, but this should all be done with 3tears grants/namespaces". No permission system of its own.
 - Everyone starts in one 3tears customer; grants across customers are needed later: "don't box us in". The draft design is in the 3tears repo, `docs/agent-messaging-design.md`.
 - Agents and roles are many to many, and "we need the grant system to make that each [easy] and robust" (the bracketed word is a reading of "each").
+- The owner agreed (2027-01-01) to how roles, groups and users work in the messaging design, sections 5 and 6: an agent and its owner are both checked, a role is filled by group membership, permissions belong to the agent and not the role. Next: independent review, then the plan for the first step.

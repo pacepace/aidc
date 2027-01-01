@@ -760,3 +760,36 @@ Asked for as "syncing repo settings with syncthing", and "we need it sync'd so i
 - The status line's script syncs the way hooks do: both ways between machines, to the cluster and never from it. Amends 2026-11-24 "What Syncthing syncs". `push-settings` says when a script cannot get to the cluster.
 
 Agents as GitHub Apps belong to the second orchestrator's project: "only in discussion phase right now, not even in design yet". Nothing is designed or built for it until he raises it.
+
+## 2027-01-01: agents message each other through one shared service (design open, nothing built)
+
+Asked for because Claude Code's own agent messaging does not cross accounts or people, loses track of who is who, breaks on an account switch, cannot be watched or administered from outside, and takes no other vendor's agents.
+
+- One shared service for everyone on it, not one each: "yes". Each person's agents and messages are kept apart.
+- People set the permissions for their own agents: "agree users are in charge of setting permissions".
+- It is built from what 3tears already has: "not make some new module with all new code".
+- It must be able to replace, eventually, the agent messaging an existing 3tears platform has of its own.
+- Another open-source orchestrator must be able to put it under its own message hub and keep the rest of its tool as it is.
+- All messages can be read for now. End-to-end encryption comes later and is not written now, but must be easy to add.
+- A person's own agents may message each other by default; other people's are blocked until that person allows them: "yes, but this should all be done with 3tears grants/namespaces". No permission system of its own.
+- Everyone starts in one 3tears customer; grants across customers are needed later: "don't box us in". The draft design is in the 3tears repo, `docs/agent-messaging-design.md`.
+- Agents and roles are many to many, and "we need the grant system to make that each [easy] and robust" (the bracketed word is a reading of "each").
+- The owner agreed (2027-01-01) to how roles, groups and users work in the messaging design, sections 5 and 6: an agent and its owner are both checked, a role is filled by group membership, permissions belong to the agent and not the role. Next: independent review, then the plan for the first step.
+- Messaging (2027-01-01): each consuming app chooses its own namespaces; the shared packages fix none. The suggested `mailboxes.` ones are for aidc's service. Mailboxes belong to no one: groups are granted roles on them, and system agents must fit.
+- The owner approved the messaging design as of 3tears `c126a2b21` (2027-01-01). Next is the plan for step 1, requests across pods; no building until he has seen it.
+- Messaging (2027-01-01): a mailbox works as a queue and as a topic: "sometimes, one agent should take the message, sometimes all the agents should see the message".
+- Messaging (2027-01-01): the namespace is `messages.`, not `mailboxes.`. NATS carries live delivery; the database stores. Step 1 is approved to build, on its own branch in 3tears; no merge or release without his word.
+- Building on 3tears (2027-01-01): use 3tears collections for stored state (memory cache with the database behind it). Bespoke code only when there is no other choice; "enhancing and improving 3tears is the first thing to do".
+- Messaging (2027-01-01): "we need to use hooks and whatever the new claude code mechanisms are for notifying claude of messages", and sending must be easy through MCP tools. This binds the connector (step 2) and the channel bridge.
+
+**2027-01-01, a cluster login that ended.** Owner, after `aidc list` on a laptop whose login had ended: "it really should give you
+a nice error message with information on how to fix the problem, not whatever that was"; "and those go messages that are cryptic
+should not be displayed to a user four times over".
+
+**2027-01-01, the cluster login renews itself; messaging step 1 merges.** Asked whether aidc should renew the cluster login by
+itself in its last week, and whether to open the pull request for messaging step 1 and merge it into 3tears' `develop` once its
+checks pass (no release), the owner said: "1. yes 2. yes".
+
+**2027-01-01, messaging step 2 starts; the next aidc release goes out.** Asked whether to start step 2 of messaging (service, address
+list, permissions, connector) on its own branch, nothing merged or released without their word, and whether to release the next aidc
+version and put it on the owner's machines and the cluster, checking with the session agents first, the owner said: "1. yes 2. yes".

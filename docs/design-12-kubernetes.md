@@ -847,7 +847,7 @@ kubeconfig, which is renewed in place: in a file that holds other clusters' cont
 this user's context, user and cluster entries change and every other one is kept; a file
 there that is not a kubeconfig is refused, never replaced); `--revoke` (admin) replaces the ServiceAccount, which
 invalidates every token issued before. Tradeoff accepted: a stolen kubeconfig can renew itself
-until it is revoked. A user may instead bring their own kubeconfig; `aidc k8s check` says what
+until it is revoked. aidc runs this renewal by itself in the login's last week (K8S-29). A user may instead bring their own kubeconfig; `aidc k8s check` says what
 it may and may not do.
 
 **A login per person** (K8S-29). `aidc user creds <name> --for <person>` (an admin;

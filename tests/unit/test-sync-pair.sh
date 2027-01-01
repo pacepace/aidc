@@ -72,6 +72,7 @@ case "$method $path" in
     "GET system/status") printf '{"myID":"%s"}\n' "$ST_ME" ;;
     "GET config/devices") cat "$ST_DIR"/device.*.json 2>/dev/null | jq -s -c . ;;
     "GET db/status?folder=aidc-settings") echo '{"state":"idle","needFiles":1,"errors":0}' ;;
+    "POST db/scan?"*) [ "${ST_NO_SCAN:-}" != 1 ] || exit 28 ;;
     "GET config/folders/"*) f="$ST_DIR/folder.${path##*/}.json"; [ -f "$f" ] || exit 22; cat "$f" ;;
     "PUT config/devices/"*) printf '%s' "$data" > "$ST_DIR/device.${path##*/}.json" ;;
     "PUT config/folders/"*) [ "$(tail -1 "$HOME/.claude/.stignore" 2>/dev/null)" = '*' ] || exit 22
@@ -175,6 +176,12 @@ assert_eq "git.yaml has the two that are per repo" '{"git":{"admin_merge":["o/r"
 assert_has "...said" "are read from it now" "$out"
 assert_eq "...a pod someone gave the folder to is taken off it" "$want" "$(folder aidc-settings '[.devices[].deviceID]')"
 echo '{git: {admin_merge: [a/b]}}' > "$H/.config/aidc/synced/git.yaml"
+# Without the scan, a name added to the ignore list syncs up to an hour later (seen 2026-12-31).
+assert_eq "the Claude folder is scanned after it is shared, so a changed ignore list counts now" "shared scanned" \
+    "$(grep -oE '^(PUT|PATCH) config/folders/aidc-claude-shared|^POST db/scan\?folder=aidc-claude-shared' "$SCRATCH/st.log" | sed 's/^P[AU].*/shared/; s/^POST.*/scanned/' | uniq | tail -2 | paste -sd' ' -)"
+out=$(ST_NO_SCAN=1 pair); rc=$?
+assert_has "a scan that fails is said" "within the hour" "$out"
+assert_has "...and the pairing goes on to its end" "this machine's device ID: ${ME}|0" "${out}|${rc}"
 assert_has "status says how the folder stands here (the pod never has it)" "synced): idle, 1 files to fetch" "$(VERB=status pair)"
 out=$(pair)
 assert_eq "one that is there is never written over" '{git: {admin_merge: [a/b]}}' "$(cat "$H/.config/aidc/synced/git.yaml")"

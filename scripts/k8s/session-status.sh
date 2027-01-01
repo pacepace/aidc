@@ -18,12 +18,15 @@ set -euo pipefail
 case "${1:-}" in -h|--help) printf 'aidc status [<name>]\n\nNo name: the sessions in the cluster (aidc list) and their count.\n'; exit 0 ;; esac
 NAME="${1:-}"
 if [ -z "$NAME" ]; then
-    k8s_require || exit 1
+    # First, so this machine's own sessions show even when the cluster's cannot.
     bash "$AIDC_SCRIPTS/k8s/session-list.sh" || exit $?
+    k8s_require || exit 1
     ns=$(k8s_user_ns "$AIDC_K8S_USER")
+    errf=$(mktemp) || die "cannot write a temporary file"
+    trap 'rm -f "$errf"' EXIT
     # A cluster that does not answer is not a cluster with no sessions.
-    sessions=$(k8s_kubectl -n "$ns" get statefulset -l app=dev -o name --request-timeout=10s) \
-        || die "the cluster did not answer; its sessions are unknown (${ns})"
+    sessions=$(k8s_kubectl -n "$ns" get statefulset -l app=dev -o name --request-timeout=10s 2>"$errf") \
+        || { k8s_no_sessions_why "$ns" "$(cat "$errf")"; exit 1; }
     printf '\nTotal sessions: %s (in the cluster)\n' "$(printf '%s\n' "$sessions" | grep -c .)"
     AIDC_BACKEND_FLAG=kubernetes bash "$AIDC_SCRIPTS/versions.sh"
     exit 0

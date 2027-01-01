@@ -265,6 +265,10 @@ do_pair() {
     aidc_st_folder "$AIDC_SYNC_SETTINGS_ID" "Git settings per repo (aidc)" "$(aidc_git_synced_dir)" "$machines" 0 || exit 1
     info "folders: ${AIDC_SYNC_PROJECTS_ID} (${CLAUDE_DIR}/projects) and ${AIDC_SYNC_SHARED_ID} (${CLAUDE_DIR}), Send & Receive, with ${n} machine(s)$([ -n "$pod" ] && printf ' and the cluster')"
     info "folder: ${AIDC_SYNC_SETTINGS_ID} ($(aidc_git_synced_dir)), Send & Receive, with your machines only"
+    # A folder already shared reads a changed ignore list only when it is scanned, by itself once an
+    # hour: until then a file this aidc newly shares stays where it is.
+    aidc_st POST "db/scan?folder=${AIDC_SYNC_SHARED_ID}" >/dev/null 2>&1 \
+        || info "Syncthing did not finish scanning ${CLAUDE_DIR} yet: what is new in it syncs at its next scan, within the hour"
     settings_file "$n"
     info "this machine's device ID: ${me}"
     if [ "$self" = 0 ]; then

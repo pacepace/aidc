@@ -77,6 +77,9 @@ aidc_session_backend() {
             printf 'kubernetes'; return 0 ;;
         2) printf '[aidc] %s\n' "the configured cluster did not answer; trying Docker for '${name}' (--backend kubernetes to insist)" >&2 ;;
         3) printf '[aidc] %s\n' "the configured cluster answered with an error, not whether '${name}' is there (${where}); trying Docker (--backend kubernetes to insist)" >&2 ;;
+        4)  # said already, with the fix: Docker is used only for a session that is there
+            declare -F docker_has_dev_container >/dev/null || . "$AIDC_SCRIPTS/lib/common.sh"
+            docker_has_dev_container "$name" || return 1 ;;
     esac
     printf 'docker'
 }

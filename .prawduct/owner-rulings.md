@@ -778,3 +778,5 @@ Asked for because Claude Code's own agent messaging does not cross accounts or p
 - Messaging (2027-01-01): each consuming app chooses its own namespaces; the shared packages fix none. The suggested `mailboxes.` ones are for aidc's service. Mailboxes belong to no one: groups are granted roles on them, and system agents must fit.
 - The owner approved the messaging design as of 3tears `c126a2b21` (2027-01-01). Next is the plan for step 1, requests across pods; no building until he has seen it.
 - Messaging (2027-01-01): a mailbox works as a queue and as a topic: "sometimes, one agent should take the message, sometimes all the agents should see the message".
+- Messaging (2027-01-01): the namespace is `messages.`, not `mailboxes.`. NATS carries live delivery; the database stores. Step 1 is approved to build, on its own branch in 3tears; no merge or release without his word.
+- Building on 3tears (2027-01-01): use 3tears collections for stored state (memory cache with the database behind it). Bespoke code only when there is no other choice; "enhancing and improving 3tears is the first thing to do".

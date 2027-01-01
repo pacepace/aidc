@@ -771,3 +771,4 @@ Asked for because Claude Code's own agent messaging does not cross accounts or p
 - It must be able to replace, eventually, the agent messaging an existing 3tears platform has of its own.
 - Another open-source orchestrator must be able to put it under its own message hub and keep the rest of its tool as it is.
 - All messages can be read for now. End-to-end encryption comes later and is not written now, but must be easy to add.
+- A person's own agents may message each other by default; other people's are blocked until that person allows them: "yes, but this should all be done with 3tears grants/namespaces". No permission system of its own.

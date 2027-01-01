@@ -780,3 +780,4 @@ Asked for because Claude Code's own agent messaging does not cross accounts or p
 - Messaging (2027-01-01): a mailbox works as a queue and as a topic: "sometimes, one agent should take the message, sometimes all the agents should see the message".
 - Messaging (2027-01-01): the namespace is `messages.`, not `mailboxes.`. NATS carries live delivery; the database stores. Step 1 is approved to build, on its own branch in 3tears; no merge or release without his word.
 - Building on 3tears (2027-01-01): use 3tears collections for stored state (memory cache with the database behind it). Bespoke code only when there is no other choice; "enhancing and improving 3tears is the first thing to do".
+- Messaging (2027-01-01): "we need to use hooks and whatever the new claude code mechanisms are for notifying claude of messages", and sending must be easy through MCP tools. This binds the connector (step 2) and the channel bridge.

@@ -760,3 +760,14 @@ Asked for as "syncing repo settings with syncthing", and "we need it sync'd so i
 - The status line's script syncs the way hooks do: both ways between machines, to the cluster and never from it. Amends 2026-11-24 "What Syncthing syncs". `push-settings` says when a script cannot get to the cluster.
 
 Agents as GitHub Apps belong to the second orchestrator's project: "only in discussion phase right now, not even in design yet". Nothing is designed or built for it until he raises it.
+
+## 2027-01-01: agents message each other through one shared service (design open, nothing built)
+
+Asked for because Claude Code's own agent messaging does not cross accounts or people, loses track of who is who, breaks on an account switch, cannot be watched or administered from outside, and takes no other vendor's agents.
+
+- One shared service for everyone on it, not one each: "yes". Each person's agents and messages are kept apart.
+- People set the permissions for their own agents: "agree users are in charge of setting permissions".
+- It is built from what 3tears already has: "not make some new module with all new code".
+- It must be able to replace, eventually, the agent messaging an existing 3tears platform has of its own.
+- Another open-source orchestrator must be able to put it under its own message hub and keep the rest of its tool as it is.
+- All messages can be read for now. End-to-end encryption comes later and is not written now, but must be easy to add.

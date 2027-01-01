@@ -12,6 +12,9 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+### Fixed
+- `aidc sync pair` has Syncthing scan the shared Claude folder, so what a newer aidc newly shares (the status line's script
+  in beta.41) syncs at once. Before, it could take an hour on a machine paired earlier.
 
 ## [2.0.0-beta.41] - 2026-12-31
 The forty-first 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): your git settings per repo are the

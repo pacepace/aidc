@@ -179,7 +179,9 @@ echo '{git: {admin_merge: [a/b]}}' > "$H/.config/aidc/synced/git.yaml"
 # Without the scan, a name added to the ignore list syncs up to an hour later (seen 2026-12-31).
 assert_eq "the Claude folder is scanned after it is shared, so a changed ignore list counts now" "shared scanned" \
     "$(grep -oE '^(PUT|PATCH) config/folders/aidc-claude-shared|^POST db/scan\?folder=aidc-claude-shared' "$SCRATCH/st.log" | sed 's/^P[AU].*/shared/; s/^POST.*/scanned/' | uniq | tail -2 | paste -sd' ' -)"
-assert_has "a scan that fails is said, and the pairing stands" "within the hour" "$(ST_NO_SCAN=1 pair)"
+out=$(ST_NO_SCAN=1 pair); rc=$?
+assert_has "a scan that fails is said" "within the hour" "$out"
+assert_has "...and the pairing goes on to its end" "this machine's device ID: ${ME}|0" "${out}|${rc}"
 assert_has "status says how the folder stands here (the pod never has it)" "synced): idle, 1 files to fetch" "$(VERB=status pair)"
 out=$(pair)
 assert_eq "one that is there is never written over" '{git: {admin_merge: [a/b]}}' "$(cat "$H/.config/aidc/synced/git.yaml")"

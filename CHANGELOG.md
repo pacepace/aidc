@@ -12,6 +12,11 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+
+## [2.0.0-beta.42] - 2027-01-01
+The forty-second 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): your login to the cluster renews itself,
+and one that ended says so, with the fix. From a 2.0 beta, `aidc update`, then `aidc rebuild` (on a cluster its admin's
+`aidc k8s build`), then `aidc upgrade mcp`. Running sessions keep working and need nothing.
 ### Added
 - aidc renews your login to the cluster by itself: a cluster command run in its last week puts a new one in the same file. A
   login made for a week or less is not renewed; aidc says once a day when it ends.
@@ -2869,7 +2874,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.41...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.42...HEAD
+[2.0.0-beta.42]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.41...v2.0.0-beta.42
 [2.0.0-beta.41]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.40...v2.0.0-beta.41
 [2.0.0-beta.40]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.39...v2.0.0-beta.40
 [2.0.0-beta.39]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.38...v2.0.0-beta.39

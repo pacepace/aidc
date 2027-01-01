@@ -789,3 +789,7 @@ should not be displayed to a user four times over".
 **2027-01-01, the cluster login renews itself; messaging step 1 merges.** Asked whether aidc should renew the cluster login by
 itself in its last week, and whether to open the pull request for messaging step 1 and merge it into 3tears' `develop` once its
 checks pass (no release), the owner said: "1. yes 2. yes".
+
+**2027-01-01, messaging step 2 starts; the next aidc release goes out.** Asked whether to start step 2 of messaging (service, address
+list, permissions, connector) on its own branch, nothing merged or released without their word, and whether to release the next aidc
+version and put it on the owner's machines and the cluster, checking with the session agents first, the owner said: "1. yes 2. yes".

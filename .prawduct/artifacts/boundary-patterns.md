@@ -287,7 +287,7 @@ that ships separately.
 - **Contract of `+messaging`**: `--way <host:port>` prints `direct` (a relay under the service's own name) or `proxy` (the session's own proxy, for
   an IPv4 address). `--no-way <host:port>` takes away what `--way` made and never a person's relay: the port is marked on the relay
   (label `aidc.egress.messages`, annotation `aidc/egress-messages`). `--hooks` prints `no` when Claude runs there without the
-  messaging client's hooks. Anything else is the messaging client's. Exits of its own: 7 no session there can reach the service at the address that is set (a person sets another; never tried again by itself), 6 no such session (the waiting record is dropped on it), 5 made by
+  messaging client's hooks. Anything else is the messaging client's. Exits of its own: 7 no session there can reach the service at the address that is set, or one with no container has to be made again (a person does it; never tried again by itself), 6 no such session (the waiting record is dropped on it), 5 made by
   an aidc without messages. 4 keeps its meaning above, and 75 is passed on.
 - **The address is one**: the service takes a call only when it was signed for the address the service is configured with. So a session calls
   the address as it is set, and never a relay by another name.

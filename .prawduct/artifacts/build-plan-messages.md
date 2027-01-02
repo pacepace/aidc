@@ -120,6 +120,10 @@ The messaging client ran on the machine with the proxy settings of a session, no
 smoke passed, step 9c with it: the session joined as its person's agent, a message landed, the person's key was not in the container, and
 the service was not reached past the session's proxy.
 
+**Tried, 2027-01-02, with the renamed package.** `3tears-agent-messaging` and its service at 3tears commit
+`b4e788f2f1c5b3cd3df4e2d0dea360c405e6b159`, with the images of 2.0.0-beta.46: the whole smoke passed, step 9c with it. A session was made, was an
+agent of its person, and a message landed in it.
+
 **Tried, 2027-01-02, in a session on a real cluster,** with the same images and service (`http`, at this machine's address):
 
 - at an address the cluster does not reach this machine by, `aidc create` made the session and said which address to set instead;

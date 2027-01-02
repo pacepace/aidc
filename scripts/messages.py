@@ -75,7 +75,8 @@ IPV4 = re.compile(r"((25[0-5]|2[0-4]\d|1?\d?\d)(\.(?!$)|$)){4}")
 LATER = 75
 #: What a connection's `+messaging` ends with when the session is gone, and when it has no messaging client.
 GONE, TOO_OLD = 6, 5
-#: ... and when no session there can reach the service at the address that is set. Trying again does not help.
+#: ... and when trying again does not help: no session there can reach the service at the address that is set, or one with
+#: no container has to be made again. What it says is for a person.
 NO_WAY = 7
 #: What mcp-place.sh ends with when a server is not running, or is from before it knew messages.
 NO_SERVER = (7, 2, 127)

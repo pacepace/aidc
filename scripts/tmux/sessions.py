@@ -153,7 +153,7 @@ def in_session(args: list[str]) -> None:
     if rest[:1] in (["--no-way"], ["--hooks"]):
         return  # it is on this machine's own network, and its Claude has the hooks or there is no joining it
     if not (agent_home(name) / "plugin").exists():
-        fail(f"{name} was made when no messaging service was set: aidc kill {name} and create it again", messages.TOO_OLD)
+        fail(f"{name} was made when no messaging service was set: aidc kill {name} and create it again", messages.NO_WAY)
     if rest[:1] != ["--way"]:
         done = subprocess.run([messages.program(), *rest], env=messages.environment(agent_home(name)), check=False)
         sys.exit(done.returncode)

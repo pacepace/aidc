@@ -2,8 +2,9 @@
 # The messages part of the Docker smoke (docs/guide/messages.md). Sourced by tests/smoke/run.sh, which defines
 # assert, SESSION, SCRATCH, AUDIT_DIR_OVERRIDE and AIDC.
 #
-#   sm_part <address>   this machine's own address, where the service listens for the run: what the session's relay
-#                       and this machine both reach
+#   sm_part <address>   this machine's own address, where the service listens for the run: what the session's proxy
+#                       and this machine both reach. A session calls an address through its proxy, and not directly
+#                       (step 5b of run.sh)
 #   sm_cleanup          removes what sm_part made, also after it stopped half way
 #
 # Which service is used, and who is signed in to it, is a setting of the person's. So every aidc here has a HOME of
@@ -88,6 +89,8 @@ sm_part() {
         "grep -qF 'messages: ${SM_SESSION} is smoke/${SM_SESSION}' '$SCRATCH/messages-create.out'"
     assert "the person's key is not in the session" \
         "docker exec 'aidc-${SM_SESSION}-dev' sh -c '! find /home /etc /run /var /tmp -path \"*/person/key.pem\" 2>/dev/null | grep -q .'"
+    assert "the service's address is not reached past the session's proxy" \
+        "! docker exec 'aidc-${SM_SESSION}-dev' curl -fsS --noproxy '*' --max-time 5 '${SM_URL}/healthz/ready'"
     # Its Claude starts with the session, and its hooks and tools are ready a few seconds later.
     sm_until 90 sm_has "${SM_SESSION}: " messages || true
     assert "a message lands in it" "sm_aidc messages check '$SM_SESSION' </dev/null"

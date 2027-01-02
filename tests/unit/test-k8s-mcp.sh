@@ -120,6 +120,7 @@ case "$*" in
             case "$*" in *" $d "[0-9]*) echo 'TimeoutError timed out'; echo 'command terminated with exit code 4' >&2; exit 4 ;; esac
         done
         exit 0 ;;
+    *"exec deployment/aidc-mcp -c mcp -- /aidc/scripts/aidc messages"*) ;;
     *"exec deployment/aidc-mcp -c mcp -- printenv"*)
         [ "${K_PRINTENV_FAIL:-}" = 1 ] && { echo 'error: unable to upgrade connection: container not found ("mcp")' >&2; exit 1; }
         printf '%s\n%s\n' "${K_SVC_HOST:-10.43.0.1}" "${K_SVC_PORT:-443}" ;;
@@ -992,6 +993,7 @@ mkdir -p "${MSG%/*}"
 # The key's own making is tests/unit/test-messages.sh: this one is for this service already, so it is taken as it is.
 printf 'url: https://messages.test\n' > "$MSG"; printf '{"key.pem": "K-m3ss", "person.json": "{\\"url\\": \\"https://messages.test\\"}"}\n' > "$MKEY"
 out=$(K_RUNNING=1 run start)
+assert_not_has "a server that makes no sessions is asked for none" "+release" "$(cat "$K_LOG")"
 assert_not_has "a server that makes no sessions gets nothing of it" "messages" "$(pod . | sed 's/messages-waiting//; s/AIDC_MESSAGES_WAITING//')"
 yq -i '.mcp.session_create = true' "$CFG"
 out=$(K_RUNNING=1 run start)
@@ -999,6 +1001,8 @@ assert_has "a service this machine cannot find: what to set" "set mcp.kubernetes
 assert_has "...and the server starts" "exit=0" "$out"
 yq -i '.mcp.kubernetes.messages_address = "10.43.8.9"' "$CFG"
 out=$(K_RUNNING=1 run start)
+assert_has "what it could not join is tried again, whether or not its pod is a new one" \
+    "exec deployment/aidc-mcp -c mcp -- /aidc/scripts/aidc messages +release --on cluster" "$(cat "$K_LOG")"
 assert_eq "the server is let out to the service and nowhere else" '[{"to":[{"ipBlock":{"cidr":"10.43.8.9/32"}}],"ports":[{"protocol":"TCP","port":443}]}]' \
     "$(q 'select(.kind == "NetworkPolicy" and .metadata.name == "aidc-mcp-messages") | .spec.egress' | tail -1)"
 assert_eq "it has which service, and its key from a Secret only it can read" '["synced/messages.yaml","messages-server-key.json 256"]' \

@@ -150,8 +150,8 @@ def in_session(args: list[str]) -> None:
     name, rest = args[0], args[1:]
     if not NAME.fullmatch(name) or not alive(name):
         sys.exit(messages.GONE)
-    if rest[:1] == ["--no-way"]:
-        return  # it is on this machine's own network
+    if rest[:1] in (["--no-way"], ["--hooks"]):
+        return  # it is on this machine's own network, and its Claude has the hooks or there is no joining it
     if not (agent_home(name) / "plugin").exists():
         fail(f"{name} was made when no messaging service was set: aidc kill {name} and create it again", messages.TOO_OLD)
     if rest[:1] != ["--way"]:

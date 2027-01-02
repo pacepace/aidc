@@ -1095,6 +1095,8 @@ assert_not_has "not set image and then a rollout restart (two revisions)" "rollo
 assert_eq "the patch moves every container on dev-base, found in the session's own StatefulSet" \
     "dev=localhost:5000/aidc/dev-base:${ver} seed-home=localhost:5000/aidc/dev-base:${ver} repo-dir=localhost:5000/aidc/dev-base:${ver}" \
     "$(printf '%s' "$patch" | jq -r '[.spec.template.spec.containers[], .spec.template.spec.initContainers[]] | map(.name + "=" + .image) | join(" ")')"
+assert_eq "no messaging service set: Claude comes back with no tools for it" "dev=" \
+    "$(printf '%s' "$patch" | jq -r '.spec.template.spec.containers[] | select(.env) | .name + "=" + (.env[] | select(.name == "AIDC_MESSAGES") | .value)')"
 assert_eq "and nothing on another image (mirror, wait-proxy)" "" \
     "$(printf '%s' "$patch" | jq -r '[.spec.template.spec.containers[], .spec.template.spec.initContainers[]] | map(select(.name == "mirror" or .name == "wait-proxy")) | .[].name')"
 assert_eq "with a restartedAt stamp, so the pod is new even under the same tag" yes \
@@ -1126,6 +1128,11 @@ assert_eq "...its squid seed gets the render's command, which keeps the refreshe
 # session (beta.16's seed fix did). Every proxy container the render gives a command must get
 # the same one from the upgrade.
 upgrade_log=$(cat "$K_LOG")
+mkdir -p "$HOME/.config/aidc/synced"; printf 'url: https://messages.test\n' > "$HOME/.config/aidc/synced/messages.yaml"; rm -f "$K_UID_FILE"
+K_EXISTS=1 run upgrade demo --yes >/dev/null
+assert_eq "one set since the session was made: it comes back with them, and can join" "dev=1" \
+    "$(grep "patch statefulset demo-dev --type=strategic -p " "$K_LOG" | tail -1 | sed "s/^.* -p //" | jq -r '.spec.template.spec.containers[] | select(.env) | .name + "=" + (.env[] | select(.name == "AIDC_MESSAGES") | .value)')"
+rm "$HOME/.config/aidc/synced/messages.yaml"
 run create demo --on cluster >/dev/null
 rendered_cmds=$(q 'select(.kind == "Deployment" and .metadata.name == "demo-proxy") | [(.spec.template.spec.containers[], .spec.template.spec.initContainers[]) | select(.command) | {"name": .name, "command": .command}] | unique_by(.name) | sort_by(.name)' | tail -1)
 assert_eq "every proxy container the render gives a command gets that command from the upgrade too" \

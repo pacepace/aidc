@@ -786,6 +786,7 @@ mcp_start() {
         mcp_expose_remove || err "(mcp.kubernetes.expose is off, so it should not be there)"
     fi
     mcp_callback_check
+    [ "${AIDC_MCP_SESSION_CREATE:-}" != true ] || aidc_messages_server_release k8s   # its pod may be the one that ran
     mcp_status
 }
 

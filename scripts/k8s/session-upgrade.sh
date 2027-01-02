@@ -75,11 +75,15 @@ sts=$(k8s_get "$ns" statefulset "${NAME}-dev" -o json) \
 [ -n "$sts" ] || die "session '${NAME}' has no dev StatefulSet in ${ns}"
 cur=$(printf '%s' "$sts" | jq -r '.spec.template.spec.containers[]? | select(.name == "dev") | .image' 2>/dev/null || true)
 # The patch: those containers on the new image and a restartedAt stamp, in one change of the pod
-# template (one revision, one new pod; the stamp makes it new under an unchanged tag).
-patch=$(printf '%s' "$sts" | jq -c --arg img "$img" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
+# template (one revision, one new pod; the stamp makes it new under an unchanged tag). The dev
+# container also gets AIDC_MESSAGES as a new session would (manifests.sh): Claude starts with the
+# hooks and tools for messages when a service is set now.
+patch=$(printf '%s' "$sts" | jq -c --arg img "$img" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --arg messages "$(aidc_messages_env)" '
     def devbase: [.[]? | select((.image // "") | test("/aidc/dev-base:")) | {name: .name, image: $img}];
     {spec: {template: {metadata: {annotations: {"kubectl.kubernetes.io/restartedAt": $at}},
-        spec: {containers: (.spec.template.spec.containers | devbase),
+        spec: {containers: (.spec.template.spec.containers | devbase
+                    | map(if .name == "dev" then . + {env: [{name: "AIDC_MESSAGES", value: $messages}]} else . end)),
                initContainers: (.spec.template.spec.initContainers | devbase)}}}}
     | if (.spec.template.spec.initContainers | length) == 0 then del(.spec.template.spec.initContainers) else . end') \
     || die "cannot read session '${NAME}': its StatefulSet is not what aidc renders"

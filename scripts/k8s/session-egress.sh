@@ -98,8 +98,21 @@ remove_relay() {
         --ignore-not-found >&2 || die "the cluster did not remove the relay for ${1}"
 }
 
+# What aidc adds for messages by itself (k8s/connector.sh) is marked with its port, as on Docker (cmd-egress.sh). The
+# mark is set beside what is applied, so a relay made again keeps it.
+FOR="${AIDC_EGRESS_FOR:-}"
+messages_port() {
+    k8s_get "$ns" deployment "$(k8s_relay_name "$NAME" "$1")" -o 'jsonpath={.metadata.annotations.aidc/egress-messages}' 2>/dev/null || true
+}
+# mark_messages <host> <port, or nothing to take it away>
+mark_messages() {
+    local mark="aidc/egress-messages${2:+=}${2:--}"
+    k8s_kubectl -n "$ns" annotate --overwrite "deployment/$(k8s_relay_name "$NAME" "$1")" \
+        "$mark" </dev/null >/dev/null || die "the cluster did not take whose relay ${1} is"
+}
+
 do_add() {
-    local spec="${1:-}" row kind ports ip why port
+    local spec="${1:-}" row kind ports ip why port moved=""
     [ -n "$spec" ] || die "add requires host:port (e.g. db.internal.example:5432)"
     k8s_untainted "$ns" "$NAME" || exit 1
     aidc_egress_parse "$spec" || die "invalid destination: ${spec}"
@@ -109,6 +122,10 @@ do_add() {
     ports=$(printf '%s' "$row" | cut -d'|' -f5)
     for port in $ports; do
         [ "$port" = "$want" ] || continue
+        if [ "$FOR" != messages ] && [ "$(messages_port "$host")" = "$want" ]; then
+            mark_messages "$host"
+            info "${host}:${want} was there for messages only: it is yours now"
+        fi
         # It follows its name to another address.
         if ! ip=$(aidc_egress_resolve "$host") \
                 || { k8s_cluster_side_ip "$ip"; [ "$K8S_CLUSTER_SIDE_IP" = "$(printf '%s' "$row" | cut -d'|' -f4)" ]; }; then
@@ -117,6 +134,7 @@ do_add() {
         fi
         info "${host} is at another address now"
         ports=$(printf '%s\n' $ports | grep -vx -- "$want" | tr '\n' ' ') || true
+        moved=1
     done
     ip=$(aidc_egress_resolve_explained "$host") || die "egress: ${host} has no address to relay to"
     # A host that is this machine is relayed to the address the cluster reaches it at.
@@ -129,6 +147,7 @@ do_add() {
     [ -z "$row" ] || info "adding port ${want} to the relay for ${host}: its open connections will drop"
     # shellcheck disable=SC2086  # one port per word
     apply_relay "$host" "$ip" "${kind:-live}" $ports "$want"
+    if [ "$FOR" = messages ] && [ -z "$moved" ]; then mark_messages "$host" "$want"; fi
     names_now
     info "egress: $(k8s_relay_reach_as "$NAME" "$host"):${want} -> ${ip}:${want} (live; every connection logged to the audit trail)"
     if ! proxy_relays; then
@@ -141,7 +160,7 @@ do_add() {
 }
 
 do_rm() {
-    local spec="${1:-}" row kind ip ports left="" port found=0
+    local spec="${1:-}" row kind ip ports left="" port found=0 mark
     [ -n "$spec" ] || die "rm requires host:port"
     aidc_egress_parse "$spec" || die "invalid destination: ${spec}"
     local host="$AIDC_EGRESS_HOST" want="$AIDC_EGRESS_PORT"
@@ -154,6 +173,8 @@ do_rm() {
         if [ "$port" = "$want" ]; then found=1; else left="${left:+${left} }${port}"; fi
     done
     [ "$found" = 1 ] || { info "${host}:${want} is not relayed (already gone?)"; return 0; }
+    mark=$(messages_port "$host")
+    if [ "$FOR" = messages ] && [ "$mark" != "$want" ]; then return 0; fi   # a person's
     # A tainted session gets no way out back (SEC-06): re-making its relay with the ports left
     # would undo the freeze that cut it, so the whole relay goes.
     if [ -n "$left" ] && ! k8s_untainted "$ns" "$NAME" 2>/dev/null; then
@@ -164,6 +185,7 @@ do_rm() {
         info "keeping ${host} port(s) ${left}: the relay restarts and its open connections will drop"
         # shellcheck disable=SC2086  # one port per word
         apply_relay "$host" "$ip" "$kind" $left
+        if [ "$mark" = "$want" ]; then mark_messages "$host"; fi
     else
         remove_relay "$host"
     fi

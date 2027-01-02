@@ -167,6 +167,7 @@ mcp_start() {
         if [ "${AIDC_MCP_RECREATE:-}" != 1 ]; then
             if [ "$(mcp_running_settings)" = "$RUN_SETTINGS" ]; then
                 info "aidc-mcp already running"
+                [ "${AIDC_MCP_SESSION_CREATE:-}" != true ] || aidc_messages_server_release docker   # one that starts does it itself
                 mcp_status
                 return 0
             fi

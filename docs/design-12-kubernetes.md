@@ -1135,7 +1135,9 @@ pass. In the cluster a relay is a Deployment `<session>-egress-<slug>` (the forw
 socat per port, every connection logged to `egress-<slug>-<port>.log` on the session's audit
 claim), a ClusterIP Service, and three NetworkPolicies: the dev pod and the session's proxy pod
 may open the relay on those ports; the relay takes connections only from those two and may open
-only `<ip>/32` on those ports. A domain relay (`*.example.org`, owner ruling 2026-12-04) is one
+only `<ip>/32` on those ports. For an IPv4 destination the session's proxy pod may open `<ip>/32` on
+those ports itself too, and squid lets that address through: no name could take squid to the relay.
+A domain relay (`*.example.org`, owner ruling 2026-12-04) is one
 relay for the domain and every name under it, to the address of the domain's own name; its
 objects are named `<session>-egress--<slug>` (a leading hyphen no host's slug has). `aidc upgrade`
 renders every relay again with this version, so a session made before gets the proxy's policy. `aidc egress add|rm|clear` changes those objects and the names file; the dev pod keeps
@@ -1730,8 +1732,9 @@ As built (chunk 19; Q-K11: the user's own machines only):
   be a local change in a Receive Only folder. What still flows from the cluster to
   the machines is `projects/` (transcripts and memory); see docs/security-model.md.
 - **The git settings per repo** (GIT-10, ruled 2026-12-31): a third folder, `aidc-settings`,
-  `~/.config/aidc/synced` on each machine, holding the connections (`connection-<name>.yaml`: names and addresses, never a login) and `git.yaml` (`git.admin_merge` and
-  `git.repo_modes`, in the config's own shape). `aidc sync pair` shares it with the user's machines
+  `~/.config/aidc/synced` on each machine, holding the connections (`connection-<name>.yaml`: names and addresses, never a login), `messages.yaml`
+  (the messaging service, `aidc messages service`: its address and its certificate authority, never a login) and
+  `git.yaml` (`git.admin_merge` and `git.repo_modes`, in the config's own shape). `aidc sync pair` shares it with the user's machines
   and never with the pod, and takes a pod out that was put there: the cluster runs the sessions, and
   this file decides what a session's request may do. Once it exists it is read alone, not merged
   with the config's: merged, a repo taken off admin merge on one machine would come back from

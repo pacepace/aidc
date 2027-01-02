@@ -192,7 +192,7 @@ cluster down.
 |---|---|
 | conversations and memory | every way |
 | from `~/.claude`: `CLAUDE.md`, `rules/`, `skills/`, `agents/`, `commands/`, `output-styles/`, `hooks/`, `keybindings.json`, `statusline-command.sh` | between your machines, and to the cluster. Never back: sessions can read them, not change them |
-| your git settings per repo | between your machines only. See [Pushes and pull requests](git.md) |
+| your connections, your git settings per repo, and your messaging service's address | between your machines only. See [Connections](connections.md), [Pushes and pull requests](git.md) and [Messages](messages.md) |
 | logins, `.claude.json`, live state | never |
 
 ### Set it up

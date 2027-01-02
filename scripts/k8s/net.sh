@@ -16,7 +16,10 @@
 # the relay takes connections only from those two and may open only <ip>/32 on those ports. The
 # dev pod reaches it directly, and through squid too: squid's resolver answers a relayed name
 # with the relay, and squid lets a relayed name through its public-only rule (owner ruling
-# 2026-12-04: an HTTP client that uses the proxy settings got squid's refusal). A domain relay
+# 2026-12-04: an HTTP client that uses the proxy settings got squid's refusal). An IPv4 destination
+# has no name squid could be sent to the relay by: with its relay, the proxy pod may open that
+# address and those ports itself, and squid lets the address through, as on Docker, where a
+# session's squid reaches private addresses. A domain relay
 # (*.example.org) does this for the domain and every name under it.
 #
 # Sourced after lib.sh and manifests.sh; uses lib/egress.sh's pure helpers.
@@ -51,6 +54,8 @@ k8s_relay_reach_as() { aidc_egress_reach_as "$1" "$2"; }
 k8s_render_relay() {
     local session="$1" host="$2" ip="$3" kind="$4" audit="$5" sel="$6" ns name img labels script port
     shift 6
+    local itself=""
+    if aidc_egress_is_ipv4 "$host"; then itself=", {ipBlock: {cidr: ${ip}/32}}"; fi
     ns=$(k8s_user_ns "$AIDC_K8S_USER")
     name=$(k8s_relay_name "$session" "$host")
     img="${AIDC_K8S_REGISTRY_PULL}/aidc/forwarder:${AIDC_VERSION_TAG}"
@@ -93,7 +98,7 @@ spec:
   podSelector: {matchLabels: {aidc/session: ${session}, app: proxy}}
   policyTypes: [Egress]
   egress:
-    - to: [{podSelector: {matchLabels: {aidc/relay: ${name}}}}]
+    - to: [{podSelector: {matchLabels: {aidc/relay: ${name}}}}${itself}]
       ports: ${pol_ports}
 ---
 apiVersion: networking.k8s.io/v1
@@ -278,7 +283,7 @@ k8s_networks() {
 
 # k8s_names_hosts <namespace> <session>: the names the session's names responder serves, "<ip>
 # <name>" a line: each relay's name ("*.<domain>" for a domain relay) with a third field,
-# "relay", and each given namespace's Services as <svc>.<ns>, <svc>.<ns>.svc and
+# "relay", an IPv4 destination itself with "address" there, and each given namespace's Services as <svc>.<ns>, <svc>.<ns>.svc and
 # <svc>.<ns>.svc.cluster.local. k8s_names_sync splits them into the files the responder reads.
 # Returns 2, saying why on stderr, when a read failed: a partial file would drop names the
 # session uses.
@@ -294,9 +299,11 @@ k8s_names_hosts() {
         [ -n "$deps" ] || deps='{"items":[]}'
         jq -rn --argjson svc "$out" --argjson dep "$deps" '
             ($dep.items | map({key: .metadata.name, value: (.metadata.annotations["aidc/egress-reach-as"] // "")}) | from_entries) as $reach
+            | ($dep.items | map({key: .metadata.name, value: (.metadata.annotations["aidc/egress-host"] // "")}) | from_entries) as $host
             | $svc.items[] | select(.spec.clusterIP != null and .spec.clusterIP != "None")
             | select(($reach[.metadata.name] // "") != "")
-            | "\(.spec.clusterIP) \($reach[.metadata.name]) relay"'
+            | "\(.spec.clusterIP) \($reach[.metadata.name]) relay",
+              (($host[.metadata.name] // "") | select(test("^[0-9.]+$")) as $ip | "\($ip) \($ip) address")'
     fi
     local nets
     nets=$(k8s_networks "$ns" "$s") || { printf 'cannot read the networks: %s\n' "$nets" >&2; return 2; }
@@ -313,16 +320,16 @@ k8s_names_hosts() {
 # k8s_names_sync <namespace> <session>: write the session's names into its names responder
 # (aidc-names in the forwarder image, proxy/forwarder/aidc-names.sh), which reads them again as soon as they change: the hosts
 # file (every name but a domain relay's), relay/domains ("<ip> <domain>" for each domain relay)
-# and relay/relays (each relayed name, "*.<domain>" for a domain relay, for squid). Each is
+# and relay/relays (each relayed name and IPv4 address, "*.<domain>" for a domain relay, for squid). Each is
 # written aside, then renamed into place, the relays last: squid lets a name through only once it
 # resolves to its relay (a name removed goes from squid's list first in the same way, its old
 # answer pointing at a relay that is gone). Returns 1, saying why on stderr, when it could not.
 k8s_names_sync() {
     local ns="$1" s="$2" all hosts domains relays proxy
     all=$(k8s_names_hosts "$ns" "$s") || return 1
-    hosts=$(printf '%s\n' "$all" | awk 'NF >= 2 && $2 !~ /^\*\./ { if ($3 == "relay") print $1, $2; else print }')
+    hosts=$(printf '%s\n' "$all" | awk 'NF >= 2 && $2 !~ /^\*\./ { if ($3 == "relay") print $1, $2; else if ($3 != "address") print }')
     domains=$(printf '%s\n' "$all" | awk 'NF >= 2 && $2 ~ /^\*\./ { print $1, substr($2, 3) }')
-    relays=$(printf '%s\n' "$all" | awk '$3 == "relay" { print $2 }')
+    relays=$(printf '%s\n' "$all" | awk '$3 == "relay" || $3 == "address" { print $2 }')
     proxy=$(k8s_get "$ns" pod -l "aidc/session=${s},app=proxy" --field-selector=status.phase=Running -o name) \
         || { printf 'cannot find the proxy pod of %s: the cluster did not answer (%s)\n' "$s" "$proxy" >&2; return 1; }
     proxy="${proxy%%$'\n'*}"

@@ -32,9 +32,13 @@ runs as you and could use its key. Approve from a machine where no agent runs, s
 
 - **The name** is `<you>/<session>`. Kill a session and make it again under the same name, and it is the same agent, with the messages
   that waited. So is one you make on another machine, once the first has ended.
-- **If the service is away,** the session is made all the same. One line says so, and it joins by itself later.
-- **A session that runs already** joins with `aidc messages join <session>`. One made by an aidc before this needs
-  `aidc upgrade <session>` first. One with no container, made before a service was set, has to be made again.
+- **If the service is away,** the session is made all the same. One line says so, and it joins by itself later, for up to 7
+  days. `aidc messages` lists those that wait, and why. Signing in has all of them tried again.
+- **A session that runs already:** `aidc messages join <session>`.
+  - One made by an aidc before this needs `aidc upgrade <session>` first. Do that after you set the service.
+  - If Claude there was started before the service was set, `join` says so: `aidc restart <session>`, once. Claude goes on with its
+    conversation.
+  - One with no container, made before a service was set, has to be made again.
 - **If the name is taken** by a session that runs elsewhere: `aidc messages join <session> --as <name>`.
 - **Something is wrong?** `aidc messages check <session>` tests each part, and ends with a message that lands.
 - **No more messages:** `aidc messages leave <session>`. What is sent to it waits.
@@ -63,6 +67,14 @@ aidc messages take-out bob ann/demo            # not any more
 | `--allow-http` | take an address without encryption, on a closed network |
 | `--claude-messages` | see above |
 
+**A name or an IPv4 address,** the same for your sessions as for your machines:
+
+- **A service on this machine:** its name or its address in your network. `localhost` is refused, since in a container that is the container.
+- **An IPv4 address** works with `https` on port 443, when the service's certificate names that address, or with `http` and `--allow-http`.
+  Sessions reach it through their proxy.
+- **This machine on several networks, and a cluster:** use a name. With an address, it must be the one the cluster reaches this machine at.
+  aidc says which that is.
+
 It is kept in `~/.config/aidc/synced/messages.yaml`, which [`aidc sync`](connections.md) brings to your other machines. Your login is never
 brought along. `aidc messages service` says what is set, and `aidc messages service none` takes it away.
 
@@ -74,7 +86,8 @@ On your machine this needs [uv](https://docs.astral.sh/uv), which gets the progr
 ## Sessions an orchestrator makes
 
 They are your agents too. `aidc mcp start` gives aidc's server a key of its own, which can add the agents of sessions and do nothing else:
-it cannot let anybody in or approve. Keep it safe all the same, since whoever has it can take a session's place. On a cluster, a service in the cluster or behind a name the cluster cannot look up takes
+it cannot let anybody in or approve. One that could not join is in `aidc messages` with the others, and in `session_status`. `aidc mcp start` has
+them tried again. Keep the key safe all the same, since whoever has it can take a session's place. On a cluster, a service in the cluster or behind a name the cluster cannot look up takes
 [`messages_address`](config.md#the-mcp-server) and its companions.
 
 `session_send` and `reply_to` are not changed. They are the orchestrator's way to a session, and these messages are the sessions' own.

@@ -4,16 +4,20 @@
     away            while it is there the service does not answer (exit 75)
     codes/<code>    a code, and what it is for; used up by whoever brings it
     agents/<name>   what a session that is that agent is doing: away, idle
+    garbled         the agent it gives no proper answer about
     asked           each call: the home it was made with, and the command
+    made            how many keys and codes there are, which makes each the next of a fixed row
 Every code is in `codes-made` too, so that a test can look for one where it must not be.
 """
 
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import json
 import os
 import sys
-import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 SERVICE = Path(os.environ["FAKE_SERVICE"])
@@ -25,8 +29,18 @@ def no(words: str, code: int = 1) -> None:
     sys.exit(code)
 
 
-def code(purpose: str) -> str:
-    made = uuid.uuid4().hex
+def next_id() -> str:
+    """A key or a code like the real ones, and the same in every run: each call is a process of its own, so the count
+    is a file."""
+    with open(SERVICE / "made", "a+", encoding="utf-8") as count:
+        fcntl.flock(count, fcntl.LOCK_EX)
+        count.write(".")
+        count.flush()
+        return hashlib.sha256(str(count.tell()).encode()).hexdigest()[:32]
+
+
+def code(purpose: str, new_id: Callable[[], str]) -> str:
+    made = new_id()
     (SERVICE / "codes" / made).write_text(purpose)
     with open(SERVICE / "codes-made", "a", encoding="utf-8") as out:
         out.write(made + "\n")
@@ -51,7 +65,7 @@ def me() -> dict[str, str]:
     return dict(json.loads(path.read_text()))
 
 
-def main(args: list[str]) -> None:
+def main(args: list[str], new_id: Callable[[], str]) -> None:
     with open(SERVICE / "asked", "a", encoding="utf-8") as out:
         out.write(f"{HOME.name}: {' '.join(args)}\n")
     command, rest = args[0], args[1:]
@@ -76,7 +90,7 @@ def main(args: list[str]) -> None:
         no("The service could not be reached.", 75)
     if command == "sign-in":
         purpose = use(sys.stdin.readline().strip() if rest[1] == "-" else rest[1], "manage", "add-agents")
-        key = uuid.uuid4().hex
+        key = new_id()
         (SERVICE / "keys" / key).write_text(purpose)
         (HOME / "person").mkdir(exist_ok=True)
         (HOME / "person" / "key.pem").write_text(key)
@@ -90,13 +104,16 @@ def main(args: list[str]) -> None:
         (SERVICE / "agents" / agent.replace("/", "+")).write_text("idle")
     elif command == "session-code":
         who = f"{me()['name']}/{rest[0]}"
+        if (SERVICE / "garbled").exists() and (SERVICE / "garbled").read_text().strip() == rest[0]:
+            print("{c0de-in-a-broken-answer")
+            return
         held = SERVICE / "agents" / who.replace("/", "+")
         if held.exists() and held.read_text().strip() == "by hand":
             no(f"{who} was added by hand, and is no session.")
         if not held.exists():
             held.write_text("away")
         print(json.dumps({
-            "url": me()["url"], "code": code(f"agent {who}"), "agent": who, "state": held.read_text().strip(),
+            "url": me()["url"], "code": code(f"agent {who}", new_id), "agent": who, "state": held.read_text().strip(),
             "ca": None, "allow_http": False, "refuse_own_messages": True, "direct": "--direct" in rest,
         }))
     elif command == "check":
@@ -104,7 +121,7 @@ def main(args: list[str]) -> None:
     elif me()["purpose"] == "add-agents":
         no("This key adds agents and nothing else.")
     elif command == "code":
-        print(code(rest[1] if rest[:1] == ["--for"] else "manage"))
+        print(code(rest[1] if rest[:1] == ["--for"] else "manage", new_id))
     elif command in ("agents", "contacts"):
         for path in sorted((SERVICE / "agents").iterdir()):
             print(f"{path.name.replace('+', '/')}: {path.read_text().strip()}")
@@ -117,4 +134,4 @@ def main(args: list[str]) -> None:
 if __name__ == "__main__":
     for name in ("codes", "keys", "agents"):
         (SERVICE / name).mkdir(parents=True, exist_ok=True)
-    main(sys.argv[1:])
+    main(sys.argv[1:], next_id)

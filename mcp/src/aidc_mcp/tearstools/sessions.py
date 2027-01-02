@@ -190,7 +190,10 @@ class SessionStatus(AidcTool):
         otherwise), login (only when Claude Code there cannot answer: "not_logged_in", it has
         no login and session_send refuses; "login_ended", its last prompt was refused for
         that) with login_remedy (what the user
-        does), claude_running, and while working, what the turn is: working_on (the
+        does), messages (only while a session made here could not join the user's messaging
+        service: {waiting: why, tried_again: whether that is tried again by itself}; the
+        session works all the same),
+        claude_running, and while working, what the turn is: working_on (the
         prompt it answers, or what else started it, e.g. "background task completed:
         ..."), started_by (what opened the turn: "prompt" a person's or a session_send
         prompt, "background_task" a background task finishing, "session_message" another

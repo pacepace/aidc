@@ -12,8 +12,9 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
-To use messages: `aidc update`, `aidc rebuild` (on a cluster its admin's `aidc k8s build`), then `aidc upgrade mcp`. A session that runs
-needs `aidc upgrade <name>` before it can have them.
+To use messages: `aidc update`, `aidc rebuild` (on a cluster its admin's `aidc k8s build`), then `aidc upgrade mcp`. Set the service
+(`aidc messages service <address>`) and sign in (`aidc login messages`). A session that runs already needs `aidc upgrade <name>` after that, then
+`aidc messages join <name>`.
 
 ### Added
 - **Your sessions can write to each other, and to other people's.** Set a messaging service once with `aidc messages service <address>`, sign
@@ -31,6 +32,8 @@ needs `aidc upgrade <name>` before it can have them.
 
 ### Changed
 - **`aidc egress add` for a name whose address has changed** makes that relay again, to the new address. Before, it said the port was open.
+- **On a cluster, `aidc egress add <IPv4 address>:<port>` opens that address for programs that use the proxy settings too,** as on Docker. Before,
+  only the relay's own name worked.
 
 ## [2.0.0-beta.44] - 2027-01-02
 The forty-fourth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): sessions run on named connections, which can be Docker

@@ -12,7 +12,10 @@ says where it runs and with what: the person's side on this machine, the agent's
 Besides the commands a person types, for aidc's own scripts:
 
     +created <session>   a session was just made: it joins, now or later. Never fails
-    +later               joins what is left, and tries again until nothing is
+    +later               joins what is left, and tries again until nothing is. Its log is beside what is left
+    +start-later         starts that, when anything is left to try
+    +release             has all that is left tried again, also what waited for its person
+    +waiting             what is left, a JSON object a line: name, why, stuck
     +login-row           the login, as `+logins` says one
     +server-key          makes the server's key when there is none
     +address             "<host> <port>" of the service
@@ -33,6 +36,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NoReturn
@@ -51,6 +56,9 @@ SERVER_CONFIG = Path(os.environ.get("AIDC_MCP_CONFIG_MOUNT") or "/aidc-config")
 OF_IMAGE = os.environ.get("AIDC_CONNECTOR", "")
 STATE = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local" / "state") / "aidc" / "messages"
 WAITING = Path(os.environ.get("AIDC_MESSAGES_WAITING") or STATE / "waiting")
+#: What the process that joins later says, which has no terminal. No key or code is in it.
+LATER_LOG = WAITING.with_name(WAITING.name + ".log")
+LATER_LOG_BYTES = 200_000
 PROGRAMS = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share") / "aidc" / "connector"
 PIN = SCRIPTS.parent / ".devcontainer" / "connector.txt"
 SERVER_KEY = "messages-server-key.json"
@@ -59,15 +67,22 @@ SWITCH = os.environ.get("AIDC_ACT_AS_SWITCH", "")
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")
 HOST = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?")
+IPV4 = re.compile(r"((25[0-5]|2[0-4]\d|1?\d?\d)(\.(?!$)|$)){4}")
 #: How the connector ends when the same may work later.
 LATER = 75
 #: What a connection's `+connector` ends with when the session is gone, and when it has no connector.
-GONE, TOO_OLD = 4, 5
+GONE, TOO_OLD = 6, 5
+#: ... and when no session there can reach the service at the address that is set. Trying again does not help.
+NO_WAY = 7
+#: What mcp-place.sh ends with when a server is not running, or is from before it knew messages.
+NO_SERVER = (7, 2, 127)
 #: How long after a failure the next try is, in seconds, and when it is given up.
 WAITS = (5, 10, 20, 40, 80, 160, 300)
 GIVE_UP = 7 * 24 * 3600
 #: How long the service has for an answer, in seconds: a session being made does not wait for it longer.
 ANSWER = 10
+#: How long getting the connector may take, in seconds.
+GETTING = 300
 AWAY = "the messaging service does not answer now"
 #: The connector's commands that are a person's own, passed on as they are.
 PASSED_ON = ("let-in", "take-out", "cut-off", "code", "agents")
@@ -160,7 +175,20 @@ def url_of(said: object, allow_http: bool) -> str:
     good = parts.scheme in ("http", "https") and HOST.fullmatch(host) and port != 0
     if not good or parts.path or parts.query or parts.fragment or parts.username is not None:
         raise Problem(f"a service's address is https://<host> or https://<host>:<port>, and this is {text or 'none'}")
-    if parts.scheme == "http" and not allow_http and host not in ("localhost", "127.0.0.1"):
+    if host == "localhost" or host.endswith(".localhost") or host.startswith("127.") or host == "0.0.0.0":
+        raise Problem(
+            f"{host} is each session itself, so none would find the service there. Say this machine's name or its"
+            f" address in your network instead: {parts.scheme}://<name or address>{f':{port}' if port else ''}"
+        )
+    if re.fullmatch(r"[0-9.]+", host):
+        # Sessions call an address through their proxy, which has no name to take them to a relay by.
+        if not IPV4.fullmatch(host):
+            raise Problem(f"{host} is no IPv4 address")
+        if parts.scheme == "https" and port not in (None, 443):
+            raise Problem(f"https at an address works on port 443 only, and this is {port}. With a name it works on any port")
+        if parts.scheme == "http" and port not in (None, 80, 443) and port < 1025:
+            raise Problem(f"at an address the port must be 80, 443 or above 1024, and this is {port}. With a name it can be any")
+    if parts.scheme == "http" and not allow_http:
         raise Problem(f"{text} has no encryption. On a closed network --allow-http takes it")
     return text
 
@@ -194,7 +222,7 @@ def needed() -> Setting:
 
 
 def program(install: bool = True) -> str:
-    """The connector. Each pinned one has a folder of its own, and none is removed: sessions that run use theirs.
+    """The connector. Each pinned one has a folder of its own, which stays while anything uses it.
 
     :param install: whether to get the pinned one when it is not here; else an earlier one does
     """
@@ -220,14 +248,34 @@ def program(install: bool = True) -> str:
         if not there.exists():
             say("getting the program messages use, once (about 30 MB; 100 more when this machine has no Python 3.14)")
             env = {**os.environ, "UV_TOOL_DIR": str(folder / "tools"), "UV_TOOL_BIN_DIR": str(folder / "bin")}
-            done = subprocess.run(
-                # as in the images, no package younger than two weeks: most malicious ones are found by then
-                [uv, "tool", "install", "--quiet", "--python", "3.14", "--exclude-newer", two_weeks_ago(), pin],
-                env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False,
-            )
+            try:
+                done = subprocess.run(
+                    # as in the images, no package younger than two weeks: most malicious ones are found by then
+                    [uv, "tool", "install", "--quiet", "--python", "3.14", "--exclude-newer", two_weeks_ago(), pin],
+                    env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False, timeout=GETTING,
+                )
+            except subprocess.TimeoutExpired:
+                raise Problem(f"uv did not get the program messages use within {GETTING // 60} minutes", later=True) from None
             if done.returncode != 0 or not there.exists():
                 raise Problem(f"uv could not get it: {last(done.stderr)}", later=True)
+            remove_earlier(folder)
     return str(there)
+
+
+def remove_earlier(kept: Path) -> None:
+    """Takes away the connectors of earlier pins that nothing uses: no running program, and no plugin written for
+    Claude Code, whose files name the connector they start. Only what :func:`program` put there is looked at."""
+    try:
+        said = subprocess.run(["ps", "-A", "-ww", "-o", "command="], capture_output=True, text=True, check=True, timeout=ANSWER).stdout
+        for home in (STATE / "sessions", HOME / ".3tears-connector", Path(os.environ.get("CLAUDE_CONFIG_DIR") or HOME / ".claude") / "plugins"):
+            for name in ("hooks.json", ".mcp.json"):
+                said += "".join(path.read_text(encoding="utf-8", errors="replace") for path in home.rglob(name))
+    except (OSError, subprocess.SubprocessError):
+        return  # what uses them is not known
+    for folder in PROGRAMS.iterdir():
+        ours = re.fullmatch(r"[0-9a-f]{12}", folder.name) and (folder / "lock").is_file() and not folder.is_symlink()
+        if ours and folder != kept and str(folder) not in said:
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 def two_weeks_ago() -> str:
@@ -354,9 +402,10 @@ def sign_in(code: str = "") -> None:
     # the server's was made with the key before this one
     if (CONFIG_DIR / SERVER_KEY).exists():
         make_server_key(chosen)
-    for left in waiting():
-        left.put(stuck=False)
-    start_later()
+        for conn, ended, said in ask_servers("+release"):
+            if ended != 0:
+                say(f"messages: aidc's server on {conn} was not told ({last(said)}): aidc mcp start --on {conn}")
+    release()
 
 
 def make_server_key(chosen: Setting) -> None:
@@ -429,18 +478,44 @@ def ask_place(conn: str, here: str, name: str, *args: str, text: str = "", show:
     return done.returncode, done.stdout or "", done.stderr
 
 
+def ask_servers(*args: str) -> list[tuple[str, int, str]]:
+    """`aidc messages <args>` in each server of aidc's that runs: its connection, how it ended, and what it said."""
+    if OF_IMAGE or os.environ.get("AIDC_HERE"):
+        return []
+    import connections  # noqa: PLC0415 -- the sessions' path does without it
+
+    def ask(conn: str) -> tuple[str, int, str]:
+        env = {**os.environ, "AIDC_SCRIPTS": str(SCRIPTS)}
+        try:
+            done = subprocess.run(
+                ["bash", str(SCRIPTS / "on.sh"), conn, "+mcp-place", "messages", *args],
+                env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False, timeout=3 * ANSWER,
+            )
+        except subprocess.TimeoutExpired:
+            return conn, 1, "it does not answer"
+        return conn, done.returncode, done.stderr if done.returncode else done.stdout
+
+    every = connections.everything(connections.main_config())
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        said = list(pool.map(ask, [c.name for c in every if c.type in ("local", "cluster") and not c.problem]))
+    return [one for one in said if one[1] not in NO_SERVER]
+
+
 def must(code: int, err: str, name: str) -> None:
     """:raises Problem: for what `+connector` ended with, unless it is well"""
     if code == GONE:
         raise Gone(name)
     if code == TOO_OLD:
         raise Problem(f"{name} was made by an aidc without messages: aidc upgrade {name}, then aidc messages join {name}")
+    if code == NO_WAY:
+        raise Problem(last(err))
     if code != 0:
         raise Problem(last(err), later=True)
 
 
 def open_way(chosen: Setting, conn: str, here: str, name: str) -> bool:
-    """The session's way to the service: whether it is one of its own, past its proxy."""
+    """The session's way to the service: whether it is a relay of its own, past its proxy. What the session calls is
+    the service's address as it is set, either way: the service refuses a call signed for another."""
     host, port = chosen.address
     code, out, err = ask_place(conn, here, name, "--way", f"{host}:{port}")
     must(code, err, name)
@@ -527,8 +602,21 @@ class Left:
         except Problem as exc:
             self.put(why=str(exc), stuck=not exc.later)
             raise
+        except Exception as exc:  # prawduct:allow prawduct/broad-except -- a fault in one is kept with it, never the others' end
+            say(f"messages: {self.name}: {fault(exc)}")
+            trouble = Problem(f"aidc itself failed on it ({fault(exc)})", later=True)
+            self.put(why=str(trouble))
+            raise trouble from None
         self.done()
         return agent
+
+
+def fault(exc: BaseException) -> str:
+    """What failed and where. Of its own words only the system's: others can hold what was being read."""
+    frames = traceback.extract_tb(exc.__traceback__)
+    at = next((f for f in reversed(frames) if f.filename == __file__), frames[-1])
+    words = f": {exc.strerror}" if isinstance(exc, OSError) and exc.strerror else ""
+    return f"{type(exc).__name__}{words} at {Path(at.filename).name}:{at.lineno}"
 
 
 def waiting() -> list[Left]:
@@ -539,6 +627,26 @@ def waiting() -> list[Left]:
             found.append(Left(**{k: v for k, v in said.items() if k in fields}))
         except (OSError, ValueError, TypeError, AttributeError) as exc:
             say(f"{path} cannot be read ({type(exc).__name__}): aidc messages join for its session")
+    return found
+
+
+def release() -> None:
+    """Has all that is left tried again, with its whole time before it."""
+    for left in waiting():
+        left.put(stuck=False, since=time.time())
+    start_later()
+
+
+def still_waiting() -> list[Left]:
+    """What is left, without what nobody tries any more and has ended or is an agent by now."""
+    found = []
+    for left in waiting():
+        if left.stuck:
+            code, out, _ = ask_place(left.conn, left.here, left.name, "status")
+            if code == GONE or re.search(r"^\S+/\S+, in ", out, re.MULTILINE):
+                left.done()
+                continue
+        found.append(left)
     return found
 
 
@@ -561,12 +669,26 @@ def created(name: str) -> None:
 
 def start_later() -> None:
     """Goes on with what is left, in a process of its own that outlives this one."""
-    if any(not left.stuck for left in waiting()):
+    if not any(not left.stuck for left in waiting()):
+        return
+    try:
+        if LATER_LOG.exists() and LATER_LOG.stat().st_size > LATER_LOG_BYTES:
+            private(LATER_LOG, LATER_LOG.read_text(encoding="utf-8", errors="replace")[-LATER_LOG_BYTES // 2:])
+        log = os.open(LATER_LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    except OSError:
+        log = os.open(os.devnull, os.O_WRONLY)
+    try:
         subprocess.Popen(
             [sys.executable, "-B", str(Path(__file__)), "+later"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            start_new_session=True, cwd="/",
+            stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, cwd="/",
         )
+    finally:
+        os.close(log)
+
+
+def note(text: str) -> None:
+    """A line in the log of the process that joins later, with when."""
+    say(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {text}")
 
 
 def later() -> None:
@@ -584,13 +706,20 @@ def later() -> None:
             if not left:
                 return
             for one in left:
-                if time.time() - one.since > GIVE_UP:
-                    one.put(stuck=True)
-                    continue
                 try:
-                    one.join()
-                except (Problem, Gone):
-                    continue
+                    if time.time() - one.since > GIVE_UP:
+                        days = GIVE_UP // (24 * 3600)
+                        one.put(stuck=True, why=f"{one.why}. It was tried for {days} days: aidc messages join {one.name}")
+                        note(f"{one.name}: given up after {days} days ({one.why})")
+                        continue
+                    note(f"{one.name} is {one.join()}")
+                except Problem as exc:
+                    if str(exc) != one.why:
+                        note(f"{one.name}: {exc}")
+                except Gone:
+                    note(f"{one.name} has ended")
+                except OSError as exc:  # what became of it could not be written down
+                    note(f"{one.name}: {fault(exc)}")
             # A session that came meanwhile does not wait as long as one that has failed for hours.
             until, known = time.time() + WAITS[min(tries, len(WAITS) - 1)], {(one.path, one.since) for one in left}
             tries += 1
@@ -652,12 +781,19 @@ def show() -> None:
     who = signed_in(chosen)
     print(f"You are {who.get('name')}, at {chosen.url}\n")
     print(connector(STATE, "contacts"), end="")
-    for left in waiting():
-        # one that is not tried by itself may have ended since
-        if left.stuck and ask_place(left.conn, left.here, left.name, "status")[0] == GONE:
-            left.done()
+    for left in still_waiting():
+        print(none_yet(left.name, left.why, left.stuck))
+    for conn, code, said in ask_servers("+waiting"):
+        if code != 0:
+            print(f"\nWhether sessions that aidc's server on {conn} made are left out is not known: {last(said)}")
             continue
-        print(f"\n{left.name} gets none yet: {left.why}{'' if left.stuck else ' (it is tried again by itself)'}")
+        for line in said.splitlines():
+            one = json.loads(line)
+            print(none_yet(f"{one['name']} (made by aidc's server on {conn})", one["why"], one["stuck"]))
+
+
+def none_yet(name: str, why: str, stuck: bool) -> str:
+    return f"\n{name} gets none yet: {why}{'' if stuck else ' (it is tried again by itself)'}"
 
 
 def one_session(command: str, args: list[str]) -> tuple[str, str]:
@@ -688,11 +824,15 @@ def about_session(command: str, args: list[str]) -> int:
         if command == "join":
             left.done()
             try:
-                print(f"{name} is {left.join()}. It gets its messages within a few seconds.")
+                agent = left.join()
             except Problem:
                 start_later()
                 raise
-            print(f"Is it still not there in `aidc messages`? Start Claude in it again, once: aidc attach {name}{SWITCH}")
+            if ask_place(left.conn, left.here, name, "--hooks")[1].strip() == "no":
+                print(f"{name} is {agent}, and gets its messages once Claude in it has started again: aidc restart {name}{SWITCH}")
+                print("Claude was started there before it could have them. It goes on with its conversation.")
+            else:
+                print(f"{name} is {agent}. It gets its messages within a few seconds.")
             return 0
         if command == "check":  # its way there too: the service may be at another address now
             open_way(needed(), left.conn, left.here, name)
@@ -742,6 +882,11 @@ def main(argv: list[str]) -> int:
         later()
     elif command == "+start-later":
         start_later()
+    elif command == "+release":
+        release()
+    elif command == "+waiting":
+        for left in still_waiting():
+            print(json.dumps({"name": left.name, "why": left.why, "stuck": left.stuck}))
     elif command == "+login-row":
         row = login_row()
         if row is not None:

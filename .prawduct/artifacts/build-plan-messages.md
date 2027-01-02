@@ -35,7 +35,8 @@ nothing changes and nothing is said.
 - **Messages never hold a session up.** Service away, not signed in, name taken: the session is made, one line says it, and what
   can be done later is done later by itself.
 - **Nothing else is opened.** The session reaches the service through a relay to that one host and port (NET-15): it passes by
-  the country filter, and no proxy's time limit cuts the stream. A taint freeze stops it with everything else.
+  the country filter, and no proxy's time limit cuts the stream. At an IPv4 address it goes through the session's own proxy, to
+  that address and port (below). A taint freeze stops it with everything else.
 - **Every kind of connection in the same change:** Docker, a cluster, another machine, no container.
 
 ## Chunks
@@ -74,11 +75,49 @@ The command, on every connection, and upgrade, restart and kill.
 - **The session's connector goes past the proxy by its own setting,** given with its code, so no proxy variable of the session
   is changed.
 - **One exit code says "later":** the connector ends with 75 when the same may work later. Anything else takes the person, and is
-  tried again only after `aidc login messages` or when they ask.
-- **What is left is joined by one process,** which any later aidc command starts again. It gives up after 7 days.
+  tried again only after `aidc login messages`, after `aidc mcp start` for the server's, or when they ask.
+- **What is left is joined by one process,** which any later aidc command starts again. It gives up after 7 days, which a sign-in starts again. It writes
+  what it does in `waiting.log` beside the folder of what is left. A fault in one session is kept with it and does not stop the others.
+- **A service at an IPv4 address is called through the session's proxy,** not through a relay. The service accepts a call only when it
+  was signed for its configured address, and a relay for an address answers to a name of its own. So "the ticket carries the relay's
+  address" cannot work without a change in the connector. The proxy passes the address on unchanged. On Docker it reaches
+  private addresses already. On a cluster the relay of that address also lets the proxy pod go there, on that port. With `https` the
+  certificate is checked from the session to the service, for the address, and the proxy allows that on port 443 only. Other ports are
+  refused when the address is set. So is `localhost`, which in a container is the container.
+- **A relay that messages made is marked,** so that `aidc messages leave` never takes away one a person added.
 - **Claude gets the hooks and tools as `--plugin-dir`,** from the image or from the session's own folder, so a session's settings
   are not touched and no session points into an installed aidc.
 - **The server's key is one file in the config folder** it is given to read already, and one Secret on a cluster. It is made by
   `aidc mcp start`, and made again at each sign-in.
 - **On a cluster the server's way to the service is a policy of its own,** there only while it makes sessions.
 - **The connector's Python is its own** in the sessions' image: it needs 3.14, and the image's others are on a shared volume.
+
+## What was tried for real, and what was not
+
+**Tried, 2027-01-02, and it worked.** The real connector and the real service, both at 3tears commit
+`3b71473440dd7f2a0cbd275df651670ad6f449b7` (the one in `.devcontainer/connector.txt`), with Postgres 16 and NATS 2 in containers, real Claude Code 2.1.358
+with no login, and aidc as in commit `872a4dd`. The session had no container (`--on desk`). Through the functions of smoke step 9c:
+
+- the address was set with `--allow-http`, and the machine signed in with a one-time code;
+- `aidc create` said the session was its person's agent;
+- `aidc messages check` ended with a message that landed, in 0.2 s;
+- `aidc kill` ended it. Without the service's image the step is skipped with one line.
+
+Before it, at commit `53addc1`, a session with no container joined such a service too.
+
+**Tried, 2027-01-02, a service at an IPv4 address.** The same connector and service (`http`, at this machine's address), called through
+squid containers of aidc's own image (2.0.0-beta.44; its files are the same here):
+
+- through a squid as a Docker session has it, the connector joined and its calls were taken, signed for the address as set;
+- through one that lets only public addresses pass, as a cluster's sessions have it, the join was refused. With the address in its
+  relays file it joined, and another private address was still refused;
+- `https` at an address on port 443 worked, and a certificate for another address was refused by the client.
+
+The connector ran on the machine with the proxy settings of a session, not in one, and no network policy of a cluster was in it.
+
+**Not tried yet.** These are the coordinator's, after the merge:
+
+- `aidc create` with messages on Docker (smoke step 9c as it is now), on a cluster, and by aidc's server;
+- that the person's key is not in a container (step 9c looks for it);
+- `aidc upgrade` and then `aidc messages join`, on Docker and on a cluster, with a real Claude;
+- a Mac.

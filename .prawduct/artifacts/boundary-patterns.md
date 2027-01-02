@@ -156,8 +156,8 @@ that ships separately.
   managed settings, a machine through `aidc sync lease-hook`), writing and reading
   `<project>/<session id>.aidc-lease` (`{machine, until_s}`), carried by `aidc-claude-projects`.
   `aidc-claude-shared` carries the Claude files between the machines and to the cluster, never from it. `aidc-settings`
-  carries `git.yaml` (the git settings per repo, read by `aidc git start`) between the machines only:
-  the pod is never given it.
+  carries `git.yaml` (the git settings per repo, read by `aidc git start`), the connections and `messages.yaml` (both below)
+  between the machines only: the pod is never given it.
 - **Contract**: `until_s` is the holder's clock, read by another machine against its own: a
   lease is good for its 15 minutes give or take the machines' skew and Syncthing's seconds.
 - **Rule**: a machine may run an older aidc than the cluster image, so a change to the lease's
@@ -215,10 +215,13 @@ that ships separately.
   | `+versions taint` | `name\|yes, no or unknown` |
   | `+audit rows` | tabs: type, id, session, created, killed, tainted, bytes, state, where; `note\|words` |
   | `+disks` | `what\|where\|<yes, no, unknown or note> why`; `folder\|`, `swap\|` and `howto\|` with words |
-  | `+logins` | tabs: the fields of `login.py`'s `Row`, the last ones left out when empty |
+  | `+logins` | tabs: the fields of `login.py`'s `Row`, the last ones left out when empty. Kind `message`: that machine's login to messages; no row when it has no service set |
+  | `+connector <session> ...` | see "aidc ↔ the messages connector" |
+
+  `+sessions`' status is free words, shown as they are. Two are known: `not logged in` and `login ended`, of the session's Claude.
 
   Exit code 3 of `send` and `attach`: not now, try again. 4: this machine's login to the place is missing or
-  ended. 255 is ssh's own.
+  ended. It means that and nothing else, for every question. 255 is ssh's own.
 - **Rule**: a field is only added at the end of a row, with the ones before it written even when empty, and
   never changes its meaning. A reader leaves out fields it does not know. `login.py` says a row it cannot read,
   since a login left out reads as one that is fine. `tests/unit/test-everywhere.sh` runs each reader against a
@@ -230,9 +233,11 @@ that ships separately.
 - **Consumer**: aidc-mcp's `places.py`. The CLI's `mcp_connect.py` uses its `let-in` and `keep-out`.
 - **Contract**: the command is base64 of shell words, in SSH_ORIGINAL_COMMAND, and is one of `served.py`'s `MAY`.
   `+follow <session>`: on stdin `{"instance", "events", "files": {name: [size, digest]}}`, what the server has; the
-  answer is `{"gone": true}` or `{"instance", "command", "screen", "repo", "tainted", "now", "events": [[name, text]],
-  "files": {name: {"from", "data", "time", "more"}}, "more"}`. `+send <session>`: the prompt on stdin; the answer is one
-  of the words of `claude_terminal/driver.py` (`free`: it went in). `let-in` answers `{"user", "keys"}`. A refusal
+  answer is `{"gone": true}` or `{"instance", "command", "screen", "repo", "tainted", "login", "keychain", "now", "events": [[name, text]],
+  "files": {name: {"from", "data", "time", "more"}}, "more"}`. `login`: whether a login has reached the session's Claude;
+  `keychain`: whether it is a Mac's, which keeps the login from a session over ssh. An aidc from before them leaves them out. `+send <session>`: the prompt on stdin; the answer is one
+  of the words of `claude_terminal/driver.py` (`free`: it went in; `logged_out`: Claude there has no login, and nothing was typed;
+  `login_ended`: how the window is after a login ran out, in which a prompt does go in). `let-in` answers `{"user", "keys"}`. A refusal
   is exit 2 and a line on stderr.
 - **Rule**: the line in `authorized_keys` names `aidc` by the PATH of a login shell, never a version's folder, and
   outlives every update: `--served <kind>=<name>` keeps working. Keys and words are added, never changed; the
@@ -255,6 +260,39 @@ that ships separately.
 - **Rule**: what is read is another machine's data: each value is checked, a key this aidc does not know is left out,
   and a type it does not know is shown as one that cannot be used (`aidc update`). A file can be gone at any time:
   another machine removed the connection.
+
+### The user's machines ↔ each other, and the CLI ↔ the MCP server: the messaging service
+- **Producer**: `aidc messages service` writes `~/.config/aidc/synced/messages.yaml`; `aidc mcp start` and `aidc login messages` write
+  `~/.config/aidc/messages-server-key.json`.
+- **Consumer**: `scripts/messages.py` on every paired machine, and in the MCP server, which finds both under `/aidc-config`: on Docker its
+  config mount, on a cluster the ConfigMap `aidc-mcp-config` and the Secret `aidc-mcp-messages`.
+- **Contract**: `messages.yaml`: `url`, and when set `ca` (PEM, certificates only), `allow_http`, `claude_messages`. Never a login.
+  `messages-server-key.json`: an object of file name to its text, `key.pem` and `person.json`; mode 0600, never synced.
+- **Waiting sessions**: a file each, `<connection>.<session>.json` (`conn`, `here`, `name`, `called`, `why`, `stuck`, `since`), in
+  `~/.local/state/aidc/messages/waiting` or, for the server's, in `AIDC_MESSAGES_WAITING`, where `session_status` reads `why` and `stuck`.
+  The CLI asks the server for its own with `aidc messages +waiting` (a JSON object a line) and has them tried again with `+release`, through
+  `+mcp-place messages`. That ends with 7 when no server runs.
+- **Rule**: what is synced is another machine's data: the address is checked whenever it is read. A key this aidc does not know is left out.
+
+### aidc ↔ the messages connector (an external program, pinned)
+- **Producer**: `3tears-connector`, at the one commit in `.devcontainer/connector.txt`, in the session's image, the server's image and on the
+  user's machine.
+- **Consumer**: `scripts/messages.py`, always. It reaches the one in a session by `+connector <session> ...` (`docker/connector.sh`,
+  `k8s/connector.sh`, `tmux/sessions.py`), over ssh too.
+- **Contract of the connector**: commands `set`, `sign-in <url> -`, `code [--for P] [--only]`, `session-code <agent> [--direct]`, `join --stdin
+  --everywhere --no-plugin`, `leave`, `status`, `check`, `agents`, `contacts`, `install --write-only`. Codes and tickets go over standard
+  input. `session-code` answers JSON with `agent` and `state` (`away`: no session is it). `status` has a line `<person>/<agent>, in ...`
+  for each agent. It ends with 75 when the same may work later, and with any other code when it takes the person. Its home is
+  `THREETEARS_CONNECTOR_HOME`, and `folders.json` in it says that it has joined.
+- **Contract of `+connector`**: `--way <host:port>` prints `direct` (a relay under the service's own name) or `proxy` (the session's own proxy, for
+  an IPv4 address). `--no-way <host:port>` takes away what `--way` made and never a person's relay: the port is marked on the relay
+  (label `aidc.egress.messages`, annotation `aidc/egress-messages`). `--hooks` prints `no` when Claude runs there without the
+  connector's hooks. Anything else is the connector's. Exits of its own: 7 no session there can reach the service at the address that is set (a person sets another; never tried again by itself), 6 no such session (the waiting record is dropped on it), 5 made by
+  an aidc without messages. 4 keeps its meaning above, and 75 is passed on.
+- **The address is one**: the service takes a call only when it was signed for the address the service is configured with. So a session calls
+  the address as it is set, and never a relay by another name.
+- **Rule**: another commit of the connector is taken by changing the pin, after smoke step 9c and the tests against
+  `tests/unit/lib/fake-connector.py`, which plays this contract.
 
 ### The session compose file
 - **Producer**: `scripts/cmd-create.sh` + `proxy/compose.yaml.template`.

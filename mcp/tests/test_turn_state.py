@@ -160,6 +160,19 @@ class TestCheckFree:
         assert await session.check() == ""
         assert "login" not in await ses.session_report("proj")
 
+    async def test_a_session_that_has_no_messages_yet_says_why(self, session, monkeypatch,
+                                                               tmp_path):
+        session.write(FINISHED)
+        waiting = tmp_path / "messages-waiting"
+        waiting.mkdir()
+        monkeypatch.setenv("AIDC_MESSAGES_WAITING", str(waiting))
+        assert "messages" not in await ses.session_report("proj")
+        (waiting / "local.proj.json").write_text('{"why": "no key yet", "stuck": true}')
+        assert (await ses.session_report("proj"))["messages"] == {
+            "waiting": "no key yet", "tried_again": False}
+        (waiting / "local.proj.json").write_text("{")         # a file nobody can read
+        assert "messages" not in await ses.session_report("proj")
+
     async def test_an_ended_login_is_named_and_holds_nothing_up(self, session):
         """A prompt is how Claude finds out that it was renewed."""
         session.write(FINISHED)

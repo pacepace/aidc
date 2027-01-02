@@ -92,4 +92,4 @@ async def test_a_session_that_could_not_join_its_messages_goes_on_after_a_restar
     assert asked == []                  # none is left over: nothing is started
     (tmp_path / "local.s1.json").write_text("{}", encoding="utf-8")
     await startup.join_later()
-    assert asked == [["messages", "+start-later"]]
+    assert asked == [["messages", "+release"]]

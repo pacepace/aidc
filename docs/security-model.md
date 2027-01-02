@@ -387,6 +387,11 @@ with Syncthing (docs/design-12-kubernetes.md, "One history per repo"). What hold
 - The git settings per repo (`~/.config/aidc/synced/git.yaml`: admin merge and the repo modes) go
   between the user's machines only, never to the cluster, so nothing there can loosen what its
   own requests need. Each machine trusts the others with them; they take effect only when the user runs `aidc git start`.
+- Which messaging service, and its certificate authority when it has one of its own
+  (`~/.config/aidc/synced/messages.yaml`), go the same way. So one of the user's machines can have the others'
+  new sessions use another service, or trust another authority for it. It cannot have them signed in there: a login
+  is for the one service it was made at, and a machine signed in elsewhere says so and joins nothing. The synced
+  file holds no login.
 - A machine's Syncthing, as `aidc sync pair` sets it, uses no discovery or relay servers and
   dials only the addresses in `sync.peers`.
 - The Syncthing pod reaches only the machines in `sync.peers`, at their private addresses, and

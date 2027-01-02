@@ -144,6 +144,7 @@ async def session_report(name: str) -> dict[str, Any]:
         **({"dialog": state.screen.dialog}
            if state.screen is not None and state.screen.dialog else {}),
         **_login(name, state),
+        **_no_messages(name),
         # What the open turn is: what opened it, since when, its newest step. Read
         # from the transcript only while the agent is working, so an idle session
         # names no work.
@@ -159,6 +160,21 @@ def _login(name: str, state: tn.SessionState) -> dict[str, str]:
     if state.screen is None or not state.screen.login:
         return {}
     return {"login": state.screen.login, "login_remedy": tn.login_remedy(name)}
+
+
+def _no_messages(name: str) -> dict[str, Any]:
+    """`messages`, while a session this server made is not at the person's messaging service yet:
+    why, and whether that is tried again by itself (scripts/messages.py keeps these files)."""
+    folder = Path(os.environ.get("AIDC_MESSAGES_WAITING") or "/nonexistent")
+    for path in folder.glob(f"*.{name}.json"):
+        try:
+            left = json.loads(path.read_text(encoding="utf-8"))
+            return {"messages": {"waiting": str(left["why"]),
+                                 "tried_again": not left["stuck"]}}
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            audit.log_event("messages_waiting_unreadable", session=name,
+                            error_type=type(exc).__name__)
+    return {}
 
 
 async def _report_elsewhere(name: str) -> dict[str, Any]:

@@ -16,10 +16,11 @@ from aidc_mcp.service import sending as snd
 
 
 async def join_later() -> None:
-    """Sessions this server made that could not join their messaging service yet: on with
-    them, in a process of the CLI's own (docs/guide/messages.md)."""
+    """Sessions this server made that could not join their messaging service yet: tried
+    again, also those it had given up, since a start is what brings it its key. In a process
+    of the CLI's own (docs/guide/messages.md)."""
     if any(Path(os.environ.get("AIDC_MESSAGES_WAITING") or "/nonexistent").glob("*.json")):
-        await asyncio.to_thread(com.run_cli, ["messages", "+start-later"])
+        await asyncio.to_thread(com.run_cli, ["messages", "+release"])
 
 
 async def resume(resume_watchers: Callable[[], Awaitable[None]]) -> None:

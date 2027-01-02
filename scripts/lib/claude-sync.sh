@@ -6,7 +6,8 @@
 # self-contained (tests/unit/test-lib-self-contained.sh).
 
 # Three Syncthing folders (docs/design-12-kubernetes.md, "One history per repo"):
-#   aidc-settings         the user's connections, and git.yaml, their git settings per repo (GIT-10;
+#   aidc-settings         the user's connections, git.yaml, their git settings per repo (GIT-10), and
+#                         messages.yaml, their messaging service (CLI-38;
 #                         ~/.config/aidc/synced): between their machines only. The cluster is
 #                         never given it, so nothing there can put a repo in admin merge mode.
 #   aidc-claude-projects  conversations and memory (~/.claude/projects on a machine, the user's

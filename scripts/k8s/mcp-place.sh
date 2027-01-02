@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# mcp-place.sh <question>: what scripts/mcp_connect.py asks of the user's server in a cluster.
+# mcp-place.sh <question>: what scripts/mcp_connect.py and scripts/messages.py ask of the user's server in a cluster.
 #   ask <args>               runs the server's own `aidc_mcp.places` with them, in its pod
+#   messages <args>          runs its `aidc messages` with them (scripts/messages.py)
 #   address <host>           "- <ipv4>" the cluster reaches a machine at, "" for this one; the pod has no DNS
 #   open <name> <ip> <port>  lets the server out to that address and port, and no other (NetworkPolicy
 #                            aidc-mcp-place-<name>)
@@ -15,11 +16,16 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/lib/egress.sh"
 k8s_require
 ns=$(k8s_user_ns "$AIDC_K8S_USER")
+running() {
+    state=$(k8s_deployment_state "$ns" "$K8S_MCP_NAME") || die "cannot tell whether your MCP server runs: ${state}"
+    [ "$state" = RUNNING ] || { err "your MCP server in the cluster is not running"; exit 7; }
+}
 case "${1:-}" in
+    messages)
+        shift; running
+        k8s_kubectl -n "$ns" exec "deployment/${K8S_MCP_NAME}" -c mcp -- /aidc/scripts/aidc messages "$@" --on cluster </dev/null ;;
     ask)
-        shift
-        state=$(k8s_deployment_state "$ns" "$K8S_MCP_NAME") || die "cannot tell whether your MCP server runs: ${state}"
-        [ "$state" = RUNNING ] || { err "your MCP server in the cluster is not running"; exit 7; }
+        shift; running
         k8s_kubectl -n "$ns" exec -i "deployment/${K8S_MCP_NAME}" -c mcp -- python -m aidc_mcp.places "$@" ;;
     address)
         ip=127.0.0.1

@@ -125,7 +125,12 @@ EXTENDED_IN_2_0 = {
          "otherwise), login (only when Claude Code there cannot answer: \"not_logged_in\", it has\n"
          "no login and session_send refuses; \"login_ended\", its last prompt was refused for\n"
          "that) with login_remedy (what the user\n"
-         "does), claude_running,"),
+         # ... and a session of its own that has no messages yet: the orchestrator is the only
+         # one who sees that one (docs/guide/messages.md)
+         "does), messages (only while a session made here could not join the user's messaging\n"
+         "service: {waiting: why, tried_again: whether that is tried again by itself}; the\n"
+         "session works all the same),\n"
+         "claude_running,"),
         # ... and the usage-limit menu (K8S-17, owner ruling 2026-11-28): an orchestrator
         # whose prompts wait behind it sees whether aidc will close it or a person must
     ],

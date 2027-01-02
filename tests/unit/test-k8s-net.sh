@@ -139,9 +139,9 @@ case "$*" in
     # K_MESSAGES_PORT: the port of a relay that aidc added for messages by itself
     *"get deployment demo-egress-"*"aidc/egress-messages"*) printf '%s' "${K_MESSAGES_PORT:-}" ;;
     *"exec -i demo-dev-0 -c dev -- sh -c"*) echo "${K_HOOKS:-}" ;;
-    # K_NO_CONNECTOR=1: a session made by an aidc without messages
-    *"exec -i demo-dev-0 -c dev -- test -x /usr/local/bin/3tears-connector"*) [ "${K_NO_CONNECTOR:-}" != 1 ]; exit ;;
-    *"exec -i demo-dev-0 -c dev -- sudo --preserve-env=HTTP_PROXY,HTTPS_PROXY,NO_PROXY,http_proxy,https_proxy,no_proxy -u vscode -H env HOME=/home/vscode 3tears-connector "*) cat > "$K_STATE/connector.in" ;;
+    # K_NO_MESSAGING=1: a session made by an aidc without messages
+    *"exec -i demo-dev-0 -c dev -- test -x /usr/local/bin/3tears-agent-messaging"*) [ "${K_NO_MESSAGING:-}" != 1 ]; exit ;;
+    *"exec -i demo-dev-0 -c dev -- sudo --preserve-env=HTTP_PROXY,HTTPS_PROXY,NO_PROXY,http_proxy,https_proxy,no_proxy -u vscode -H env HOME=/home/vscode 3tears-agent-messaging "*) cat > "$K_STATE/messaging.in" ;;
     *"get pod demo-dev-0"*"jsonpath="*)
         [ -e "$K_STATE/pod_fail" ] && { echo 'Unable to connect to the server' >&2; exit 1; }
         u=$(cat "$K_STATE/uid" 2>/dev/null || echo uid1)
@@ -661,7 +661,7 @@ assert_eq "  (nothing applied)" "" "$(cat "$K_APPLIED")"
 out=$(K_EXISTS=1 K_POLICY_DOWN=1 run egress demo add 192.168.5.21:5432)
 assert_has "a session whose taint cannot be read gets none either" "cannot tell whether demo is tainted" "$out"
 
-echo "=== a relay whose name is at another address now, and a session's messages (k8s/connector.sh) ==="
+echo "=== a relay whose name is at another address now, and a session's messages (k8s/messaging.sh) ==="
 k8s_render_relay demo sites.example.org 192.0.2.80 live a "$SEL" 443 \
     | yq -N ea 'select(.kind == "Deployment")' -o=json - | jq -s '{items: [.[] | .status = {readyReplicas: 1}]}' > "$K_STATE/relays.json"
 : > "$K_APPLIED"
@@ -669,17 +669,17 @@ out=$(K_EXISTS=1 run egress demo add sites.example.org:443)
 assert_eq "at the same address: nothing is made" "" "$(cat "$K_APPLIED")"
 k8s_render_relay demo sites.example.org 192.0.2.79 live a "$SEL" 443 \
     | yq -N ea 'select(.kind == "Deployment")' -o=json - | jq -s '{items: [.[] | .status = {readyReplicas: 1}]}' > "$K_STATE/relays.json"
-in_cluster() { : > "$K_LOG"; AIDC_K8S_USER=alice bash "$AIDC_SCRIPTS/k8s/connector.sh" demo "$@"; }
+in_cluster() { : > "$K_LOG"; AIDC_K8S_USER=alice bash "$AIDC_SCRIPTS/k8s/messaging.sh" demo "$@"; }
 : > "$K_APPLIED"
 out=$(K_EXISTS=1 in_cluster --way sites.example.org:443 </dev/null 2>/dev/null)
 assert_eq "a session's way to its messaging service is its own, past the proxy" "direct" "$out"
 assert_has "...a relay to where the name is now" "TCP:192.0.2.80:443" "$(cat "$K_APPLIED")"
 echo '{"code": "c0de"}' | in_cluster join --stdin
-assert_eq "what it joins with goes over standard input" '{"code": "c0de"}' "$(cat "$K_STATE/connector.in")"
-assert_has "...as the session's user" "-u vscode -H env HOME=/home/vscode 3tears-connector join --stdin" "$(cat "$K_LOG")"
+assert_eq "what it joins with goes over standard input" '{"code": "c0de"}' "$(cat "$K_STATE/messaging.in")"
+assert_has "...as the session's user" "-u vscode -H env HOME=/home/vscode 3tears-agent-messaging join --stdin" "$(cat "$K_LOG")"
 assert_has "...with the proxy of its session, which sudo would drop" "sudo --preserve-env=HTTP_PROXY,HTTPS_PROXY,NO_PROXY," "$(cat "$K_LOG")"
 assert_not_has "...and in no command line" "c0de" "$(cat "$K_LOG")"
-K_NO_CONNECTOR=1 in_cluster --way sites.example.org:443 </dev/null >/dev/null 2>&1; assert_eq "made before messages were: said so" 5 "$?"
+K_NO_MESSAGING=1 in_cluster --way sites.example.org:443 </dev/null >/dev/null 2>&1; assert_eq "made before messages were: said so" 5 "$?"
 touch "$K_STATE/sts_gone"; in_cluster status </dev/null >/dev/null 2>&1; assert_eq "no such session" 6 "$?"; rm "$K_STATE/sts_gone"
 touch "$K_STATE/sts_fail"; in_cluster status </dev/null >/dev/null 2>&1; assert_eq "a cluster that does not answer is not a session that is gone" 1 "$?"; rm "$K_STATE/sts_fail"
 

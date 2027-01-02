@@ -185,7 +185,7 @@ ${DEV_NETWORKS_BLOCK}
       AIDC_CLAUDE_RESUME: "${CLAUDE_RESUME}"
       AIDC_CLAUDE_CONVERSATION: "${CLAUDE_CONVERSATION}"
       AIDC_SHARE_PLUGINS: "${AIDC_SHARE_PLUGINS}"
-      # 1 when a messaging service is set (aidc messages): Claude has the connector's hooks and tools.
+      # 1 when a messaging service is set (aidc messages): Claude has the messaging client's hooks and tools.
       AIDC_MESSAGES: "${AIDC_MESSAGES}"
       AIDC_GIT_USER_NAME: "${GIT_USER_NAME}"
       AIDC_GIT_USER_EMAIL: "${GIT_USER_EMAIL}"

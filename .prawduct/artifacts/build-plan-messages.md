@@ -19,7 +19,7 @@ nothing changes and nothing is said.
 | `aidc create demo` | as always. The session is `ann/demo` |
 | `aidc messages` | who can be reached, and how each is |
 | `aidc messages join\|leave\|check [<session>]` | for a session that runs, or this folder when none is named |
-| `aidc messages let-in\|take-out <who> <agent>` | the connector's own commands |
+| `aidc messages let-in\|take-out <who> <agent>` | the messaging client's own commands |
 
 ## Rules
 
@@ -43,15 +43,15 @@ nothing changes and nothing is said.
 
 ### Chunk 01: Keys with a purpose
 In the messaging service: the purpose on a person's key and code, checked where a call comes in and where an approval is answered;
-`POST /v1/agents/for-session`. In the connector: `sign-in` says what the key may do, `code --for`, `session-code`.
+`POST /v1/agents/for-session`. In the messaging client: `sign-in` says what the key may do, `code --for`, `session-code`.
 Done when: a `manage` key is refused an approval, `add-agents` is refused all but its one call, neither can make a wider code.
 
 ### Chunk 02: Joining while it runs
-In the connector: `join --stdin`, and a session that is no agent yet becomes one when a key arrives, with no restart.
+In the messaging client: `join --stdin`, and a session that is no agent yet becomes one when a key arrives, with no restart.
 Done when: a running idle session joins, its tools appear, and a question wakes it.
 
 ### Chunk 03: The setting, the program and the login
-`messages.yaml`, the connector at one pinned commit on this machine and in the images, `aidc login messages`, its row.
+`messages.yaml`, the messaging client at one pinned commit on this machine and in the images, `aidc login messages`, its row.
 Done when: a throwaway home signs in against a real service, and a home with no setting shows nothing new.
 
 ### Chunk 04: Sessions join by themselves
@@ -72,15 +72,15 @@ The command, on every connection, and upgrade, restart and kill.
 
 - **The way to the service is a live relay, added after create.** One that cannot be made then never stops a create, and a
   service at another address is followed by adding it again. So `aidc egress add` on both backends now follows a changed address.
-- **The session's connector goes past the proxy by its own setting,** given with its code, so no proxy variable of the session
+- **The session's messaging client goes past the proxy by its own setting,** given with its code, so no proxy variable of the session
   is changed.
-- **One exit code says "later":** the connector ends with 75 when the same may work later. Anything else takes the person, and is
+- **One exit code says "later":** the messaging client ends with 75 when the same may work later. Anything else takes the person, and is
   tried again only after `aidc login messages`, after `aidc mcp start` for the server's, or when they ask.
 - **What is left is joined by one process,** which any later aidc command starts again. It gives up after 7 days, which a sign-in starts again. It writes
   what it does in `waiting.log` beside the folder of what is left. A fault in one session is kept with it and does not stop the others.
 - **A service at an IPv4 address is called through the session's proxy,** not through a relay. The service accepts a call only when it
   was signed for its configured address, and a relay for an address answers to a name of its own. So "the ticket carries the relay's
-  address" cannot work without a change in the connector. The proxy passes the address on unchanged. On Docker it reaches
+  address" cannot work without a change in the messaging client. The proxy passes the address on unchanged. On Docker it reaches
   private addresses already. On a cluster the relay of that address also lets the proxy pod go there, on that port. With `https` the
   certificate is checked from the session to the service, for the address, and the proxy allows that on port 443 only. Other ports are
   refused when the address is set. So is `localhost`, which in a container is the container.
@@ -90,11 +90,11 @@ The command, on every connection, and upgrade, restart and kill.
 - **The server's key is one file in the config folder** it is given to read already, and one Secret on a cluster. It is made by
   `aidc mcp start`, and made again at each sign-in.
 - **On a cluster the server's way to the service is a policy of its own,** there only while it makes sessions.
-- **The connector's Python is its own** in the sessions' image: it needs 3.14, and the image's others are on a shared volume.
+- **The messaging client's Python is its own** in the sessions' image: it needs 3.14, and the image's others are on a shared volume.
 
 ## What was tried for real, and what was not
 
-**Tried, 2027-01-02, and it worked.** The real connector and the real service, both at 3tears commit
+**Tried, 2027-01-02, and it worked.** The real messaging client and the real service, both at 3tears commit
 `3b71473440dd7f2a0cbd275df651670ad6f449b7`, with Postgres 16 and NATS 2 in containers, real Claude Code 2.1.358
 with no login, and aidc as in commit `872a4dd`. The session had no container (`--on desk`). Through the functions of smoke step 9c:
 
@@ -105,18 +105,18 @@ with no login, and aidc as in commit `872a4dd`. The session had no container (`-
 
 Before it, at commit `53addc1`, a session with no container joined such a service too.
 
-**Tried, 2027-01-02, a service at an IPv4 address.** The same connector and service (`http`, at this machine's address), called through
+**Tried, 2027-01-02, a service at an IPv4 address.** The same messaging client and service (`http`, at this machine's address), called through
 squid containers of aidc's own image (2.0.0-beta.44; its files are the same here):
 
-- through a squid as a Docker session has it, the connector joined and its calls were taken, signed for the address as set;
+- through a squid as a Docker session has it, the messaging client joined and its calls were taken, signed for the address as set;
 - through one that lets only public addresses pass, as a cluster's sessions have it, the join was refused. With the address in its
   relays file it joined, and another private address was still refused;
 - `https` at an address on port 443 worked, and a certificate for another address was refused by the client.
 
-The connector ran on the machine with the proxy settings of a session, not in one, and no network policy of a cluster was in it.
+The messaging client ran on the machine with the proxy settings of a session, not in one, and no network policy of a cluster was in it.
 
-**Tried, 2027-01-02, in a Docker session.** The images of 2.0.0-beta.45 with the connector at 3tears commit
-`90a1aa5acf7a5dc9a04659ba7173ada4affba5a0` (the one in `.devcontainer/connector.txt`), and the service's image from the same code. The whole
+**Tried, 2027-01-02, in a Docker session.** The images of 2.0.0-beta.45 with the messaging client at 3tears commit
+`90a1aa5acf7a5dc9a04659ba7173ada4affba5a0` (the one in `.devcontainer/messaging.txt`), and the service's image from the same code. The whole
 smoke passed, step 9c with it: the session joined as its person's agent, a message landed, the person's key was not in the container, and
 the service was not reached past the session's proxy.
 

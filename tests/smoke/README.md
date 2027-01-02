@@ -132,10 +132,10 @@ joins, `aidc messages check` sends it a message that must land, and `aidc kill` 
 before the model is asked.
 
 ```bash
-AIDC_SMOKE_MESSAGES_IMAGE=<image> make smoke     # default: threetears-messaging:latest
+AIDC_SMOKE_MESSAGES_IMAGE=<image> make smoke     # default: threetears-agent-messaging:latest
 ```
 
-- **Skipped, with one line,** when that image is not on this machine (`docker buildx bake threetears-messaging` in 3tears builds it), and when
+- **Skipped, with one line,** when that image is not on this machine (`docker buildx bake threetears-agent-messaging` in 3tears builds it), and when
   `uv` is not on PATH.
 - **Your own messages are not touched:** aidc has a HOME of its own for this step, in the scratch folder. Only uv's download cache is shared.
 - **The service listens on this machine's own address** while the step runs, as the relay and this machine must both reach it. Everything is

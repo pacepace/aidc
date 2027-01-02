@@ -301,7 +301,7 @@ aidc_egress_relays() {
 }
 
 # aidc_egress_messages_port <session> <host>: the port of a live relay that aidc added for messages by itself
-# (docker/connector.sh, AIDC_EGRESS_FOR=messages), "" for none. Any other port a person added.
+# (docker/messaging.sh, AIDC_EGRESS_FOR=messages), "" for none. Any other port a person added.
 aidc_egress_messages_port() {
     docker inspect -f '{{with index .Config.Labels "aidc.egress.messages"}}{{.}}{{end}}' "$(aidc_egress_adhoc_name "$1" "$2")" 2>/dev/null || true
 }

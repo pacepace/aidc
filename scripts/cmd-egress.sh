@@ -115,7 +115,7 @@ restart_adhoc() {
     fi
 }
 
-# What aidc adds for messages by itself (docker/connector.sh) is marked with its port, so that aidc messages leave
+# What aidc adds for messages by itself (docker/messaging.sh) is marked with its port, so that aidc messages leave
 # takes that away and nothing a person added. A person who adds the same one has it from then on.
 FOR="${AIDC_EGRESS_FOR:-}"
 

@@ -13,6 +13,24 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.46] - 2027-01-02
+The forty-sixth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): you see every message a session is given, in full, and
+messages use the renamed package `3tears-agent-messaging`.
+
+To use messages: `aidc update`, `aidc rebuild` (on a cluster its admin's `aidc k8s build`), then `aidc upgrade mcp`. A session made by an
+earlier version needs `aidc upgrade <name>` before it can join.
+
+### Added
+- **Look into a session and you read the messages it was given,** whole, under a line that names who wrote. Of a very long one you see the
+  first 3,000 characters or 40 lines.
+
+### Changed
+- **The program in each session is `3tears-agent-messaging`.** It was `3tears-connector`, and the service was `3tears-messaging`: both are one
+  package now. The service has to be as new as this version.
+
+### Fixed
+- **A one-time code that begins with `-` works.** About one in 64 did, and `aidc login messages` refused it.
+
 ## [2.0.0-beta.45] - 2027-01-02
 The forty-fifth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): your sessions can write to each other, and to other
 people's, through a messaging service. Without one nothing is different.

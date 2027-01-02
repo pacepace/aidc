@@ -216,7 +216,7 @@ that ships separately.
   | `+audit rows` | tabs: type, id, session, created, killed, tainted, bytes, state, where; `note\|words` |
   | `+disks` | `what\|where\|<yes, no, unknown or note> why`; `folder\|`, `swap\|` and `howto\|` with words |
   | `+logins` | tabs: the fields of `login.py`'s `Row`, the last ones left out when empty. Kind `message`: that machine's login to messages; no row when it has no service set |
-  | `+connector <session> ...` | see "aidc ↔ the messages connector" |
+  | `+messaging <session> ...` | see "aidc ↔ the messaging client" |
 
   `+sessions`' status is free words, shown as they are. Two are known: `not logged in` and `login ended`, of the session's Claude.
 
@@ -274,25 +274,25 @@ that ships separately.
   `+mcp-place messages`. That ends with 7 when no server runs.
 - **Rule**: what is synced is another machine's data: the address is checked whenever it is read. A key this aidc does not know is left out.
 
-### aidc ↔ the messages connector (an external program, pinned)
-- **Producer**: `3tears-connector`, at the one commit in `.devcontainer/connector.txt`, in the session's image, the server's image and on the
+### aidc ↔ the messaging client (an external program, pinned)
+- **Producer**: `3tears-agent-messaging`, at the one commit in `.devcontainer/messaging.txt`, in the session's image, the server's image and on the
   user's machine.
-- **Consumer**: `scripts/messages.py`, always. It reaches the one in a session by `+connector <session> ...` (`docker/connector.sh`,
-  `k8s/connector.sh`, `tmux/sessions.py`), over ssh too.
-- **Contract of the connector**: commands `set`, `sign-in <url> -`, `code [--for P] [--only]`, `session-code <agent> [--direct]`, `join --stdin
+- **Consumer**: `scripts/messages.py`, always. It reaches the one in a session by `+messaging <session> ...` (`docker/messaging.sh`,
+  `k8s/messaging.sh`, `tmux/sessions.py`), over ssh too.
+- **Contract of the messaging client**: commands `set`, `sign-in <url> -`, `code [--for P] [--only]`, `session-code <agent> [--direct]`, `join --stdin
   --everywhere --no-plugin`, `leave`, `status`, `check`, `agents`, `contacts`, `install --write-only`. Codes and tickets go over standard
   input. `session-code` answers JSON with `agent` and `state` (`away`: no session is it). `status` has a line `<person>/<agent>, in ...`
   for each agent. It ends with 75 when the same may work later, and with any other code when it takes the person. Its home is
-  `THREETEARS_CONNECTOR_HOME`, and `folders.json` in it says that it has joined.
-- **Contract of `+connector`**: `--way <host:port>` prints `direct` (a relay under the service's own name) or `proxy` (the session's own proxy, for
+  `THREETEARS_AGENT_MESSAGING_HOME`, and `folders.json` in it says that it has joined.
+- **Contract of `+messaging`**: `--way <host:port>` prints `direct` (a relay under the service's own name) or `proxy` (the session's own proxy, for
   an IPv4 address). `--no-way <host:port>` takes away what `--way` made and never a person's relay: the port is marked on the relay
   (label `aidc.egress.messages`, annotation `aidc/egress-messages`). `--hooks` prints `no` when Claude runs there without the
-  connector's hooks. Anything else is the connector's. Exits of its own: 7 no session there can reach the service at the address that is set (a person sets another; never tried again by itself), 6 no such session (the waiting record is dropped on it), 5 made by
+  messaging client's hooks. Anything else is the messaging client's. Exits of its own: 7 no session there can reach the service at the address that is set (a person sets another; never tried again by itself), 6 no such session (the waiting record is dropped on it), 5 made by
   an aidc without messages. 4 keeps its meaning above, and 75 is passed on.
 - **The address is one**: the service takes a call only when it was signed for the address the service is configured with. So a session calls
   the address as it is set, and never a relay by another name.
-- **Rule**: another commit of the connector is taken by changing the pin, after smoke step 9c and the tests against
-  `tests/unit/lib/fake-connector.py`, which plays this contract.
+- **Rule**: another commit of the messaging client is taken by changing the pin, after smoke step 9c and the tests against
+  `tests/unit/lib/fake-messaging.py`, which plays this contract.
 
 ### The session compose file
 - **Producer**: `scripts/cmd-create.sh` + `proxy/compose.yaml.template`.

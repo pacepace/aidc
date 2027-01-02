@@ -44,7 +44,7 @@ SOCKET_MAX = 103
 #: tmux this was typed in, whose agent the one who typed it is, and a Claude Code this was typed by, which
 #: another refuses to start inside.
 NOT_PASSED = re.compile(
-    r"AIDC_.*|TMUX.*|THREETEARS_CONNECTOR_.*|CLAUDECODE|CLAUDE_CODE_(ENTRYPOINT|SESSION_ID|SSE_PORT|CHILD_SESSION)"
+    r"AIDC_.*|TMUX.*|THREETEARS_AGENT_MESSAGING_.*|CLAUDECODE|CLAUDE_CODE_(ENTRYPOINT|SESSION_ID|SSE_PORT|CHILD_SESSION)"
 )
 
 #: What a container gives a session, as `create` and `status` say that this one has none of it.
@@ -146,7 +146,7 @@ def with_messages(name: str) -> list[str]:
 
 
 def in_session(args: list[str]) -> None:
-    """The messages connector as the session has it (docker/connector.sh says what is asked and answered)."""
+    """The messaging client as the session has it (docker/messaging.sh says what is asked and answered)."""
     name, rest = args[0], args[1:]
     if not NAME.fullmatch(name) or not alive(name):
         sys.exit(messages.GONE)
@@ -263,7 +263,7 @@ def create(args: list[str]) -> None:
     # Job control, so that tmux names Claude and not this bash while it runs. macOS's own bash takes it only
     # as a command: `bash -mc` does nothing there.
     start = (
-        'set -m; c=$1 s=$2 h=$3; shift 3; [ $# = 0 ] || { export THREETEARS_CONNECTOR_HOME="$1"; set -- --plugin-dir "$2"; }; '
+        'set -m; c=$1 s=$2 h=$3; shift 3; [ $# = 0 ] || { export THREETEARS_AGENT_MESSAGING_HOME="$1"; set -- --plugin-dir "$2"; }; '
         '"$c" --permission-mode default --settings "$h" "$@"; set +m; exec "$s" -l'
     )
     talks = with_messages(name)
@@ -449,7 +449,7 @@ def main(command: str, args: list[str]) -> None:
         follow_it(args)
     elif command == "+send":
         print(type_in(must_be(args, "send"), sys.stdin.read()))
-    elif command == "+connector":
+    elif command == "+messaging":
         in_session(args)
     elif command == "+logins":
         # Claude is the user's own, with its own login. Another machine that asks is told of this one's to messages

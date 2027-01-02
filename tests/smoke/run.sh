@@ -21,7 +21,7 @@
 #
 # Step 9c is messages between sessions (tests/smoke/messages.sh): a messaging service, NATS and a
 # database in containers of its own, and a session that joins. AIDC_SMOKE_MESSAGES_IMAGE (default
-# threetears-messaging:latest) is the service's image; without it here the step is skipped.
+# threetears-agent-messaging:latest) is the service's image; without it here the step is skipped.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

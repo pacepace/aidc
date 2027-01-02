@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Messages in sessions (docs/guide/messages.md): the setting, the login, a session that joins when it is made, later,
 # or when it is asked to, the server's own key, and that no key or code is where it must not be. tmux is real, in a
-# throwaway HOME; the connector and the service behind it are lib/fake-connector.py, which a stub of uv "installs";
+# throwaway HOME; the messaging client and the service behind it are lib/fake-messaging.py, which a stub of uv "installs";
 # docker, kubectl, ssh and Claude Code are stubs.
 
 set -uo pipefail
@@ -26,7 +26,7 @@ no() { echo "  FAIL: $1"; printf '%s\n' "$2" | tail -24 | sed 's/^/      /'; FAI
 has() { case "$3" in *"$2"*) ok "$1" ;; *) no "$1 (no '$2')" "$3" ;; esac; }
 hasnt() { case "$3" in *"$2"*) no "$1 ('$2' is there)" "$3" ;; *) ok "$1" ;; esac; }
 eq() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1 (want '$2')" "$3"; fi; }
-unset KUBECONFIG XDG_STATE_HOME XDG_DATA_HOME AIDC_CONFIG_FILE AIDC_HERE AIDC_CONNECTOR AIDC_MESSAGES_WAITING 2>/dev/null || true
+unset KUBECONFIG XDG_STATE_HOME XDG_DATA_HOME AIDC_CONFIG_FILE AIDC_HERE AIDC_MESSAGING AIDC_MESSAGES_WAITING 2>/dev/null || true
 
 # docker: one session, box, whose inside is the folder $T/box; its relays are the lines of $T/relays,
 # and $T/mark the port aidc marked as its own. $T/hooks: what the session says of its Claude's hooks. aidc's server
@@ -62,11 +62,11 @@ cat > "$T/bin/uv" <<'STUB_MSG_UV'
 #!/bin/bash
 printf 'uv: %s\n' "$*" >> "$LOG"
 [ -z "${SLOW_UV:-}" ] || exec sleep 60
-mkdir -p "$UV_TOOL_BIN_DIR"; printf '#!/bin/bash\nexec python3 %s "$@"\n' "$FAKE" > "$UV_TOOL_BIN_DIR/3tears-connector"; chmod +x "$UV_TOOL_BIN_DIR/3tears-connector"
+mkdir -p "$UV_TOOL_BIN_DIR"; printf '#!/bin/bash\nexec python3 %s "$@"\n' "$FAKE" > "$UV_TOOL_BIN_DIR/3tears-agent-messaging"; chmod +x "$UV_TOOL_BIN_DIR/3tears-agent-messaging"
 STUB_MSG_UV
-export FAKE="$SCRIPT_DIR/lib/fake-connector.py"
+export FAKE="$SCRIPT_DIR/lib/fake-messaging.py"
 export STUB_THERE="FAKE=$FAKE FAKE_SERVICE=$FAKE_SERVICE LOG=$LOG"
-printf '#!/bin/bash\necho "${THREETEARS_CONNECTOR_HOME:-none}" > "$HOME/claude.agent"\nexec python3 "%s/lib/fake-claude.py" "$@"\n' "$SCRIPT_DIR" > "$T/bin/claude"
+printf '#!/bin/bash\necho "${THREETEARS_AGENT_MESSAGING_HOME:-none}" > "$HOME/claude.agent"\nexec python3 "%s/lib/fake-claude.py" "$@"\n' "$SCRIPT_DIR" > "$T/bin/claude"
 # the service's name is this address, until a test moves it
 echo 10.9.9.9 > "$T/address"
 printf '#!/bin/sh\n[ "$2" = messages.example ] && echo "$(cat %s/address) STREAM $2"\n' "$T" > "$T/bin/getent"
@@ -79,7 +79,7 @@ other_machine "$T/bin" "$OTHER"
 stub_tools "$T/bin"; stub_uname_linux "$T/bin"
 for t in ssh claude uv; do [ "$(command -v $t)" = "$T/bin/$t" ] || { echo "FAIL: $t is not the stub; refusing to run"; exit 1; }; done
 aidc() { : > "$LOG"; out=$(cd "$HOME/app" && bash "$AIDC_ROOT/scripts/aidc" "$@" 2>&1 </dev/null); rc=$?; }
-by_hand() { THREETEARS_CONNECTOR_HOME="$T/admin" python3 "$FAKE" "$@"; }
+by_hand() { THREETEARS_AGENT_MESSAGING_HOME="$T/admin" python3 "$FAKE" "$@"; }
 mkdir -p "$FAKE_SERVICE/codes"; echo manage > "$FAKE_SERVICE/codes/first"; by_hand sign-in https://messages.example first >/dev/null
 STATE="$HOME/.local/state/aidc/messages"
 waiting() { find "$STATE/waiting" -name '*.json' 2>/dev/null | wc -l | tr -d ' '; }
@@ -125,7 +125,7 @@ eq "the key is its person's alone" "700 600" "$(python3 -c 'import os,sys; print
 eq "...and not where aidc's server is given to read" "" "$(grep -rl "$(cat "$STATE/person/key.pem")" "$HOME/.config" 2>/dev/null)"
 for _ in $(seq 60); do [ "$(waiting)" = 0 ] && break; sleep 0.25; done
 eq "the session made before is its agent now, by itself" "0 idle" "$(waiting) $(agent early)"
-has "one exact commit is got" "3tears@$(sed -n 's/.*3tears@\([0-9a-f]*\)#.*/\1/p' "$AIDC_ROOT/.devcontainer/connector.txt")#" "$(grep -h '^uv:' "$LOG" "$T"/log* 2>/dev/null; cat "$AIDC_ROOT/.devcontainer/connector.txt")"
+has "one exact commit is got" "3tears@$(sed -n 's/.*3tears@\([0-9a-f]*\)#.*/\1/p' "$AIDC_ROOT/.devcontainer/messaging.txt")#" "$(grep -h '^uv:' "$LOG" "$T"/log* 2>/dev/null; cat "$AIDC_ROOT/.devcontainer/messaging.txt")"
 touch "$FAKE_SERVICE/away"; aidc login --check; has "a service that is away is no login that ended" "unknown, the messaging service does not answer" "$out"; rm "$FAKE_SERVICE/away"
 aidc login messages --check; eq "asked for by name" 0 "$rc"
 
@@ -134,7 +134,7 @@ rm -f "$HOME/claude.agent"; aidc create demo --on desk; eq "made" 0 "$rc"; has "
 until [ -e "$HOME/claude.agent" ]; do sleep 0.1; done
 eq "its Claude has its own agent's folder" "$STATE/sessions/demo" "$(cat "$HOME/claude.agent")"; has "...and the hooks and tools" "--plugin-dir $STATE/sessions/demo/plugin/3tears" "$(tr '\n' ' ' < "$HOME/claude.started")"
 aidc messages; has "aidc messages lists it" "ann/demo: idle" "$out"; has "...and who is asking" "You are ann" "$out"
-aidc messages check demo; eq "check" 0 "$rc"; has "...is the connector's" "All of it works" "$out"
+aidc messages check demo; eq "check" 0 "$rc"; has "...is the messaging client's" "All of it works" "$out"
 aidc messages leave demo; eq "leave" 0 "$rc"; aidc messages check demo; eq "...it is none then" 1 "$rc"; has "...and how it is again" "aidc messages join demo" "$out"
 aidc messages join demo --as other; has "another name" "demo is ann/other" "$out"
 aidc messages join none-such; eq "a session that is not there" 1 "$rc"
@@ -229,7 +229,7 @@ PY_MSG_MEANWHILE
 )"
 
 echo "=== the program messages use ==="
-programs="$HOME/.local/share/aidc/connector"; pinned=$(basename "$(dirname "$(dirname "$(ls "$programs"/*/bin/3tears-connector)")")")
+programs="$HOME/.local/share/aidc/messaging"; pinned=$(basename "$(dirname "$(dirname "$(ls "$programs"/*/bin/3tears-agent-messaging)")")")
 mkdir -p "$programs/aaaaaaaaaaaa/bin" "$programs/bbbbbbbbbbbb/bin" "$programs/mine" "$STATE/sessions/kept/plugin/3tears/hooks"; touch "$programs/aaaaaaaaaaaa/lock" "$programs/bbbbbbbbbbbb/lock"
 echo "{\"command\": \"$programs/bbbbbbbbbbbb/tools/python -I hook.py\"}" > "$STATE/sessions/kept/plugin/3tears/hooks/hooks.json"
 SLOW_UV=1 python3 -B - "$AIDC_ROOT/scripts" > "$T/slow" 2>&1 <<'PY_MSG_SLOW'
@@ -252,8 +252,8 @@ rm -r "$STATE/sessions/kept"
 echo "=== a session in a container ==="
 aidc messages join box; eq "one that runs" 0 "$rc"; has "...is its person's agent" "box is ann/box" "$out"
 log=$(cat "$LOG"); has "it has a way to that host and port only" "TCP:10.9.9.9:443" "$log"; has "...a relay, and no other" "1" "$(grep -c '^docker: run' "$LOG")"
-has "...and goes past its proxy" '"direct": true' "$(cat "$T/box/.3tears-connector/ticket")"
-has "...Claude Code's own messages are refused" '"refuse_own_messages": true' "$(cat "$T/box/.3tears-connector/ticket")"
+has "...and goes past its proxy" '"direct": true' "$(cat "$T/box/.3tears-agent-messaging/ticket")"
+has "...Claude Code's own messages are refused" '"refuse_own_messages": true' "$(cat "$T/box/.3tears-agent-messaging/ticket")"
 echo 10.9.9.10 > "$T/address"; aidc messages check box; has "the service at another address: check finds it" "TCP:10.9.9.10:443" "$(cat "$LOG")"
 aidc messages check box; hasnt "...and leaves the way alone while it is right" "docker: run" "$(cat "$LOG")"
 aidc messages leave box; has "leave" "not on this machine any more" "$out"; has "...closes the way" "docker: rm" "$(cat "$LOG")"
@@ -263,7 +263,7 @@ aidc messages leave box; hasnt "...is theirs from then on" "docker: rm" "$(cat "
 echo no > "$T/hooks"; aidc messages join box; eq "its Claude was started without the hooks and tools" 0 "$rc"; has "...join says what makes it have them" "once Claude in it has started again: aidc restart box" "$out"
 hasnt "...and does not say that messages come now" "within a few seconds" "$out"; rm "$T/hooks"; aidc messages join box; has "one that has them gets its messages at once" "within a few seconds" "$out"; aidc messages leave box
 touch "$T/old"; aidc messages join box; eq "one made by an aidc without messages" 1 "$rc"; has "...has to be upgraded" "aidc upgrade box" "$out"; rm "$T/old"
-aidc messages service https://messages.example --claude-messages; aidc messages join box; has "Claude Code's own messages can be left alone" '"refuse_own_messages": false' "$(cat "$T/box/.3tears-connector/ticket")"
+aidc messages service https://messages.example --claude-messages; aidc messages join box; has "Claude Code's own messages can be left alone" '"refuse_own_messages": false' "$(cat "$T/box/.3tears-agent-messaging/ticket")"
 aidc messages service https://messages.example
 
 # What the session is asked, over a folder in place of its /proc.
@@ -272,15 +272,15 @@ runs() { mkdir -p "$T/proc/$1"; local pid="$1"; shift; printf '%s\0' "$@" > "$T/
 eq "no Claude runs: nothing to start again" "" "$(sh -c "$asked")"
 runs 10 /home/vscode/.local/bin/claude -p hello; runs 11 bash claude.sh; eq "nor for a headless run, which has none on purpose" "" "$(sh -c "$asked")"
 runs 12 /home/vscode/.local/bin/claude --continue; eq "one without the plugin" no "$(sh -c "$asked")"
-runs 12 /home/vscode/.local/bin/claude --continue --plugin-dir /opt/aidc/connector/plugin/3tears; eq "one with it" "" "$(sh -c "$asked")"
+runs 12 /home/vscode/.local/bin/claude --continue --plugin-dir /opt/aidc/messaging/plugin/3tears; eq "one with it" "" "$(sh -c "$asked")"
 echo "--- a service at an IPv4 address"
 in_at() { aidc messages service "$@"; code=$(by_hand code); echo "$code" | bash "$AIDC_ROOT/scripts/aidc" login messages >/dev/null 2>&1; }
 aidc messages leave box; in_at http://10.9.9.9:8080 --allow-http; aidc messages join box; eq "one that runs joins it" 0 "$rc"
 eq "the session calls the address as it is set, which the service asks for, and through its proxy: no relay has that address" \
-    "http://10.9.9.9:8080 false" "$(jq -r '"\(.url) \(.direct)"' "$T/box/.3tears-connector/ticket")"
+    "http://10.9.9.9:8080 false" "$(jq -r '"\(.url) \(.direct)"' "$T/box/.3tears-agent-messaging/ticket")"
 hasnt "...so none is made" "docker: run" "$(cat "$LOG")"
 aidc messages check box; eq "check" 0 "$rc"; aidc messages leave box; eq "leave" 0 "$rc"
-in_at https://10.9.9.9; aidc messages join box; eq "https is the same: the certificate is checked from the session to the service" "https://10.9.9.9 false" "$(jq -r '"\(.url) \(.direct)"' "$T/box/.3tears-connector/ticket")"
+in_at https://10.9.9.9; aidc messages join box; eq "https is the same: the certificate is checked from the session to the service" "https://10.9.9.9 false" "$(jq -r '"\(.url) \(.direct)"' "$T/box/.3tears-agent-messaging/ticket")"
 eq "an address no session there can reach is a person's to change, and never tried for days; a place that is away is tried again" "False True" \
     "$(cd "$AIDC_ROOT/scripts" && PYTHONDONTWRITEBYTECODE=1 python3 -c '
 import messages
@@ -291,16 +291,16 @@ print(later(7), later(1))')"
 in_at https://messages.example; aidc messages join box
 
 echo "=== this folder, and other people ==="
-aidc messages join; eq "Claude Code in a folder aidc did not make" 0 "$rc"; eq "...is an agent by the folder's name" "ann/app" "$(cat "$HOME/.3tears-connector/agent")"
-aidc messages let-in bob ann/demo --to work; has "letting somebody in is the connector's" "done: let-in bob ann/demo --to work" "$out"
+aidc messages join; eq "Claude Code in a folder aidc did not make" 0 "$rc"; eq "...is an agent by the folder's name" "ann/app" "$(cat "$HOME/.3tears-agent-messaging/agent")"
+aidc messages let-in bob ann/demo --to work; has "letting somebody in is the messaging client's" "done: let-in bob ann/demo --to work" "$out"
 aidc messages nonsense; eq "an unknown one" 2 "$rc"
 
 echo "=== aidc's server ==="
-# The server as it runs: another home, the config folder to read, and the connector of its image.
-printf '#!/bin/bash\nexec python3 %s "$@"\n' "$FAKE" > "$T/bin/its-connector"; chmod +x "$T/bin/its-connector"; mkdir -p "$T/server/app"
+# The server as it runs: another home, the config folder to read, and the messaging client of its image.
+printf '#!/bin/bash\nexec python3 %s "$@"\n' "$FAKE" > "$T/bin/its-messaging"; chmod +x "$T/bin/its-messaging"; mkdir -p "$T/server/app"
 cat > "$T/serve" <<STUB_MSG_SERVE
 #!/bin/bash
-cd "$T/server/app" && HOME="$T/server" AIDC_CONNECTOR="$T/bin/its-connector" AIDC_MCP_CONFIG_MOUNT="$T/home/.config/aidc" AIDC_MESSAGES_WAITING="$T/server/waiting" exec bash "$AIDC_ROOT/scripts/aidc" "\$@" 2>&1 </dev/null
+cd "$T/server/app" && HOME="$T/server" AIDC_MESSAGING="$T/bin/its-messaging" AIDC_MCP_CONFIG_MOUNT="$T/home/.config/aidc" AIDC_MESSAGES_WAITING="$T/server/waiting" exec bash "$AIDC_ROOT/scripts/aidc" "\$@" 2>&1 </dev/null
 STUB_MSG_SERVE
 chmod +x "$T/serve"; touch "$T/server-up"
 served() { "$T/serve" "$@"; }

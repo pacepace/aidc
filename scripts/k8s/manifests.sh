@@ -1746,7 +1746,7 @@ ${SCRATCH_INIT}        # The repo folder, made as the session user when it is no
             - {name: AIDC_CLAUDE_MODE, value: "${AIDC_CLAUDE_MODE:-yolo}"}
             - {name: AIDC_CLAUDE_RESUME, value: "${AIDC_CLAUDE_RESUME:-true}"}
             - {name: AIDC_CLAUDE_CONVERSATION, value: "${AIDC_CLAUDE_CONVERSATION:-}"}
-            # 1 when a messaging service is set (aidc messages): Claude has the connector's hooks and tools.
+            # 1 when a messaging service is set (aidc messages): Claude has the messaging client's hooks and tools.
             - {name: AIDC_MESSAGES, value: "$(aidc_messages_env)"}
             - {name: CLAUDE_CONFIG_DIR, value: /home/vscode/.claude}
             # One history per repo (K8S-18): this session's name in a conversation's lease, and

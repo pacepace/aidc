@@ -829,3 +829,6 @@ before: bottom line up front, short, direct, clear, no jargon.
 **2027-01-02, Python only where it makes sense.** Asked "so do we switch to python?", and told that connections could be written in Python over
 today's bash scripts, the owner said: "Thinkgs like our mcp are python, so we should be careful to only do the things that make sense". Read as:
 new code that suits Python may be Python; nothing that works is rewritten for its language.
+
+**2027-01-02, build to be lifted into 3tears.** Owner: "remember we're a 3tears consumer, so when it makes sense, be sure to build things to be
+lifted if they would be useful to other 3tears consumers."

@@ -106,6 +106,21 @@ The owner: "only do the things that make sense". So:
   change would rewrite most of it anyway, and then with its tests.
 - **Always bash:** what runs inside the containers, and the dispatcher's first step.
 
+## What could move to 3tears
+
+The owner: build things to be lifted when other 3tears consumers would use them. 3tears comes first for what it already has; it has nothing
+today for reaching a machine over ssh, for tmux, or for driving Claude Code.
+
+| Piece | Who else would use it | How it is built here |
+|---|---|---|
+| Driving Claude Code in a terminal: send, read the screen and the conversation, know when a turn ends (`mcp/src/aidc_mcp`: `screen.py`, `transcript.py`, `service/tmux.py`, `turns.py`, `sending.py`) | anyone running Claude Code agents, the messaging connector among them | chunk 7 needs it with no container. Its way in becomes a small "run this there" interface, and aidc's names leave it |
+| "Run this there": one interface over local, container, pod and ssh | anything that reaches several machines | a module of its own, knowing nothing of sessions |
+| Ask many places at once, with one that is slow or away still reported | the same | the same module |
+| The connection list, `aidc connection`, `aidc login` | nobody: they are about aidc | plain aidc code |
+
+Liftable means: a folder of its own, no import from the rest of aidc, no aidc name or path in it (they are passed in), its own tests, and
+3tears' rules for types and docstrings. It moves when a second consumer wants it, not before.
+
 ## Rules
 
 - A session name on two connections is refused with both named, never guessed.

@@ -74,6 +74,8 @@ sm_part() {
     [ ! -f "$HOME/.config/aidc/config.yaml" ] || cp "$HOME/.config/aidc/config.yaml" "$SM_HOME/.config/aidc/"
     printf 'audit_dir: %s\n' "$AUDIT_DIR_OVERRIDE" > "$SM_REPO/.aidc/config.yaml"
     jq -n --arg repo "$SM_REPO" '{hasCompletedOnboarding: true, projects: {($repo): {hasTrustDialogAccepted: true}}}' > "$SM_HOME/.claude.json"
+    # A session runs in bypass mode, and Claude asks once whether you accept that: its tools start only after the answer.
+    mkdir -p "$SM_HOME/.claude"; echo '{"skipDangerousModePermissionPrompt": true}' > "$SM_HOME/.claude/settings.json"
     git -C "$SM_REPO" init -q; chmod -R a+rwX "$SM_REPO"
     assert "a messaging service runs, with a database and NATS of its own" "sm_start '$1' 2>'$SCRATCH/messages-service.out'"
     # The rest needs it: one failure with its reason, and not one for each step.

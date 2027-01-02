@@ -5,24 +5,24 @@
 # aidc_messages_set: whether a messaging service is set here, on this machine or in aidc's server.
 aidc_messages_set() {
     [ -f "${HOME}/.config/aidc/synced/messages.yaml" ] \
-        || { [ -n "${AIDC_CONNECTOR:-}" ] && [ -f "${AIDC_MCP_CONFIG_MOUNT:-/aidc-config}/synced/messages.yaml" ]; }
+        || { [ -n "${AIDC_MESSAGING:-}" ] && [ -f "${AIDC_MCP_CONFIG_MOUNT:-/aidc-config}/synced/messages.yaml" ]; }
 }
 
-# aidc_messages_env: what a session's AIDC_MESSAGES is: 1 when its Claude is to have the connector's hooks and tools
+# aidc_messages_env: what a session's AIDC_MESSAGES is: 1 when its Claude is to have the messaging client's hooks and tools
 # from its start, so that it can join later. Another aidc user's session gets nothing of this person's.
 aidc_messages_env() { if aidc_messages_set && [ -z "${AIDC_ACT_AS:-}" ]; then echo 1; fi; }
 
 # AIDC_MESSAGES_HOOKS: run with sh in a session's dev container, prints "no" when a Claude runs there without the
-# connector's hooks and tools, as one does that was started before the session had them. Claude Code takes a plugin in
+# messaging client's hooks and tools, as one does that was started before the session had them. Claude Code takes a plugin in
 # at its start only. A headless run (-p) has none on purpose, and does not count.
-# shellcheck disable=SC2016,SC2034  # the session's shell expands it; read by docker/connector.sh and k8s/connector.sh
+# shellcheck disable=SC2016,SC2034  # the session's shell expands it; read by docker/messaging.sh and k8s/messaging.sh
 AIDC_MESSAGES_HOOKS='
 for p in /proc/[0-9]*; do
     [ -r "$p/cmdline" ] || continue
     said=$(tr "\0" "\n" 2>/dev/null < "$p/cmdline") || continue
     case "$(printf "%s\n" "$said" | head -n 1)" in claude|*/claude) ;; *) continue ;; esac
     printf "%s\n" "$said" | grep -qxe -p -e --print && continue
-    printf "%s\n" "$said" | grep -qx /opt/aidc/connector/plugin/3tears && exit 0
+    printf "%s\n" "$said" | grep -qx /opt/aidc/messaging/plugin/3tears && exit 0
     found=1
 done
 [ -z "${found:-}" ] || echo no'

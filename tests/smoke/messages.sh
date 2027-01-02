@@ -12,7 +12,7 @@
 # first-run screens and has no login (on a machine with an account broker it gets one): a message lands either way,
 # since Claude Code takes it in before it asks the model.
 
-SM_IMAGE="${AIDC_SMOKE_MESSAGES_IMAGE:-threetears-messaging:latest}"
+SM_IMAGE="${AIDC_SMOKE_MESSAGES_IMAGE:-threetears-agent-messaging:latest}"
 SM_SESSION="${SESSION}-msgs"
 SM_NET="${SESSION}-messages"     # and the start of its containers' names: -db, -nats, -service
 SM_HOME="$SCRATCH/messages-home"
@@ -45,9 +45,9 @@ DATABASE_URL=postgresql://postgres:${password}@${SM_NET}-db:5432/postgres
 TOKEN_SECRET=${secret}
 THREETEARS_NATS_URL=nats://${SM_NET}-nats:4222
 THREETEARS_NATS_SUBJECT_NAMESPACE=smoke
-THREETEARS_MESSAGING_PUBLIC_URL=${SM_URL}
-THREETEARS_MESSAGING_DATABASE_REF=env://DATABASE_URL
-THREETEARS_MESSAGING_TOKEN_SECRET_REF=env://TOKEN_SECRET
+THREETEARS_AGENT_MESSAGING_PUBLIC_URL=${SM_URL}
+THREETEARS_AGENT_MESSAGING_DATABASE_REF=env://DATABASE_URL
+THREETEARS_AGENT_MESSAGING_TOKEN_SECRET_REF=env://TOKEN_SECRET
 EOF_ENV
     )
     SM_MADE=1
@@ -57,8 +57,8 @@ EOF_ENV
     # Over TCP: while it makes its database, Postgres answers on its socket only.
     sm_until 60 docker exec "${SM_NET}-db" pg_isready -q -h 127.0.0.1 -U postgres || return 1
     # Its tables, and a customer with one person, "smoke": it says it is ready once it has one.
-    docker run --rm --network "$SM_NET" --env-file "$env" "$SM_IMAGE" python -m threetears.messaging migrate >/dev/null || return 1
-    docker run --rm --network "$SM_NET" --env-file "$env" "$SM_IMAGE" python -m threetears.messaging add-customer \
+    docker run --rm --network "$SM_NET" --env-file "$env" "$SM_IMAGE" python -m threetears.agent.messaging.service migrate >/dev/null || return 1
+    docker run --rm --network "$SM_NET" --env-file "$env" "$SM_IMAGE" python -m threetears.agent.messaging.service add-customer \
         00000000-0000-7000-8000-000000000001 --administrator 00000000-0000-7000-8000-000000000002=smoke >/dev/null || return 1
     docker run -d --name "${SM_NET}-service" --network "$SM_NET" --env-file "$env" -p "$1:${port}:8080" "$SM_IMAGE" >/dev/null || return 1
     sm_until 60 curl -fsS --noproxy '*' "${SM_URL}/healthz/ready"
@@ -85,7 +85,7 @@ sm_part() {
     fi
     assert "aidc takes its address" "sm_aidc messages service '$SM_URL' --allow-http"
     # The code goes over a pipe, as it does for a person: it is in no command line.
-    assert "this machine signs in with a one-time code" "docker exec '${SM_NET}-service' python -m threetears.messaging person-code smoke 2>/dev/null | sm_aidc login messages"
+    assert "this machine signs in with a one-time code" "docker exec '${SM_NET}-service' python -m threetears.agent.messaging.service person-code smoke 2>/dev/null | sm_aidc login messages"
     sm_aidc create "$SM_SESSION" --repo "$SM_REPO" --trust-repo-config </dev/null > "$SCRATCH/messages-create.out" 2>&1 || true
     assert "aidc create makes the session an agent of its person" \
         "grep -qF 'messages: ${SM_SESSION} is smoke/${SM_SESSION}' '$SCRATCH/messages-create.out'"

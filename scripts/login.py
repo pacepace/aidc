@@ -285,7 +285,7 @@ def log_in_messages(conn: places.Connection | None) -> bool:
     try:
         chosen = messages.needed()
         messages.signed_in(chosen)
-        code = messages.connector(messages.STATE, "code", "--only")
+        code = messages.client(messages.STATE, "code", "--only")
     except messages.Problem as exc:
         places.say(f"messages ({conn.name}): this machine can make no code for it: {exc}")
         return False

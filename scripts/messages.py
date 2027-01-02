@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """aidc messages: every session an agent of its person's, at a messaging service (docs/guide/messages.md).
 
-What is done with the service is the connector's work, a program of its own (.devcontainer/connector.txt). This
+What is done with the service is the messaging client's work, a program of its own (.devcontainer/messaging.txt). This
 says where it runs and with what: the person's side on this machine, the agent's in the session.
 
     ~/.config/aidc/synced/messages.yaml     which service; shared by `aidc sync`
@@ -55,15 +55,15 @@ HOME = Path(os.environ["HOME"])
 CONFIG_DIR = HOME / ".config" / "aidc"
 #: Where aidc's server finds the config: its own home has none.
 SERVER_CONFIG = Path(os.environ.get("AIDC_MCP_CONFIG_MOUNT") or "/aidc-config")
-#: The connector of an image, which is not installed by this. Set in the server's.
-OF_IMAGE = os.environ.get("AIDC_CONNECTOR", "")
+#: The messaging client of an image, which is not installed by this. Set in the server's.
+OF_IMAGE = os.environ.get("AIDC_MESSAGING", "")
 STATE = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local" / "state") / "aidc" / "messages"
 WAITING = Path(os.environ.get("AIDC_MESSAGES_WAITING") or STATE / "waiting")
 #: What the process that joins later says, which has no terminal. No key or code is in it.
 LATER_LOG = WAITING.with_name(WAITING.name + ".log")
 LATER_LOG_BYTES = 200_000
-PROGRAMS = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share") / "aidc" / "connector"
-PIN = SCRIPTS.parent / ".devcontainer" / "connector.txt"
+PROGRAMS = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share") / "aidc" / "messaging"
+PIN = SCRIPTS.parent / ".devcontainer" / "messaging.txt"
 SERVER_KEY = "messages-server-key.json"
 CONN = os.environ.get("AIDC_CONNECTION", "")
 SWITCH = os.environ.get("AIDC_ACT_AS_SWITCH", "")
@@ -71,11 +71,12 @@ SWITCH = os.environ.get("AIDC_ACT_AS_SWITCH", "")
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")
 HOST = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?")
 IPV4 = re.compile(r"((25[0-5]|2[0-4]\d|1?\d?\d)(\.(?!$)|$)){4}")
-#: How the connector ends when the same may work later.
+#: How the messaging client ends when the same may work later.
 LATER = 75
-#: What a connection's `+connector` ends with when the session is gone, and when it has no connector.
+#: What a connection's `+messaging` ends with when the session is gone, and when it has no messaging client.
 GONE, TOO_OLD = 6, 5
-#: ... and when no session there can reach the service at the address that is set. Trying again does not help.
+#: ... and when trying again does not help: no session there can reach the service at the address that is set, or one with
+#: no container has to be made again. What it says is for a person.
 NO_WAY = 7
 #: What mcp-place.sh ends with when a server is not running, or is from before it knew messages.
 NO_SERVER = (7, 2, 127)
@@ -84,10 +85,10 @@ WAITS = (5, 10, 20, 40, 80, 160, 300)
 GIVE_UP = 7 * 24 * 3600
 #: How long the service has for an answer, in seconds: a session being made does not wait for it longer.
 ANSWER = 10
-#: How long getting the connector may take, in seconds.
+#: How long getting the messaging client may take, in seconds.
 GETTING = 300
 AWAY = "the messaging service does not answer now"
-#: The connector's commands that are a person's own, passed on as they are.
+#: The messaging client's commands that are a person's own, passed on as they are.
 PASSED_ON = ("let-in", "take-out", "cut-off", "code", "agents")
 COMMENT = "The messaging service of your sessions, the same on each of your machines (aidc sync). No login is in it."
 
@@ -221,11 +222,11 @@ def needed() -> Setting:
     return found
 
 
-# ---- the connector, on this machine
+# ---- the messaging client, on this machine
 
 
 def program(install: bool = True) -> str:
-    """The connector. Each pinned one has a folder of its own, which stays while anything uses it.
+    """The messaging client. Each pinned one has a folder of its own, which stays while anything uses it.
 
     :param install: whether to get the pinned one when it is not here; else an earlier one does
     """
@@ -233,10 +234,10 @@ def program(install: bool = True) -> str:
         return OF_IMAGE
     pin = next(line.strip() for line in PIN.read_text(encoding="utf-8").splitlines() if line.strip() and line[0] != "#")
     folder = PROGRAMS / hashlib.sha256(pin.encode()).hexdigest()[:12]
-    there = folder / "bin" / "3tears-connector"
+    there = folder / "bin" / "3tears-agent-messaging"
     if there.exists():
         return str(there)
-    earlier = sorted(PROGRAMS.glob("*/bin/3tears-connector"), key=lambda p: p.stat().st_mtime)
+    earlier = sorted(PROGRAMS.glob("*/bin/3tears-agent-messaging"), key=lambda p: p.stat().st_mtime)
     if not install and earlier:
         return str(earlier[-1])
     uv = next(filter(None, map(shutil.which, ("uv", str(HOME / ".local/bin/uv"), "/opt/homebrew/bin/uv"))), None)
@@ -266,11 +267,11 @@ def program(install: bool = True) -> str:
 
 
 def remove_earlier(kept: Path) -> None:
-    """Takes away the connectors of earlier pins that nothing uses: no running program, and no plugin written for
-    Claude Code, whose files name the connector they start. Only what :func:`program` put there is looked at."""
+    """Takes away the messaging clients of earlier pins that nothing uses: no running program, and no plugin written for
+    Claude Code, whose files name the messaging client they start. Only what :func:`program` put there is looked at."""
     try:
         said = subprocess.run(["ps", "-A", "-ww", "-o", "command="], capture_output=True, text=True, check=True, timeout=ANSWER).stdout
-        for home in (STATE / "sessions", HOME / ".3tears-connector", Path(os.environ.get("CLAUDE_CONFIG_DIR") or HOME / ".claude") / "plugins"):
+        for home in (STATE / "sessions", HOME / ".3tears-agent-messaging", Path(os.environ.get("CLAUDE_CONFIG_DIR") or HOME / ".claude") / "plugins"):
             for name in ("hooks.json", ".mcp.json"):
                 said += "".join(path.read_text(encoding="utf-8", errors="replace") for path in home.rglob(name))
     except (OSError, subprocess.SubprocessError):
@@ -293,13 +294,13 @@ def last(text: str) -> str:
 
 
 def environment(home: Path | None) -> dict[str, str]:
-    """The connector's: its folder is `home`, or this user's own when None."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith("THREETEARS_CONNECTOR_")}
-    return env if home is None else {**env, "THREETEARS_CONNECTOR_HOME": str(home)}
+    """The messaging client's: its folder is `home`, or this user's own when None."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("THREETEARS_AGENT_MESSAGING_")}
+    return env if home is None else {**env, "THREETEARS_AGENT_MESSAGING_HOME": str(home)}
 
 
-def connector(home: Path | None, *args: str, text: str = "", install: bool = True) -> str:
-    """What the connector answers.
+def client(home: Path | None, *args: str, text: str = "", install: bool = True) -> str:
+    """What the messaging client answers.
 
     :raises Problem: with its own words, when it said no
     """
@@ -323,7 +324,7 @@ def connector(home: Path | None, *args: str, text: str = "", install: bool = Tru
 
 
 def unpack_server_key() -> None:
-    """In aidc's server: its key, from the config it is given to a folder the connector can use."""
+    """In aidc's server: its key, from the config it is given to a folder the messaging client can use."""
     try:
         said = (SERVER_CONFIG / SERVER_KEY).read_text(encoding="utf-8")
         files = json.loads(said)
@@ -361,7 +362,7 @@ def person() -> dict[str, Any]:
 
 
 def prepare(home: Path, chosen: Setting) -> None:
-    """Have the connector reach the service as it is set."""
+    """Have the messaging client reach the service as it is set."""
     mark = hashlib.sha256(repr(chosen).encode()).hexdigest()
     held = home / "aidc-setting"
     if held.exists() and held.read_text(encoding="utf-8") == mark:
@@ -370,8 +371,8 @@ def prepare(home: Path, chosen: Setting) -> None:
     ca = home / "aidc-ca.pem"
     if chosen.ca:
         private(ca, chosen.ca)
-    connector(home, "set", "ca_file", *([str(ca)] if chosen.ca else []))
-    connector(home, "set", "allow_http", *(["on"] if chosen.allow_http else []))
+    client(home, "set", "ca_file", *([str(ca)] if chosen.ca else []))
+    client(home, "set", "allow_http", *(["on"] if chosen.allow_http else []))
     private(held, mark)
 
 
@@ -403,7 +404,7 @@ def sign_in(code: str = "") -> None:
     if not code:
         raise Problem("no code was given")
     prepare(STATE, chosen)
-    print(connector(STATE, "sign-in", chosen.url, "-", text=code + "\n"), end="")
+    print(client(STATE, "sign-in", chosen.url, "-", text=code + "\n"), end="")
     # the server's was made with the key before this one
     if (CONFIG_DIR / SERVER_KEY).exists():
         make_server_key(chosen)
@@ -416,11 +417,11 @@ def sign_in(code: str = "") -> None:
 def make_server_key(chosen: Setting) -> None:
     """A key for aidc's server, which can add the agents of sessions and nothing else."""
     signed_in(chosen)
-    code = connector(STATE, "code", "--for", "add-agents", "--only").strip()
+    code = client(STATE, "code", "--for", "add-agents", "--only").strip()
     with tempfile.TemporaryDirectory(prefix="server-", dir=STATE) as made:
         home = Path(made)
         prepare(home, chosen)
-        connector(home, "sign-in", chosen.url, "-", text=code + "\n")
+        client(home, "sign-in", chosen.url, "-", text=code + "\n")
         files = {name: (home / "person" / name).read_text(encoding="utf-8") for name in ("key.pem", "person.json")}
     private(CONFIG_DIR / SERVER_KEY, json.dumps(files) + "\n")
     say("messages: aidc's server has a key of its own, which can add the agents of sessions and nothing else")
@@ -461,7 +462,7 @@ def login_row() -> tuple[str, str] | None:
         return "missing", chosen.url
     try:
         prepare(STATE, chosen)
-        connector(STATE, "agents", install=False)
+        client(STATE, "agents", install=False)
     except Problem as exc:
         return ("unknown", str(exc)) if exc.later else ("refused", str(exc))
     return "ok", f"as {who.get('name')}, at {chosen.url}"
@@ -471,13 +472,13 @@ def login_row() -> tuple[str, str] | None:
 
 
 def ask_place(conn: str, here: str, name: str, *args: str, text: str = "", show: bool = False) -> tuple[int, str, str]:
-    """A connection's `+connector` (docker/connector.sh, k8s/connector.sh, tmux/sessions.py), about a session."""
+    """A connection's `+messaging` (docker/messaging.sh, k8s/messaging.sh, tmux/sessions.py), about a session."""
     env = {k: v for k, v in os.environ.items() if k != "AIDC_HERE"}
     env["AIDC_SCRIPTS"] = str(SCRIPTS)
     if here:
         env["AIDC_HERE"] = here
     done = subprocess.run(
-        ["bash", str(SCRIPTS / "on.sh"), conn, "+connector", name, *args],
+        ["bash", str(SCRIPTS / "on.sh"), conn, "+messaging", name, *args],
         env=env, input=text, text=True, check=False, stdout=None if show else subprocess.PIPE, stderr=subprocess.PIPE,
     )
     return done.returncode, done.stdout or "", done.stderr
@@ -507,11 +508,11 @@ def ask_servers(*args: str) -> list[tuple[str, int, str]]:
 
 
 def must(code: int, err: str, name: str) -> None:
-    """:raises Problem: for what `+connector` ended with, unless it is well"""
+    """:raises Problem: for what `+messaging` ended with, unless it is well"""
     if code == GONE:
         raise Gone(name)
     if code == TOO_OLD:
-        raise Problem(f"{name} was made by an aidc without messages: aidc upgrade {name}, then aidc messages join {name}")
+        raise Problem(f"{name} was made by an aidc too old for messages as they are now: aidc upgrade {name}, then aidc messages join {name}")
     if code == NO_WAY:
         raise Problem(last(err))
     if code != 0:
@@ -528,14 +529,14 @@ def open_way(chosen: Setting, conn: str, here: str, name: str) -> bool:
 
 
 def with_plugin(home: Path) -> str:
-    """The folder of the connector's hooks and tools, written into a session's own, for `claude --plugin-dir`."""
-    return connector(home, "install", "--write-only").strip()
+    """The folder of the messaging client's hooks and tools, written into a session's own, for `claude --plugin-dir`."""
+    return client(home, "install", "--write-only").strip()
 
 
 def ticket(chosen: Setting, called: str, direct: bool) -> dict[str, Any]:
     """What a session joins with. It holds a code, and goes from here over a pipe and nowhere else."""
     signed_in(chosen)
-    made = json.loads(connector(STATE, "session-code", called, *(["--direct"] if direct else [])))
+    made = json.loads(client(STATE, "session-code", called, *(["--direct"] if direct else [])))
     made["refuse_own_messages"] = not chosen.claude_messages
     return dict(made)
 
@@ -563,7 +564,7 @@ def join(conn: str, here: str, name: str, called: str = "", new: bool = False) -
 
 
 def is_agent(agent: str, status: str) -> bool:
-    """Whether the connector's `status` has this agent."""
+    """Whether the messaging client's `status` has this agent."""
     return any(line.startswith(f"{agent}, in ") for line in status.splitlines())
 
 
@@ -806,7 +807,7 @@ def show() -> None:
     chosen = needed()
     who = signed_in(chosen)
     print(f"You are {who.get('name')}, at {chosen.url}\n")
-    print(connector(STATE, "contacts"), end="")
+    print(client(STATE, "contacts"), end="")
     for left in still_waiting():
         print(none_yet(left.name, left.why, left.stuck))
     for conn, code, said in ask_servers("+waiting"):
@@ -883,7 +884,7 @@ def about_session(command: str, args: list[str]) -> int:
 
 
 def about_folder(command: str, called: str) -> int:
-    """Claude Code in this folder, that aidc did not make: the connector as its own docs have it."""
+    """Claude Code in this folder, that aidc did not make: the messaging client as its own docs have it."""
     if command != "join":
         return subprocess.run([program(), command], env=environment(None), check=False).returncode
     chosen = needed()
@@ -891,7 +892,7 @@ def about_folder(command: str, called: str) -> int:
     if not called:
         fail("this folder's name makes no agent's name: say one with --as", 2)
     made = ticket(chosen, called, direct=False)
-    if made["state"] != "away" and not is_agent(made["agent"], connector(None, "status")):
+    if made["state"] != "away" and not is_agent(made["agent"], client(None, "status")):
         raise Problem(f"{made['agent']} is another session now. Under another name: aidc messages join --as <name>")
     return subprocess.run(
         [program(), "join", "--stdin"], env=environment(None), input=json.dumps(made), text=True, check=False

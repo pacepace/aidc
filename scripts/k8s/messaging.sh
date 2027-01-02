@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# connector.sh <session> <args>: the messages connector in a session on a cluster; docker/connector.sh says what the
+# messaging.sh <session> <args>: the messaging client in a session on a cluster; docker/messaging.sh says what the
 # arguments and the exit codes are. Here a session's proxy refuses private addresses, so an IPv4 address needs its relay
 # too: with it, the proxy may go to that address and port (k8s/net.sh).
 set -uo pipefail
@@ -19,7 +19,7 @@ in_session() { k8s_kubectl -n "$ns" exec -i "${name}-dev-0" -c dev -- "$@"; }
 case "${1:-}" in
     --way)
         in_session true </dev/null >/dev/null 2>&1 || { err "${name} does not run"; exit 1; }
-        in_session test -x /usr/local/bin/3tears-connector </dev/null 2>/dev/null || exit 5
+        in_session test -x /usr/local/bin/3tears-agent-messaging </dev/null 2>/dev/null || exit 5
         # A relay may lead to this machine's other address. A call may not: the service takes only its own.
         if aidc_egress_is_ipv4 "${2%:*}"; then
             k8s_cluster_side_ip "${2%:*}"
@@ -33,5 +33,5 @@ case "${1:-}" in
     --hooks) in_session sh -c "$AIDC_MESSAGES_HOOKS" </dev/null ;;
     # the pod's proxy settings with it: sudo drops them otherwise
     *) in_session sudo --preserve-env=HTTP_PROXY,HTTPS_PROXY,NO_PROXY,http_proxy,https_proxy,no_proxy -u vscode -H \
-        env HOME=/home/vscode 3tears-connector "$@" ;;
+        env HOME=/home/vscode 3tears-agent-messaging "$@" ;;
 esac

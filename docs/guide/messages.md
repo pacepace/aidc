@@ -10,9 +10,10 @@ aidc create demo                                   # as always. It is the agent 
 aidc messages                                      # whom you can write to, and what each is doing
 ```
 
-In a session, just ask: "Ask ann/api which port it listens on." Claude has tools for it.
+In a session, just ask: "Ask ann/api which port it listens on." Claude has tools for it. Whoever looks into the session reads each
+message it was given, with who wrote it.
 
-You need a messaging service: `3tears-messaging`, from [3tears](https://github.com/pacepace/3tears), run by you or your team.
+You need a messaging service: `3tears-agent-messaging`, from [3tears](https://github.com/pacepace/3tears), run by you or your team.
 With none set, nothing in aidc is different.
 
 ## Sign in

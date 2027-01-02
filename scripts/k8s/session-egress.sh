@@ -104,7 +104,7 @@ remove_relay() {
         --ignore-not-found >&2 || die "the cluster did not remove the relay for ${1}"
 }
 
-# What aidc adds for messages by itself (k8s/connector.sh) is marked with its port, as on Docker (cmd-egress.sh). The
+# What aidc adds for messages by itself (k8s/messaging.sh) is marked with its port, as on Docker (cmd-egress.sh). The
 # mark is set beside what is applied, so a relay made again keeps it.
 FOR="${AIDC_EGRESS_FOR:-}"
 messages_port() {

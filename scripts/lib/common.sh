@@ -348,7 +348,7 @@ AIDC_GITCTL_SHARED="hook-event.sh gh-standin.sh transcript-mirror.sh claude-usag
 AIDC_GITCTL_SHARED_LIB="claude-state.sh"
 # AIDC_MCP_SHARED: the scripts the CLI reads from .devcontainer/ on the cluster (aidc create's
 # session-create.sh), at the same place in the mcp image, where the CLI is all there is of aidc.
-AIDC_MCP_SHARED="claude-state-install.sh claude-lease.sh connector.txt"
+AIDC_MCP_SHARED="claude-state-install.sh claude-lease.sh messaging.txt"
 aidc_build_context() {
     local lib
     AIDC_BUILD_CONTEXT="$2" AIDC_BUILD_STAGE=""

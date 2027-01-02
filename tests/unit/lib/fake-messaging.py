@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A stand-in for the messages connector and the service behind it: the commands aidc uses, over files in $FAKE_SERVICE.
+"""A stand-in for the messaging client and the service behind it: the commands aidc uses, over files in $FAKE_SERVICE.
 
     away            while it is there the service does not answer (exit 75)
     codes/<code>    a code, and what it is for; used up by whoever brings it
@@ -21,7 +21,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 SERVICE = Path(os.environ["FAKE_SERVICE"])
-HOME = Path(os.environ.get("THREETEARS_CONNECTOR_HOME") or Path.home() / ".3tears-connector")
+HOME = Path(os.environ.get("THREETEARS_AGENT_MESSAGING_HOME") or Path.home() / ".3tears-agent-messaging")
 
 
 def no(words: str, code: int = 1) -> None:
@@ -128,7 +128,7 @@ def main(args: list[str], new_id: Callable[[], str]) -> None:
     elif command in ("let-in", "take-out", "cut-off"):
         print(f"done: {' '.join(args)}")
     else:
-        no(f"fake-connector: {command}?", 64)
+        no(f"fake-messaging: {command}?", 64)
 
 
 if __name__ == "__main__":

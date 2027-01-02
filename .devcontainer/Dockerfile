@@ -393,11 +393,11 @@ if [ "$resume" = "true" ]; then
         args+=(--continue)
     fi
 fi
-# Messages (aidc messages): the connector's hooks and tools, when a service is set or this session has joined.
+# Messages (aidc messages): the messaging client's hooks and tools, when a service is set or this session has joined.
 # They are there before it joins, so that it can while it runs. A headless run is never the agent.
-if [ "$headless" = false ] && [ -d /opt/aidc/connector/plugin/3tears ] \
-        && { [ -n "${AIDC_MESSAGES:-}" ] || [ -e "${HOME}/.3tears-connector/folders.json" ]; }; then
-    args+=(--plugin-dir /opt/aidc/connector/plugin/3tears)
+if [ "$headless" = false ] && [ -d /opt/aidc/messaging/plugin/3tears ] \
+        && { [ -n "${AIDC_MESSAGES:-}" ] || [ -e "${HOME}/.3tears-agent-messaging/folders.json" ]; }; then
+    args+=(--plugin-dir /opt/aidc/messaging/plugin/3tears)
 fi
 exec "${HOME}/.local/bin/claude" "$@" "${args[@]}"
 EOF
@@ -553,17 +553,17 @@ RUN chmod 0755 /usr/local/bin/gh /usr/local/bin/docker /usr/local/bin/git-remote
                 /usr/local/bin/aidc-claude-lease \
                 /usr/local/bin/aidc-dockerd-start.sh
 
-# The messages connector (docs/guide/messages.md), at the one commit connector.txt names, with its hooks and tools as a
+# The messaging client (docs/guide/messages.md), at the one commit messaging.txt names, with its hooks and tools as a
 # folder aidc-claude gives Claude. It is there in every session and runs in none until a messaging service is set. Its
 # Python is its own: it needs 3.14, and the pyenv versions live on a shared volume. Compiled here, as the session's user
 # cannot write beside it and every start would compile it again.
-COPY connector.txt /opt/aidc/connector/connector.txt
-RUN UV_PYTHON_INSTALL_DIR=/opt/aidc/connector/python UV_TOOL_DIR=/opt/aidc/connector/tools UV_TOOL_BIN_DIR=/usr/local/bin \
+COPY messaging.txt /opt/aidc/messaging/messaging.txt
+RUN UV_PYTHON_INSTALL_DIR=/opt/aidc/messaging/python UV_TOOL_DIR=/opt/aidc/messaging/tools UV_TOOL_BIN_DIR=/usr/local/bin \
         uv tool install --no-cache --compile-bytecode --managed-python --python 3.14 \
-            "$(grep -v '^#' /opt/aidc/connector/connector.txt)" \
-    && THREETEARS_CONNECTOR_HOME=/opt/aidc/connector 3tears-connector install --write-only \
-    && chmod -R a+rX /opt/aidc/connector \
-    && su vscode -c '3tears-connector --version'
+            "$(grep -v '^#' /opt/aidc/messaging/messaging.txt)" \
+    && THREETEARS_AGENT_MESSAGING_HOME=/opt/aidc/messaging 3tears-agent-messaging install --write-only \
+    && chmod -R a+rX /opt/aidc/messaging \
+    && su vscode -c '3tears-agent-messaging --version'
 
 # testament (K8S-25), when the user's config names its repo: aidc builds its newest release
 # into a wheel on the user's machine (scripts/lib/testament.sh) and puts it in testament/ of

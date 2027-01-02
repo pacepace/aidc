@@ -38,6 +38,8 @@ To use messages: `aidc update`, `aidc rebuild` (on a cluster its admin's `aidc k
 - **`aidc egress add` for a name whose address has changed** makes that relay again, to the new address. Before, it said the port was open.
 - **On a cluster, `aidc egress add <IPv4 address>:<port>` opens that address for programs that use the proxy settings too,** as on Docker. Before,
   only the relay's own name worked.
+- **On a cluster, two commands may open the same destination of a session at the same moment.** Before, one of them failed. When the cluster
+  refuses a destination, the message has its reason.
 
 ## [2.0.0-beta.44] - 2027-01-02
 The forty-fourth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): sessions run on named connections, which can be Docker

@@ -184,6 +184,29 @@ for _ in $(seq 120); do [ "$(agent odd)" = idle ] && break; sleep 0.25; done; eq
 touch "$FAKE_SERVICE/away"; aidc create big --on desk; rm "$FAKE_SERVICE/away"; [ "$(wc -c < "$STATE/waiting.log")" -lt 150000 ] && ok "the log is kept short" || no "the log is kept short" "$(wc -c < "$STATE/waiting.log")"
 for s in week waits odd zed big; do aidc kill "$s"; done
 
+eq "what a command in a pod said is told, and not kubectl's line after it" "demo is no agent" "$(python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import messages; print(messages.last("demo is no agent.\ncommand terminated with exit code 1\n"))' "$AIDC_ROOT/scripts")"
+
+echo "=== two joins at the same moment ==="
+# A command's, and the one of the process that joins later: each makes the session's relay.
+at_once() {   # <session> <session>: what two processes did that join these
+    : > "$T/joins"
+    for one in "$@"; do AIDC_MESSAGES_WAITING="$T/joining" python3 -B - "$AIDC_ROOT/scripts" "$one" "$T/joins" <<'PY_MSG_JOINS' & done; wait
+import sys, time
+sys.path.insert(0, sys.argv[1])
+import messages
+def join(*_):
+    for word in ("in", "out"):
+        with open(sys.argv[3], "a") as log: log.write(word + " ")
+        time.sleep(1.5 if word == "in" else 0)
+    return "ann/x"
+messages.join = join
+messages.Left("desk", "", sys.argv[2]).join()
+PY_MSG_JOINS
+    cat "$T/joins"
+}
+eq "one waits for the other" "in out in out " "$(at_once same same)"
+eq "no session waits for another one" "in in out out " "$(at_once one two)"
+
 echo "=== the program messages use ==="
 programs="$HOME/.local/share/aidc/connector"; pinned=$(basename "$(dirname "$(dirname "$(ls "$programs"/*/bin/3tears-connector)")")")
 mkdir -p "$programs/aaaaaaaaaaaa/bin" "$programs/bbbbbbbbbbbb/bin" "$programs/mine" "$STATE/sessions/kept/plugin/3tears/hooks"; touch "$programs/aaaaaaaaaaaa/lock" "$programs/bbbbbbbbbbbb/lock"

@@ -37,7 +37,10 @@ import sys
 import tempfile
 import time
 import traceback
+import zlib
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NoReturn
@@ -283,7 +286,9 @@ def two_weeks_ago() -> str:
 
 
 def last(text: str) -> str:
-    lines = [line for line in text.splitlines() if line.strip()] or ["it did not say why"]
+    # kubectl adds a line of its own to what the command in the pod said
+    lines = [line for line in text.splitlines() if line.strip() and not line.startswith("command terminated with exit code")]
+    lines = lines or ["it did not say why"]
     return re.sub(r"^\[aidc\] (error: )?", "", "".join(c for c in lines[-1] if c.isprintable()))[:400].rstrip(".")
 
 
@@ -592,10 +597,20 @@ class Left:
     def done(self) -> None:
         self.path.unlink(missing_ok=True)
 
+    @contextmanager
+    def alone(self) -> Iterator[None]:
+        """One join of a session at a time: a command's, and the one of the process that joins later, would both make its
+        relay. Each session locks its own byte of one file, so no session waits for another and no file is left of it."""
+        private_folder(WAITING)
+        with open(WAITING / "joining", "w", encoding="utf-8") as lock:
+            fcntl.lockf(lock, fcntl.LOCK_EX, 1, zlib.crc32(self.path.name.encode()))
+            yield
+
     def join(self, new: bool = False) -> str:
         """:raises Problem: kept, with why, for later"""
         try:
-            agent = join(self.conn, self.here, self.name, self.called, new)
+            with self.alone():
+                agent = join(self.conn, self.here, self.name, self.called, new)
         except Gone:
             self.done()
             raise

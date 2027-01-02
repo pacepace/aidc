@@ -334,14 +334,15 @@ k8s_names_sync() {
         || { printf 'cannot find the proxy pod of %s: the cluster did not answer (%s)\n' "$s" "$proxy" >&2; return 1; }
     proxy="${proxy%%$'\n'*}"
     [ -n "$proxy" ] || { printf 'the proxy pod of %s is not running\n' "$s" >&2; return 1; }
-    # One stream, three files: a line "== <file>" starts each.
+    # One stream, three files: a line "== <file>" starts each. Two that write at once each have files of their own
+    # ($$) until they are whole.
     { printf '== hosts\n%s\n== domains\n%s\n== relays\n%s\n' "$hosts" "$domains" "$relays"; } \
         | k8s_kubectl -n "$ns" exec -i "$proxy" -c names -- sh -c '
             umask 022; d=/var/aidc/names; mkdir -p "$d/relay" || exit 1
-            awk -v d="$d" '"'"'/^== / { f = $2; o = (f == "hosts") ? d "/.hosts.new" : d "/relay/." f ".new"; printf "" > o; next }
+            awk -v d="$d" -v n="$$" '"'"'/^== / { f = $2; o = (f == "hosts") ? d "/.hosts." n : d "/relay/." f "." n; printf "" > o; next }
                  NF { print > o }'"'"' || exit 1
-            mv "$d/.hosts.new" "$d/hosts" && mv "$d/relay/.domains.new" "$d/relay/domains" \
-                && mv "$d/relay/.relays.new" "$d/relay/relays"' >&2 \
+            mv "$d/.hosts.$$" "$d/hosts" && mv "$d/relay/.domains.$$" "$d/relay/domains" \
+                && mv "$d/relay/.relays.$$" "$d/relay/relays"' >&2 \
         || { printf 'could not write the names of %s into its proxy pod\n' "$s" >&2; return 1; }
 }
 

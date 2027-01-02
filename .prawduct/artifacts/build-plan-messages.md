@@ -120,8 +120,16 @@ The connector ran on the machine with the proxy settings of a session, not in on
 smoke passed, step 9c with it: the session joined as its person's agent, a message landed, the person's key was not in the container, and
 the service was not reached past the session's proxy.
 
+**Tried, 2027-01-02, in a session on a real cluster,** with the same images and service (`http`, at this machine's address):
+
+- at an address the cluster does not reach this machine by, `aidc create` made the session and said which address to set instead;
+- with that address set, the running session joined, a message landed in 0.4 s, and no key of the person was in its pod;
+- it showed a fault: a command's join and the one that is tried by itself made the relay at the same moment, and one failed without the
+  cluster's reason. Mended (one join of a session at a time; a relay another command just made is taken; the names have files of their own
+  while they are written), and the same collision repeated four times there without a failure.
+
 **Not tried yet.** These are the coordinator's, after the merge:
 
-- `aidc create` with messages on a cluster, and by aidc's server;
+- `aidc create` with messages by aidc's server;
 - `aidc upgrade` and then `aidc messages join`, on Docker and on a cluster, with a real Claude;
 - a Mac.

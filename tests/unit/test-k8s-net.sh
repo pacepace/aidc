@@ -102,7 +102,11 @@ case "$*" in
     *"get ingressclass"*) [ "${K_IC:-}" = fail ] && { echo 'Error from server (Forbidden): ingressclasses' >&2; exit 1; }
         printf '%s' "${K_IC:-traefik.io/ingress-controller}" ;;
     *"get runtimeclass"*"-o json"*) echo '{"scheduling":{"nodeSelector":{"kubernetes.io/hostname":"n1"}}}' ;;
-    *"apply -f -"*) cat >> "$K_APPLIED" ;;
+    *"apply -f -"*)
+        # refused-applies: how often an apply fails from here on, with the words of K_APPLY_SAYS
+        left=$(cat "$K_STATE/refused-applies" 2>/dev/null || echo 0)
+        if [ "$left" -gt 0 ]; then echo $((left - 1)) > "$K_STATE/refused-applies"; cat >/dev/null; printf 'one line\n%s\n' "$K_APPLY_SAYS" >&2; exit 1; fi
+        cat >> "$K_APPLIED" ;;
     *"rollout status"*) : ;;
     *"get deployment,statefulset -l aidc/session=demo"*)
         { [ "${K_EXISTS:-}" = 1 ] && echo "dev statefulset.apps/demo-dev"
@@ -568,6 +572,16 @@ assert_not_has "  and never touches the dev pod" "demo-dev-0 --" "$(grep -E 'del
 assert_not_has "  (no StatefulSet change)" "statefulset" "$(grep -E 'apply|patch' "$K_LOG")"
 assert_not_has "  a proxy that takes its relays: nothing to advise" "from before aidc 2.0.0-beta.13" "$out"
 rm -f "$K_STATE/relays.json"
+there='Error from server (AlreadyExists): error when creating "STDIN": services "demo-egress-192-168-5-21" already exists'
+echo 1 > "$K_STATE/refused-applies"; out=$(K_EXISTS=1 K_APPLY_SAYS="$there" run egress demo add 192.168.5.21:22)
+assert_has "a relay that another command made at the same moment is taken" "exit=0" "$out"
+assert_not_has "  without a word of it" "AlreadyExists" "$out"
+rm -f "$K_STATE/relays.json"
+echo 9 > "$K_STATE/refused-applies"; out=$(K_EXISTS=1 K_APPLY_SAYS="Error from server (Forbidden): not yours" run egress demo add 192.168.5.21:22)
+assert_has "one the cluster refuses fails" "exit=1" "$out"
+assert_has "  with the cluster's reason" "did not take the relay for 192.168.5.21: Error from server (Forbidden): not yours" "$out"
+assert_eq "  and is not asked for again" 8 "$(cat "$K_STATE/refused-applies")"
+rm -f "$K_STATE/relays.json" "$K_STATE/refused-applies"
 out=$(K_EXISTS=1 K_OLD_PROXY=1 run egress demo add '*.sites.example.org:443' 2>&1)
 assert_has "a proxy from before: the relay is made, and it says it is reached directly only, a domain relay not at all, and what to run" \
     "proxy is from before aidc 2.0.0-beta.13: it is reached directly only (not through the proxy settings), and a domain relay not at all; aidc upgrade demo brings its proxy along" "$out"

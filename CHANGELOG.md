@@ -17,6 +17,7 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 - aidc now stands for **AI Dev Connection**. The command, the repo and the package are still `aidc`.
 - The README is one page. Everything else it held is in short guides, one per task, in `docs/guide/`.
+- `tests/run-unit.sh` runs several suites at a time (`--jobs`), and CI runs them in three shares side by side.
 
 ## [2.0.0-beta.43] - 2027-01-02
 The forty-third 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): a cluster admin who also works on the cluster

@@ -123,6 +123,10 @@ Liftable means: a folder of its own, no import from the rest of aidc, no aidc na
 
 ## Rules
 
+- Products are built on aidc, so what a program uses is a contract: commands, switches, exit codes, MCP tools and their fields. Old spellings
+  work until 2.0.0, and an MCP field is added, never changed in meaning. The notice about an old spelling goes to stderr, so no output that
+  is parsed changes.
+- What a program reads has a form made for it: `aidc list --json` and `aidc connection list --json`. The tables are for people and may change.
 - A session name on two connections is refused with both named, never guessed.
 - A connection that does not answer is said, and the others are still shown.
 - What is kept for a cluster (MCP token, image record, kept user, users' logins, tunnels) is kept per connection.

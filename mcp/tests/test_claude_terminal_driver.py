@@ -1,11 +1,14 @@
 """claude_terminal/driver.py: a prompt goes in only when Claude is there to take it. The same against a
 real tmux is tests/unit/test-tmux-sessions.sh."""
 
+from pathlib import Path
+
 import pytest
 
 from claude_terminal import driver
 
 RULE = "─" * 60
+SCREENS = Path(__file__).parent / "fixtures" / "screens"
 
 
 def box(typed: str = "", status: str = "? for shortcuts") -> str:
@@ -47,6 +50,10 @@ def test_a_prompt_is_pasted_then_submitted_as_one_line():
     (box(status="esc to interrupt"), "claude", driver.WORKING),
     (box("half a thought"), "claude", driver.TYPED),
     (f"{RULE}\n Do you want to proceed?\n ❯ 1. Yes\n\n Esc to cancel", "claude", driver.ASKING),
+    (f"{RULE}\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n esc to cancel", "claude",
+     driver.PERMISSION),
+    ((SCREENS / "claude-2.1.358-permission.ansi").read_text(), "claude", driver.PERMISSION),
+    ((SCREENS / "claude-2.1.358-trust-folder.ansi").read_text(), "claude", driver.TRUST),
     ("starting", "claude", driver.UNKNOWN),
 ])
 def test_nothing_is_typed_when_it_cannot_take_one(screen: str, command: str, why: str):

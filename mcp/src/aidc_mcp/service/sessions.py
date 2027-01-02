@@ -137,7 +137,8 @@ async def session_report(name: str) -> dict[str, Any]:
         "turn": state.turn,
         "why": state.why,
         # The dialog Claude shows instead of its input box (trust_prompt, add_dir_prompt,
-        # question, limit_menu), only while it shows one: the bare why does not say which.
+        # question, limit_menu, permission_menu), only while it shows one: the bare why
+        # does not say which.
         **({"dialog": state.screen.dialog}
            if state.screen is not None and state.screen.dialog else {}),
         # What the open turn is: what opened it, since when, its newest step. Read

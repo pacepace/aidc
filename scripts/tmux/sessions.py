@@ -200,6 +200,8 @@ def create(args: list[str]) -> None:
     say(f"{name} has no container. Claude runs as you on {PLACE}, and asks before it acts:")
     print(WITHOUT, file=sys.stderr)
     print(f"{name} is running in {folder}. Open it: aidc attach {name}")
+    if window(name).started() == driver.TRUST:
+        print("Claude first asks whether you trust this folder: answer it there. Until then it takes no prompt.")
 
 
 def rows() -> None:
@@ -217,6 +219,8 @@ def rows() -> None:
 STATES = {
     driver.FREE: "waiting for a prompt",
     driver.WORKING: "working",
+    driver.TRUST: "asking whether you trust this folder: open it and answer, aidc attach {0}",
+    driver.PERMISSION: "waiting for you to answer a permission question: aidc attach {0}",
     driver.ASKING: "asking you something: aidc attach {0}",
     driver.TYPED: "waiting, with text in its input box that nobody sent: aidc attach {0}",
     driver.NOT_RUNNING: "not running: aidc attach {0}, and start it there with claude",

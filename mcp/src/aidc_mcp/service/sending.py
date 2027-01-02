@@ -1463,6 +1463,7 @@ QUESTION_NOT_ANSWERED = {
 #: answer_question_menu takes the screen for answered then)
 _DIALOG_NAMES = {scr.TRUST_PROMPT: "the folder-trust prompt",
                  scr.ADD_DIR_PROMPT: "the prompt to add a folder",
+                 scr.PERMISSION_MENU: "a permission prompt",
                  scr.LIMIT_MENU: "Claude's usage-limit menu"}
 
 

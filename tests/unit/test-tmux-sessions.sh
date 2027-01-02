@@ -98,13 +98,18 @@ out=$(printf 'one\ntwo\003\n' | bash "$A" send demo - 2>&1); until_says "DID: on
 aidc send demo '!rm -rf .'; eq "a command Claude would run unasked" 2 "$rc"; has "...is not sent" "runs without asking" "$out"
 aidc send demo work hard; eq "sent" 0 "$rc"; aidc send demo more; eq "while Claude works it is not" 3 "$rc"; has "...and why" "Claude is working in demo" "$out"; aidc status demo; has "status says so" "Claude:     working" "$out"
 until_says "waiting for a prompt" status demo
-aidc send demo ask me; aidc send demo more; eq "nor while it asks something" 3 "$rc"; has "...and who can answer" "asking you something: aidc attach demo" "$out"
+aidc send demo ask me; aidc send demo more; eq "nor while it asks something" 3 "$rc"; has "...and who can answer" "waiting for you to answer a permission question: aidc attach demo" "$out"
 tmux -S "$SOCKET" send-keys -t main:claude Escape; until_says "waiting for a prompt" status demo
 tmux -S "$SOCKET" send-keys -t main:claude 'my own words'; sleep 0.5; aidc send demo more; eq "nor over what somebody typed" 3 "$rc"; has "...and why" "text in its input box that nobody sent" "$out"
 aidc logs demo; hasnt "...none of them went in" "DID: more" "$out"
 tmux -S "$SOCKET" send-keys -t main:claude Enter; sleep 0.5
 tmux -S "$SOCKET" send-keys -t main:claude '/exit' Enter; until_says "not running" status demo && ok "Claude ended: status says so" || no "Claude ended: status says so" "$out"
 aidc send demo "touch $T/ran"; eq "a shell is not given a prompt" 3 "$rc"; sleep 0.3; [ ! -e "$T/ran" ] && ok "...it would have run it" || no "...it would have run it" ""
+
+touch "$HOME/new-folder"; aidc create fresh --on desk --repo "$HOME/code/app"; eq "a folder new to Claude" 0 "$rc"; has "...create says what it asks first" "Claude first asks whether you trust this folder" "$out"
+aidc send fresh hello; eq "...a prompt waits for the answer" 3 "$rc"; has "...and says for what" "asking whether you trust this folder: open it and answer, aidc attach fresh" "$out"
+tmux -S "${SOCKET%/*}/fresh.sock" send-keys -t main:claude Enter; until_says "waiting for a prompt" status fresh && ok "...once it is answered it takes one" || no "...once it is answered it takes one" "$out"
+aidc kill fresh; rm "$HOME/new-folder"
 
 echo "=== attach ==="
 person() { tmux -f /dev/null -L people new-session -d -s "$1" -x 100 -y 20 "bash '$A' attach demo $2 2>'$T/$1.out'; echo \$? > '$T/$1.rc'"; }

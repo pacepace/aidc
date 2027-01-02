@@ -40,6 +40,10 @@ If your config has a `backend:` line, aidc tells you the one command to run.
   `backend:` line becomes `aidc connection use local` or `aidc connection use cluster`. Typing or keeping the old one says so. A
   `kubernetes:` block works as it is.
 
+### Fixed
+- Claude Code 2.1.358 words its folder-trust and permission questions in a new way, and aidc knows them again, in every kind of session.
+  `session_status` also says `dialog: permission_menu` while Claude asks for a permission.
+
 ### Changed
 
 - `aidc audit list` names the connection in its last column: `local` and `cluster`, where it said `docker` and `kubernetes`. When a cluster

@@ -14,6 +14,7 @@ from claude_terminal.screen import (
     HAS_TEXT,
     LIMIT_MENU,
     NOT_AT_PROMPT,
+    PERMISSION_MENU,
     QUESTION_MENU,
     TRUST_PROMPT,
     UNRECOGNIZED,
@@ -54,6 +55,8 @@ def test_real_captures(name, expected):
     # Claude Code 2.1.332 in a home folder (the git agent's, live 2026-11-27): it trusts a
     # home folder for one run only, so every restart stopped here, reported as "starting".
     "claude-2.1.332-trust-home-folder.ansi",
+    # 2.1.358 asks in other words, with no rule above them and its key hints in lower case.
+    "claude-2.1.358-trust-folder.ansi",
 ])
 def test_the_folder_trust_prompt_is_named(fixture):
     state = classify((SCREENS / fixture).read_text())
@@ -109,7 +112,26 @@ def test_a_reply_quoting_the_question_menu_is_not_one():
 
 def test_a_permission_menu_is_not_the_question_menu():
     state = classify(RULE + "\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n")
-    assert state.dialog == "" and state.question is None
+    assert state.dialog == PERMISSION_MENU and state.question is None
+
+
+def test_a_permission_question_is_named():
+    state = classify((SCREENS / "claude-2.1.358-permission.ansi").read_text())
+    assert state.input_box == NOT_AT_PROMPT and state.dialog == PERMISSION_MENU
+
+
+@pytest.mark.parametrize("name", ["claude-2.1.358-permission", "claude-2.1.358-trust-folder"])
+def test_a_reply_quoting_a_question_is_not_one(name):
+    """Quoted above the live input box, its rows are text."""
+    quoted = (SCREENS / f"{name}.ansi").read_text()
+    state = classify(f"{quoted}\n{RULE}\n❯\xa0\n{RULE}\n  ? for shortcuts\n")
+    assert state.input_box == EMPTY and state.dialog == ""
+
+
+def test_a_permission_question_about_the_trust_text_is_a_permission_question():
+    trust = (SCREENS / "claude-2.1.358-trust-folder.ansi").read_text()
+    asked = (SCREENS / "claude-2.1.358-permission.ansi").read_text()
+    assert classify(trust + asked).dialog == PERMISSION_MENU
 
 
 LIMIT = SCREENS / "claude-2.1.332-limit-menu.ansi"
@@ -142,7 +164,7 @@ def test_a_reply_quoting_the_limit_menu_is_not_one():
 ])
 def test_a_dialog_quoting_the_limit_menu_is_not_that_menu(text):
     state = classify(text)
-    assert state.input_box == NOT_AT_PROMPT and state.dialog == ""
+    assert state.input_box == NOT_AT_PROMPT and state.dialog in ("", PERMISSION_MENU)
 
 
 RULE = "─" * 80
@@ -168,7 +190,7 @@ QUOTING_PREVIEW = "\n".join([
 ])
 def test_a_dialog_quoting_the_trust_text_is_not_the_trust_prompt(text):
     state = classify(text)
-    assert state.input_box == NOT_AT_PROMPT and state.dialog == ""
+    assert state.input_box == NOT_AT_PROMPT and state.dialog in ("", PERMISSION_MENU)
 
 
 @pytest.mark.parametrize("text", [
@@ -183,7 +205,7 @@ def test_a_dialog_quoting_the_trust_text_is_not_the_trust_prompt(text):
 ])
 def test_a_dialog_quoting_the_added_folder_text_is_not_that_prompt(text):
     state = classify(text)
-    assert state.input_box == NOT_AT_PROMPT and state.dialog == ""
+    assert state.input_box == NOT_AT_PROMPT and state.dialog in ("", PERMISSION_MENU)
 
 
 def test_a_screen_with_its_input_box_names_no_dialog():

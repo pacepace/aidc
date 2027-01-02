@@ -22,6 +22,8 @@ FREE = "free"
 NOT_RUNNING = "not_running"
 WORKING = "working"
 ASKING = "asking"
+TRUST = "trust"  # its first question in a folder new to it: whether the folder is trusted
+PERMISSION = "permission"  # whether it may do the next thing
 TYPED = "typed"
 UNKNOWN = "unknown"
 NOT_TAKEN = "not_taken"
@@ -50,7 +52,10 @@ class Window:
             return NOT_RUNNING
         seen = self.screen()
         if seen.input_box == screen.NOT_AT_PROMPT:
-            return ASKING
+            return {
+                screen.TRUST_PROMPT: TRUST,
+                screen.PERMISSION_MENU: PERMISSION,
+            }.get(seen.dialog, ASKING)
         if seen.working:
             return WORKING
         if seen.input_box == screen.HAS_TEXT:
@@ -58,6 +63,15 @@ class Window:
         if seen.input_box == screen.EMPTY and not seen.list_focused:
             return FREE
         return UNKNOWN
+
+    def started(self) -> str:
+        """Its state once Claude has drawn its first screen, or after a few seconds without one."""
+        for _ in range(_POLLS):
+            state = self.state()
+            if state not in (NOT_RUNNING, UNKNOWN):
+                break
+            time.sleep(_POLL_S)
+        return state
 
     def send(self, prompt: str) -> str:
         """Types the prompt and submits it. FREE when Claude took it, else why it did not go in

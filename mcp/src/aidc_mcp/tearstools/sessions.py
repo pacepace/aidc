@@ -167,7 +167,8 @@ class SessionStatus(AidcTool):
         dialog ("trust_prompt" while Claude shows its folder-trust screen,
         "add_dir_prompt" while it asks about a folder added with --add-dir; only a person
         at the session can answer either, with why "claude_not_at_prompt"; "question" while
-        its question menu is open; "limit_menu" while Claude Code's usage-limit menu is up
+        its question menu is open; "permission_menu" while it asks for a
+        permission; "limit_menu" while Claude Code's usage-limit menu is up
         after a prompt hit the account's limit: aidc closes it and sends the refused prompt
         again once your account broker has moved the session to another account, and
         otherwise (switching waits for you, or every account is spent) it waits for a

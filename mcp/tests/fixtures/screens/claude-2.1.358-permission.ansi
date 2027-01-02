@@ -1,0 +1,11 @@
+ Bash command
+ Create an empty file and print the home directory
+╌╌╌╌╌╌╌╌╌╌╌╌
+ touch "a b.txt" && echo $HOME made
+╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and always allow access to /path/to/repo from this project
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel

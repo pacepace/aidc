@@ -74,9 +74,8 @@ It covers what a connection needs, and skips what is fine:
 
 ## What goes away
 
-- `--backend docker|kubernetes`, and the config's top-level `backend:`. During the 2.0 betas both are still understood and answer with
-  the new spelling, because scripts and orchestrators use them. They are in no help or doc, and are removed in 2.0.0. `--backend kubernetes`
-  with two clusters is refused, naming them.
+- `--backend docker|kubernetes`, and the config's top-level `backend:`. They go in the same beta that brings connections. Typing one says what to
+  type instead. Products built on aidc follow the betas: their agents are told when it ships.
 - The single `kubernetes:` block as the way to name a cluster. A config that has one is read as a connection named `cluster`; `local` exists
   on any machine with Docker. So nobody has to change anything to upgrade.
 - `--user` stays: it says who, not where. Its kept value (`aidc user use`) is kept per connection.
@@ -123,10 +122,6 @@ Liftable means: a folder of its own, no import from the rest of aidc, no aidc na
 
 ## Rules
 
-- Products are built on aidc, so what a program uses is a contract: commands, switches, exit codes, MCP tools and their fields. Old spellings
-  work until 2.0.0, and an MCP field is added, never changed in meaning. The notice about an old spelling goes to stderr, so no output that
-  is parsed changes.
-- What a program reads has a form made for it: `aidc list --json` and `aidc connection list --json`. The tables are for people and may change.
 - A session name on two connections is refused with both named, never guessed.
 - A connection that does not answer is said, and the others are still shown.
 - What is kept for a cluster (MCP token, image record, kept user, users' logins, tunnels) is kept per connection.
@@ -138,7 +133,7 @@ Liftable means: a folder of its own, no import from the rest of aidc, no aidc na
 ## Chunks
 
 0. The shell tests run side by side in CI, as they do on a developer's machine.
-1. Connections in the config, `aidc connection`, `--on`, the default, `aidc_on`; `local` and one cluster through it; the old spellings.
+1. Connections in the config, `aidc connection`, `--on`, the default, `aidc_on`; `local` and one cluster through it; `--backend` gone.
 2. Several clusters: per-connection files, login messages and renewal, admin login. The shared list, and what stays on each machine.
 3. `aidc login`, and every login message pointing at it.
 4. Remote: ssh, a terminal for attach, quoting, versions that differ, no aidc there.

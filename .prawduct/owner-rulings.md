@@ -833,5 +833,6 @@ new code that suits Python may be Python; nothing that works is rewritten for it
 **2027-01-02, build to be lifted into 3tears.** Owner: "remember we're a 3tears consumer, so when it makes sense, be sure to build things to be
 lifted if they would be useful to other 3tears consumers."
 
-**2027-01-02, other products are built on aidc.** The owner said that aidc is an important component of another product of theirs. So its
-commands, tools and outputs are a contract that product depends on.
+**2027-01-02, other products are built on aidc, and follow its betas.** The owner said that aidc is an important component of another product of
+theirs, and, when a longer period of old spellings and special output was proposed for it: "[it] is totally dependent on our betas, don't make this
+more difficult than it has to be". So: change it, and tell that product's agent.

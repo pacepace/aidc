@@ -806,3 +806,7 @@ cluster, remote docker), etc."
 
 **2027-01-02, sessions in tmux with no container.** Owner, on the connections design: "and yes, we want to be able to specifically create tmux
 aidc's". So it is a connection type of its own, named `tmux`.
+
+**2027-01-02, connections are shared between a user's machines, and messaging runs on the cluster's NATS.** Owner: "and with this all properly
+sync'd with syncthing, you'll get every system on every other system and they will all be able to communicate. For our setup, we're going to use
+NATS on [our cluster]."

@@ -31,6 +31,23 @@ A **connection** is somewhere sessions run. It is made once, with a name and a t
 
 `--on <name>` is the one switch that says where. No other command takes a type.
 
+## The same list on every machine
+
+With `aidc sync` paired, connections are shared: added on one of the user's machines, they are on all of them.
+
+- **Shared** (`~/.config/aidc/synced/`, beside `git.yaml`): each connection's name, type and address. One file per connection, so two
+  machines adding at once do not conflict. The folder's ignore list lets these files through.
+- **Never shared:** kubeconfigs, ssh keys, tokens. Each machine has its own login, and `aidc connection list` says which connections still
+  need one here, with the command that adds it.
+- **Each machine's own:** the default, and the kept user.
+- **A machine's own Docker and tmux have one name everywhere.** The entry says which machine it is (`~/.config/aidc/machine-id`). On that
+  machine it runs directly; on the others, over ssh. So a name means the same place wherever it is typed, and `local` is only what an
+  unpaired machine calls itself.
+- A synced entry is data: names and addresses are checked before use, and none can carry a command or an ssh option.
+- Another person's machines are not in it. Sharing between people is the messaging service's grants, not this.
+
+Connections are how commands reach a machine. Agents talk to each other through the messaging service, not over these.
+
 ## What goes away
 
 - `--backend docker|kubernetes`, and the config's top-level `backend:`. During the 2.0 betas both are still understood and answer with
@@ -65,7 +82,7 @@ List, find a session, status, versions and `upgrade --all` are one loop over con
 ## Chunks
 
 1. Connections in the config, `aidc connection`, `--on`, the default, `aidc_on`; `local` and one cluster through it; the old spellings.
-2. Several clusters: per-connection files, login messages and renewal, admin login.
+2. Several clusters: per-connection files, login messages and renewal, admin login. The shared list, and what stays on each machine.
 3. Remote: ssh, a terminal for attach, quoting, versions that differ, no aidc there.
 4. List, find, status, versions and upgrade over every connection at once; one that is slow or away.
 5. The MCP server's `session_create` and `session_list` by connection name.

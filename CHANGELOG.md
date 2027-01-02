@@ -13,6 +13,11 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.43] - 2027-01-02
+The forty-third 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): a cluster admin who also works on the cluster
+keeps two logins apart, and no login is written over another person's. From a 2.0 beta, `aidc update`, then `aidc rebuild` (on a
+cluster its admin's `aidc k8s build`), then `aidc upgrade mcp`. Running sessions keep working and need nothing.
+
 ### Added
 - **Your own login for everyday work, the cluster admin's for admin work.** Name the admin's in `kubernetes.admin_kubeconfig`
   (or `kubernetes.admin_context`) and your own in `kubernetes.kubeconfig`. Only setting up the cluster, building and pruning
@@ -2884,7 +2889,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.42...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.43...HEAD
+[2.0.0-beta.43]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.42...v2.0.0-beta.43
 [2.0.0-beta.42]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.41...v2.0.0-beta.42
 [2.0.0-beta.41]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.40...v2.0.0-beta.41
 [2.0.0-beta.40]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.39...v2.0.0-beta.40

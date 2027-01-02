@@ -797,3 +797,6 @@ version and put it on the owner's machines and the cluster, checking with the se
 **2027-01-01, a machine's own login and the admin's are kept apart (K8S-32).** Owner: "maybe [the desktop] should use my account rather
 than cluster admin?" Asked whether to add a separate admin login setting to aidc, used only by the jobs that need it, and then
 switch that machine to the owner's own login once it is released, the owner said: "1 yes". Publishing the release is asked separately.
+
+**2027-01-02, v2.0.0-beta.43 goes out.** Asked whether to merge the admin login change into `develop`, release it as v2.0.0-beta.43 and put it on
+the owner's machines and the cluster (sessions not restarted), the owner said: "1. yes".

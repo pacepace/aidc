@@ -163,7 +163,7 @@ want=$(printf '%s\n' "$P1" "$P2" | sort | jq -R -s -c 'split("\n") | map(select(
 # The cluster runs the sessions: with this folder it could put a repo in admin merge mode.
 assert_eq "the git settings: ~/.config/aidc/synced, with the two machines and never the pod" \
     "[\"$H/.config/aidc/synced\",\"sendreceive\",$want]" "$(folder aidc-settings '[.path, .type, [.devices[].deviceID]]')"
-assert_eq "...only git.yaml leaves it" '!/git.yaml *' "$(grep -v '^//' "$H/.config/aidc/synced/.stignore" | paste -sd' ' -)"
+assert_eq "...only git.yaml and the connections leave it" '*.sync-conflict-* !/git.yaml !/connection-*.yaml *' "$(grep -v '^//' "$H/.config/aidc/synced/.stignore" | paste -sd' ' -)"
 # An empty one made here could win over the one another machine is about to send.
 assert_eq "...and with no git settings per repo here, none is written" "no" "$([ -e "$H/.config/aidc/synced/git.yaml" ] && echo yes || echo no)"
 

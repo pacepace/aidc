@@ -32,11 +32,24 @@ something, it says which switch to add:
 | `--context NAME` | which context of the file. Without it, its current one |
 | `--user NAME` | your aidc user on that cluster |
 | `--storage-class NAME` | the storage class of your disk |
+| `--admin-kubeconfig FILE` | the cluster admin's login, if you have it too. Used for [admin work](kubernetes.md#keep-your-own-login-and-the-admins-apart) only |
 
 **Settings for that cluster only** go in `~/.config/aidc/connections/<name>/settings.yaml`. The keys are those of the
 [`kubernetes:` block](kubernetes.md#settings), without the `kubernetes:` line.
 
-**Two clusters, each with its own things.** A connection has its own login, MCP server token, kept user and open ports.
+**Two clusters, each with its own things.** A connection has its own login, which renews itself as long as you use it, its own admin login,
+MCP server token, kept user (`aidc user use`) and open ports.
+
+## The same list on all your machines
+
+If your machines are [paired with `aidc sync`](kubernetes.md#keep-one-claude-history-on-every-machine), a connection you add on one is on all of them.
+
+- **Shared:** its name, type, address, your user name there and its storage classes, in `~/.config/aidc/synced/`.
+- **Never shared:** your login. On each other machine, give it one with the same command:
+  `aidc connection add lab cluster --kubeconfig <file>`. `aidc connection list` says which still need it.
+- **Each machine's own:** the default, the settings in `~/.config/aidc/connections/`, and the kept user.
+
+`aidc connection add cluster cluster` shares the cluster in your `kubernetes:` block too.
 
 ## The default
 

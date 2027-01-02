@@ -228,6 +228,8 @@ if [ -z "$CONN" ]; then
         storage)
             where=every
             case "${1:-}" in unlock|lock|keys) where=cluster ;; esac
+            # A crontab line from before connections says none: it is the config's own cluster's.
+            case " $* " in *" --kept "*) where=""; CONN=cluster ;; esac
             case " $* " in *" --cluster "*) where=cluster ;; esac ;;
         config) where=every; case "${1:-}" in ""|global|edit|-*) ;; *) where=session ;; esac ;;
         list|audit) where=every ;;

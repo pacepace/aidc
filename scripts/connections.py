@@ -66,7 +66,8 @@ aidc create demo --on <name>.
   add <name> cluster --kubeconfig FILE [--context NAME] [--user NAME] [--storage-class NAME]
                        a Kubernetes cluster. FILE is your login to it, and stays where it is.
                        The user and the storage class are found with it; the switches say them
-                       when they cannot be
+                       when they cannot be. --admin-kubeconfig FILE: the cluster admin's
+                       login, if you have it too, for admin work only
   use <name>           new sessions, and commands that name none, go there from now on
   remove <name>        forget it. Its sessions are left alone
 
@@ -250,7 +251,7 @@ def add(args: list[str]) -> None:
         arg = args.pop(0)
         if arg.startswith("--"):
             key, eq, value = arg[2:].partition("=")
-            if key not in ("kubeconfig", "context", "user", "storage-class"):
+            if key not in ("kubeconfig", "context", "user", "storage-class", "admin-kubeconfig"):
                 raise ConnectionProblem(f"unknown switch: --{key} (aidc connection --help)")
             if not eq:
                 value = args.pop(0) if args else ""
@@ -346,6 +347,13 @@ def add_cluster(
             f"note: {path} reaches it at {login.server}, and the connection says {conn.shared['server']}: check that they are one cluster"
         )
     own: dict[str, Any] = {"kubeconfig": str(path), "context": login.context}
+    if "admin-kubeconfig" in given:
+        admin = Path(os.path.abspath(os.path.expanduser(given["admin-kubeconfig"])))
+        try:
+            kubeconfig.login(yamlfile.read_mapping(admin))
+        except kubeconfig.KubeconfigError as exc:
+            raise ConnectionProblem(f"{admin} cannot be used: {exc}") from exc
+        own["admin_kubeconfig"] = str(admin)
     shared = dict(conn.shared) if conn is not None else {"server": login.server}
     if conn is None:
         if prefix and prefix != "aidc":
@@ -400,9 +408,33 @@ def write_shared(name: str, shared: dict[str, Any]) -> None:
     )
 
 
+def paired() -> bool:
+    return (SYNCED / ".stignore").exists()
+
+
+def let_through() -> bool:
+    """Whether this machine was paired with an ignore list from before connections, which it then replaces:
+    with it, none left this machine and none came in."""
+    try:
+        if not paired() or "!/connection-" in (SYNCED / ".stignore").read_text(encoding="utf-8"):
+            return False
+    except (OSError, ValueError):
+        return False
+    script = '. "$1/lib/claude-sync.sh" && aidc_sync_write_ignore "$2" settings'
+    return (
+        subprocess.run(
+            ["bash", "-c", script, "_", str(SCRIPTS), str(SYNCED)], check=False
+        ).returncode
+        == 0
+    )
+
+
 def say_sharing() -> None:
-    if not (SYNCED / ".stignore").exists():
-        say("it is on this machine only until your machines are paired (aidc sync setup)")
+    let_through()
+    if paired():
+        say("your other machines get it too, without its login: each logs in itself")
+    else:
+        say("it is on this machine only until your machines are paired (aidc sync pair)")
 
 
 def default_line(text: str) -> str:
@@ -455,7 +487,6 @@ def remove(args: list[str]) -> None:
         raise ConnectionProblem("local is Docker on this machine, and is always there")
     config = main_config()
     conn = find(name, config)
-    paired = (SYNCED / ".stignore").exists()
     if conn.built_in:
         if not shared_file(name).exists():
             raise ConnectionProblem(
@@ -467,9 +498,17 @@ def remove(args: list[str]) -> None:
         )
         return
     state = STATE / name
-    if (state / "storage-keys").is_dir() and any(
-        p.suffix != ".last" for p in (state / "storage-keys").iterdir()
-    ):
+    encrypted = (
+        (config.get("storage") or {}).get("encrypted_dir")
+        if isinstance(config.get("storage"), dict)
+        else None
+    )
+    keys = [state] + (
+        [Path(encrypted).expanduser() / "connections" / name]
+        if isinstance(encrypted, str) and encrypted
+        else []
+    )
+    if name != "cluster" and any(any((k / "storage-keys").glob("*")) for k in keys):
         raise ConnectionProblem(
             f"this machine keeps the key of your storage there: aidc storage keys forget --on {name}, then this again"
         )
@@ -483,7 +522,7 @@ def remove(args: list[str]) -> None:
     shutil.rmtree(conn.folder, ignore_errors=True)
     (STATE / f"{name}.yaml").unlink(missing_ok=True)
     say(
-        f"{name} is forgotten{', on your other machines too' if paired else ''}. Its sessions are left alone: what runs there goes on"
+        f"{name} is forgotten{', on your other machines too' if paired() else ''}. Its sessions are left alone: what runs there goes on"
     )
     if default_line(config_text()) == name:
         set_default("local")
@@ -493,6 +532,10 @@ def remove(args: list[str]) -> None:
 def show(args: list[str]) -> None:
     if args:
         raise ConnectionProblem("aidc connection list takes no arguments")
+    if let_through():
+        say(
+            "this machine did not take your other machines' connections before: it does now. Look again in a minute"
+        )
     config = main_config()
     everyone = everything(config)
     default = default_line(config_text()) or "local"

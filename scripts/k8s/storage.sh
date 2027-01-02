@@ -97,7 +97,8 @@ write_wrapped() { # <key, wrapped> [<next, wrapped>]
 kept_file() {
     local d
     d=$(aidc_storage_dir)
-    printf '%s/storage-keys/%s' "${d:-${XDG_STATE_HOME:-$HOME/.local/state}/aidc}" "$ns"
+    [ -z "$d" ] || [ -z "${AIDC_CONNECTION_DIR:-}" ] || d="${d}/connections/${AIDC_CONNECTION}"   # one a cluster
+    printf '%s/storage-keys/%s' "${d:-${AIDC_CONNECTION_STATE:-${XDG_STATE_HOME:-${HOME}/.local/state}/aidc}}" "$ns"
 }
 kept_key() { # sets KEPT
     KEPT=""
@@ -110,7 +111,7 @@ write_kept() {
     mkdir -p "${f%/*}" && chmod 700 "${f%/*}" && (umask 077; printf '%s\n' "$1" > "${f}.new") && mv -f "${f}.new" "$f"
 }
 # How the last look by cron went, on this machine: nobody sees what cron prints. "<time><tab>ok" or why not.
-last_file() { printf '%s/aidc/storage-keys/%s.last' "${XDG_STATE_HOME:-$HOME/.local/state}" "$ns"; }
+last_file() { printf '%s/storage-keys/%s.last' "${AIDC_CONNECTION_STATE:-${XDG_STATE_HOME:-${HOME}/.local/state}/aidc}" "$ns"; }
 write_last() {
     local f; f=$(last_file)
     mkdir -p "${f%/*}" && printf '%s\t%s\n' "$(date +%s)" "$1" > "${f}.new" && mv -f "${f}.new" "$f"
@@ -133,7 +134,7 @@ login_ends() {
 # It names the user, whoever aidc user use has made the usual one by the time it runs.
 quoted() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 cron_set() { # on|off
-    local all bin line="" mark="# aidc-storage-unlock:${ns}"
+    local all bin line="" mark="# aidc-storage-unlock:${AIDC_CONNECTION_DIR:+${AIDC_CONNECTION}/}${ns}"
     # What is there is written back: a crontab that could not be read must not be taken for none.
     all=$(crontab -l 2>&1) || case "$all" in *"no crontab"*) all="" ;; *) err "cannot read your crontab: ${all}"; return 1 ;; esac
     all=$(printf '%s\n' "$all" | awk -v m="$mark" 'substr($0, length($0) - length(m) + 1) != m')
@@ -142,7 +143,7 @@ cron_set() { # on|off
         bin=$(command -v aidc 2>/dev/null) || bin=""
         [ -n "$bin" ] && [ "$bin" -ef "${AIDC_SCRIPTS}/aidc" ] || bin="${AIDC_SCRIPTS}/aidc"
         case "${bin}${PATH}${KUBECONFIG:-}" in *%*|*$'\n'*) err "cron cannot run a path with % in it"; return 1 ;; esac
-        line="* * * * * PATH=$(quoted "$PATH")${KUBECONFIG:+ KUBECONFIG=$(quoted "$KUBECONFIG")} $(quoted "$bin") storage unlock --kept --user ${AIDC_K8S_USER} >/dev/null 2>&1 ${mark}"
+        line="* * * * * PATH=$(quoted "$PATH")${KUBECONFIG:+ KUBECONFIG=$(quoted "$KUBECONFIG")} $(quoted "$bin") storage unlock --kept --on ${AIDC_CONNECTION:-cluster} --user ${AIDC_K8S_USER} >/dev/null 2>&1 ${mark}"
     fi
     printf '%s\n' "$all" ${line:+"$line"} | crontab -
 }

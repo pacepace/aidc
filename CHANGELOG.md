@@ -20,6 +20,8 @@ If your config has a `backend:` line, aidc tells you the one command to run.
 - **Connections: the places your sessions run, each with a name.** `local` is Docker on this machine, `cluster` is the cluster in your
   config, and `aidc connection add lab cluster --kubeconfig FILE` adds another. `--on <name>` runs any command there, `aidc connection use
   <name>` makes one the default, and `aidc connection list` says whether each answers. See `docs/guide/connections.md`.
+- **Several clusters.** Each has its own login, which renews itself, its own admin login, MCP server token, kept user and open ports.
+- **The same connections on all your machines,** when they are paired with `aidc sync`. Names and addresses are shared, logins never.
 
 ### Removed
 - **`--backend` and the config's `backend:`.** `--backend docker` is `--on local`, `--backend kubernetes` is `--on cluster`, and a

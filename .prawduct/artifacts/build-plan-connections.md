@@ -158,6 +158,11 @@ Liftable means: a folder of its own, no import from the rest of aidc, no aidc na
   it answer).
 - **Python runs only when a connection was added.** With none, the list is two lines of bash, so nobody needs Python to go on as before.
 - **The same cluster twice is refused** (same address or certificate, same user): each session would be there under two names.
+- **What a machine keeps for an added cluster** is in `connections/<name>/` (MCP token, kept user, other users' logins) and in
+  `~/.local/state/aidc/connections/<name>/` (ports, storage key, what was said today). Image records stay in one file: they are already
+  kept by the cluster's own id.
+- **A machine paired before this** has an ignore list that lets no connection through. `aidc connection add` and `list` replace it, and say so.
+- **A crontab line from before** (`aidc storage unlock --kept`) names no connection, and means `cluster`. New ones name theirs.
 - **Until chunk 5,** a command about every place shows Docker and one cluster, the default or else the first, and names the others.
 
 ## To settle

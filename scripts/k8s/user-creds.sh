@@ -102,7 +102,7 @@ if [ -z "$OUT" ] && [ -z "$PRINT_TOKEN" ]; then
             && [ "$(k8s_kubectl config current-context 2>/dev/null || true)" = "$ctx" ]; then
         OUT="$AIDC_K8S_KUBECONFIG"
     else
-        OUT="$HOME/.config/aidc/users/${USER_NAME}${PERSON:+.${PERSON}}.kubeconfig"
+        OUT=$(k8s_user_kubeconfig "${USER_NAME}${PERSON:+.${PERSON}}")
     fi
 fi
 if [ -n "$OUT" ]; then
@@ -193,7 +193,7 @@ tlsname=$(printf '%s' "$view" | jq -r '.clusters[0].cluster["tls-server-name"] /
 outdir=$(dirname "$OUT")
 if [ ! -d "$outdir" ]; then
     (umask 077 && mkdir -p "$outdir") || die "cannot make ${outdir}"
-elif [ "$outdir" = "$HOME/.config/aidc/users" ]; then
+elif [ "$outdir" = "$(dirname "$(k8s_user_kubeconfig x)")" ]; then
     chmod 0700 "$outdir" 2>/dev/null || true
 fi
 tmp=$(umask 077 && mktemp "$(dirname "$OUT")/.aidc-kubeconfig.XXXXXX")
@@ -249,7 +249,7 @@ fi
 info "kubeconfig for ${WHO} (ServiceAccount ${SA} in ${ns}${until:+, valid until ${until}}): ${OUT}"
 if [ "$NAMED" != "$AIDC_K8S_KUBECONFIG" ] && { [ -z "$MINE" ] || [ "$NAMED" != "$HERE" ]; }; then
     if [ -n "$PERSON" ]; then
-        info "hand it to ${PERSON} privately; on their machine it is ~/.config/aidc/users/${USER_NAME}.kubeconfig (mode 0600), and they add --user ${USER_NAME} to a command, or keep it with aidc user use ${USER_NAME}"
-    else info "hand it to ${USER_NAME} privately; in their ~/.config/aidc/config.yaml: kubernetes.kubeconfig: <where they keep it>, kubernetes.user: ${USER_NAME}"; fi
+        info "hand it to ${PERSON} privately; on their machine it is $(k8s_user_kubeconfig "$USER_NAME" | sed "s|^${HOME}/|~/|") (mode 0600), and they add --user ${USER_NAME} to a command, or keep it with aidc user use ${USER_NAME}"
+    else info "hand it to ${USER_NAME} privately; on their machine, once: aidc connection add <a name for this cluster> cluster --kubeconfig <that file>"; fi
 fi
 info "renew before it expires: aidc user creds ${USER_NAME} (${PERSON:-${USER_NAME}} with this kubeconfig, or an admin${PERSON:+ with --for ${PERSON}})"

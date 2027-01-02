@@ -23,7 +23,8 @@
 declare -F k8s_load_settings >/dev/null || . "${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}/k8s/lib.sh"
 
 # k8s_tunnel_dir <namespace>: this machine's tunnel files for the user's namespace.
-k8s_tunnel_dir() { printf '%s/aidc/tunnels/%s' "${XDG_STATE_HOME:-${HOME}/.local/state}" "$1"; }
+# (in the connection's own folder for a cluster that was added: lib/connections.sh)
+k8s_tunnel_dir() { printf '%s/tunnels/%s' "${AIDC_CONNECTION_STATE:-${XDG_STATE_HOME:-${HOME}/.local/state}/aidc}" "$1"; }
 
 # k8s_port_ok <s>: 1-65535, no leading zero.
 k8s_port_ok() {

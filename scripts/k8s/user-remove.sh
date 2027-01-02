@@ -129,7 +129,7 @@ k8s_kubectl delete clusterrolebinding "$(k8s_user_crb "$USER_NAME")" "$(k8s_mcp_
 while read -r p; do
     [ -n "$p" ] || continue
     k8s_kubectl delete clusterrolebinding "$(k8s_person_crb "$USER_NAME" "$p")" --ignore-not-found >&2 || rc=1
-    rm -f "$HOME/.config/aidc/users/${USER_NAME}.${p}.kubeconfig"
+    rm -f "$(k8s_user_kubeconfig "${USER_NAME}.${p}")"
 done <<<"$people"
 while read -r n; do
     [ -n "$n" ] || continue
@@ -154,13 +154,13 @@ case "$left" in
     "?") info "could not list the remaining users: the shared ClusterRoles stay" ;;
 esac
 
-kc="$HOME/.config/aidc/users/${USER_NAME}.kubeconfig"
+kc=$(k8s_user_kubeconfig "$USER_NAME")
 if [ -f "$kc" ]; then
     rm -f "$kc" && info "removed ${kc} (its token was already dead with the namespace)"
 fi
 # What else this machine kept to work as them (CLI-32): their MCP server's token, the settings the
 # last command used, and the choice itself, which every later command would fail on.
-rm -f "$HOME/.config/aidc/users/${USER_NAME}.mcp-token" "${XDG_STATE_HOME:-$HOME/.local/state}/aidc/users/${USER_NAME}.yaml"
+rm -f "${kc%.kubeconfig}.mcp-token" "${AIDC_CONNECTION_STATE:-${XDG_STATE_HOME:-${HOME}/.local/state}/aidc}/users/${USER_NAME}.yaml"
 if [ "$(aidc_kept_user)" = "$USER_NAME" ]; then
     rm -f "$(aidc_act_as_file)" && info "commands act as your own user again (they acted as ${USER_NAME})"
 fi

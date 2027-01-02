@@ -28,7 +28,13 @@ kc=${kc##*/}
 printf '%s: %s\n' "$kc" "$*" >> "$LOG"
 [ "${K_DOWN:-}" != "$kc" ] || { echo "Unable to connect to the server: timeout" >&2; exit 1; }
 [ "${K_REFUSE:-}" != "$kc" ] || { echo "error: You must be logged in to the server (Unauthorized)" >&2; exit 1; }
+server=https://${kc%.kc}.example:6443
 case "$*" in
+    *"auth whoami -o"*) echo "system:serviceaccount:${K_ME:-aidc-u-alice}:aidc-user" ;;
+    *api-resources*) echo validatingadmissionpolicies.admissionregistration.k8s.io ;;
+    *"config current-context"*) echo "${K_ME:-aidc-u-alice}" ;;
+    *"config view"*) printf '{"clusters":[{"name":"c","cluster":{"server":"%s","certificate-authority-data":"%s"}}]}' "$server" "$(printf '%s' "$server" | base64 | tr -d '\n')" ;;
+    *"create token"*) n=$(date +%s); printf 'h.%s.NEWSECRET\n' "$(printf '{"iat":%s,"exp":%s,"sub":"system:serviceaccount:%s:aidc-user"}' "$n" $((n + 86400 * 30)) "${K_FOR:-aidc-u-alice}" | base64 | tr -d '=\n' | tr '/+' '_-')" ;;
     *"get pvc disk"*jsonpath*storageClassName*) printf '%s' "${K_CLASS:-}" ;;
     *"get pvc disk"*) echo persistentvolumeclaim/disk ;;
     *"aidc/session="*) for s in ${K_HOME:-}; do [ "${s%%=*}" != "$kc" ] || case "$*" in *"aidc/session=${s#*=},"*) echo "statefulset.apps/${s#*=}-dev" ;; esac; done ;;
@@ -49,10 +55,10 @@ unset KUBECONFIG XDG_STATE_HOME AIDC_ROOT_OVERRIDE AIDC_CONFIG_FILE 2>/dev/null 
 stub_tools "$T/bin"
 CFG="$HOME/.config/aidc/config.yaml" SHARED="$HOME/.config/aidc/synced" OWN="$HOME/.config/aidc/connections" KEEP="$HOME/.local/state/aidc/connections"
 aidc() { : > "$LOG"; out=$(bash "$AIDC_ROOT/scripts/aidc" "$@" 2>&1 </dev/null); rc=$?; log=$(cat "$LOG"); }
-# login <file> <server> <user> [<prefix>]: the login an admin gives a user of a cluster.
+# login <file> <server> <user> [<prefix>] [<days it was made ago>] [<days left>]: the login an admin gives a user of a cluster.
 login() {
     local sub="system:serviceaccount:${4:-aidc}-u-$3:aidc-user" n p; n=$(date +%s)
-    p=$(printf '{"iat":%s,"exp":%s,"sub":"%s"}' "$n" $((n + 86400 * 30)) "$sub" | base64 | tr -d '=\n' | tr '/+' '_-')
+    p=$(printf '{"iat":%s,"exp":%s,"sub":"%s"}' $((n - 86400 * ${5:-0})) $((n + 86400 * ${6:-30})) "$sub" | base64 | tr -d '=\n' | tr '/+' '_-')
     cat > "$1" <<LOGIN_CONN_YAML
 apiVersion: v1
 kind: Config
@@ -121,6 +127,37 @@ D_HOME=demo aidc status demo; has "on no cluster: Docker" "docker:" "$(printf '%
 K_HOME="lab.kc=demo work.kc=demo" aidc status demo
 eq "on two: refused" 2 "$rc"; has "...saying how to say which" "--on lab --on work" "$out"
 K_DOWN=work.kc D_HOME=demo aidc status demo; has "one that does not answer is named" "work did not answer" "$out"
+
+echo "=== each cluster has its own things ==="
+aidc user use team --on lab; eq "the kept user is the connection's" 0 "$rc"
+aidc status demo --on lab; has "...used there" "-n aidc-u-team" "$log"
+aidc status demo --on work; has "...and nowhere else" "-n team-u-al" "$log"
+aidc user use --own --on lab
+K_ME=boss K_FOR=aidc-u-team aidc user creds team --on lab; has "a login made for another user is kept with it" "$OWN/lab/users/team.kubeconfig" "$out"
+[ -f "$OWN/lab/users/team.kubeconfig" ] && [ ! -e "$HOME/.config/aidc/users" ] && ok "...there, and not with the config's cluster" || no "...there, and not with the config's cluster" "$(ls -R "$OWN")"
+tok() { (export AIDC_SCRIPTS="$AIDC_ROOT/scripts"; . "$AIDC_SCRIPTS/lib/git-common.sh"; . "$AIDC_SCRIPTS/lib/mcp-token.sh"; . "$AIDC_SCRIPTS/k8s/lib.sh"; . "$AIDC_SCRIPTS/k8s/tunnel.sh"; aidc_connection_env "$1" && aidc_mcp_token_file_of kubernetes && echo && k8s_tunnel_dir ns); }
+eq "its MCP server's token and open ports" "$OWN/lab/mcp-token
+$KEEP/lab/tunnels/ns" "$(tok lab)"
+login "$T/lab.kc" https://lab.example:6443 alice aidc 31 -1
+aidc list --on lab; has "an ended login is said by the connection's name" "your login to lab ended on" "$out"; has "...with its file" "$T/lab.kc" "$out"
+aidc status demo --on work; eq "...and the other goes on" 0 "$(printf '%s' "$out" | grep -c 'ended on')"
+login "$T/lab.kc" https://lab.example:6443 alice aidc 27 3
+aidc list --on lab; has "one in its last week renews itself" "renewed your login to lab" "$out"
+has "...in its own file" NEWSECRET "$(cat "$T/lab.kc")"; hasnt "...alone" NEWSECRET "$(cat "$T/work.kc")"
+login "$T/boss.kc" https://lab.example:6443 boss
+aidc connection add lab cluster --kubeconfig "$T/lab.kc" --admin-kubeconfig "$T/boss.kc"; eq "a cluster's admin login is named with it" 0 "$rc"
+aidc user creds alice --on lab; has "...used for admin work there" "boss.kc:" "$log"
+aidc list --on lab; hasnt "...and for nothing else" "boss.kc" "$log"
+hasnt "...and is this machine's own" boss "$(cat "$SHARED"/*)"
+printf 'storage_class: ""\n' >> "$OWN/work/settings.yaml"; aidc list --on work
+has "a setting that is missing names the file to put it in" "$OWN/work/settings.yaml" "$out"; sed -i.b '$d' "$OWN/work/settings.yaml"; rm "$OWN/work/settings.yaml.b"
+
+echo "=== shared with the user's other machines ==="
+printf '// old\n!/git.yaml\n*\n' > "$SHARED/.stignore"
+aidc connection list; has "a machine paired before connections lets them through from now on" "it does now" "$out"
+eq "...only them and git.yaml, and no copy sync set aside" "*.sync-conflict-* !/git.yaml !/connection-*.yaml *" "$(grep -v '^//' "$SHARED/.stignore" | paste -sd' ' -)"
+aidc connection list; hasnt "...said once" "it does now" "$out"
+rm "$SHARED/.stignore"
 
 echo "=== the default ==="
 printf '# mine\nclaude_mode: safe   # kept\nbackend: kubernetes\n' > "$CFG"

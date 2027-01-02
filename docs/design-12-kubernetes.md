@@ -1726,7 +1726,7 @@ As built (chunk 19; Q-K11: the user's own machines only):
   be a local change in a Receive Only folder. What still flows from the cluster to
   the machines is `projects/` (transcripts and memory); see docs/security-model.md.
 - **The git settings per repo** (GIT-10, ruled 2026-12-31): a third folder, `aidc-settings`,
-  `~/.config/aidc/synced` on each machine, holding `git.yaml` alone (`git.admin_merge` and
+  `~/.config/aidc/synced` on each machine, holding the connections (`connection-<name>.yaml`: names and addresses, never a login) and `git.yaml` (`git.admin_merge` and
   `git.repo_modes`, in the config's own shape). `aidc sync pair` shares it with the user's machines
   and never with the pod, and takes a pod out that was put there: the cluster runs the sessions, and
   this file decides what a session's request may do. Once it exists it is read alone, not merged

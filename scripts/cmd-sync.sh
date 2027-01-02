@@ -33,7 +33,7 @@ by Syncthing over your LAN or VPN only, as three folders:
                         output-styles/, hooks/, keybindings.json and statusline-command.sh:
                         between your machines both ways, and to the cluster, never from it;
                         sessions read them and cannot change them
-  aidc-settings         ~/.config/aidc/synced: git.yaml, your git settings per repo
+  aidc-settings         ~/.config/aidc/synced: your connections (never a login), and git.yaml, your git settings per repo
                         (git.admin_merge, git.repo_modes): between your machines only
 Never: credentials, .claude.json, live state. settings.json: push-settings.
 

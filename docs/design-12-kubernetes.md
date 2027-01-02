@@ -850,6 +850,17 @@ invalidates every token issued before. Tradeoff accepted: a stolen kubeconfig ca
 until it is revoked. aidc runs this renewal by itself in the login's last week (K8S-29). A user may instead bring their own kubeconfig; `aidc k8s check` says what
 it may and may not do.
 
+**The admin's login, kept apart** (K8S-32). With `kubernetes.admin_kubeconfig` or `kubernetes.admin_context` set, a script
+that does admin work calls `k8s_as_admin` before `k8s_require`, and `k8s_load_settings` then puts the admin's login in place
+of the machine's own.
+- **Opt-in by script, not by right.** No command falls back to the admin's login when its own is refused: that would hide a
+  missing right and use the stronger login for it.
+- **The choice is never taken from the environment:** the dispatcher unsets it, so one command's cannot leak into the next.
+- **One function (`k8s_login_for`) says which file everyday commands use for a user, and whose login it holds.**
+  `aidc user creds <name>` replaces that one where it is, ended or not, as the same person's, with the cluster address it had,
+  and the message about an ended login promises that only when it is so. A person's removed login is made again only by name. The login renewing itself (`AIDC_K8S_OWN_LOGIN`) never uses the admin's.
+- Accepted: both files are readable by anything running as their owner. This prevents mistakes, not theft.
+
 **A login per person** (K8S-29). `aidc user creds <name> --for <person>` (an admin;
 scripts/k8s/person-login.sh) makes ServiceAccount `aidc-user-<person>` beside `aidc-user`, labelled
 `aidc/person`, with a Role, RoleBinding and ClusterRoleBinding (`<prefix>-u-<name>.<person>`; no user

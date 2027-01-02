@@ -120,7 +120,7 @@ case "$BACKEND" in
 esac
 
 # Who the command acts as. Never inherited: a value from the caller's environment is not a choice.
-unset AIDC_ACT_AS AIDC_ACT_AS_SWITCH AIDC_CONFIG_FILE AIDC_K8S_SETTINGS
+unset AIDC_ACT_AS AIDC_ACT_AS_SWITCH AIDC_CONFIG_FILE AIDC_K8S_SETTINGS AIDC_K8S_AS_ADMIN AIDC_K8S_OWN_LOGIN AIDC_K8S_ADMIN_SAID
 # shellcheck source=lib/act-as.sh
 . "$AIDC_SCRIPTS/lib/act-as.sh"
 act="$USER_FLAG"

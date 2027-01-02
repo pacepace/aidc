@@ -1253,6 +1253,7 @@ configuration, in the global config:
 kubernetes:
   context: my-cluster            # kubeconfig context (default: kubectl's current one)
   kubeconfig: ~/.kube/config     # optional
+  admin_kubeconfig: ~/.kube/admin   # optional: the cluster admin's, used by admin commands only (see Admins and users)
   user: alice                    # whose sessions (default: your login name)
   namespace_prefix: aidc         # every namespace aidc makes starts with this
   runtime_class: sysbox-runc     # runs session pods
@@ -1395,6 +1396,22 @@ aidc renews it by itself: a cluster command run in the login's last week puts a 
 same file, and says so. One made for a week or less (`--duration`) is not renewed: aidc says once a day when it ends.
 `aidc user creds alice` renews it at any time. A login that has ended cannot be renewed, so a machine left unused for a
 month needs a new one from an admin: aidc says which file it is and what to run. A user may bring their own kubeconfig instead; the check says what it lacks.
+
+**You are the admin too?** Keep the two logins apart: your own for everyday work, the cluster's for admin work only.
+A mistake in a session command then cannot reach past your own area.
+
+```yaml
+kubernetes:
+  kubeconfig: ~/.config/aidc/users/alice.kubeconfig   # your own, from aidc user creds alice
+  admin_kubeconfig: ~/.kube/admin                     # the cluster admin's (admin_context: names a context)
+```
+
+These use the admin's, and say so: `aidc k8s setup|build|teardown`, `aidc rebuild` and `aidc images prune` on the cluster, and
+`aidc user add|creds|move|remove|allow-network`. Everyday commands never do (`aidc k8s check` only asks
+what it may do), and your own login renews itself with itself. Keep the admin's file outside `~/.config/aidc`, which an MCP
+server on Docker can read. If yours has
+ended, `aidc user creds alice` puts a new one in its place. This guards against mistakes, not against a program
+running as you, which can read both files.
 
 **Working as another user.** One aidc user can be shared, say by the people who look after an
 orchestrator that has a user of its own. `--user <name>` on a command makes it about that user's

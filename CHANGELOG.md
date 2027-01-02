@@ -13,6 +13,16 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+### Added
+- **Your own login for everyday work, the cluster admin's for admin work.** Name the admin's in `kubernetes.admin_kubeconfig`
+  (or `kubernetes.admin_context`) and your own in `kubernetes.kubeconfig`. Only setting up the cluster, building and pruning
+  its images and managing its users use the admin's, and they say so. If your own login has ended, `aidc user creds <you>`
+  replaces it in place. `aidc k8s check` reports both. With neither set, nothing changes.
+
+### Fixed
+- `aidc user creds <name>`, with or without `--revoke`, no longer writes one person's login, or the area's shared one, over
+  another's in the same file. It refuses before it revokes anything, and asks for another file (`--out`).
+
 ## [2.0.0-beta.42] - 2027-01-01
 The forty-second 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): your login to the cluster renews itself,
 and one that ended says so, with the fix. From a 2.0 beta, `aidc update`, then `aidc rebuild` (on a cluster its admin's

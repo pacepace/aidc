@@ -37,12 +37,13 @@ DRY="${AIDC_IMAGES_DRY_RUN:-0}"
 ROOT=/var/lib/registry
 REPOS="${ROOT}/docker/registry/v2/repositories"
 
+k8s_as_admin
 k8s_require || exit 1
 ns=$(k8s_system_ns)
 # The registry is the cluster admin's: a user's kubeconfig can neither see it nor run anything in
 # its namespace, and has nothing of its own there to prune.
 if k8s_is_cluster_user; then
-    info "your kubeconfig is a cluster user's: the cluster's registry is its admin's to prune (aidc images prune with the admin's kubeconfig); nothing of yours is in it, so nothing was removed"
+    info "your kubeconfig is a cluster user's: the cluster's registry is its admin's to prune (aidc images prune with the admin's login: kubernetes.admin_kubeconfig, where this machine has one); nothing of yours is in it, so nothing was removed"
     exit 0
 fi
 pod=$(k8s_kubectl -n "$ns" get pods -l app=registry -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)

@@ -25,6 +25,7 @@ EOF
     *) die "aidc k8s setup takes no arguments (got: $1)" ;;
 esac
 
+k8s_as_admin
 k8s_require || exit 1
 
 sel=$(k8s_node_selector)

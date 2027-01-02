@@ -16,6 +16,7 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/k8s/manifests.sh"
 
 DO="$1" USER_NAME="$2" PERSON="${3:-}"
+k8s_as_admin
 k8s_require || exit 1
 ns=$(k8s_user_ns "$USER_NAME")
 sa=$(k8s_person_sa "$PERSON")

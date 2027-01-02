@@ -58,7 +58,7 @@ assert_not_has() {
 # kubectl stub. Logs every call to $K_LOG; apply appends stdin to $K_APPLIED. State in $K_STATE:
 #   uid           the dev pod's uid (the supervisor watches it)
 #   relays.json   what `get deployment -l ...app=egress -o json` answers
-#   names         what the names responder was last given (exec -i ... -c names)
+#   names         what the names responder was last given (exec -i ... -c names), names.sh the script that took it
 #   pf.<n>        each port-forward the supervisor started
 #   sts_gone      present: the dev StatefulSet is not found (the session was killed elsewhere)
 #   pod_fail      present: reading the dev pod fails (the cluster not answering)
@@ -130,7 +130,7 @@ case "$*" in
     *"get networkpolicy -l aidc/session=demo,app=network -o json"*) cat "$K_STATE/nets.json" 2>/dev/null ;;
     *"-n shop get service -o json"*) echo '{"items":[{"metadata":{"name":"db"},"spec":{"clusterIP":"10.45.8.8"}},{"metadata":{"name":"headless"},"spec":{"clusterIP":"None"}}]}' ;;
     *"get pod -l aidc/session=demo,app=proxy"*) echo "pod/demo-proxy-abc" ;;
-    *"exec -i pod/demo-proxy-abc -c names"*) cat > "$K_STATE/names" ;;
+    *"exec -i pod/demo-proxy-abc -c names"*) cat > "$K_STATE/names"; for last; do :; done; printf '%s\n' "$last" > "$K_STATE/names.sh" ;;
     # The taint flag in the policy sidecar: clean unless K_TAINTED=1; K_POLICY_DOWN=1: no answer.
     *"exec pod/demo-proxy-abc -c policy -- sh -c"*)
         [ "${K_POLICY_DOWN:-}" = 1 ] && { echo 'error: container not found' >&2; exit 1; }
@@ -572,6 +572,20 @@ assert_not_has "  and never touches the dev pod" "demo-dev-0 --" "$(grep -E 'del
 assert_not_has "  (no StatefulSet change)" "statefulset" "$(grep -E 'apply|patch' "$K_LOG")"
 assert_not_has "  a proxy that takes its relays: nothing to advise" "from before aidc 2.0.0-beta.13" "$out"
 rm -f "$K_STATE/relays.json"
+# What writes the names in the pod, run for real in a folder of this test. The first writer's input stays open
+# while a second one writes all of its own.
+N="$SCRATCH/names"; sed "s#/var/aidc/names#$N#g" "$K_STATE/names.sh" > "$SCRATCH/names.sh"
+names_of() { printf '== hosts\n10.0.0.%s host%s\n== domains\n10.0.0.%s dom%s\n== relays\nrelay%s\n' "$1" "$1" "$1" "$1" "$1"; }
+written() { tr '\n' ' ' < "$N/hosts"; tr '\n' ' ' < "$N/relay/domains"; tr '\n' ' ' < "$N/relay/relays"; find "$N" -type f | wc -l | tr -d ' '; }
+rc=0; sh "$SCRATCH/names.sh" < "$K_STATE/names" || rc=$?
+assert_eq "what aidc sends is written in the pod, whole" "0 $(grep -v '^== ' "$K_STATE/names" | grep .)" "$rc $(cat "$N/hosts" "$N/relay/domains" "$N/relay/relays")"
+mkfifo "$SCRATCH/slow"; sh "$SCRATCH/names.sh" < "$SCRATCH/slow" & first=$!
+exec 7> "$SCRATCH/slow"; names_of 1 | head -n 2 >&7
+for _ in $(seq 50); do [ -z "$(find "$N" -name '.hosts*')" ] || break; sleep 0.1; done
+rc=0; names_of 2 | sh "$SCRATCH/names.sh" || rc=$?
+assert_eq "a second writer at the same moment writes all of its own" "0 10.0.0.2 host2 10.0.0.2 dom2 relay2 " "$rc $(written | sed 's/[0-9]*$//')"
+names_of 1 | tail -n +3 >&7; exec 7>&-; rc=0; wait "$first" || rc=$?
+assert_eq "  and so does the first, and nothing else is left" "0 10.0.0.1 host1 10.0.0.1 dom1 relay1 3" "$rc $(written)"
 there='Error from server (AlreadyExists): error when creating "STDIN": services "demo-egress-192-168-5-21" already exists'
 echo 1 > "$K_STATE/refused-applies"; out=$(K_EXISTS=1 K_APPLY_SAYS="$there" run egress demo add 192.168.5.21:22)
 assert_has "a relay that another command made at the same moment is taken" "exit=0" "$out"

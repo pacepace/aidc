@@ -1,6 +1,9 @@
+---
+scope: messages
+branch: feat/messages
+---
 # Build plan: messages in every session
 
-scope: messages
 Status: built, 2027-01-02. Branch `feat/messages`.
 
 **What it gives.** With one setting, the address of a messaging service, each session aidc makes is an agent in its

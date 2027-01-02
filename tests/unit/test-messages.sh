@@ -93,6 +93,7 @@ echo "=== the setting ==="
 aidc messages service messages.example; eq "an address without https" 1 "$rc"; has "...is no address" "https://<host>" "$out"
 aidc messages service http://messages.example; has "nor one without encryption" "--allow-http takes it" "$out"
 aidc messages service https://ann:secret@messages.example; eq "nor one with a login in it" 1 "$rc"
+# prawduct:allow prawduct/credential-shape -- a made-up test fixture, a header with no key in it, not a credential
 printf -- '-----BEGIN PRIVATE KEY-----\n' > "$T/key"; aidc messages service https://messages.example --ca "$T/key"; has "a key is no authority" "and no key" "$out"
 printf 'an old list\n' > "$T/list"; mkdir -p "$HOME/.config/aidc/synced"; cp "$T/list" "$HOME/.config/aidc/synced/.stignore"
 aidc messages service https://messages.example; eq "set" 0 "$rc"; has "...and what is next" "Next: aidc login messages" "$out"

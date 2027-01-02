@@ -210,3 +210,17 @@ Liftable means: a folder of its own, no import from the rest of aidc, no aidc na
 
 - A second cluster to try it on.
 - How the MCP server, itself in a container, reaches remote and tmux connections (chunk 6: an ssh key of its own, or none).
+- **`aidc mcp connect <name>` and `disconnect`** turn a connection on for the server. Not under `aidc connection`, since there are two servers, and
+  `--on` already says which one an `aidc mcp` command is about.
+- **One key for each connection, made by the server in its state folder.** Two servers, or two machines, never share one. What is sent is the public half.
+- **The list is checked on the machine, by a program there** (`scripts/served.py`), whatever the server asks. Its folder must be in the home
+  folder and not a hidden one or a Mac's `Library`: a container could write itself a key or a start-up program there.
+- **A session elsewhere is `demo@mac` in the server.** The same name may be on two machines, and every tool takes one name.
+- **What Claude reports and writes there is copied to the server as it grows** (`+follow`), and the queue, replies and states read the copy. So
+  they are the same code as for a container. One question each 4 seconds while something is watched.
+- **With no container, Claude gets aidc's hooks with `--settings`,** for that run. The user's own settings file is not touched.
+- **A prompt that may have arrived is looked for before it is typed again,** when the connection broke while it was sent.
+- **Not done elsewhere:** `join`, the usage-limit menu, and the check for uncommitted changes before `session_end`. Each needs more commands on
+  the list than it is worth today. The docs say so.
+- **On a cluster: one NetworkPolicy for each connection,** with an IPv4 address, because the pod has no DNS. `aidc mcp stop` keeps it.
+- **A label on the Docker server holds a digest of what it was started with,** so a changed setting is seen without a list of settings to compare.

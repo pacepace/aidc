@@ -13,18 +13,22 @@ Standard library only; Python 3.9.
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NoReturn
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "mcp" / "src"))
+sys.path[:0] = [str(ROOT / "mcp" / "src"), str(ROOT / "scripts" / "lib")]
 
+import follow  # noqa: E402
 from claude_terminal import driver  # noqa: E402
 
 HOME = Path(os.environ["HOME"])
@@ -61,7 +65,7 @@ ONLY_IN_A_CONTAINER = {
     "git": "the git container approves what containers push. Claude pushes with your own logins here",
     "repo": "the git container's repos are for containers. Here you work in your own folder",
     "storage": "aidc encrypts and checks disks for containers",
-    "mcp": "the server drives containers. Here it is: aidc send <name> <prompt>",
+    "mcp": "the server runs on Docker or a cluster. To let it use these sessions: aidc mcp connect <this connection>",
     "claude": "accounts are given to containers. Claude uses your own login here",
     "claude-token": "tokens are given to containers. Claude uses your own login here",
     "config": "these settings are about containers. Claude uses your own settings here",
@@ -114,6 +118,11 @@ def tmux(name: str, *args: str, text: str = "") -> tuple[int, str]:
 
 def alive(name: str) -> bool:
     return socket_of(name).exists() and tmux(name, "has-session", "-t", "main")[0] == 0
+
+
+def notes(name: str) -> Path:
+    """What the session's Claude reports of itself (hook.py), for aidc's server to read."""
+    return socket_of(name).with_suffix(".notes")
 
 
 def names() -> list[str]:
@@ -181,14 +190,21 @@ def create(args: list[str]) -> None:
     SOCKETS.mkdir(mode=0o700, parents=True, exist_ok=True)
     SOCKETS.chmod(0o700)  # who can open the socket can type as the user
     socket.unlink(missing_ok=True)  # of one that ended without us: a restart of the machine
+    shutil.rmtree(notes(name), ignore_errors=True)
+    notes(name).mkdir(mode=0o700)
+    reports = f"{shlex.quote(sys.executable)} {shlex.quote(str(Path(__file__).with_name('hook.py')))} {shlex.quote(str(notes(name)))}"
+    hooks = {
+        event: [{"hooks": [{"type": "command", "command": reports}]}]
+        for event in ("SessionStart", "Stop", "Notification", "UserPromptSubmit")
+    }
     # Claude gets a process group of its own (-m), so tmux can tell it from the shell it leaves behind.
     # Its permission questions are on whatever the user's settings say.
     shell = os.environ.get("SHELL") or "/bin/sh"
-    start = '"$1" --permission-mode default; exec "$2" -l'
+    start = '"$1" --permission-mode default --settings "$3"; exec "$2" -l'
     code, _ = tmux(
         name,
         *("new-session", "-d", "-s", "main", "-n", "claude", "-c", folder, "-x", "200", "-y", "50"),
-        *("bash", "-mc", start, "aidc-claude", runs, shell),
+        *("bash", "-mc", start, "aidc-claude", runs, shell, json.dumps({"hooks": hooks})),
         *(";", "set-option", "-g", "history-limit", "50000"),
         *(";", "set-option", "-g", "default-terminal", "screen-256color"),
         *(";", "set-option", "-g", "status-right", f"{PLACE}: no container "),
@@ -201,7 +217,9 @@ def create(args: list[str]) -> None:
     print(WITHOUT, file=sys.stderr)
     print(f"{name} is running in {folder}. Open it: aidc attach {name}")
     if window(name).started() == driver.TRUST:
-        print("Claude first asks whether you trust this folder: answer it there. Until then it takes no prompt.")
+        print(
+            "Claude first asks whether you trust this folder: answer it there. Until then it takes no prompt."
+        )
 
 
 def rows() -> None:
@@ -256,7 +274,56 @@ def kill(args: list[str]) -> None:
     name = must_be(args, "kill")
     tmux(name, "kill-server")
     socket_of(name).unlink(missing_ok=True)
+    shutil.rmtree(notes(name), ignore_errors=True)
     print(f"{name} has ended. Your folder is as it was left, and no record was kept.")
+
+
+def no_command(prompt: str) -> str:
+    """The prompt, unless it is a command: that runs unasked, and here nothing contains it."""
+    if prompt.lstrip().startswith("!"):
+        fail(
+            "a prompt that starts with ! is a command Claude runs without asking, and here nothing contains it: not sent",
+            2,
+        )
+    return prompt
+
+
+def type_in(name: str, prompt: str) -> str:
+    """Gives Claude a prompt: driver.FREE when it took it, else why not."""
+    # Two at once would each read an empty input box and then type into the same one.
+    with open(SOCKETS / f"{name}.lock", "w", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return window(name).send(prompt)
+
+
+def follow_it(args: list[str]) -> None:
+    """Everything aidc's server wants to know of a session, in one answer: what Claude shows, and what it
+    reported and wrote since the server last asked (on stdin: what it has)."""
+    name = args[0] if args else ""
+    if not NAME.fullmatch(name) or not alive(name):
+        print('{"gone": true}')
+        return
+    have = json.load(sys.stdin)
+    _, about = tmux(
+        name,
+        "display-message",
+        "-t",
+        "main:claude",
+        "-p",
+        "#{session_created}-#{pid} #{pane_current_command}",
+    )
+    instance, _, command = about.strip().partition(" ")
+    _, screen = tmux(name, "capture-pane", "-t", "main:claude", "-p", "-e", "-J")
+    _, repo = tmux(name, "show-options", "-gv", "@repo")
+    try:
+        own = (notes(name) / "transcripts").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        own = []
+    answer = follow.answer(notes(name) / "hook-events", [Path(p) for p in own], have)
+    answer.update(
+        instance=instance, command=command, screen=screen, repo=repo.strip(), tainted=None
+    )
+    print(json.dumps({**answer, "now": time.time()}))
 
 
 def send(args: list[str]) -> None:
@@ -266,15 +333,8 @@ def send(args: list[str]) -> None:
     prompt = sys.stdin.read() if words == ["-"] else " ".join(words)
     if not prompt.strip():
         fail("there is no prompt: aidc send <name> <prompt>, or - for one on stdin", 2)
-    if prompt.lstrip().startswith("!"):
-        fail(
-            "a prompt that starts with ! is a command Claude runs without asking, and here nothing contains it: not sent",
-            2,
-        )
-    # Two at once would each read an empty input box and then type into the same one.
-    with open(SOCKETS / f"{name}.lock", "w", encoding="utf-8") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        state = window(name).send(prompt)
+    no_command(prompt)
+    state = type_in(name, prompt)
     if state == driver.FREE:
         print(f"sent to {name}")
         return
@@ -312,6 +372,10 @@ def main(command: str, args: list[str]) -> None:
         print(
             "your folders and Claude's files||note are your own there, and not checked: its sessions have no container"
         )
+    elif command == "+follow":
+        follow_it(args)
+    elif command == "+send":
+        print(type_in(must_be(args, "send"), no_command(sys.stdin.read())))
     elif command in ("+logins", "+versions"):
         pass  # Claude is the user's own, with its own login, and nothing of aidc's runs in a session
     elif command in COMMANDS:

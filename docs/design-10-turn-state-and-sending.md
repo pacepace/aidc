@@ -377,6 +377,7 @@ missing a code or uses one outside the set:
 
 | Code | Meaning | Caller | Retryable |
 |---|---|---|---|
+| `not_there` | the session has no container, or is on another machine, and the call needs the container from here | use what it does have: send, status, transcript, end | no |
 | `no_such_session` | the session does not exist (its network is gone) | tell the person, no retry | no |
 | `queue_full` | 25 prompts already waiting: the session is wedged | tell the person, no retry | no |
 | `request_key_reused` | `session_send`: this `request_key` was already sent to the session with another prompt (S11); nothing was sent, and `data` names the first (`prompt_id`, `fate`) | give a new send its own key | no |

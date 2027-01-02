@@ -99,6 +99,7 @@ k8s_render_mcp '$SEL' 192.0.2.10:6443
 k8s_render_mcp_service
 k8s_render_mcp_expose
 k8s_render_mcp_callback 192.0.2.40:443 192.0.2.41:443
+k8s_render_mcp_place mac 192.0.2.7 22
 CASES_RENDER_ALL_r7
 )
 

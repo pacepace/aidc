@@ -106,6 +106,15 @@ if [ "$1" = --here ]; then
     shift
 fi
 
+# aidc's server asks, with the key `aidc mcp connect` let in here (scripts/served.py).
+if [ "$1" = --served ]; then
+    shift
+    printf '%s' "${1:-}" | grep -E '^(local|tmux)=[a-z0-9-]{1,32}$' >/dev/null || { err "aidc --served is for aidc's server to run"; exit 2; }
+    command -v python3 >/dev/null 2>&1 || die "python3 is needed for aidc's server to reach this machine, and is not on the PATH of a login shell here"
+    unset AIDC_HERE
+    exec python3 -B "$AIDC_SCRIPTS/served.py" "$@"
+fi
+
 SUBCOMMAND="$1"
 shift
 

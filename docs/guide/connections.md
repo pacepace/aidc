@@ -109,7 +109,8 @@ You need tmux and Claude Code on that machine, and for another one aidc and ssh 
 - A prompt is one line to Claude: new lines become spaces. One that starts with `!` is refused, because Claude would run it without asking.
 - Only a person can answer Claude's questions, with `aidc attach`.
 
-[aidc's server](orchestrators.md) does not reach these sessions.
+An orchestrator gives them prompts through [aidc's server](orchestrators.md#your-other-machines-and-sessions-with-no-container), once you
+turn that on with `aidc mcp connect desk`. Its prompts wait their turn when Claude is busy.
 
 ## The same list on all your machines
 
@@ -180,7 +181,8 @@ aidc login --check              # only say it
 aidc connection remove lab
 ```
 
-aidc forgets it. Its sessions go on running, and your login file stays.
+aidc forgets it. Its sessions go on running, and your login file stays. If aidc's server uses it, aidc says to run
+`aidc mcp disconnect lab` first.
 
 ## If you used `--backend`
 

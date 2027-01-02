@@ -62,6 +62,13 @@ for pkg in kubectl yq-go; do
         *) echo "  FAIL: ${pkg} is NOT installed in mcp/Dockerfile"; FAIL=$((FAIL + 1)) ;;
     esac
 done
+# The server reaches the user's other machines over ssh, with a key it makes (aidc_mcp.places).
+for pkg in openssh-client-default openssh-keygen; do
+    case "$apk_list" in
+        *"$pkg"*) echo "  PASS: ${pkg} is installed (aidc mcp connect)"; PASS=$((PASS + 1)) ;;
+        *) echo "  FAIL: ${pkg} is NOT installed in mcp/Dockerfile"; FAIL=$((FAIL + 1)) ;;
+    esac
+done
 # The CLI is baked in (nothing mounts it in the cluster), from a context staged with it.
 if grep -qx 'COPY aidc/ /aidc/' "$AIDC_ROOT/mcp/Dockerfile"; then
     echo "  PASS: the image bakes the CLI in at /aidc"; PASS=$((PASS + 1))

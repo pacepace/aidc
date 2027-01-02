@@ -17,7 +17,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from aidc_mcp import audit, backend
+from aidc_mcp import audit, backend, places
 
 # Where proxy/policy/policy.sh writes the flag, inside the policy sidecar.
 TAINT_FILE = "/var/state/tainted"
@@ -83,6 +83,13 @@ async def read_taint(name: str) -> dict[str, str] | None:
     if backend.is_git_session(name):
         # The git agent has no sandbox to taint: no proxy sidecar, no policy (it is trusted).
         return None
+    if places.elsewhere(name):
+        seen = await places.look(name)
+        if seen.state == places.UNKNOWN:
+            raise TaintUnknown(seen.why)
+        if seen.tainted is not None and "unknown" in seen.tainted:
+            raise TaintUnknown(seen.tainted["unknown"])
+        return seen.tainted
     res = await run_backend(*backend.exec_args(backend.target(name, backend.ROLE_POLICY),
                                               ["cat", TAINT_FILE]))
     if res.returncode != 0:

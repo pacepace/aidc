@@ -80,6 +80,8 @@ class Window:
         # character reaches the terminal, where it would be a key.
         text = "".join(c if c.isprintable() else " " for c in prompt).strip()
         state = self.state()
+        if state == TYPED and text and screen.same_text(self.screen().typed, text):
+            return self._enter()  # from a time it was typed and not taken
         if state != FREE or not text:
             return state
         code, _ = self._run(["load-buffer", "-b", "prompt", "-"], text)
@@ -89,6 +91,9 @@ class Window:
             return UNKNOWN
         if not self._until(lambda now: now.input_box == screen.HAS_TEXT):
             return NOT_TAKEN
+        return self._enter()
+
+    def _enter(self) -> str:
         self._run(["send-keys", "-t", self._target, "Enter"], "")
         taken = self._until(lambda now: now.working or now.input_box != screen.HAS_TEXT)
         return FREE if taken else NOT_TAKEN

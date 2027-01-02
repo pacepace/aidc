@@ -150,6 +150,11 @@ last_screen_raw: dict[str, str] = {}
 unsubmitted_paste: dict[str, tuple[str, tuple[str, ...]]] = {}
 
 
+# session -> (text, when) of a prompt the machine it is on went away over: whether it was typed is
+# read from the transcript before it is typed again.
+maybe_sent: dict[str, tuple[str, float]] = {}
+
+
 # The session instance (see session_instance) the in-memory markers above belong to.
 # A marker on disk records its instance too, and one from another instance (a session
 # killed and created again under the same name) is ignored and removed, so it cannot
@@ -232,6 +237,18 @@ TRANSCRIPTS_BASE = Path(os.environ.get("AIDC_MCP_TRANSCRIPTS", "/var/log/aidc-mc
 WATCHER_STATE_DIR = Path(
     os.environ.get("AIDC_MCP_WATCHER_STATE", "/var/log/aidc-mcp/watcher-state")
 )
+
+
+# What `aidc mcp connect` turned on (aidc_mcp.places): how each place is reached, and a mirror
+# folder for each session there, as its own container writes one into TRANSCRIPTS_BASE.
+PLACES_DIR = Path(os.environ.get("AIDC_MCP_PLACES") or WATCHER_STATE_DIR.parent / "places")
+
+
+def mirror_of(name: str, base: Path | None = None) -> Path:
+    """The folder with session `name`'s transcripts and hook events."""
+    if "@" in name:
+        return Path(PLACES_DIR) / "mirror" / name
+    return Path(TRANSCRIPTS_BASE if base is None else base) / name
 
 
 # Where `aidc upgrade` and `aidc git start` mark a Docker session whose network they are making
@@ -317,7 +334,7 @@ def evict_session_state(name: str) -> None:
                 table.pop(key, None)
             else:
                 table.discard(key)
-    ts.forget_transcripts(Path(TRANSCRIPTS_BASE) / name)
+    ts.forget_transcripts(mirror_of(name))
 
 
 # --- how long each table's entries live ------------------------------------------------
@@ -347,6 +364,7 @@ LIFETIMES: dict[str, tuple[str, str]] = {
     "lease_held": (SESSION, ""),
     "sent_awaiting_echo": (SESSION, ""),
     "unsubmitted_paste": (SESSION, ""),
+    "maybe_sent": (SESSION, ""),
     "last_free_verdict": (SESSION, ""),
     "last_screen_raw": (SESSION, ""),
     "waiting_notice_shown": (SESSION, ""),
@@ -389,6 +407,9 @@ LIFETIMES: dict[str, tuple[str, str]] = {
 #: its entries live: the service's in-memory state is state.py's, and anything else is named
 #: here (tests/test_state_lifetimes.py scans every module of the package).
 ELSEWHERE: dict[str, tuple[str, str]] = {
+    "aidc_mcp.places._asking": (PROCESS, "keyed by connection: how much it is asked at once"),
+    "aidc_mcp.places._looks": (KEPT, "what a session elsewhere last said, good for a moment only"),
+    "aidc_mcp.places._looking": (KEPT, "may be held by a look in flight"),
     "aidc_mcp.headless._runs": (TASK, "keyed by run id; a run's own task removes it when the "
                                       "run ends"),
     "aidc_mcp.service.callbacks._channels": (PROCESS, "the extra delivery channels the faces "

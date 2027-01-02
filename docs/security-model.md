@@ -2,6 +2,8 @@
 
 **What this covers.** The end-to-end threat model: what aidc protects against, how each defense works, and the **taint mechanism** that turns "the proxy saw something bad" into "this container is dead, throw it away." This doc is the place to look when asking "is X safe?" or "what happens when Y goes wrong?"
 
+**What this does not cover:** a session on a `tmux` connection (CLI-37). It has no container, so none of the defenses below apply: Claude runs as the user, with the user's files, logins and network, and Claude Code's own permission questions are all there is. It is made only on a connection added for it and named each time.
+
 **Requirements implemented:** SEC-01 through SEC-12, and the deliberate holes of NET-13 and NET-15. Cross-references most other design docs.
 
 ---
@@ -275,6 +277,14 @@ copies. Its network reaches public addresses only. What remains, by design or no
 - **An orchestrator removes only what it made.** `session_end` checks the session's instance against
   the one `session_create` recorded, so a person's session is never its to end, nor is one of the
   same name made later. Tainted, or with a taint that cannot be read, a session waits for a person.
+
+- **The server on another of the user's machines** (`aidc mcp connect`, MCP-53) is off until the user turns it on, for one
+  connection at a time. What holds: the server has an ssh key of its own there, and sshd runs one program for it
+  (`restrict,command=` in `~/.ssh/authorized_keys`), `aidc --served`, which takes eight commands from a fixed list and
+  checks their arguments. It knows that machine by the host keys read when it was turned on. A session's folder must be in
+  the home folder, and not a hidden one or a Mac's `Library`. What does not hold: whoever has the server's token, or took the
+  server over, can give prompts to those sessions. Where they have no container, that is work done as the user, held back only
+  by Claude's questions, which the server cannot answer.
 
 - **Whether an orchestrator may decide git requests** (`git.orchestrator_approve`, K8S-31) is
   enforced by the request holder, from settings mounted read-only in the git container, not by the

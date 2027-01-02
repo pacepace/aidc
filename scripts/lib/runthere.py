@@ -5,6 +5,8 @@ Standard library only; Python 3.9.
 
     Here().argv(["df", "-h"])                     the command itself
     Ssh("me@mac.example").argv(["df", "-h"])      the ssh command that runs it there
+    there(["df", "-h"])                           what that gives the shell there
+    packed(["df", "-h"]), unpacked(text)          a command as one word, and back
 
 What is run there has the PATH of a login shell, so a program installed for a person (Homebrew,
 ~/.local/bin) is found with nothing to edit there. Every argument arrives as it was given: the whole
@@ -15,6 +17,7 @@ whatever that person's shell is.
 from __future__ import annotations
 
 import base64
+import binascii
 import os
 import shlex
 import signal
@@ -22,7 +25,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Protocol
 
@@ -70,13 +73,17 @@ class Ssh:
     it (:func:`valid_address`). `ask` lets ssh ask for a password or about a new machine, which it
     otherwise never does. `log` is a file for what ssh itself says, apart from what the command says.
     `share` is a private folder for the socket of one connection that commands soon after each other
-    share; without it each makes its own.
+    share; without it each makes its own. `options` are more of ssh's own (`-o`), and come first, so they
+    win. With `forced` the key it logs in with runs one program there whatever is asked (a forced
+    command): that gets the command as one word, packed, in SSH_ORIGINAL_COMMAND.
     """
 
     address: str
     ask: bool = False
     log: Path | None = None
     share: Path | None = None
+    options: Mapping[str, str] = field(default_factory=dict)
+    forced: bool = False
 
     def argv(self, command: Sequence[str], *, tty: bool = False) -> list[str]:
         """The ssh command; with `tty`, the command there has a terminal of its own."""
@@ -93,13 +100,34 @@ class Ssh:
             options.update(
                 ControlMaster="auto", ControlPath=f"{self.share}/%C", ControlPersist="15"
             )
+        options = {**self.options, **{k: v for k, v in options.items() if k not in self.options}}
         out = ["ssh", "-t" if tty else "-T"]
         if self.log is not None:
             out += ["-E", str(self.log)]
         for key, value in options.items():
             out += ["-o", f"{key}={value}"]
-        sent = base64.b64encode(" ".join(shlex.quote(a) for a in command).encode()).decode()
-        return [*out, "--", self.address, f"exec /bin/sh -c '{_THERE}' sh {sent}"]
+        return [*out, "--", self.address, packed(command) if self.forced else there(command)]
+
+
+def packed(command: Sequence[str]) -> str:
+    """A command as one word that no shell changes."""
+    return base64.b64encode(" ".join(shlex.quote(a) for a in command).encode()).decode()
+
+
+def unpacked(text: str) -> list[str]:
+    """What :func:`packed` packed.
+
+    :raises ValueError: for anything else
+    """
+    try:
+        return shlex.split(base64.b64decode(text, validate=True).decode())
+    except (binascii.Error, UnicodeDecodeError) as exc:
+        raise ValueError("not a packed command") from exc
+
+
+def there(command: Sequence[str]) -> str:
+    """One line for another person's own shell, which runs the command with a login shell's PATH."""
+    return f"exec /bin/sh -c '{_THERE}' sh {packed(command)}"
 
 
 def valid_address(text: object) -> bool:

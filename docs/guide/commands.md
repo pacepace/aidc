@@ -147,6 +147,7 @@ More: [Settings](config.md) and [Encrypted storage](encrypted-storage.md).
 | Command | What it does |
 |---|---|
 | `aidc mcp start\|stop\|status` | the server another program drives sessions through |
+| `aidc mcp connect\|disconnect <connection>` | let it use another of your machines, or sessions with no container |
 | `aidc mcp logs [--follow]` | its log |
 | `aidc mcp token show\|rotate` | its token, or a new one |
 

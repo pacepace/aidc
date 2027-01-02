@@ -33,7 +33,9 @@ ADDED_TOOLS = {"session_send_status", "session_end", "repo_add"}
 ADDED_PARAMETERS = {"session_send": {"request_key"}, "file_get": {"ref"}, "file_list": {"ref"},
                     "file_search": {"ref"},
                     # MCP-51: nobody is at the terminal of a session an orchestrator makes
-                    "session_create": {"git_name", "git_email"}}
+                    "session_create": {"git_name", "git_email",
+                                       # ... and where, when not with the user's own new ones
+                                       "connection"}}
 
 
 def _tool(name, hooks=None):
@@ -90,7 +92,8 @@ EXTENDED_IN_2_0 = {
         "        makes its own worktree in one.",
         "On the\n        Kubernetes backend, owner/name (or its GitHub URL) of a repo already on the\n"
         "        user's disk, to start the session in; empty starts it in the user's home.\n"
-        "        The session makes its own worktree in the repo.")],
+        "        The session makes its own worktree in the repo. With a `connection` on\n"
+        "        another machine or with no container: a folder there, in the user's home.")],
     "audit_get": [("audit_dir (where the session's audit trail is on the host)",
                    "audit_dir (where the session's audit trail is on the host; on Kubernetes\n"
                    "`pvc:<namespace>/<claim>`, its volume claim)")],
@@ -113,7 +116,8 @@ EXTENDED_IN_2_0 = {
          "dialog (\"trust_prompt\" while Claude shows its folder-trust screen,\n"
          "\"add_dir_prompt\" while it asks about a folder added with --add-dir; only a person\n"
          "at the session can answer either, with why \"claude_not_at_prompt\"; \"question\" while\n"
-         "its question menu is open; \"limit_menu\" while Claude Code's usage-limit menu is up\n"
+         "its question menu is open; \"permission_menu\" while it asks for a\n"
+         "permission; \"limit_menu\" while Claude Code's usage-limit menu is up\n"
          "after a prompt hit the account's limit: aidc closes it and sends the refused prompt\n"
          "again once your account broker has moved the session to another account, and\n"
          "otherwise (switching waits for you, or every account is spent) it waits for a\n"
@@ -128,6 +132,18 @@ EXTENDED_IN_2_0 = {
         ("turn right now), the conversation its",
          "turn right now), dialog (as session_status\n"
          "gives it, only while Claude shows one instead of its input box), the conversation its"),
+        # sessions on the user's other machines and with no container (aidc mcp connect): an
+        # orchestrator must know a name's second half, and what such a session has not
+        ("one record each.", "one record each, and the places they can be in."),
+        ("own table.",
+         "own table, of this server's own place.\n\n"
+         "Each also has `connection` (where it is) and `container`. One on another of the\n"
+         "user's machines, or with no container, is named <name>@<connection>: use that name.\n"
+         "With `container` false its Claude runs as the user on that machine, with no network\n"
+         "filter, git approvals or record; commands and files are not available for it.\n"
+         "`connections` holds every place the user turned on: name, type (local, cluster,\n"
+         "remote, tmux), container, answers, and `problem` (why) for one that does not answer\n"
+         "now: it may be a laptop that is off."),
     ],
     # The git agent's question about a git request (K8S-05): the answer decides the request
     # and chooses the option in the agent's question menu, which takes no typed text (live

@@ -903,12 +903,13 @@ k8s_deployment_state() {
 }
 
 # k8s_deployment_stop <namespace> <app> [ingress]: its Deployment and NetworkPolicies (and its
-# Ingress, when asked) removed, claims, Secrets and Services kept, waiting for them to go.
+# Ingress, when asked) removed, claims, Secrets and Services kept (and the server's way to a connection
+# that is on, aidc/place: k8s_render_mcp_place), waiting for them to go.
 k8s_deployment_stop() {
     if [ "${3:-}" = ingress ]; then
-        k8s_kubectl -n "$1" delete deployment,networkpolicy,ingress -l "app=$2" --wait=true >&2
+        k8s_kubectl -n "$1" delete deployment,networkpolicy,ingress -l "app=$2,!aidc/place" --wait=true >&2
     else
-        k8s_kubectl -n "$1" delete deployment,networkpolicy -l "app=$2" --wait=true >&2
+        k8s_kubectl -n "$1" delete deployment,networkpolicy -l "app=$2,!aidc/place" --wait=true >&2
     fi
 }
 

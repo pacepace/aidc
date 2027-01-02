@@ -48,6 +48,12 @@ Verbs:
   stop               Stop it (its state, token and transcripts are kept)
   status             Running state, token, last event
   logs [--follow]    Its log
+  connect <connection> [--ssh HOST]
+                     Let it use another of your machines, or sessions with no container: create,
+                     list, prompt and end them, and nothing else. The cluster then lets it out to
+                     that machine's ssh, and nowhere else
+  disconnect <connection>
+                     Take that away again
   token rotate       A new token: the server restarts, and an MCP session opened with the old
                      one is refused on its next message; prints the new token
   token show         Print the current token
@@ -492,6 +498,7 @@ mcp_start() {
     AIDC_MCP_REPO_ADD=$(aidc_mcp_repo_add_list) || die "cannot start with this mcp.repo_add (see above)"
     export AIDC_MCP_REPO_ADD
     mcp_state_l3_check || die "cannot keep the state on Postgres: mcp.state_l3_url_file (see above)"
+    mcp_plain_settings_check || die "nothing was changed"
     mcp_faces_check || die "cannot serve mcp.faces: ${AIDC_MCP_FACES} (see above)"
     mcp_nats || exit 1
     mcp_state_l3 || exit 1
@@ -543,6 +550,10 @@ mcp_start() {
                 info "mcp.session_create is not set here: the server keeps offering session_create (session_create: false in this machine's config stops it)"
             fi
         fi
+        known=$(k8s_get "$ns" deployment "$K8S_MCP_NAME" \
+            -o 'jsonpath={.spec.template.spec.containers[0].env[?(@.name=="AIDC_MCP_ALLOWED_SESSIONS")].value}') \
+            || die "cannot tell which sessions your MCP server serves: the cluster did not answer (${known}; nothing was changed)"
+        mcp_limit_kept "$known" || exit 1
         if [ -z "$(_k8s_cfg '.mcp.repo_add')" ]; then
             known=$(k8s_get "$ns" deployment "$K8S_MCP_NAME" \
                 -o 'jsonpath={.spec.template.spec.containers[0].env[?(@.name=="AIDC_MCP_REPO_ADD")].value}') \
@@ -854,6 +865,7 @@ mcp_status() {
     [ "$state" = RUNNING ] || return 0
     # The store and the access log share the claim; a full claim stops delivery, not only logging.
     k8s_claim_use "$ns" "$K8S_MCP_NAME" mcp "$K8S_MCP_STATE_DIR" "state claim" "a full claim stops replies; raise kubernetes.mcp_state_size, then aidc mcp start"
+    python3 -B "$AIDC_SCRIPTS/mcp_connect.py" status || true
     # What the server says of itself: its faces, the mesh face's state, failed audit publishes
     # and deliveries (its /status, read in its pod with its own token)
     local said
@@ -920,5 +932,6 @@ case "$VERB" in
     status) mcp_status "$@" ;;
     logs)   mcp_logs "$@" ;;
     token)  mcp_token "$@" ;;
+    connect|disconnect) exec python3 -B "$AIDC_SCRIPTS/mcp_connect.py" "$VERB" "$@" ;;
     *) err "unknown 'aidc mcp' verb: ${VERB} (try: aidc mcp help)"; exit 2 ;;
 esac

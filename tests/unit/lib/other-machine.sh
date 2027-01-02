@@ -10,6 +10,7 @@
 #       ssh logs "ssh: <args>" to $LOG, and obeys these files in <dir>:
 #         ssh.says    refused, away, unknown or changed: what ssh fails with
 #         ssh.shell   the shell that person has there (default bash)
+#         ssh.config  what ssh -G says of an address (default: the host itself, port 22)
 #         ssh.slow    seconds to wait first
 #       ssh-copy-id ends "refused" and "unknown", as it does.
 # The test makes docker and kubectl itself (lib/stub-tools.sh), before or after.
@@ -25,6 +26,7 @@ STUB_OTHER_SSH
     cat >> "$dir/ssh" <<'STUB_OTHER_SSH_BODY'
 printf 'ssh: %s\n' "$*" >> "$log"
 said=/dev/stderr tty=0
+[ "$1" != -G ] || { cat "$d/ssh.config" 2>/dev/null || printf 'hostname %s\nport 22\n' "${3#*@}"; exit 0; }
 while [ $# -gt 0 ]; do
     case "$1" in -E) said="$2"; shift 2 ;; -o) shift 2 ;; -t) tty=1; shift ;; -T) shift ;; --) shift; break ;; *) echo "ssh stub: $1?" >&2; exit 64 ;; esac
 done

@@ -23,8 +23,8 @@ orchestrator:
   callback_url: https://orchestrator.example.com   # where aidc sends replies
 ```
 
-**2. Start the server:** `aidc mcp start`. It makes the token the first time. If it was already running, `aidc mcp stop` first: a running
-server does not pick up a changed `mcp:` setting.
+**2. Start the server:** `aidc mcp start`. It makes the token the first time. Run it again after changing a setting: it restarts
+the server when something changed, and leaves it alone when nothing did. `aidc mcp status` says when a change is waiting.
 
 **3. Add aidc to the orchestrator** as an MCP server:
 
@@ -41,8 +41,41 @@ when it is under another name.
 
 ### Let it create sessions
 
-Off by default. Set `mcp.session_create: true`, then stop and start the server. On Docker this gives the server your home folder, because it
+Off by default. Set `mcp.session_create: true`, then `aidc mcp start`. On Docker this gives the server your home folder, because it
 has to read the repo and write Claude's memory there.
+
+### Your other machines, and sessions with no container
+
+The server uses the sessions where it runs: this machine's Docker, or your cluster. To let it use another
+[connection](connections.md) too, turn that one on:
+
+```bash
+aidc mcp connect mac           # another machine
+aidc mcp connect desk          # sessions with no container
+aidc mcp disconnect mac        # take it away again
+```
+
+**What this allows.** On that machine the server can create sessions in folders of your home, list them, send them prompts, read their
+replies and end them. Nothing else: it cannot log in, change settings or connections, open ports or approve pushes.
+
+**With no container, think first.** Claude runs there as you and can change whatever you can, with no network filter, git approvals or
+record. It still asks before it acts, and only a person can answer, with `aidc attach`. Whoever has the server's token can then give Claude
+work on that machine.
+
+- **How it gets in.** The server makes an ssh key for this alone, never yours. That machine takes the key for one aidc program, which
+  checks each request against a fixed list. It is one line in `~/.ssh/authorized_keys`, and `disconnect` removes it.
+- **That machine needs** an ssh server (on a Mac: System Settings, General, Sharing, Remote Login) and an aidc of this version or newer.
+  This goes for sessions with no container on this machine too.
+- **Names.** Such a session is `demo@mac` in every tool. `session_create` takes `connection: mac`, and `repo`: a folder in your home
+  there. Folders that start with a dot, and a Mac's `Library`, are refused.
+- **`session_list`** shows every connection with its type and whether it answers, and `container: false` for a session without one.
+- **When that machine is off,** prompts wait and go in when it is back. Nothing is lost.
+- **Not there:** commands, files, `repo_` tools, `session_invoke`, `session_interrupt` and `session_mcp_set` are refused with `not_there`.
+  `deliver: "join"` waits like any other prompt, and `session_end` does not check for changes that are not committed.
+- **If the server cannot reach it,** aidc says so. `aidc mcp connect mac --ssh <address>` gives an address the server does reach. An
+  address that goes through another machine (`ProxyJump`) does not work.
+- **On a cluster,** the server is let out to that machine's address and ssh port, and nowhere else. If the address changes, run
+  `aidc mcp connect` again.
 
 ### Run the server on your cluster
 
@@ -50,7 +83,7 @@ It then answers while your machines are off. See [The server on a cluster](#the-
 
 ## Send work and get the reply
 
-These reach sessions in containers. One with [no container](connections.md#prompts-from-a-program) takes prompts from `aidc send`.
+These reach the sessions where the server runs. For others, see [your other machines](#your-other-machines-and-sessions-with-no-container).
 
 **Use `session_send` for any task, and for anything long:** edits, builds, tests, several steps. The others are for one short question.
 
@@ -144,7 +177,7 @@ Each tool's full description and arguments are in [`mcp/published-tools.json`](.
 
 | Tool | What it does |
 |---|---|
-| `session_list` | every session: working or not, its repo and branch, tainted or not |
+| `session_list` | every session and every connection: working or not, its repo and branch, tainted or not, with a container or not |
 | `session_status` | one session: what Claude is working on and since when, what waits, its last reply |
 | `session_transcript` | what Claude was asked and answered, turn by turn. Never its tool calls; known kinds of secret are blanked |
 | `session_create` | start a session. Only with `mcp.session_create: true` |
@@ -229,6 +262,8 @@ aidc mcp logs --follow
 aidc mcp token show
 aidc mcp token rotate       # a new token: put it in the orchestrator too; the old one stops at once
 aidc mcp stop
+aidc mcp start              # again after a changed setting
+aidc mcp connect mac        # let it use another machine; disconnect takes it away
 aidc upgrade mcp            # after aidc update and aidc rebuild
 ```
 
@@ -244,9 +279,11 @@ is in the CHANGELOG.
 
 **Logs and measurements.** In `aidc mcp logs`, the lines of one call share an id, `cid`. Every request is in `access.log`, in
 `~/.local/state/aidc-mcp/` on Docker. The server can also send traces
-(`AIDC_MCP_OTEL_ENDPOINT`), serve call counts at `/metrics` (`AIDC_MCP_METRICS=true`) and be held to named sessions
-(`AIDC_MCP_ALLOWED_SESSIONS=a,b`). These are environment variables of the server itself. `aidc mcp start` does not set them, and the first
-two need the `otel` and `prometheus` extras, which aidc's image leaves out: they are for a server you build and run yourself.
+(`mcp.otel_endpoint`) and serve call counts at `/metrics` (`mcp.metrics`). Both need the `otel` and `prometheus` extras, which aidc's image
+leaves out: they are for an image you build yourself.
+
+**Only some sessions.** With `mcp.allowed_sessions: [demo, docs]` the server serves those and no other, and cannot create any.
+`aidc mcp start` never lifts that by accident: it refuses when the running server has a limit your settings do not name.
 
 ## The server on a cluster
 

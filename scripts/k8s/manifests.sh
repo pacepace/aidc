@@ -2452,6 +2452,23 @@ _k8s_mcp_peer_alias() {
     if [ "$2" = "[]" ]; then printf '[%s]' "$entry"; else printf '%s, %s]' "${2%]}" "$entry"; fi
 }
 
+# k8s_render_mcp_place <connection> <ipv4> <port>: the server's way out to one of the user's machines
+# (aidc mcp connect): that address and port, in a policy of its own (aidc-mcp-place-<connection>). Its
+# label aidc/place keeps it when the server is stopped (k8s_deployment_stop): the connection is still on.
+k8s_render_mcp_place() {
+    cat <<EOF
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: ${K8S_MCP_NAME}-place-$1, namespace: $(k8s_user_ns "$AIDC_K8S_USER"), labels: {${K8S_MANAGED_BY}, aidc/user: ${AIDC_K8S_USER}, app: ${K8S_MCP_NAME}, aidc/place: $1}}
+spec:
+  podSelector: {matchLabels: {app: ${K8S_MCP_NAME}}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ipBlock: {cidr: $2/32}}]
+      ports: [{protocol: TCP, port: $3}]
+EOF
+}
+
 # k8s_render_mcp <node-selector-json> [<ip>:<port> ...]: the server's Service, its NetworkPolicy
 # (who may connect; egress to the API server at those addresses only), the callback's policy
 # when there is a callback, and its Deployment.

@@ -160,6 +160,8 @@ ERROR_CODE_DESCRIPTIONS: dict[str, str] = {
     "queue_full": "too many prompts already waiting; the session is wedged",
     "out_of_scope": "a scoped server refusing another session",
     "create_not_allowed": "session_create or repo_add on a scoped server",
+    "not_there": ("the session has no container, or is on another machine, and the call needs "
+                  "the container from here: no retry helps"),
     "invalid_argument": "a required argument is missing or invalid",
     "invoke_busy": "session_invoke(_async): a headless run is already going there",
     "session_paused": ("session_invoke(_async): the session's Claude account is at its hard "

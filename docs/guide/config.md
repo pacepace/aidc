@@ -160,7 +160,7 @@ See [Drive sessions from another program](orchestrators.md).
 
 ## The MCP server
 
-Apply changes with `aidc mcp stop` and then `aidc mcp start`. On a cluster, `aidc mcp start` alone is enough.
+Apply changes with `aidc mcp start`: it restarts the server when something changed.
 
 | Setting | Default | |
 |---|---|---|
@@ -169,6 +169,9 @@ Apply changes with `aidc mcp stop` and then `aidc mcp start`. On a cluster, `aid
 | `mcp.session_create` | `false` | let an orchestrator create sessions. On Docker this gives the server your home folder |
 | `mcp.repo_add` | none | GitHub repos an orchestrator may add: `owner/name` or `owner/*`. Cluster only. `[]` takes it back |
 | `mcp.state_l3_url_file` | none | a file with a `postgresql://` address: keep the server's data there, in a database of its own. Otherwise it is a file |
+| `mcp.allowed_sessions` | none | a list of sessions: the server serves only those, and creates none |
+| `mcp.otel_endpoint` | none | where to send traces, `http://<host>:<port>`. Needs an image with the `otel` extra; a cluster lets nothing out to it |
+| `mcp.metrics` | `false` | serve call counts at `/metrics`. Needs an image with the `prometheus` extra |
 
 On a cluster, also these, under `mcp.kubernetes`:
 
@@ -278,6 +281,9 @@ mcp:
   repo_add: []
   faces: local
   state_l3_url_file: ""
+  allowed_sessions: []
+  otel_endpoint: ""
+  metrics: false
   kubernetes:
     expose: none
     callback_address: ""

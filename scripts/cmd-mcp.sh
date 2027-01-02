@@ -6,6 +6,7 @@
 #   aidc mcp stop                    - tear it down
 #   aidc mcp status                  - is it running? bind, port, last-access
 #   aidc mcp logs [--follow]         - container stdout
+#   aidc mcp connect|disconnect      - whether it may use another of your machines
 #   aidc mcp token rotate            - new token, restart, print
 #   aidc mcp token show              - print current token (sparingly)
 
@@ -73,27 +74,59 @@ mcp_validate_bind_address() {
     return 1
 }
 
+# mcp_run_args: RUN_ARGS, all `docker run` is given for the server as the settings are now (after
+# mcp_load_settings), and RUN_SETTINGS, a digest of them and of the image. Changes nothing.
+mcp_run_args() {
+    local line mounts=() create=() face=()
+    # Every host dir this server is given, as -v flags, from the one list that also
+    # becomes AIDC_MCP_MOUNTS — so a mount cannot be granted without being reachable.
+    while IFS= read -r line; do [ -n "$line" ] && mounts+=("$line"); done \
+        <<<"$(AIDC_MCP_STATE_DIR="$AUDIT_DIR" mcp_mount_args)"
+    # mcp.session_create: the env that makes the tool exist (its mount is in the list).
+    while IFS= read -r line; do [ -n "$line" ] && create+=("$line"); done <<<"$(mcp_session_create_args)"
+    # The faces (TRS-19), and the mesh face's settings and identity key when it is on.
+    while IFS= read -r line; do [ -n "$line" ] && face+=(-e "$line"); done <<<"$(mcp_faces_env)"
+    if [ -n "$AIDC_MCP_STATE_L3_URL_FILE" ]; then
+        aidc_bind "$AIDC_MCP_STATE_L3_URL_FILE" "$MCP_STATE_L3_IN_SERVER" ro; face+=("${AIDC_BIND[@]}")
+    fi
+    if mcp_mesh_on; then
+        aidc_bind "$AIDC_MCP_MESH_KEY_FILE" "$MCP_MESH_KEY_IN_SERVER" ro; face+=("${AIDC_BIND[@]}")
+    fi
+    # host.docker.internal: this machine itself, for its sessions with no container (aidc mcp connect).
+    RUN_ARGS=(
+        --name "$CONTAINER"
+        --restart unless-stopped
+        --add-host host.docker.internal:host-gateway
+        -v "/var/run/docker.sock:/var/run/docker.sock:rw"
+        -v "${AIDC_ROOT}:/aidc:ro"
+        -v "${CONFIG_DIR}:/aidc-config:ro"
+        ${mounts[@]+"${mounts[@]}"}
+        -e "AIDC_MCP_PORT=${AIDC_MCP_PORT}"
+        -e "AIDC_HOST_HOME=${HOME}"
+        -e "AIDC_STORAGE_VOLUMES=$(if _aidc_storage_takes_volumes; then echo yes; else echo no; fi)"
+        -e "AIDC_MCP_STATE_HOST=${AUDIT_DIR}"
+        -e "AIDC_MCP_MOUNTS=$(AIDC_MCP_STATE_DIR="$AUDIT_DIR" mcp_mounts_env)"
+        -p "${AIDC_MCP_BIND_ADDRESS}:${AIDC_MCP_PORT}:${AIDC_MCP_PORT}"
+        ${create[@]+"${create[@]}"}
+        ${face[@]+"${face[@]}"}
+    )
+    RUN_SETTINGS=$( { printf '%s\n' "${RUN_ARGS[@]}"; docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null || true; } | (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-64)
+}
+
+mcp_running_settings() { docker inspect -f '{{with index .Config.Labels "aidc.mcp-settings"}}{{.}}{{end}}' "$CONTAINER" 2>/dev/null || true; }
+
+mcp_running_env() { docker inspect "$CONTAINER" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | sed -n "s/^$1=//p"; }
+
 # ---- verbs -------------------------------------------------------------------
 
 mcp_start() {
-    # AIDC_MCP_RECREATE=1 (aidc upgrade mcp): a running one is replaced, once everything a start
-    # checks and builds is there.
-    if [ "${AIDC_MCP_RECREATE:-}" = 1 ]; then :
-    elif docker ps --filter "name=${CONTAINER}$" --format '{{.Names}}' | grep -x "$CONTAINER" >/dev/null; then
-        info "aidc-mcp already running"
-        mcp_status
-        return 0
-    fi
-    if [ "${AIDC_MCP_RECREATE:-}" != 1 ] && docker ps -a --filter "name=${CONTAINER}$" --format '{{.Names}}' | grep -x "$CONTAINER" >/dev/null; then
-        info "removing stopped container"
-        docker rm "$CONTAINER" >/dev/null
-    fi
     # shellcheck source=docker/storage.sh
     . "$AIDC_SCRIPTS/docker/storage.sh"
     aidc_storage_require || exit 1
     mcp_load_settings
     # The faces before anything is made: a mesh face it cannot start is refused here, saying why
     mcp_state_l3_check || die "cannot keep the state on Postgres: mcp.state_l3_url_file (see above)"
+    mcp_plain_settings_check || die "nothing was changed"
     mcp_faces_check || die "cannot serve mcp.faces: ${AIDC_MCP_FACES} (see above)"
     mcp_ensure_token
     aidc_mcp_token_shared_note
@@ -112,24 +145,27 @@ mcp_start() {
 
     mkdir -p "$AUDIT_DIR"
     chmod 0700 "$AUDIT_DIR"   # private: transcripts/audit are not world-readable
-    info "starting $CONTAINER on ${AIDC_MCP_BIND_ADDRESS}:${AIDC_MCP_PORT}"
-    # Every host dir this server is given, as -v flags, from the one list that also
-    # becomes AIDC_MCP_MOUNTS — so a mount cannot be granted without being reachable.
-    MOUNT_ARGS=()
-    while IFS= read -r line; do [ -n "$line" ] && MOUNT_ARGS+=("$line"); done \
-        <<<"$(AIDC_MCP_STATE_DIR="$AUDIT_DIR" mcp_mount_args)"
-    # mcp.session_create: the env that makes the tool exist (its mount is in the list).
-    CREATE_ARGS=()
-    while IFS= read -r line; do [ -n "$line" ] && CREATE_ARGS+=("$line"); done <<<"$(mcp_session_create_args)"
-    # The faces (TRS-19), and the mesh face's settings and identity key when it is on.
-    FACE_ARGS=()
-    while IFS= read -r line; do [ -n "$line" ] && FACE_ARGS+=(-e "$line"); done <<<"$(mcp_faces_env)"
-    if [ -n "$AIDC_MCP_STATE_L3_URL_FILE" ]; then
-        FACE_ARGS+=(-v "${AIDC_MCP_STATE_L3_URL_FILE}:${MCP_STATE_L3_IN_SERVER}:ro")
-        info "state: on Postgres (mcp.state_l3_url_file)"
+    mcp_run_args
+    # A running server is left alone when it runs with exactly this; anything else (a setting, the image)
+    # replaces it. AIDC_MCP_RECREATE=1 (aidc upgrade mcp) replaces it whatever it runs with.
+    local running=""
+    if docker ps --filter "name=${CONTAINER}$" --format '{{.Names}}' | grep -x "$CONTAINER" >/dev/null; then
+        running=yes
+        mcp_limit_kept "$(mcp_running_env AIDC_MCP_ALLOWED_SESSIONS)" || exit 1
+        if [ "${AIDC_MCP_RECREATE:-}" != 1 ]; then
+            if [ "$(mcp_running_settings)" = "$RUN_SETTINGS" ]; then
+                info "aidc-mcp already running"
+                mcp_status
+                return 0
+            fi
+            info "the running server was started with other settings, or from another image: it is replaced"
+        fi
+    elif docker ps -a --filter "name=${CONTAINER}$" --format '{{.Names}}' | grep -x "$CONTAINER" >/dev/null; then
+        info "removing stopped container"
     fi
+    info "starting $CONTAINER on ${AIDC_MCP_BIND_ADDRESS}:${AIDC_MCP_PORT}"
+    [ -z "$AIDC_MCP_STATE_L3_URL_FILE" ] || info "state: on Postgres (mcp.state_l3_url_file)"
     if mcp_mesh_on; then
-        FACE_ARGS+=(-v "${AIDC_MCP_MESH_KEY_FILE}:${MCP_MESH_KEY_IN_SERVER}:ro")
         info "faces: ${AIDC_MCP_FACES} -- on the mesh at ${AIDC_MCP_MESH_NATS_URL} as tool pod ${AIDC_MCP_MESH_POD_ID}"
     else
         info "faces: local"
@@ -139,28 +175,14 @@ mcp_start() {
     else
         info "session_create: not offered (set mcp.session_create: true to enable; it mounts your home)"
     fi
+    [ -z "$AIDC_MCP_ALLOWED_SESSIONS" ] || info "sessions: only ${AIDC_MCP_ALLOWED_SESSIONS} (mcp.allowed_sessions)"
     [ -z "$(aidc_mcp_repo_add_list 2>/dev/null || true)" ] \
         || info "repo_add: not offered on Docker, so mcp.repo_add changes nothing here (add a working copy yourself: aidc repo add <path>)"
-    [ "${AIDC_MCP_RECREATE:-}" != 1 ] || docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
-    docker run -d \
-        --name "$CONTAINER" \
-        --restart unless-stopped \
-        -v "/var/run/docker.sock:/var/run/docker.sock:rw" \
-        -v "${AIDC_ROOT}:/aidc:ro" \
-        -v "${CONFIG_DIR}:/aidc-config:ro" \
-        ${MOUNT_ARGS[@]+"${MOUNT_ARGS[@]}"} \
-        -e "AIDC_MCP_PORT=${AIDC_MCP_PORT}" \
-        -e "AIDC_HOST_HOME=${HOME}" \
-        -e "AIDC_STORAGE_VOLUMES=$(if _aidc_storage_takes_volumes; then echo yes; else echo no; fi)" \
-        -e "AIDC_MCP_STATE_HOST=${AUDIT_DIR}" \
-        -e "AIDC_MCP_MOUNTS=$(AIDC_MCP_STATE_DIR="$AUDIT_DIR" mcp_mounts_env)" \
-        -p "${AIDC_MCP_BIND_ADDRESS}:${AIDC_MCP_PORT}:${AIDC_MCP_PORT}" \
-        ${CREATE_ARGS[@]+"${CREATE_ARGS[@]}"} \
-        ${FACE_ARGS[@]+"${FACE_ARGS[@]}"} \
-        "$IMAGE" >/dev/null
+    docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+    docker run -d --label "aidc.mcp-settings=${RUN_SETTINGS}" "${RUN_ARGS[@]}" "$IMAGE" >/dev/null
     sleep 1
-    # An upgrade took a working server away: it is done only once the new one answers.
-    if [ "${AIDC_MCP_RECREATE:-}" = 1 ]; then
+    # This took a working server away: it is done only once the new one answers.
+    if [ -n "$running" ]; then
         local i=0
         until docker exec "$CONTAINER" sh -c "$MCP_STATUS_SCRIPT" sh "$(mcp_status_jq)" >/dev/null 2>&1; do
             i=$((i + 1))
@@ -203,6 +225,11 @@ mcp_status() {
     else
         printf '  session_create: not offered (mcp.session_create is off for this container)\n'
     fi
+    mcp_run_args
+    [ "$(mcp_running_settings)" = "$RUN_SETTINGS" ] \
+        || printf '  settings:    changed since it started: aidc mcp start puts them in place (it restarts)\n'
+    [ -z "$(mcp_running_env AIDC_MCP_ALLOWED_SESSIONS)" ] || printf '  sessions:    only %s\n' "$(mcp_running_env AIDC_MCP_ALLOWED_SESSIONS)"
+    python3 -B "$AIDC_SCRIPTS/mcp_connect.py" status || true
     # What the server says of itself: its faces, the mesh face's state, failed audit publishes
     # and deliveries (its /status, read in its own container with its own token)
     local said
@@ -267,6 +294,7 @@ case "$VERB" in
     status)  require_docker; mcp_status "$@" ;;
     logs)    require_docker; mcp_logs "$@" ;;
     token)   mcp_token "$@" ;;
+    connect|disconnect) require_docker; exec python3 -B "$AIDC_SCRIPTS/mcp_connect.py" "$VERB" "$@" ;;
     ""|help|-h|--help)
         cat <<'EOF'
 aidc mcp <verb> [args]
@@ -275,10 +303,15 @@ The server of your default connection, or of the one --on names. On a cluster it
 server in your namespace (aidc mcp help --on <cluster>).
 
 Verbs:
-  start              Launch the aidc-mcp server container
+  start              Launch the aidc-mcp server container, or restart it when its settings changed
   stop               Tear it down
   status             Running state, bind address, last event
   logs [--follow]    Container stdout
+  connect <connection> [--ssh HOST]
+                     Let it use another of your machines, or sessions with no container: create,
+                     list, prompt and end them, and nothing else
+  disconnect <connection>
+                     Take that away again
   token rotate       New bearer token + restart, prints the new token
   token show         Print the current token
 EOF

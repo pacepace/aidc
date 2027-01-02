@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from aidc_mcp import audit, backend, headless, repo
+from aidc_mcp import audit, backend, headless, places, repo
 from aidc_mcp import session_facts as sf
 from aidc_mcp import transcript as ts
 from aidc_mcp.service import common as com
@@ -67,6 +67,8 @@ async def end(name: str, stop_work: bool = False, discard_changes: bool = False,
 async def _end(name: str, stop_work: bool, discard_changes: bool,
                announce: Callable[[], Awaitable[None]]) -> dict[str, Any]:
     container = backend.target(name)
+    session, _, place = name.partition("@")
+    by_hand = f"aidc kill {session}" + (f" --on {place}" if place else "")
     row = made.row_of(name)
     state, instance = await tn.session_instance(name)
     if row is not None and row.get("ending") and (
@@ -86,12 +88,13 @@ async def _end(name: str, stop_work: bool, discard_changes: bool,
     if row is None or row["instance"] != instance:
         return com.envelope_err(
             f"The session '{name}' was not made by this server's session_create, so it is not "
-            f"this tool's to end. A person ends it, with: aidc kill {name}",
+            f"this tool's to end. A person ends it, with: {by_hand}",
             code="not_created_here")
 
     # A removal that failed half way left a session nothing can be read from any more: it had
     # passed every check, and only its taint is asked again.
-    half_removed = bool(row.get("ending")) and (await sf.run_backend(
+    there = places.elsewhere(name)
+    half_removed = not there and bool(row.get("ending")) and (await sf.run_backend(
         *backend.exec_args(container, ["true"], user=backend.SESSION_USER))).returncode != 0
     try:
         taint = await sf.read_taint(name)
@@ -100,12 +103,12 @@ async def _end(name: str, stop_work: bool, discard_changes: bool,
             return com.envelope_err(
                 f"whether the session '{name}' is tainted could not be read "
                 f"({str(exc)[:200]}); nothing was removed. If it stays so, a person ends it, "
-                f"with: aidc kill {name}", code="taint_unknown")
+                f"with: {by_hand}", code="taint_unknown")
         taint = None
     if taint is not None:
         return com.envelope_err(
             f"The session '{name}' is tainted ({taint['trigger']}). Only a person ends it, once "
-            f"they have looked at why, with: aidc kill {name}", {"tainted": taint},
+            f"they have looked at why, with: {by_hand}", {"tainted": taint},
             code="tainted")
 
     working = ""
@@ -124,7 +127,9 @@ async def _end(name: str, stop_work: bool, discard_changes: bool,
                 "was removed. stop_work=true drops them and ends it.",
                 {"prompts": [_prompt(q) for q in waiting]}, code="prompts_waiting")
         try:
-            uncommitted, left = await _work_of(name, row["made_at"])
+            # On another machine, or with no container, the folder is the user's own and stays.
+            uncommitted, left = ([], _folder_of(await places.look(name))) if there \
+                else await _work_of(name, row["made_at"])
         except (repo.RepoRefusal, OSError) as exc:
             return com.envelope_err(
                 f"whether the session '{name}' left work behind could not be read ({exc}); "
@@ -139,7 +144,7 @@ async def _end(name: str, stop_work: bool, discard_changes: bool,
         row = {**row, "ending": {**left, "uncommitted": uncommitted, "was_working": working}}
         made.update(name, row)
 
-    result = await asyncio.to_thread(
+    result = await _kill_there(name) if there else await asyncio.to_thread(
         com.run_cli, ["kill", name], KILL_TIMEOUT_S)
     if result["exit"] != 0 and (await tn.session_instance(name))[0] != tn.SESSION_GONE:
         return com.envelope_err(
@@ -150,6 +155,28 @@ async def _end(name: str, stop_work: bool, discard_changes: bool,
     row = await _finish(name, row, announce)
     return com.envelope_ok({"status": "ended", **_left(name, row), "dropped": dropped,
                             "log": (result["stdout"] + result["stderr"]).strip()})
+
+
+async def _kill_there(name: str) -> dict[str, Any]:
+    """`aidc kill` by the aidc of the machine the session is on."""
+    session, where = places.split(name)
+    place = places.place_of(where)
+    try:
+        if place is None:
+            raise places.PlaceError(f"{where} is not turned on for this server")
+        said = await places.ask(place, ["kill", session], limit=KILL_TIMEOUT_S)
+    except places.PlaceError as exc:
+        return {"exit": 1, "stdout": "", "stderr": str(exc)}
+    finally:
+        places.forget(name)
+    return {"exit": 0, "stdout": said, "stderr": ""}
+
+
+def _folder_of(seen: places.Look) -> dict[str, Any]:
+    return {"repo": seen.repo or None, "git_dir": None, "branch": None, "commit": "",
+            "branches": [], "readable": False,
+            "unreadable": "the folder is on another machine, or the user's own, and was not "
+                          "looked into: it is as the session left it"}
 
 
 def _prompt(q: ts.QueuedPrompt) -> dict[str, Any]:
@@ -198,6 +225,8 @@ async def _working(container: str, name: str) -> str:
         return "is working on a turn"
     if state.claude_running and state.turn != tn.TURN_IDLE:
         return f"may be working on a turn: whether it is could not be told ({state.why})"
+    if places.elsewhere(name):
+        return ""   # no headless run is ever started there
     found = await headless.container_runs(container)
     if headless.merge(name, found):
         return "is running a headless prompt"
@@ -219,7 +248,7 @@ async def _work_of(name: str, made_at: str) -> tuple[list[dict[str, Any]], dict[
     if start is None:
         raise repo.RepoRefusal("command_failed", "its dev container did not answer")
     folders, said = await asyncio.to_thread(
-        _transcripts_say, Path(ss.TRANSCRIPTS_BASE) / name, made_at)
+        _transcripts_say, ss.mirror_of(name), made_at)
     left: dict[str, Any] = {"repo": None, "git_dir": None, "branch": None, "commit": "",
                             "branches": [], "readable": False, "unreadable": ""}
     at = await repo.top_of(name, start)

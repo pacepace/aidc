@@ -47,7 +47,7 @@ case "$1" in
         exit 0 ;;
     image) exit 0 ;;
     run) shift; for a in "$@"; do printf '%s\n' "$a"; done > "$D_ARGS"; echo "cid"; exit 0 ;;
-    inspect) exit 0 ;;
+    inspect) case "$*" in *aidc.mcp-settings*) printf '%s\n' "${D_LABEL:-}" ;; *.Config.Env*) printf '%s\n' "${D_ENV:-}" ;; esac; exit 0 ;;
     exec) if [ "${D_STATUS_FAIL:-}" = 1 ]; then shift 2; PATH="$D_FAILING_CURL:$PATH" exec "$@"; fi
         printf '  faces:       mesh\n  mesh:        registered (pod 0000000d-0000-4000-8000-00000000000d)\n  mesh audit:  0 failed publish(es) since the server started\n'
         exit 0 ;;
@@ -176,6 +176,40 @@ assert_has "...and the new one answers: done" "exit=0" "$out"
 out=$(D_RUNNING=1 D_STATUS_FAIL=1 AIDC_MCP_READY_TRIES=3 AIDC_MCP_RECREATE=1 run start)
 assert_has "one that never answers is a failure, saying where to look" "the new aidc-mcp does not answer; see: aidc mcp logs" "$out"
 assert_has "...exit 1" "exit=1" "$out"
+
+echo "=== a running server and the settings as they are now ==="
+write_config "  allowed_sessions: [demo, demo@mac]
+  otel_endpoint: http://collector.test:4317
+  metrics: true"
+out=$(run start)
+args=$(cat "$D_ARGS")
+for want in "AIDC_MCP_ALLOWED_SESSIONS=demo, demo@mac" AIDC_MCP_OTEL_ENDPOINT=http://collector.test:4317 AIDC_MCP_METRICS=true; do
+    assert_has "the server is given ${want%%=*}" "$want" "$args"
+done
+assert_has "...and the limit is said" "sessions: only demo, demo@mac" "$out"
+label=$(sed -n 's/^aidc.mcp-settings=//p' "$D_ARGS")
+held="AIDC_MCP_ALLOWED_SESSIONS=demo,demo@mac"
+out=$(D_RUNNING=1 D_LABEL="$label" D_ENV="$held" run start)
+assert_has "nothing changed: the running one is left alone" "already running" "$out"
+assert_not_has "...not removed" "rm -f" "$(cat "$D_LOG")"
+assert_not_has "...status has nothing to say of it" "changed since it started" "$(D_RUNNING=1 D_LABEL="$label" D_ENV="$held" run status)"
+sed -i.bak 's/metrics: true/metrics: false/' "$CFG"
+assert_has "a setting changed: status says so, and what to type" "settings:    changed since it started: aidc mcp start puts them in place" "$(D_RUNNING=1 D_LABEL="$label" D_ENV="$held" run status)"
+out=$(D_RUNNING=1 D_LABEL="$label" D_ENV="$held" run start)
+assert_has "...and start puts it in place" "it is replaced" "$out"
+assert_has "...with a new container" "rm -f aidc-mcp" "$(cat "$D_LOG")"
+assert_has "...which has it" "AIDC_MCP_METRICS=false" "$(cat "$D_ARGS")"
+write_config ""
+out=$(D_RUNNING=1 D_LABEL="$label" D_ENV="$held" run start)
+assert_has "a start that would lift the limit on sessions is refused" "the running server serves only these sessions: demo,demo@mac" "$out"
+assert_has "...saying how to keep it, or lift it" "aidc mcp stop, then start" "$out"
+assert_not_has "...the running one is left alone" "rm -f" "$(cat "$D_LOG")"
+for bad in "allowed_sessions: a;b|a list of session names" "otel_endpoint: collector:4317|http:// or https://" "metrics: maybe|true or false"; do
+    write_config "  ${bad%%|*}"
+    out=$(run start)
+    assert_has "refused: ${bad%%|*}" "${bad#*|}" "$out"
+    assert_not_has "...no server is started" "run" "$(cut -d' ' -f1 "$D_LOG")"
+done
 
 echo
 echo "passed: ${PASS}  failed: ${FAIL}"

@@ -28,6 +28,10 @@ If your config has a `backend:` line, aidc tells you the one command to run.
   create demo --on desk`: Claude Code as you, in a tmux of its own, to leave and come back to. There is no network filter, git approval or
   record, and aidc says so each time. Claude asks before it acts. It is never the default, and `aidc list` marks it.
 - **`aidc send <name> <prompt>`** gives a prompt to such a session, when Claude is waiting for one.
+- **An orchestrator can use those places too, once you say so.** `aidc mcp connect mac` lets aidc's server create, list, prompt, read and end
+  sessions there, and nothing else, with an ssh key made for that alone. `aidc mcp disconnect mac` takes it away. `session_create` takes
+  `connection`, `session_list` shows every place, and such a session is called `demo@mac`. On Docker and on a cluster.
+- **`mcp.allowed_sessions`, `mcp.otel_endpoint` and `mcp.metrics`** are settings now. Before, only the server's own environment had them.
 - **Everything at once.** `aidc list`, `status`, `audit`, `storage check` and `upgrade --all` cover every connection, all asked at the same
   time. One that is slow or away is named with its reason, and the others are shown. A session is found on any of them by name.
 - **The same connections on all your machines,** when they are paired with `aidc sync`. Names and addresses are shared, logins never.
@@ -35,12 +39,17 @@ If your config has a `backend:` line, aidc tells you the one command to run.
   your machines over ssh for a new login; GitHub; and Claude accounts whose login ended. `--check` only says it. Every message about a
   missing or ended login now ends with it, and in a terminal a command that needs a cluster login offers it and goes on.
 
+### Changed
+- **`aidc mcp start` puts changed settings in place.** It restarts a running Docker server when a setting or the image changed, where before
+  it said "already running" and ignored them. The first start after this update restarts it once. `aidc mcp status` says when a change waits.
+
 ### Removed
 - **`--backend` and the config's `backend:`.** `--backend docker` is `--on local`, `--backend kubernetes` is `--on cluster`, and a
   `backend:` line becomes `aidc connection use local` or `aidc connection use cluster`. Typing or keeping the old one says so. A
   `kubernetes:` block works as it is.
 
 ### Fixed
+- On an encrypted folder, the MCP server's key and database-address files are mounted the safe way, like everything else.
 - Claude Code 2.1.358 words its folder-trust and permission questions in a new way, and aidc knows them again, in every kind of session.
   `session_status` also says `dialog: permission_menu` while Claude asks for a permission.
 

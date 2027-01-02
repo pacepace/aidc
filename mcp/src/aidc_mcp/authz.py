@@ -26,7 +26,7 @@ from typing import Any
 
 from threetears.mcp import Identity, Refusal, ResourceRequest, ToolCall
 
-from aidc_mcp import audit, auth, scope
+from aidc_mcp import audit, auth, places, scope
 from aidc_mcp import session_facts as sf
 from aidc_mcp.service import common as com
 from aidc_mcp.tearstools.base import MESH_PREFIX
@@ -89,6 +89,15 @@ async def refusal_of(tool_name: str, arguments: Mapping[str, Any]) -> dict[str, 
     if why is not None:
         audit.log_event("tool_call", tool=tool_name, session=name, refused="out_of_scope")
         return com.envelope_err(why, code="out_of_scope")
+    if places.elsewhere(name):
+        why = places.refusal(name)
+        if why is not None:
+            audit.log_event("tool_call", tool=tool_name, session=name, refused="no_such_session")
+            return com.envelope_err(why, code="no_such_session")
+        why = places.tool_refusal(tool_name, name)
+        if why is not None:
+            audit.log_event("tool_call", tool=tool_name, session=name, refused="not_there")
+            return com.envelope_err(why, code="not_there")
     if tool_name not in TAINT_GUARDED:
         return None
     try:
@@ -110,7 +119,11 @@ def resource_refusal(uri: str, variables: Mapping[str, Any]) -> str | None:
         return "the aidc config is not available on an MCP server limited to named sessions"
     name = variables.get("name")
     if isinstance(name, str):
-        return scope.refusal(name)
+        why = scope.refusal(name)
+        if why is None and places.elsewhere(name):
+            why = places.refusal(name) or places.tool_refusal("This resource", name) \
+                or "session_status answers for a session on another machine"
+        return why
     return None
 
 

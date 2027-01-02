@@ -290,9 +290,14 @@
     "name": "repo_status"
   },
   {
-    "description": "Create and start an aidc session. ~30s. Streams progress.\n\nSessions persist until killed. Name after the work (\"fix-auth-flow\").\nResume later with session_invoke on the same name.\n\nArgs:\n    name: session name (must match `^[a-z0-9][a-z0-9-]{0,30}$`)\n    profile: python|node|go|rust|multi (default: multi)\n    repo: absolute host path to mount (required on the Docker backend). On the\n        Kubernetes backend, owner/name (or its GitHub URL) of a repo already on the\n        user's disk, to start the session in; empty starts it in the user's home.\n        The session makes its own worktree in the repo.\n    workspace: optional parent dir for sibling-repo access (Docker only)\n    mcp_server: optional. With mcp_path and mcp_bearer: an MCP server on your\n        own API for the session's Claude, as session_mcp_set gives one.\n    mcp_path: that server's path on your API.\n    mcp_bearer: the token the session's Claude sends to it.\n",
+    "description": "Create and start an aidc session. ~30s. Streams progress.\n\nSessions persist until killed. Name after the work (\"fix-auth-flow\").\nResume later with session_invoke on the same name.\n\nArgs:\n    name: session name (must match `^[a-z0-9][a-z0-9-]{0,30}$`)\n    profile: python|node|go|rust|multi (default: multi)\n    repo: absolute host path to mount (required on the Docker backend). On the\n        Kubernetes backend, owner/name (or its GitHub URL) of a repo already on the\n        user's disk, to start the session in; empty starts it in the user's home.\n        The session makes its own worktree in the repo. With a `connection` on\n        another machine or with no container: a folder there, in the user's home.\n    workspace: optional parent dir for sibling-repo access (Docker only)\n    mcp_server: optional. With mcp_path and mcp_bearer: an MCP server on your\n        own API for the session's Claude, as session_mcp_set gives one.\n    mcp_path: that server's path on your API.\n    mcp_bearer: the token the session's Claude sends to it.\n",
     "input_schema": {
       "properties": {
+        "connection": {
+          "default": "",
+          "description": "Where to make it: a name from session_list's `connections`. Left out, where the user's own new sessions go. The session is then called <name>@<connection>.",
+          "type": "string"
+        },
         "git_email": {
           "default": "",
           "description": "The email address that goes with git_name.",
@@ -468,7 +473,7 @@
     "name": "session_invoke_async"
   },
   {
-    "description": "List the running aidc sessions, one record each.\n\n`sessions` holds, per session: name, container status, profile, started,\ntainted ({at, trigger, domain} or null), repo, branch, claude_running, working\n(whether its coding agent is working on a turn right now), dialog (as session_status\ngives it, only while Claude shows one instead of its input box), the conversation its\nwebhook delivers to, and how many sent prompts wait to be pasted. A container\nthat is up is not an agent that is working: read `working`. `raw` is the CLI's\nown table.\n",
+    "description": "List the running aidc sessions, one record each, and the places they can be in.\n\n`sessions` holds, per session: name, container status, profile, started,\ntainted ({at, trigger, domain} or null), repo, branch, claude_running, working\n(whether its coding agent is working on a turn right now), dialog (as session_status\ngives it, only while Claude shows one instead of its input box), the conversation its\nwebhook delivers to, and how many sent prompts wait to be pasted. A container\nthat is up is not an agent that is working: read `working`. `raw` is the CLI's\nown table, of this server's own place.\n\nEach also has `connection` (where it is) and `container`. One on another of the\nuser's machines, or with no container, is named <name>@<connection>: use that name.\nWith `container` false its Claude runs as the user on that machine, with no network\nfilter, git approvals or record; commands and files are not available for it.\n`connections` holds every place the user turned on: name, type (local, cluster,\nremote, tmux), container, answers, and `problem` (why) for one that does not answer\nnow: it may be a laptop that is off.\n",
     "input_schema": {
       "properties": {},
       "required": [],

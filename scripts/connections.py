@@ -711,6 +711,12 @@ def remove(args: list[str]) -> None:
         raise ConnectionProblem(
             f"this machine keeps the key of your storage there: aidc storage keys forget --on {name}, then this again"
         )
+    servers = state / "mcp-servers"
+    if servers.exists():
+        server = (servers.read_text(encoding="utf-8").split() or ["local"])[0]
+        raise ConnectionProblem(
+            f"aidc's server ({server}) uses it: aidc mcp disconnect {name} --on {server}, then this again"
+        )
     if any((state / "tunnels").glob("*/*.pid")):
         raise ConnectionProblem(
             f"ports of sessions there are open on this machine: aidc proxy <session> clear --on {name}, then this again"

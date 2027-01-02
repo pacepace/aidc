@@ -84,6 +84,8 @@ case "$*" in
     *"get pvc transcripts"*) [ "${K_NO_TRANSCRIPTS:-}" = 1 ] || echo "persistentvolumeclaim/transcripts" ;;
     *"get pvc aidc-mcp-state"*) [ "${K_NO_STATE:-}" = 1 ] || echo "persistentvolumeclaim/aidc-mcp-state" ;;
     # the running server's session_create (K_HELD_SC), read when this machine's config names none
+    *"get deployment aidc-mcp"*"AIDC_MCP_ALLOWED_SESSIONS"*)
+        printf '%s' "${K_ALLOWED:-}"; exit 0 ;;
     *"get deployment aidc-mcp"*"AIDC_MCP_SESSION_CREATE"*)
         [ "${K_SC_READ_FAIL:-}" = 1 ] && { echo 'Unable to connect to the server' >&2; exit 1; }
         printf '%s' "${K_HELD_SC:-}" ;;
@@ -952,6 +954,20 @@ assert_has "...saying so, and what stops it" "repo_add: [] in this machine's con
 yq -i '.mcp.repo_add = []' "$CFG"
 out=$(K_RUNNING=1 K_HELD_RA="octo/hello" run start)
 assert_eq "an empty list here: none" "" "$(ra)"
+echo "=== the sessions it may reach, and its measurements ==="
+ev() { pod ".containers[0].env[] | select(.name == \"$1\") | .value" | tr -d '"'; }
+write_config
+out=$(run start)
+assert_eq "none by default: every session, nothing sent" "||" "$(ev AIDC_MCP_ALLOWED_SESSIONS)|$(ev AIDC_MCP_OTEL_ENDPOINT)|$(ev AIDC_MCP_METRICS)"
+yq -i '.mcp.allowed_sessions = ["demo", "demo@mac"] | .mcp.otel_endpoint = "http://collector.test:4317" | .mcp.metrics = true' "$CFG"
+out=$(K_RUNNING=1 run start)
+assert_eq "set: the server gets them" "demo,demo@mac|http://collector.test:4317|true" "$(ev AIDC_MCP_ALLOWED_SESSIONS)|$(ev AIDC_MCP_OTEL_ENDPOINT)|$(ev AIDC_MCP_METRICS)"
+write_config
+out=$(K_RUNNING=1 K_ALLOWED="demo" run start)
+assert_has "a start that would lift the limit on sessions is refused" "the running server serves only these sessions: demo" "$out"
+assert_eq "...before anything is made" "" "$(cat "$K_APPLIED")"
+yq -i '.mcp.metrics = "maybe"' "$CFG"
+assert_has "a value it cannot be" "mcp.metrics is true or false" "$(run start)"
 write_config
 out=$(K_RUNNING=1 K_RA_READ_FAIL=1 run start)
 assert_has "unread: refused, never changed" "cannot tell which repos your MCP server may add" "$out"

@@ -101,7 +101,7 @@ check_staged "...and every file mcp/Dockerfile copies, but no local virtualenv" 
 # images' build contexts (<tag>|${AIDC_ROOT}/x), which only a machine that builds them needs. A
 # file missing here goes in AIDC_MCP_SHARED (common.sh).
 # shellcheck disable=SC2016  # the scripts' own $AIDC_ROOT and $AIDC_SCRIPTS, as written there
-named=$(find "$AIDC_ROOT/scripts" -type f ! -name 'cmd-*.sh' ! -path '*/docker/*' ! -path '*/hooks/*' -exec cat {} + \
+named=$(find "$AIDC_ROOT/scripts" -type f ! -name 'cmd-*.sh' ! -path '*/docker/*' ! -path '*/hooks/*' ! -path '*/__pycache__/*' -exec cat {} + \
     | grep -vE '^[[:space:]]*#' | sed -E 's/\|\$\{AIDC_ROOT\}[^|"]*//g' \
     | grep -oE '(\$\{?AIDC_ROOT(:\?[^}]*)?\}?|\$\{?AIDC_SCRIPTS(:\?[^}]*)?\}?/\.\.)/[A-Za-z0-9_./-]+' \
     | sed -E 's/^\$\{?AIDC_(ROOT|SCRIPTS)(:\?[^}]*)?\}?\/(\.\.\/)?//' | sort -u)

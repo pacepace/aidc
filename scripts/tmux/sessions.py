@@ -1,0 +1,330 @@
+"""Sessions in tmux with no container (docs/guide/connections.md, "With no container").
+
+A session is a tmux server of its own, on a socket of its own, so it never meets the tmux the user runs
+themselves. What the socket says is all there is: no file has to agree with it. Claude is the user's own,
+with their own settings and logins, and asks before it acts.
+
+    sessions.py <command> [args]    the aidc command, or one of aidc's questions (+sessions, +probe, ...)
+
+Everything aidc does by having a container is refused here with a sentence, never skipped in silence.
+Standard library only; Python 3.9.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import os
+import re
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import NoReturn
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "mcp" / "src"))
+
+from claude_terminal import driver  # noqa: E402
+
+HOME = Path(os.environ["HOME"])
+SOCKETS = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local" / "state") / "aidc" / "tmux"
+NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")
+PLACE = os.environ.get("AIDC_CONNECTION", "tmux")
+SWITCH = os.environ.get("AIDC_ACT_AS_SWITCH", "")
+#: The longest path a socket can have (macOS; Linux allows 4 more).
+SOCKET_MAX = 103
+
+#: Of this process's environment, what a session must not get: aidc's own words about this run, the
+#: tmux this was typed in, and a Claude Code this was typed by, which another refuses to start inside.
+NOT_PASSED = re.compile(
+    r"AIDC_.*|TMUX.*|CLAUDECODE|CLAUDE_CODE_(ENTRYPOINT|SESSION_ID|SSE_PORT|CHILD_SESSION)"
+)
+
+#: What a container gives a session, as `create` and `status` say that this one has none of it.
+WITHOUT = """\
+  files      Claude can read and change whatever you can, not only the repo
+  network    no filter: no malware list, no country list, and it is never marked tainted
+  git        no approvals: it can commit and push with your own logins
+  record     none is kept: no web requests, no commands; Claude's own history is in ~/.claude
+  storage    aidc does not encrypt or check anything"""
+
+#: Commands about what only a container has. `aidc <command>`, and why there is none.
+ONLY_IN_A_CONTAINER = {
+    "proxy": "ports are opened into a container; a program here listens on this machine itself",
+    "network": "networks are joined by a container; here Claude is on this machine's own",
+    "egress": "the network filter is a container's. Nothing filters what Claude reaches here",
+    "refresh": "the malware lists are the network filter's, and there is none here",
+    "upgrade": "nothing of aidc's runs in the session. Claude Code updates itself",
+    "restart": "aidc kill it and create it again; /resume in Claude takes up the conversation",
+    "audit": "no record is kept of a session without one",
+    "git": "the git container approves what containers push. Claude pushes with your own logins here",
+    "repo": "the git container's repos are for containers. Here you work in your own folder",
+    "storage": "aidc encrypts and checks disks for containers",
+    "mcp": "the server drives containers. Here it is: aidc send <name> <prompt>",
+    "claude": "accounts are given to containers. Claude uses your own login here",
+    "claude-token": "tokens are given to containers. Claude uses your own login here",
+    "config": "these settings are about containers. Claude uses your own settings here",
+    "images": "images are what containers are made from",
+    "rebuild": "images are what containers are made from",
+    "clean-env": "it is about what a container is given",
+}
+
+
+def say(text: str) -> None:
+    print(f"[aidc] {text}", file=sys.stderr)
+
+
+def fail(text: str, code: int = 1) -> NoReturn:
+    say(f"error: {text}")
+    sys.exit(code)
+
+
+def socket_of(name: str) -> Path:
+    if not NAME.fullmatch(name):
+        fail(
+            f"'{name}' cannot be a session's name: lowercase letters, digits and dashes, at most 31"
+        )
+    path = SOCKETS / f"{name}.sock"
+    if len(os.fsencode(path)) > SOCKET_MAX:
+        fail(f"{path} is too long for a socket: choose a shorter name")
+    return path
+
+
+def program() -> str:
+    found = shutil.which("tmux")
+    if found is None:
+        fail(f"tmux is not installed on {PLACE}, or not on your PATH there")
+    return found
+
+
+def tmux(name: str, *args: str, text: str = "") -> tuple[int, str]:
+    """A tmux command in a session's own server, with none of the user's tmux settings."""
+    done = subprocess.run(
+        [program(), "-u", "-f", "/dev/null", "-S", str(socket_of(name)), *args],
+        input=text,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        env={k: v for k, v in os.environ.items() if not NOT_PASSED.fullmatch(k)},
+        check=False,
+    )
+    return done.returncode, done.stdout
+
+
+def alive(name: str) -> bool:
+    return socket_of(name).exists() and tmux(name, "has-session", "-t", "main")[0] == 0
+
+
+def names() -> list[str]:
+    found = (p.stem for p in SOCKETS.glob("*.sock"))
+    return [n for n in sorted(found) if NAME.fullmatch(n) and alive(n)]
+
+
+def must_be(args: list[str], command: str) -> str:
+    """The one session a command names."""
+    if len(args) != 1 or args[0].startswith("-"):
+        extra = next((a for a in args if a.startswith("-")), "")
+        fail(
+            f"aidc {command} takes one session{f', and no {extra}, on {PLACE}' if extra else ''}", 2
+        )
+    if not alive(args[0]):
+        fail(f"no such session on {PLACE}: {args[0]}")
+    return args[0]
+
+
+def window(name: str) -> driver.Window:
+    return driver.Window(lambda args, text: tmux(name, *args, text=text))
+
+
+def claude() -> str:
+    """The user's own Claude Code: on the PATH, or where its installers put it."""
+    for where in ("claude", str(HOME / ".local/bin/claude"), str(HOME / ".claude/local/claude")):
+        found = shutil.which(where)
+        if found:
+            return found
+    fail(f"Claude Code is not installed on {PLACE}, or not on your PATH there")
+
+
+def create(args: list[str]) -> None:
+    name = repo = ""
+    while args:
+        arg = args.pop(0)
+        key, eq, value = arg.partition("=")
+        if key == "--repo":
+            repo = value if eq else (args.pop(0) if args else "")
+            if not repo:
+                fail("--repo needs a folder", 2)
+        elif arg.startswith("-"):
+            fail(
+                f"{key} is about a container, and {PLACE} has none: aidc create <name> --on {PLACE} [--repo PATH]. Nothing was made",
+                2,
+            )
+        elif name:
+            fail(f"aidc create takes one name (got: {name} {arg})", 2)
+        else:
+            name = arg
+    if not name:
+        fail(f"say its name: aidc create <name> --on {PLACE} [--repo PATH]", 2)
+    socket = socket_of(name)
+    folder = os.path.realpath(os.path.expanduser(repo or "."))
+    if not os.path.isdir(folder):
+        fail(f"there is no folder {folder} on {PLACE}: nothing was made")
+    if alive(name):
+        fail(f"{name} is a session on {PLACE} already: aidc attach {name}")
+    runs = claude()
+    encrypted = subprocess.run(
+        ["bash", str(Path(__file__).with_name("encryption.sh")), folder], check=False
+    )
+    if encrypted.returncode != 0:
+        fail("nothing was made")
+    SOCKETS.mkdir(mode=0o700, parents=True, exist_ok=True)
+    SOCKETS.chmod(0o700)  # who can open the socket can type as the user
+    socket.unlink(missing_ok=True)  # of one that ended without us: a restart of the machine
+    # Claude gets a process group of its own (-m), so tmux can tell it from the shell it leaves behind.
+    # Its permission questions are on whatever the user's settings say.
+    shell = os.environ.get("SHELL") or "/bin/sh"
+    start = '"$1" --permission-mode default; exec "$2" -l'
+    code, _ = tmux(
+        name,
+        *("new-session", "-d", "-s", "main", "-n", "claude", "-c", folder, "-x", "200", "-y", "50"),
+        *("bash", "-mc", start, "aidc-claude", runs, shell),
+        *(";", "set-option", "-g", "history-limit", "50000"),
+        *(";", "set-option", "-g", "default-terminal", "screen-256color"),
+        *(";", "set-option", "-g", "status-right", f"{PLACE}: no container "),
+        *(";", "set-option", "-g", "@repo", folder),
+        *(";", "new-window", "-d", "-t", "main:", "-n", "shell", "-c", folder),
+    )
+    if code != 0 or not alive(name):
+        fail(f"tmux on {PLACE} did not start the session")
+    say(f"{name} has no container. Claude runs as you on {PLACE}, and asks before it acts:")
+    print(WITHOUT, file=sys.stderr)
+    print(f"{name} is running in {folder}. Open it: aidc attach {name}")
+
+
+def rows() -> None:
+    for name in names():
+        _, out = tmux(name, "display-message", "-t", "main", "-p", "#{session_created}")
+        made = out.strip()
+        when = (
+            datetime.fromtimestamp(int(made), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            if made.isdigit()
+            else "-"
+        )
+        print(f"{name}|running|-|{when}|-|no container")
+
+
+STATES = {
+    driver.FREE: "waiting for a prompt",
+    driver.WORKING: "working",
+    driver.ASKING: "asking you something: aidc attach {0}",
+    driver.TYPED: "waiting, with text in its input box that nobody sent: aidc attach {0}",
+    driver.NOT_RUNNING: "not running: aidc attach {0}, and start it there with claude",
+    driver.UNKNOWN: "showing something aidc does not know: aidc attach {0}",
+}
+
+
+def status(args: list[str]) -> None:
+    name = must_be(args, "status")
+    _, folder = tmux(name, "show-options", "-gv", "@repo")
+    _, clients = tmux(name, "list-clients", "-t", "main", "-F", "#{client_readonly}")
+    print(f"Session:    {name}, on {PLACE}, in tmux with no container")
+    print(f"Folder:     {folder.strip()}")
+    print(f"Claude:     {STATES[window(name).state()].format(name + SWITCH)}")
+    print(f"Terminals:  {len(clients.split())} attached")
+    print(f"\nIt has no container, so none of what aidc does by one:\n{WITHOUT}")
+
+
+def logs(args: list[str]) -> None:
+    for arg in args:
+        if arg.startswith("--component"):
+            fail(
+                f"{PLACE} has no container, so a session has no other part than Claude's window", 2
+            )
+        if arg in ("-f", "--follow"):
+            fail(f"to follow it: aidc attach {args[0]} --watch{SWITCH}", 2)
+    name = must_be(args, "logs")
+    _, out = tmux(name, "capture-pane", "-t", "main:claude", "-p", "-J", "-S", "-")
+    print(out.rstrip("\n"))
+
+
+def kill(args: list[str]) -> None:
+    name = must_be(args, "kill")
+    tmux(name, "kill-server")
+    socket_of(name).unlink(missing_ok=True)
+    print(f"{name} has ended. Your folder is as it was left, and no record was kept.")
+
+
+def send(args: list[str]) -> None:
+    if not args:
+        fail("aidc send <name> <prompt>, or - for a prompt on stdin", 2)
+    name, words = must_be(args[:1], "send"), args[1:]
+    prompt = sys.stdin.read() if words == ["-"] else " ".join(words)
+    if not prompt.strip():
+        fail("there is no prompt: aidc send <name> <prompt>, or - for one on stdin", 2)
+    if prompt.lstrip().startswith("!"):
+        fail(
+            "a prompt that starts with ! is a command Claude runs without asking, and here nothing contains it: not sent",
+            2,
+        )
+    # Two at once would each read an empty input box and then type into the same one.
+    with open(SOCKETS / f"{name}.lock", "w", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = window(name).send(prompt)
+    if state == driver.FREE:
+        print(f"sent to {name}")
+        return
+    why = {
+        driver.WORKING: f"Claude is working in {name}: send it again when it is done (aidc status {name}{SWITCH})",
+        driver.NOT_TAKEN: f"it was typed into {name}, and Claude did not take it: see aidc attach {name}{SWITCH}",
+    }.get(state, f"Claude in {name} is {STATES[state].format(name + SWITCH)}")
+    say(f"error: {'' if state == driver.NOT_TAKEN else 'not sent: '}{why}")
+    sys.exit(3)
+
+
+def probe() -> None:
+    program()
+    print("answers: tmux, no container")
+
+
+def main(command: str, args: list[str]) -> None:
+    if command in ONLY_IN_A_CONTAINER:
+        fail(
+            f"aidc {command} does not apply on {PLACE}, which has no container: {ONLY_IN_A_CONTAINER[command]}",
+            2,
+        )
+    if any(a in ("-h", "--help") for a in args) and command != "send":
+        print(
+            f"On {PLACE}: aidc create|attach|status|logs|send|kill <name> (docs/guide/connections.md)"
+        )
+        return
+    if command == "socket":
+        print(socket_of(must_be(args, "attach")))
+    elif command == "+session-where":
+        sys.exit(0 if args and NAME.fullmatch(args[0]) and alive(args[0]) else 1)
+    elif command == "+audit":
+        print("note|no record is kept of its sessions: they have no container")
+    elif command == "+disks":
+        print(
+            "your folders and Claude's files||note are your own there, and not checked: its sessions have no container"
+        )
+    elif command in ("+logins", "+versions"):
+        pass  # Claude is the user's own, with its own login, and nothing of aidc's runs in a session
+    elif command in COMMANDS:
+        COMMANDS[command](args)
+    else:
+        fail(f"aidc {command.lstrip('+')} is not available on {PLACE}, which has no container", 2)
+
+
+COMMANDS = {
+    "create": create,
+    "status": status,
+    "logs": logs,
+    "kill": kill,
+    "send": send,
+    "+sessions": lambda _: rows(),
+    "+probe": lambda _: probe(),
+}
+
+if __name__ == "__main__":
+    main(sys.argv[1], sys.argv[2:])

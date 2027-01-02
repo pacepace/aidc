@@ -24,6 +24,10 @@ If your config has a `backend:` line, aidc tells you the one command to run.
 - **Another machine as a connection.** `aidc connection add mac remote --ssh HOST`, then `--on mac`: any command runs there over ssh, by the
   aidc installed there, on its own Docker. `aidc attach` finds a session there by name. `aidc login mac` sets up ssh, asking for the
   password once, and then does that machine's own logins.
+- **Sessions with no container, if you ask for one.** `aidc connection add desk tmux` (or `--ssh HOST` for another machine), then `aidc
+  create demo --on desk`: Claude Code as you, in a tmux of its own, to leave and come back to. There is no network filter, git approval or
+  record, and aidc says so each time. Claude asks before it acts. It is never the default, and `aidc list` marks it.
+- **`aidc send <name> <prompt>`** gives a prompt to such a session, when Claude is waiting for one.
 - **Everything at once.** `aidc list`, `status`, `audit`, `storage check` and `upgrade --all` cover every connection, all asked at the same
   time. One that is slow or away is named with its reason, and the others are shown. A session is found on any of them by name.
 - **The same connections on all your machines,** when they are paired with `aidc sync`. Names and addresses are shared, logins never.

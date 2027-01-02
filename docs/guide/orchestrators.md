@@ -50,6 +50,8 @@ It then answers while your machines are off. See [The server on a cluster](#the-
 
 ## Send work and get the reply
 
+These reach sessions in containers. One with [no container](connections.md#prompts-from-a-program) takes prompts from `aidc send`.
+
 **Use `session_send` for any task, and for anything long:** edits, builds, tests, several steps. The others are for one short question.
 
 | Tool | Who answers | How the answer comes |

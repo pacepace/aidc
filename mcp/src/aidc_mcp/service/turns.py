@@ -19,11 +19,11 @@ from typing import Any, Final, Literal, overload
 
 from aidc_mcp import audit, backend
 from aidc_mcp import hook_events as he
-from aidc_mcp import screen as scr
 from aidc_mcp import store as state_store
 from aidc_mcp import transcript as ts
 from aidc_mcp.service import state as ss
 from aidc_mcp.service import tmux as tmx
+from claude_terminal import screen as scr
 
 # The transcript is copied to the MCP about every 2 s. A turn it shows still being written
 # (a reply a Stop hook pushed back on, or one a hook event has not caught up with) counts as

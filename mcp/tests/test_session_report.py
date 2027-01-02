@@ -15,12 +15,12 @@ import pytest
 from aidc_mcp import repo, scope
 from aidc_mcp import session_facts as sf
 from aidc_mcp import transcript as ts
-from aidc_mcp.screen import NOT_AT_PROMPT, ScreenState
 from aidc_mcp.service import common as com
 from aidc_mcp.service import sending as snd
 from aidc_mcp.service import state as ss
 from aidc_mcp.service import tmux as tmx
 from aidc_mcp.service import turns as tn
+from claude_terminal.screen import NOT_AT_PROMPT, ScreenState
 from tests import toolcall
 
 OLD = time.time() - 3600

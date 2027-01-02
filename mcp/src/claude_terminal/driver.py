@@ -1,0 +1,87 @@
+"""Typing a prompt into a Claude Code that runs in a tmux window, only when it is there to take it.
+
+`Window(run)` is told how to run a tmux command where that tmux is: `run(["capture-pane", ...], "")`
+gives its exit code and output, over whatever lies between (nothing, a container, ssh).
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+
+from claude_terminal import screen
+
+#: Runs `tmux <args>` with that text on its stdin ("" for none): (exit code, stdout).
+Run = Callable[[list[str], str], tuple[int, str]]
+
+#: What a pane runs when Claude has ended and left a shell, where a prompt would be a command.
+SHELLS = frozenset({"bash", "sh", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "login", ""})
+
+#: Why a prompt does not go in, or FREE.
+FREE = "free"
+NOT_RUNNING = "not_running"
+WORKING = "working"
+ASKING = "asking"
+TYPED = "typed"
+UNKNOWN = "unknown"
+NOT_TAKEN = "not_taken"
+
+#: How often, and how far apart, the screen is read after a key, for Claude to have drawn it.
+_POLLS, _POLL_S = 20, 0.25
+
+
+class Window:
+    """One tmux window that Claude Code runs in."""
+
+    def __init__(self, run: Run, target: str = "main:claude") -> None:
+        self._run = run
+        self._target = target
+
+    def screen(self) -> screen.ScreenState:
+        _, out = self._run(["capture-pane", "-t", self._target, "-p", "-e", "-J"], "")
+        return screen.classify(out)
+
+    def state(self) -> str:
+        """FREE, or what Claude is doing that a prompt must not go into."""
+        code, out = self._run(
+            ["display-message", "-t", self._target, "-p", "#{pane_current_command}"], ""
+        )
+        if code != 0 or out.strip().lstrip("-").lower() in SHELLS:
+            return NOT_RUNNING
+        seen = self.screen()
+        if seen.input_box == screen.NOT_AT_PROMPT:
+            return ASKING
+        if seen.working:
+            return WORKING
+        if seen.input_box == screen.HAS_TEXT:
+            return TYPED
+        if seen.input_box == screen.EMPTY and not seen.list_focused:
+            return FREE
+        return UNKNOWN
+
+    def send(self, prompt: str) -> str:
+        """Types the prompt and submits it. FREE when Claude took it, else why it did not go in
+        (NOT_TAKEN: it is in the input box, and Claude did not take it)."""
+        # One line: a newline is Enter there, and would submit what came before it. No control
+        # character reaches the terminal, where it would be a key.
+        text = "".join(c if c.isprintable() else " " for c in prompt).strip()
+        state = self.state()
+        if state != FREE or not text:
+            return state
+        code, _ = self._run(["load-buffer", "-b", "prompt", "-"], text)
+        if code == 0:
+            code, _ = self._run(["paste-buffer", "-d", "-b", "prompt", "-t", self._target], "")
+        if code != 0:
+            return UNKNOWN
+        if not self._until(lambda now: now.input_box == screen.HAS_TEXT):
+            return NOT_TAKEN
+        self._run(["send-keys", "-t", self._target, "Enter"], "")
+        taken = self._until(lambda now: now.working or now.input_box != screen.HAS_TEXT)
+        return FREE if taken else NOT_TAKEN
+
+    def _until(self, seen: Callable[[screen.ScreenState], bool]) -> bool:
+        for _ in range(_POLLS):
+            if seen(self.screen()):
+                return True
+            time.sleep(_POLL_S)
+        return False

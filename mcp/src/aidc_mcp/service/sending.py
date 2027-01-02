@@ -17,7 +17,6 @@ from typing import Any
 
 from aidc_mcp import audit, backend, headless, scope
 from aidc_mcp import hook_events as he
-from aidc_mcp import screen as scr
 from aidc_mcp import session_facts as sf
 from aidc_mcp import store as state_store
 from aidc_mcp import transcript as ts
@@ -30,6 +29,7 @@ from aidc_mcp.service import gitapprove, made
 from aidc_mcp.service import state as ss
 from aidc_mcp.service import tmux as tmx
 from aidc_mcp.service import turns as tn
+from claude_terminal import screen as scr
 
 # session_send's `deliver`: what to do with a prompt sent while the agent is mid-turn.
 DELIVER_QUEUE = "queue"

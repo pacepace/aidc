@@ -92,7 +92,7 @@ fi
 # Another of the user's machines asks over ssh (scripts/remote.py): `aidc --here` says what this is,
 # and `aidc --here local=mac <command>` is about that one place of this machine, called that there.
 ON=""
-case "${AIDC_HERE:-}" in "") ;; *) printf '%s' "$AIDC_HERE" | grep -E '^local=[a-z0-9-]{1,32}$' >/dev/null || unset AIDC_HERE ;; esac
+case "${AIDC_HERE:-}" in "") ;; *) printf '%s' "$AIDC_HERE" | grep -E '^(local|tmux)=[a-z0-9-]{1,32}$' >/dev/null || unset AIDC_HERE ;; esac
 if [ "$1" = --here ]; then
     shift
     if [ $# = 0 ]; then
@@ -101,7 +101,7 @@ if [ "$1" = --here ]; then
         id=$(aidc_machine_id) || exit 1
         printf 'aidc %s machine %s\n' "$AIDC_VERSION_TAG" "$id"; exit 0
     fi
-    printf '%s' "$1" | grep -E '^local=[a-z0-9-]{1,32}$' >/dev/null && [ $# -gt 1 ] || { err "aidc --here is for another of your machines to run"; exit 2; }
+    printf '%s' "$1" | grep -E '^(local|tmux)=[a-z0-9-]{1,32}$' >/dev/null && [ $# -gt 1 ] || { err "aidc --here is for another of your machines to run"; exit 2; }
     AIDC_HERE="$1"; export AIDC_HERE; ON="${1#*=}"
     shift
 fi
@@ -174,7 +174,7 @@ storage_gate() {
             case "$1 ${2:-} ${3:-}" in "claude account list"|"claude account "|"claude broker "|"claude broker status"|"claude broker stop") return 0 ;; esac ;;
         *) [ -f "$AIDC_SCRIPTS/cmd-$1.sh" ] || return 0 ;;   # no such command: said below
     esac
-    case "$backend" in kubernetes|ssh) return 0 ;; esac   # another machine has its own gate
+    case "$backend" in kubernetes|ssh|tmux) return 0 ;; esac   # another machine has its own gate; with no container aidc writes nothing
     (
         # shellcheck source=lib/config.sh
         . "$AIDC_SCRIPTS/lib/config.sh"
@@ -251,6 +251,7 @@ if [ -z "$CONN" ]; then
         config) where=every; case "${1:-}" in ""|global|edit|-*) ;; *) where=session ;; esac ;;
         list|audit) where=every ;;
         connection|login|update|claude-token) where=none ;;
+        send) where=none; case "${1:-}" in ""|-*) ;; *) where=session ;; esac ;;
         *)
             where=none
             if names_session "$SUBCOMMAND"; then
@@ -301,7 +302,7 @@ if [ -n "$PART" ]; then exec bash "$AIDC_SCRIPTS/part-upgrade.sh" "$@"; fi
 # slowing it: on Docker one du of the audit dir; on Kubernetes only during a cluster command,
 # from a total cached for about a day (lib/audit.sh). `aidc audit` shows the sizes itself.
 KEPT_RUN=0; for a in "$@"; do [ "$SUBCOMMAND $a" != "storage --kept" ] || KEPT_RUN=1; done   # cron's, each minute
-case "$SUBCOMMAND/$BACKEND" in audit/*|+*|*/ssh) KEPT_RUN=1 ;; esac
+case "$SUBCOMMAND/$BACKEND" in audit/*|+*|*/ssh|*/tmux) KEPT_RUN=1 ;; esac
 if [ "$KEPT_RUN" = 0 ]; then
     # shellcheck source=lib/audit.sh
     . "$AIDC_SCRIPTS/lib/audit.sh"
@@ -310,11 +311,12 @@ if [ "$KEPT_RUN" = 0 ]; then
 fi
 
 # Every session on every connection, in one table.
-case "$CONN/$SUBCOMMAND" in /list|/status) exec bash "$AIDC_SCRIPTS/list-all.sh" "$SUBCOMMAND" ;; esac
+# One with no container has no list of its own: it is this table too.
+case "$CONN/$SUBCOMMAND/$BACKEND/$#" in /list/*|/status/*|*/list/tmux/0|*/status/tmux/0) exec bash "$AIDC_SCRIPTS/list-all.sh" "$SUBCOMMAND" ;; esac
 # A verb aidc does not have is unknown wherever (and never runs one of k8s/'s helpers).
 SUBCOMMAND_SCRIPT="$AIDC_SCRIPTS/cmd-${SUBCOMMAND}.sh"
 # One of aidc's own questions (aidc_on), from another machine.
-case "$SUBCOMMAND" in +[a-z]*) [ -z "$CONN" ] || SUBCOMMAND_SCRIPT="$AIDC_SCRIPTS/docker/${SUBCOMMAND#+}.sh" ;; esac
+case "$SUBCOMMAND/$BACKEND" in +[a-z]*/tmux) SUBCOMMAND_SCRIPT="$AIDC_SCRIPTS/tmux/sessions.py" ;; +[a-z]*) [ -z "$CONN" ] || SUBCOMMAND_SCRIPT="$AIDC_SCRIPTS/docker/${SUBCOMMAND#+}.sh" ;; esac
 if [ ! -f "$SUBCOMMAND_SCRIPT" ]; then
     err "Unknown subcommand: $SUBCOMMAND"
     bash "$AIDC_SCRIPTS/cmd-help.sh" >&2

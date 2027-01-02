@@ -156,7 +156,7 @@ def other_machines() -> list[tuple[str, str]]:
     found = [
         (c.name, c.shared["ssh"])
         for c in places.everything(config)
-        if c.type == "remote" and c.reached == "ssh"
+        if c.type in ("remote", "tmux") and c.reached == "ssh"
     ]
     known = {address.rpartition("@")[2].lower() for _, address in found}
     sync = config.get("sync")

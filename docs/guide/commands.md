@@ -22,6 +22,7 @@ which. New sessions and everything else go to your [default connection](connecti
 | `aidc status <name>` | one session: its parts, taint, malware lists, ports, networks and where its record is |
 | `aidc attach <name> [--share\|--watch\|--take-over]` | open it in your terminal. If someone is already there, choose one of the three |
 | `aidc logs <name> [--component <part>] [--follow]` | the log of a part: `dev` (the default), `squid`, `refresher`, `policy` or `audit` |
+| `aidc send <name> <prompt>` | give Claude a prompt, in a session with [no container](connections.md#prompts-from-a-program) |
 | `aidc restart <name>` | restart it on the image it has. Ports added with `aidc proxy` are dropped on Docker |
 | `aidc kill <name>` | remove it. Its record and your repo stay |
 | `aidc clean-env <name>` | remove what a session that is gone left behind. `--yes` does not ask |
@@ -38,6 +39,7 @@ More: [Work in a session](sessions.md).
 | `aidc connection list` | your connections: name, type, which is the default, and whether each answers |
 | `aidc connection add <name> cluster --kubeconfig <file>` | add a Kubernetes cluster ([switches](connections.md#add-a-cluster)) |
 | `aidc connection add <name> remote --ssh <host>` | add another machine, for its own Docker ([how](connections.md#add-another-machine)) |
+| `aidc connection add <name> tmux [--ssh <host>]` | add this machine or another for sessions with **no container** ([what that means](connections.md#with-no-container)) |
 | `aidc connection use <name>` | make it the default. With no name: say which it is |
 | `aidc connection remove <name>` | forget it. Its sessions are left alone |
 | `aidc login [<name>] [--check]` | log in wherever a login is missing or ended: clusters, other machines, GitHub, Claude accounts |

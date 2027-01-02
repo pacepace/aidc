@@ -4,15 +4,17 @@
 #   local     Docker on this machine. Always there, never added.
 #   cluster   the cluster of the config's `kubernetes:` block, when it has one.
 #   <name>    one made with `aidc connection add`: a file for each in ~/.config/aidc/synced/, read
-#             by scripts/connections.py (only when there is one): another cluster, or another machine.
+#             by scripts/connections.py (only when there is one): another cluster, another machine, or
+#             tmux with no container, here or there.
 #
-# Each is reached in one of these ways: local (Docker here), cluster, or ssh (another machine, whose own
-# aidc runs the command: scripts/remote.py). Another machine's entry read on that machine is local.
+# Each is reached in one of these ways: local (Docker here), cluster, tmux (here: scripts/tmux/), or ssh
+# (another machine, whose own aidc runs the command: scripts/remote.py). Another machine's entry read on
+# that machine is local, or tmux.
 #
 # aidc_on is the one place that knows what a connection's type means: everything else names a
 # connection and a command. What it sets for the command it runs:
 #   AIDC_CONNECTION         the connection's name
-#   AIDC_BACKEND_FLAG       how the scripts call its type: docker or kubernetes (ssh: no script of ours)
+#   AIDC_BACKEND_FLAG       how the scripts call its type: docker, kubernetes or tmux (ssh: no script of ours)
 #   AIDC_CONNECTION_CONFIG  for an added cluster: the user's config with that cluster's settings as
 #                           its `kubernetes:` block, which is what the cluster's scripts read
 #   AIDC_CONNECTION_DIR     for an added cluster: the folder of what this machine keeps for it
@@ -48,7 +50,7 @@ _aidc_conn_block() {
     [ -n "$cfg" ] && grep '^kubernetes:' "$cfg" >/dev/null 2>&1
 }
 
-# aidc_connections: every connection, one "<name> <how it is reached>" a line, those built in first.
+# aidc_connections: every connection, one "<name> <how it is reached> [<type>]" a line, those built in first.
 aidc_connections() {
     [ -z "${AIDC_HERE:-}" ] || { echo "${AIDC_HERE#*=} ${AIDC_HERE%%=*}"; return 0; }
     echo "local local"
@@ -83,6 +85,13 @@ aidc_default_connection() {
             _aidc_conn_say "\`backend: ${old}\` in ${cfg} is not read any more. Run: aidc connection use ${name}   (it writes \`connection: ${name}\` in its place)"
             return 1
         fi
+        case "$name" in
+            ""|local|cluster) ;;
+            *) if [ "$(aidc_connections | awk -v n="$name" '$1 == n { print $3; exit }')" = tmux ]; then
+                   _aidc_conn_say "${name} has no container, so it is never the default: say --on ${name} each time, and run aidc connection use local"
+                   return 1
+               fi ;;
+        esac
     fi
     printf '%s' "${name:-local}"
 }
@@ -129,6 +138,10 @@ aidc_connection_env() {
             [ -z "${AIDC_USER_ASKED:-}" ] \
                 || { _aidc_conn_say "--user names an aidc user of a cluster; Docker on this machine has no users: drop one of --user and --on ${conn}"; return 1; }
             AIDC_BACKEND_FLAG=docker ;;
+        tmux)
+            [ -z "${AIDC_USER_ASKED:-}" ] \
+                || { _aidc_conn_say "--user names an aidc user of a cluster; ${conn} has no users: drop one of --user and --on ${conn}"; return 1; }
+            AIDC_BACKEND_FLAG=tmux ;;
         ssh)
             [ -z "${AIDC_USER_ASKED:-}" ] \
                 || { _aidc_conn_say "--user names an aidc user of a cluster; ${conn} is a machine and has none: drop one of --user and --on ${conn}"; return 1; }
@@ -162,6 +175,7 @@ aidc_connection_env() {
 # own; aidc_on_exec does in place of this one. A command that serves both types is cmd-<command>.sh; one about sessions is that on Docker and
 # k8s/session-<command>.sh on a cluster. `+<script>` is a question asked of every type alike:
 # docker/<script>.sh or k8s/<script>.sh. Another machine gets the command as it is, for its own aidc.
+# With no container all of them are scripts/tmux/sessions.py's.
 aidc_on() { ( aidc_on_exec "$@" ); }
 aidc_on_exec() {
     local conn="$1" cmd="$2" dir="${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}" script
@@ -170,9 +184,15 @@ aidc_on_exec() {
     if [ "$AIDC_BACKEND_FLAG" = ssh ]; then _aidc_conn_py over "$conn" "$cmd" "$@"; exit; fi
     script="${dir}/cmd-${cmd}.sh"
     case "${AIDC_BACKEND_FLAG}/${cmd}" in
+        tmux/attach) exec bash "${dir}/tmux/attach.sh" "$@" ;;
+        tmux/update|tmux/login|tmux/connection) ;;   # about that machine, not its sessions
+        tmux/*)
+            case "$cmd" in +*) ;; *) [ -f "$script" ] || exit 127 ;; esac
+            command -v python3 >/dev/null 2>&1 || { _aidc_conn_say "python3 is needed for sessions with no container, and is not on your PATH"; exit 1; }
+            exec python3 -B "${dir}/tmux/sessions.py" "$cmd" "$@" ;;
         docker/+*) script="${dir}/docker/${cmd#+}.sh" ;;
         kubernetes/+*) script="${dir}/k8s/${cmd#+}.sh" ;;
-        kubernetes/git|kubernetes/repo|kubernetes/audit|kubernetes/mcp|kubernetes/claude|kubernetes/sync|kubernetes/images|kubernetes/config|kubernetes/claude-token|kubernetes/rebuild|kubernetes/update|kubernetes/storage|kubernetes/user|kubernetes/k8s|kubernetes/connection|kubernetes/login) ;;
+        kubernetes/git|kubernetes/repo|kubernetes/audit|kubernetes/mcp|kubernetes/claude|kubernetes/sync|kubernetes/images|kubernetes/config|kubernetes/claude-token|kubernetes/rebuild|kubernetes/update|kubernetes/storage|kubernetes/user|kubernetes/k8s|kubernetes/connection|kubernetes/login|kubernetes/send) ;;
         docker/user) _aidc_conn_say "aidc user manages users of a cluster; Docker has no users: drop --on ${conn}"; exit 2 ;;
         docker/k8s) _aidc_conn_say "aidc k8s sets up and checks a cluster; it has nothing to do on Docker: drop --on ${conn}"; exit 2 ;;
         kubernetes/*)

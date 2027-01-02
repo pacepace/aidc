@@ -12,7 +12,8 @@ trap '' PIPE
 . "$AIDC_SCRIPTS/lib/connections.sh"
 
 rc=0 away="" shown=""
-places=$(aidc_places) || exit 1
+places="${AIDC_CONNECTION:-}"
+[ -n "$places" ] || places=$(aidc_places) || exit 1
 rows=$(aidc_ask_places 30 +sessions) || rc=1
 while IFS=$'\t' read -r place row; do
     case "$row" in "") ;; "!"*) away="${away:+${away}, }${place}" ;; *) shown=1 ;; esac
@@ -22,8 +23,8 @@ if [ -n "$shown" ]; then
     table SESSION STATUS PROFILE STARTED TAINTED WHERE
     while IFS=$'\t' read -r place row; do
         case "$row" in ""|"!"*) continue ;; esac
-        IFS='|' read -r name status profile started tainted <<<"$row"
-        table "$name" "$status" "$profile" "$started" "$tainted" "$(aidc_place_label "$place")"
+        IFS='|' read -r name status profile started tainted bare <<<"$row"
+        table "$name" "$status" "$profile" "$started" "$tainted" "$(aidc_place_label "$place")${bare:+ (${bare})}"
     done <<<"$rows"
 elif [ -z "$away" ]; then
     printf 'No aidc sessions, on any of: %s\n' "$(printf '%s\n' "$places" | awk '{ printf "%s%s", s, $0; s = ", " }')"

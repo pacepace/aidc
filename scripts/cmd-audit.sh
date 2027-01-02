@@ -67,10 +67,11 @@ fi
 
 # Every row, its first field the connection it is on. One that cannot be read is said, and for trim
 # stops everything: a trail on it could be one a name or an age meant.
-FAILED="" ROWS=""
+FAILED="" ROWS="" NOTES=""
 while IFS=$'\t' read -r place row; do
     case "$row" in
         "") ;;
+        "note|"*) NOTES="${NOTES}${place}: ${row#*|}"$'\n' ;;
         "!"*) FAILED="${FAILED:+${FAILED}, }${place}" ;;
         *) ROWS="${ROWS}${place}"$'\t'"${row#*$'\t'}"$'\n' ;;
     esac
@@ -110,6 +111,7 @@ if [ "$SUB" = list ]; then
                 "$([ "$u" -gt 0 ] && printf ' (%s of unknown size: running, or killed before its size was recorded)' "$u")"
         done
     fi
+    printf '%s' "$NOTES"
     if [ -n "$FAILED" ]; then
         err "the trails of ${FAILED} could not be read (above)"
         exit 1

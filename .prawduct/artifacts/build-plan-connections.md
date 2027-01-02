@@ -194,6 +194,17 @@ Liftable means: a folder of its own, no import from the rest of aidc, no aidc na
 - **A Docker that is not running is said and is no failure:** many machines have it and work on a cluster.
 - **`upgrade --all` tells each place to move each thing** (`+versions roll`), parts first everywhere, so the order and the one question stay
   the same as with one place.
+- **A `tmux` connection is an entry like a machine's,** with the address left out for the machine it was made on. Another machine sees it,
+  and says to add an address. Over ssh it is the aidc there that runs it (`aidc --here tmux=desk ...`), so aidc must be installed there.
+- **A tmux server for each session,** on `~/.local/state/aidc/tmux/<name>.sock`, with one tmux session `main` in it and Claude in the window
+  `claude`: the same layout as in a container, so attaching is the same program. What the sockets answer is the list; no file is kept.
+- **The user's `.tmux.conf` is not read:** plugins that save or restore sessions would touch both. The keys are then those of any session.
+- **`--permission-mode default` is passed** each time, so a user's own `bypassPermissions` does not hold there. Their settings file is not touched.
+- **Refused by default:** a command aidc does not know how to do with no container is refused, so a new one is refused until somebody decides.
+- **`aidc send` does not wait or queue.** It says why not, with exit code 3. The server's queue is the place for that, if chunk 6 brings it here.
+- **A prompt that starts with `!` is refused:** Claude Code runs it as a command with no question, and there is nothing around it here.
+- **What was made to lift:** `mcp/src/claude_terminal/` (reading Claude's screen, and typing a prompt), told how to run tmux "there". The
+  server's own sending keeps its queue and its async calls, and shares the reading of the screen.
 
 ## To settle
 

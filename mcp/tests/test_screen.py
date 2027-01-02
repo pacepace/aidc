@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from aidc_mcp.screen import (
+from claude_terminal.screen import (
     ADD_DIR_PROMPT,
     EMPTY,
     FIRST_LAUNCH_DIALOGS,

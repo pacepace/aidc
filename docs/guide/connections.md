@@ -63,6 +63,54 @@ aidc attach demo
   seconds if the machine is off. If ssh cannot connect, the exit code is 255. Otherwise it is the command's own.
 - `aidc update --on mac` updates the aidc there. One too old to be used from here says so.
 
+## With no container
+
+**Claude runs as you, and nothing aidc does to contain it applies.** Use it for a repo and a task you would give Claude Code in your own
+terminal. What you get is the session: it goes on when you leave, you open it from anywhere, and a program can give it prompts.
+
+```bash
+aidc connection add desk tmux                            # this machine
+aidc connection add lap tmux --ssh you@lap.example       # another one
+
+aidc create demo --on desk      # in the folder you are in, or --repo PATH
+aidc attach demo                # --share, --watch and --take-over as anywhere
+aidc send demo "run the tests and fix what fails"
+aidc logs demo                  # what is in Claude's window
+aidc kill demo
+```
+
+You need tmux and Claude Code on that machine, and for another one aidc and ssh too.
+
+| | In a container | With none |
+|---|---|---|
+| Files | the repo you gave it | everything you can read and change |
+| Network | a filter, and a mark when it reaches a malware site | no filter, never marked |
+| Pushes | by the git container, by your rules | with your own logins |
+| Record | web requests, commands, the conversation | none. Claude's own history is in `~/.claude` |
+| Claude asks before it acts | no | yes |
+| Claude's login and settings | the session's own copies | yours, used as they are and never changed |
+| Encrypted storage | checked, and made if you ask | not checked. A repo with `require_encryption` is refused if your disk is not shown to be encrypted |
+
+- **It is never the default.** Say `--on desk` to make one. Once made, its name is enough.
+- **`aidc list` marks it** `(no container)`, and `aidc create` and `aidc status <name>` say what it does without.
+- **A command about something only a container has is refused:** `proxy`, `network`, `egress`, `git`, `audit` and so on, and every switch of
+  `aidc create` but `--repo`.
+- **Claude's permission questions are on,** even if your own settings turn them off. What your settings allow by name stays allowed.
+- **Your own tmux is left alone.** Each session has a tmux of its own, without your `~/.tmux.conf`. Window 0 is Claude, window 1 a shell.
+- **A restart of the machine ends it.** Create it again, and type `/resume` in Claude to go on with the conversation.
+
+### Prompts from a program
+
+`aidc send <name> <prompt>`, or `aidc send <name> -` to read it from stdin, types a prompt into Claude and submits it.
+
+- It goes in only when Claude is waiting for one. If Claude is working, is asking you something, or somebody has typed and not sent, nothing
+  is typed, aidc says why, and the exit code is 3. Try again later.
+- `aidc status <name>` says whether Claude is working. `aidc logs <name>` shows the answer.
+- A prompt is one line to Claude: new lines become spaces. One that starts with `!` is refused, because Claude would run it without asking.
+- Only a person can answer Claude's questions, with `aidc attach`.
+
+[aidc's server](orchestrators.md) does not reach these sessions.
+
 ## The same list on all your machines
 
 If your machines are [paired with `aidc sync`](kubernetes.md#keep-one-claude-history-on-every-machine), a connection you add on one is on all of them.

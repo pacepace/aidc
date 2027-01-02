@@ -3,7 +3,7 @@
 
 `aidc connection add|list|use|remove` (cmd-connection.sh), and what scripts/lib/connections.sh asks:
 
-    names          each connection that was added, "<name> <how it is reached>" a line
+    names          each connection that was added, "<name> <how it is reached> <type>" a line
     config <name>  writes the config an added cluster's scripts read, and prints its path
     over <name> <command> [args]   runs an aidc command on another machine (remote.py)
 
@@ -77,6 +77,10 @@ aidc create demo --on <name>.
   add <name> remote --ssh HOST
                        Docker on another of your machines, by the aidc installed there. HOST is what
                        you give ssh: a name, an address, or user@host
+  add <name> tmux [--ssh HOST]
+                       sessions with no container: Claude as you, in tmux, on this machine or on
+                       that one. NO network filter, git approvals or record. Never the default:
+                       say --on <name> each time
   use <name>           new sessions, and commands that name none, go there from now on
   remove <name>        forget it. Its sessions are left alone
 
@@ -112,21 +116,26 @@ class Connection:
     @property
     def is_here(self) -> bool:
         """Whether it is this machine itself, whatever its type."""
-        return self.type == "local" or (
-            bool(self.shared.get("machine")) and self.shared["machine"] == machine_id()
+        return (
+            self.type == "local"
+            or (self.type == "tmux" and self.built_in)
+            or (bool(self.shared.get("machine")) and self.shared["machine"] == machine_id())
         )
 
     @property
     def reached(self) -> str:
-        """How a command gets there, as lib/connections.sh knows it: local, cluster or ssh. For one that
+        """How a command gets there, as lib/connections.sh knows it: local, tmux, cluster or ssh. For one that
         cannot be used, its type, which that refuses with the reason."""
         if self.problem or self.type == "cluster":
             return self.type
-        return "local" if self.is_here else "ssh"
+        if not self.is_here:
+            return "ssh"
+        return "tmux" if self.type == "tmux" else "local"
 
     def over_ssh(self) -> remote.Machine:
         """The other machine it is on, at the address this one reaches it by."""
-        return remote.Machine(self.name, self.shared["ssh"])
+        kind = "tmux" if self.type == "tmux" else "local"
+        return remote.Machine(self.name, self.shared["ssh"], kind)
 
 
 def machine_id() -> str:
@@ -158,7 +167,7 @@ def read_added(name: str) -> Connection:
         conn.problem = f"{path} is not a connection named {name}"
         return conn
     conn.type = kind
-    if kind == "remote":
+    if kind in ("remote", "tmux"):
         return read_machine(conn, said)
     if kind != "cluster":
         conn.problem = f"this aidc does not know connections of type {kind}: aidc update"
@@ -191,6 +200,14 @@ def read_machine(conn: Connection, said: dict[str, Any]) -> Connection:
     address, machine = own.get("ssh", said.get("ssh")), said.get("machine")
     if not isinstance(machine, str) or not MACHINE.fullmatch(machine):
         conn.problem = f"{path} does not say which machine it is"
+    elif conn.type == "tmux" and address is None:
+        conn.shared = {"machine": machine}
+        if machine != machine_id():
+            conn.problem = (
+                "it is on another machine, and this one has no address for it: "
+                f"aidc connection add {conn.name} tmux --ssh HOST"
+            )
+        return conn
     elif not runthere.valid_address(address):
         conn.problem = f"{conn.own if 'ssh' in own else path}: ssh is not an address"
     else:
@@ -313,14 +330,8 @@ def found_storage_class(name: str, block: dict[str, Any], config: dict[str, Any]
     return got
 
 
-SWITCHES = {
-    "kubeconfig": "cluster",
-    "context": "cluster",
-    "user": "cluster",
-    "storage-class": "cluster",
-    "admin-kubeconfig": "cluster",
-    "ssh": "remote",
-}
+CLUSTER_SWITCHES = ("kubeconfig", "context", "user", "storage-class", "admin-kubeconfig")
+SWITCHES = {**{key: ("cluster",) for key in CLUSTER_SWITCHES}, "ssh": ("remote", "tmux")}
 
 
 def add(args: list[str]) -> None:
@@ -341,7 +352,7 @@ def add(args: list[str]) -> None:
             words.append(arg)
     if len(words) != 2:
         raise ConnectionProblem(
-            "say its name and its type: aidc connection add <name> cluster --kubeconfig FILE, or <name> remote --ssh HOST"
+            "say its name and its type: aidc connection add <name> cluster --kubeconfig FILE, <name> remote --ssh HOST, or <name> tmux"
         )
     name, kind = words
     if not NAME.fullmatch(name):
@@ -352,22 +363,27 @@ def add(args: list[str]) -> None:
         raise ConnectionProblem(
             "Docker on this machine is always there, as local: there is nothing to add"
         )
-    if kind not in ("cluster", "remote"):
-        raise ConnectionProblem(f"'{kind}' is not a type of connection: cluster and remote are")
+    if kind not in ("cluster", "remote", "tmux"):
+        raise ConnectionProblem(
+            f"'{kind}' is not a type of connection: cluster, remote and tmux are"
+        )
     for key in given:
-        if SWITCHES[key] != kind:
+        if kind not in SWITCHES[key]:
             raise ConnectionProblem(f"--{key} is not about a connection of type {kind}")
     config = main_config()
     known = {c.name: c for c in everything(config)}
     conn = known.get(name)
-    if conn is not None and (conn.problem or conn.type != kind):
+    known_elsewhere = (
+        conn is not None and conn.type == kind == "tmux"
+    )  # with no address from here yet
+    if conn is not None and not known_elsewhere and (conn.problem or conn.type != kind):
         raise ConnectionProblem(
             f"{name} is there and cannot be used: {conn.problem} (aidc connection remove {name} forgets it)"
             if conn.problem
             else f"{name} is a connection of type {conn.type} already: choose another name"
         )
-    if kind == "remote":
-        add_remote(name, given, known)
+    if kind in ("remote", "tmux"):
+        add_machine(name, kind, given.get("ssh", ""), known)
         return
     if name == "cluster" and name in known and known[name].built_in:
         share_block(config, given)
@@ -470,42 +486,76 @@ def add_cluster(
     say_sharing()
 
 
-def add_remote(name: str, given: dict[str, str], known: dict[str, Connection]) -> None:
-    """Another machine, which says itself which one it is."""
-    address = given.get("ssh", "")
-    if not address:
+def add_machine(name: str, kind: str, address: str, known: dict[str, Connection]) -> None:
+    """Docker on another machine, which says itself which one it is, or tmux on that or on this one."""
+    if not address and kind == "remote":
         raise ConnectionProblem(
             f"say how ssh reaches it: aidc connection add {name} remote --ssh HOST (or user@host)"
         )
-    if not runthere.valid_address(address):
+    if address and not runthere.valid_address(address):
         raise ConnectionProblem(
             f"'{address}' is not an address: a name, an IP address or user@host (a port goes in ~/.ssh/config)"
         )
-    machine = meet(remote.Machine(name, address))
+    there = remote.Machine(name, address, "tmux" if kind == "tmux" else "local")
+    machine = meet(there) if address else this_machine()
     conn = known.get(name)
+    if conn is not None and conn.shared["machine"] != machine:
+        raise ConnectionProblem(
+            f"{name} is another machine than {f'the one at {address}' if address else 'this one'}: give this one another name"
+        )
+    if kind == "tmux":
+        has_tmux(there if address else None)
     if conn is not None:
-        if conn.shared["machine"] != machine:
-            raise ConnectionProblem(
-                f"{name} is another machine than the one at {address}: give this one another name"
-            )
-        if conn.shared["ssh"] != address:
+        if address and conn.shared.get("ssh") != address:
             yamlfile.write(conn.own, yamlfile.dump({"ssh": address}, OWN_SSH_COMMENT))
-        say(f"{name}: from this machine it is reached at {address}")
+        say(
+            f"{name}: {f'from this machine it is reached at {address}' if address else 'there already'}"
+        )
         return
     for other in known.values():
-        if other.type == "remote" and other.shared.get("machine") == machine:
+        if other.type == kind and other.shared.get("machine") == machine:
             raise ConnectionProblem(
                 f"that machine is a connection already: {other.name}. Use that name, or aidc connection remove {other.name} first"
             )
-    shutil.rmtree(
-        Connection(name, "remote").folder, ignore_errors=True
-    )  # of one forgotten elsewhere
-    write_shared(name, {"machine": machine, "ssh": address}, "remote")
-    say(
-        f"{name}: Docker on the machine at {address}{', which is this one' if machine == machine_id() else ''}"
-    )
-    say(f"use it with --on {name}, or for everything with aidc connection use {name}")
+    shutil.rmtree(Connection(name, kind).folder, ignore_errors=True)  # of one forgotten elsewhere
+    write_shared(name, {"machine": machine, **({"ssh": address} if address else {})}, kind)
+    where = f"the machine at {address}" if address else "this machine"
+    which = ", which is this one" if address and machine == machine_id() else ""
+    if kind == "tmux":
+        say(
+            f"{name}: tmux on {where}{which}, with no container. Claude runs there as you, and asks before it acts"
+        )
+        say("aidc has no network filter, git approvals or record there (docs/guide/connections.md)")
+        say(f"use it with --on {name}, each time: it is never the default")
+    else:
+        say(f"{name}: Docker on {where}{which}")
+        say(f"use it with --on {name}, or for everything with aidc connection use {name}")
     say_sharing()
+
+
+def this_machine() -> str:
+    """This machine's own id, made when it has none yet (lib/machine.sh)."""
+    script = '. "$1/lib/machine.sh" && aidc_machine_id'
+    done = subprocess.run(
+        ["bash", "-c", script, "_", str(SCRIPTS)], stdout=subprocess.PIPE, text=True, check=False
+    )
+    if done.returncode != 0:
+        raise ConnectionProblem("nothing was added")
+    return done.stdout.strip()
+
+
+def has_tmux(there: remote.Machine | None) -> None:
+    """Refuses a machine with no tmux, this one or another."""
+    if there is None:
+        if shutil.which("tmux") is None:
+            raise ConnectionProblem(
+                "tmux is not installed here, or not on your PATH; nothing was added"
+            )
+        return
+    said = remote.ask(there, ["+probe"])
+    if said.problem or said.code != 0:
+        why = said.problem or remote.last_line(said.err)
+        raise ConnectionProblem(f"{why}; nothing was added")
 
 
 def meet(machine: remote.Machine) -> str:
@@ -620,6 +670,10 @@ def use(args: list[str]) -> None:
     conn = find(args[0], main_config())
     if conn.problem:
         raise ConnectionProblem(f"{conn.name} cannot be used: {conn.problem}")
+    if conn.type == "tmux":
+        raise ConnectionProblem(
+            f"{conn.name} has no container, so it is never the default: say --on {conn.name} each time"
+        )
     set_default(conn.name)
     say(f"new sessions, and commands that name no connection, go to {conn.name} from now on")
 
@@ -708,7 +762,9 @@ def states_of(everyone: list[Connection]) -> dict[str, str]:
         state = answer.out.strip() if answer.code == 0 else ""
         state = state or f"cannot be asked: {remote.last_line(answer.err)}"
         states[conn.name] = (
-            f"this machine: {state}" if conn.type == "remote" and conn.is_here else state
+            f"this machine: {state}"
+            if conn.is_here and conn.type != "local" and not conn.built_in
+            else state
         )
     return states
 
@@ -723,7 +779,7 @@ def print_config(args: list[str]) -> None:
 
 def print_names(_: list[str]) -> None:
     for conn in added():
-        print(conn.name, conn.reached)
+        print(conn.name, conn.reached, conn.type)
 
 
 def over(args: list[str]) -> None:

@@ -810,3 +810,6 @@ aidc's". So it is a connection type of its own, named `tmux`.
 **2027-01-02, connections are shared between a user's machines, and messaging runs on the cluster's NATS.** Owner: "and with this all properly
 sync'd with syncthing, you'll get every system on every other system and they will all be able to communicate. For our setup, we're going to use
 NATS on [our cluster]."
+
+**2027-01-02, logging in must be easy on any machine.** Owner: "we need to make it easy to login to things on machines, so when I go to one that
+hasn't logged into something, it is easy to get it updated properly."

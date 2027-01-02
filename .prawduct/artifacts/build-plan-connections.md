@@ -48,6 +48,30 @@ With `aidc sync` paired, connections are shared: added on one of the user's mach
 
 Connections are how commands reach a machine. Agents talk to each other through the messaging service, not over these.
 
+## Logging in
+
+One command, the same on every machine and for every connection:
+
+    aidc login                every connection: what is logged in, what is not, and each missing one in turn
+    aidc login ranch          that connection alone
+    aidc login --check        says it, changes nothing
+
+It covers what a connection needs, and skips what is fine:
+
+| Login | How it is done |
+|---|---|
+| a cluster | a new login from another of the user's machines that still has a good one, over ssh, straight into the right file. With none: the one command an admin runs, and where its file goes |
+| another machine | ssh is tried; when it is refused, this machine's public key is put there, asking for the password once |
+| GitHub, for the git agent | the code to approve in a browser, as `aidc git login` does |
+| Claude accounts | each account whose login ended, as `aidc claude account add` does |
+
+- It calls the commands that exist (`user creds`, `git login`, `claude account add`); none of them is written again.
+- Every message about a missing or ended login ends with the same line: `aidc login <connection>`. It replaces the several now.
+- A command that needs a login that is missing offers to do it there and then, and goes on afterwards. Without a terminal (a script, an
+  orchestrator) it stops with that line.
+- `aidc login <connection>` works for another machine from here: its own logins are done over ssh, in this terminal.
+- A login is shown by name and end date, never printed. None goes in the shared folder.
+
 ## What goes away
 
 - `--backend docker|kubernetes`, and the config's top-level `backend:`. During the 2.0 betas both are still understood and answer with
@@ -83,13 +107,15 @@ List, find a session, status, versions and `upgrade --all` are one loop over con
 
 1. Connections in the config, `aidc connection`, `--on`, the default, `aidc_on`; `local` and one cluster through it; the old spellings.
 2. Several clusters: per-connection files, login messages and renewal, admin login. The shared list, and what stays on each machine.
-3. Remote: ssh, a terminal for attach, quoting, versions that differ, no aidc there.
-4. List, find, status, versions and upgrade over every connection at once; one that is slow or away.
-5. The MCP server's `session_create` and `session_list` by connection name.
-6. Tmux, with no container: create, attach, share, list, kill, logs, and prompts from an orchestrator.
-7. Docs and every message that names a command; a real trial on two clusters and two machines; cumulative review.
+3. `aidc login`, and every login message pointing at it.
+4. Remote: ssh, a terminal for attach, quoting, versions that differ, no aidc there.
+5. List, find, status, versions and upgrade over every connection at once; one that is slow or away.
+6. The MCP server's `session_create` and `session_list` by connection name.
+7. Tmux, with no container: create, attach, share, list, kill, logs, and prompts from an orchestrator.
+8. Docs and every message that names a command; a real trial on two clusters and two machines; cumulative review.
 
 ## To settle
 
 - A second cluster to try it on.
-- How the MCP server, itself in a container, reaches remote and tmux connections (chunk 5: an ssh key of its own, or none).
+- Whether each machine gets a cluster login of its own, so one lost machine can be cut off without ending the others (chunk 3).
+- How the MCP server, itself in a container, reaches remote and tmux connections (chunk 6: an ssh key of its own, or none).

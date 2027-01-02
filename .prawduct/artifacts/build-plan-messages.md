@@ -95,7 +95,7 @@ The command, on every connection, and upgrade, restart and kill.
 ## What was tried for real, and what was not
 
 **Tried, 2027-01-02, and it worked.** The real connector and the real service, both at 3tears commit
-`3b71473440dd7f2a0cbd275df651670ad6f449b7` (the one in `.devcontainer/connector.txt`), with Postgres 16 and NATS 2 in containers, real Claude Code 2.1.358
+`3b71473440dd7f2a0cbd275df651670ad6f449b7`, with Postgres 16 and NATS 2 in containers, real Claude Code 2.1.358
 with no login, and aidc as in commit `872a4dd`. The session had no container (`--on desk`). Through the functions of smoke step 9c:
 
 - the address was set with `--allow-http`, and the machine signed in with a one-time code;
@@ -115,9 +115,13 @@ squid containers of aidc's own image (2.0.0-beta.44; its files are the same here
 
 The connector ran on the machine with the proxy settings of a session, not in one, and no network policy of a cluster was in it.
 
+**Tried, 2027-01-02, in a Docker session.** The images of 2.0.0-beta.45 with the connector at 3tears commit
+`90a1aa5acf7a5dc9a04659ba7173ada4affba5a0` (the one in `.devcontainer/connector.txt`), and the service's image from the same code. The whole
+smoke passed, step 9c with it: the session joined as its person's agent, a message landed, the person's key was not in the container, and
+the service was not reached past the session's proxy.
+
 **Not tried yet.** These are the coordinator's, after the merge:
 
-- `aidc create` with messages on Docker (smoke step 9c as it is now), on a cluster, and by aidc's server;
-- that the person's key is not in a container (step 9c looks for it);
+- `aidc create` with messages on a cluster, and by aidc's server;
 - `aidc upgrade` and then `aidc messages join`, on Docker and on a cluster, with a real Claude;
 - a Mac.

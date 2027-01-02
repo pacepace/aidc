@@ -836,3 +836,9 @@ lifted if they would be useful to other 3tears consumers."
 **2027-01-02, other products are built on aidc, and follow its betas.** The owner said that aidc is an important component of another product of
 theirs, and, when a longer period of old spellings and special output was proposed for it: "[it] is totally dependent on our betas, don't make this
 more difficult than it has to be". So: change it, and tell that product's agent.
+
+**2027-01-02, what agent messaging is for.** Owner: "it is important we make the communication between agents much better than what claude tries
+to give us. That is key, aidc offers a lower level of communication than [the product built on it], when things are working on the same task they
+can rapidly communicate via aidc instead of going to the message boards. It also allows communication without [that product] when you aren't using
+it but need what claude code tries to offer actually work across accounts, systems, etc." So: fast, direct exchange on a shared task is a first
+goal, and aidc's messaging must work in full with nothing else installed above it.

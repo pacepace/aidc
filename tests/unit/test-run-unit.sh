@@ -15,5 +15,7 @@ printf 'echo "passed: 1"\n' > "$T/good.sh"; printf 'echo "FAIL: the thing"; exit
 out=$(CI='' bash "$RUN" --jobs 2 "$T/good.sh" 2>/dev/null); is "a passing suite passes" "0 1 suites passed, 0 skipped, 0 failed" "$? ${out##*$'\n'}"
 out=$(CI='' bash "$RUN" --jobs 2 "$T/good.sh" "$T/bad.sh" 2>/dev/null); is "a failing one fails the run" "1 failed: bad.sh" "$? ${out##*$'\n'}"
 is "...and its reason is shown" 1 "$(printf '%s\n' "$out" | grep -c 'FAIL: the thing')"
+printf 'compgen -e | grep -vE "^(_|SHLVL|PWD|OLDPWD)$" | sort > "%s/has"\n' "$T" > "$T/env.sh"; compgen -e | grep -vE '^(_|SHLVL|PWD|OLDPWD)$' | sort > "$T/had"
+bash "$RUN" "$T/env.sh" >/dev/null 2>&1; is "a suite gets no variable of the runner's" "" "$(comm -13 "$T/had" "$T/has")"
 bash "$RUN" "$T/gone.sh" >/dev/null 2>&1; is "one that is not there fails the run" 1 "$?"
 printf 'passed: %s  failed: %s\n' "$pass" "$fail"; [ "$fail" -eq 0 ]

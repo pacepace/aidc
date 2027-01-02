@@ -60,10 +60,10 @@ if [ "$list" = 1 ]; then printf '%s\n' "${mine[@]##*/}"; exit 0; fi
 OUT=$(mktemp -d) || exit 2
 trap 'rm -rf "$OUT"' EXIT
 trap 'exit 130' INT TERM
-export OUT
+# Passed, never exported: a suite's own variable of that name would then be in every program's environment.
 # shellcheck disable=SC2016  # expanded by the shell that runs the suite
 printf '%s\0' "${mine[@]}" | xargs -0 -P "$jobs" -I{} bash -c '
-    n=$(basename "$1"); bash "$1" > "$OUT/$n.log" 2>&1 < /dev/null; echo $? > "$OUT/$n.rc"; printf "." >&2' _ {}
+    n=$(basename "$2"); bash "$2" > "$1/$n.log" 2>&1 < /dev/null; echo $? > "$1/$n.rc"; printf "." >&2' _ "$OUT" {}
 printf '\n' >&2
 
 pass=0

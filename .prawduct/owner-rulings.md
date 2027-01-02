@@ -842,3 +842,7 @@ to give us. That is key, aidc offers a lower level of communication than [the pr
 can rapidly communicate via aidc instead of going to the message boards. It also allows communication without [that product] when you aren't using
 it but need what claude code tries to offer actually work across accounts, systems, etc." So: fast, direct exchange on a shared task is a first
 goal, and aidc's messaging must work in full with nothing else installed above it.
+
+**2027-01-02, keep what was learned.** Owner, on agent messaging: "also we have learned a lot in the current aidc mcp and in [another 3tears
+product], do not lose these learnings, they have solved a lot of issues already that are important." So each lesson is listed with its evidence,
+and the messaging design says where it is met before the part it belongs to is built.

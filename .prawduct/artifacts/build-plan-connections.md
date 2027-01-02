@@ -12,18 +12,20 @@ A **connection** is somewhere sessions run. It is made once, with a name and a t
 | `local` | Docker on this machine |
 | `cluster` | a Kubernetes cluster |
 | `remote` | Docker on another machine, over ssh |
-| `bare` | tmux on a machine itself, with no container |
+| `tmux` | tmux on a machine itself, this one or another over ssh, with no container |
 
 ## Commands
 
     aidc connection add ranch cluster --kubeconfig FILE [--context NAME]
     aidc connection add mac remote --ssh HOST
+    aidc connection add desk tmux [--ssh HOST]      no --ssh: this machine
     aidc connection list                  name, type, whether it answers, which is the default
     aidc connection use ranch             the default from now on
     aidc connection remove mac            forgets it; its sessions are left alone, and it says so
 
     aidc create demo                      on the default
     aidc create demo --on mac             on another, this once
+    aidc create demo --on desk            in tmux, with no container
     aidc list                             every session, with its connection
     aidc attach demo                      wherever it is
 
@@ -45,7 +47,7 @@ A **connection** is somewhere sessions run. It is made once, with a name and a t
 - **local:** the command, on Docker.
 - **cluster:** the command, with that connection's settings as the `kubernetes` block `k8s_load_settings` already reads.
 - **remote:** the same command over ssh, run by the aidc installed there, on its own Docker.
-- **bare:** the session commands over tmux, here or over the same ssh.
+- **tmux:** the session commands over tmux, here or over the same ssh.
 
 List, find a session, status, versions and `upgrade --all` are one loop over connections that merges rows. It replaces `LIST_BOTH`,
 `STATUS_BOTH`, `parts_backends` and `aidc_session_backend`.
@@ -57,7 +59,7 @@ List, find a session, status, versions and `upgrade --all` are one loop over con
 - What is kept for a cluster (MCP token, image record, kept user, users' logins, tunnels) is kept per connection.
 - A remote machine is asked about its own Docker only, never its connections.
 - `create` on a remote machine uses the same folder there, and is refused when it is missing. Nothing is copied.
-- A `bare` connection cannot be the default: it is named each time. Claude's permission questions are on there, `aidc list` marks it, and
+- A `tmux` connection cannot be the default: it is named each time. Claude's permission questions are on there, `aidc list` marks it, and
   the user's own Claude settings are not changed.
 
 ## Chunks
@@ -67,10 +69,10 @@ List, find a session, status, versions and `upgrade --all` are one loop over con
 3. Remote: ssh, a terminal for attach, quoting, versions that differ, no aidc there.
 4. List, find, status, versions and upgrade over every connection at once; one that is slow or away.
 5. The MCP server's `session_create` and `session_list` by connection name.
-6. Bare.
+6. Tmux, with no container: create, attach, share, list, kill, logs, and prompts from an orchestrator.
 7. Docs and every message that names a command; a real trial on two clusters and two machines; cumulative review.
 
 ## To settle
 
 - A second cluster to try it on.
-- How the MCP server, itself in a container, reaches remote and bare connections (chunk 5: an ssh key of its own, or none).
+- How the MCP server, itself in a container, reaches remote and tmux connections (chunk 5: an ssh key of its own, or none).

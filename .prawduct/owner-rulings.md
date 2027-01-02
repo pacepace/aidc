@@ -803,3 +803,6 @@ sessions without a container as the last piece (asked for each time, permission 
 say so: "1. yes, but I want to be sure we make the comand switches sane a this point, we have "--backend" and whatever, It hink we should create
 the connection with a name and only when we create that do we tell it what the connection type is.  We choose the default connection (local,
 cluster, remote docker), etc."
+
+**2027-01-02, sessions in tmux with no container.** Owner, on the connections design: "and yes, we want to be able to specifically create tmux
+aidc's". So it is a connection type of its own, named `tmux`.

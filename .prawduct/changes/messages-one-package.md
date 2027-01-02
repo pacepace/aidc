@@ -15,3 +15,4 @@ has to be carried over. Whoever looks into a session wants to read what it was s
 ## Consumer note
 
 - A session made by 2.0.0-beta.45 has the old program: `aidc messages join` says so, and `aidc upgrade <name>` gives it the new one.
+  One with no container is ended and made again.

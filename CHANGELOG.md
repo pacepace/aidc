@@ -22,7 +22,8 @@ cluster its admin's `aidc k8s build`), then `aidc upgrade mcp`. Running sessions
 - **Your own login for everyday work, the cluster admin's for admin work.** Name the admin's in `kubernetes.admin_kubeconfig`
   (or `kubernetes.admin_context`) and your own in `kubernetes.kubeconfig`. Only setting up the cluster, building and pruning
   its images and managing its users use the admin's, and they say so. If your own login has ended, `aidc user creds <you>`
-  replaces it in place. `aidc k8s check` reports both. With neither set, nothing changes.
+  replaces it in place. `aidc k8s check` reports both. An admin login that is missing, or for another cluster, is refused before anything is done. With
+  neither set, nothing changes.
 
 ### Fixed
 - `aidc user creds <name>`, with or without `--revoke`, no longer writes one person's login, or the area's shared one, over

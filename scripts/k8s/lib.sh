@@ -284,7 +284,7 @@ k8s_load_settings() {
     AIDC_K8S_KUBECONFIG=$(_k8s_cfg '.kubernetes.kubeconfig')
     AIDC_K8S_KUBECONFIG=$(k8s_home_path "$AIDC_K8S_KUBECONFIG")
     AIDC_K8S_OWN_KUBECONFIG="$AIDC_K8S_KUBECONFIG" AIDC_K8S_OWN_CONTEXT="$AIDC_K8S_CONTEXT"
-    k8s_admin_login
+    k8s_admin_login || return 1
     AIDC_K8S_PREFIX=$(_k8s_cfg '.kubernetes.namespace_prefix')
     AIDC_K8S_PREFIX="${AIDC_K8S_PREFIX:-aidc}"
     AIDC_K8S_USER=$(_k8s_cfg '.kubernetes.user')
@@ -406,7 +406,7 @@ k8s_ingress_controller_settle() {
 # The admin's login (K8S-32). A machine whose owner also looks after the cluster keeps two: its own in
 # kubernetes.kubeconfig, for everything, and the cluster admin's in kubernetes.admin_kubeconfig (or a context
 # of its own, kubernetes.admin_context), for what only an admin may do. A script that does such work calls
-# k8s_as_admin before k8s_require; no other ever reads the setting. With neither set, as before: one login.
+# k8s_as_admin before k8s_require; no other uses it (aidc k8s check asks what it may do). With neither set, as before: one login.
 # AIDC_K8S_OWN_LOGIN holds a command to the machine's own login (a login renewing itself).
 k8s_as_admin() { [ -n "${AIDC_K8S_OWN_LOGIN:-}" ] || AIDC_K8S_AS_ADMIN=1; }
 
@@ -418,7 +418,14 @@ k8s_admin_login() {
     kc=$(k8s_home_path "$kc")
     K8S_ADMIN_LOGIN="${kc:-${ctx:+1}}"
     [ -n "${AIDC_K8S_AS_ADMIN:-}" ] && [ -n "$K8S_ADMIN_LOGIN" ] || return 0
+    # Said here, by the setting's name: further on it reads as a cluster that is too old, or not set up.
+    if [ -n "$kc" ] && [ ! -r "$kc" ]; then
+        err "kubernetes.admin_kubeconfig names ${kc}, which is not there or cannot be read; nothing was done"; return 1
+    fi
     AIDC_K8S_KUBECONFIG="${kc:-$AIDC_K8S_KUBECONFIG}" AIDC_K8S_CONTEXT="$ctx"
+    if [ -n "$ctx" ] && ! k8s_kubectl config get-contexts -o name 2>/dev/null | grep -xF -- "$ctx" >/dev/null; then
+        err "kubernetes.admin_context names ${ctx}, which is not in ${AIDC_K8S_KUBECONFIG:-your kubeconfig}; nothing was done"; return 1
+    fi
     [ -z "${AIDC_K8S_ADMIN_SAID:-}" ] || return 0
     info "using the cluster admin's login (${kc:-context ${ctx}})"
     export AIDC_K8S_ADMIN_SAID=1

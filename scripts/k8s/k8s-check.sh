@@ -135,18 +135,19 @@ else
 fi
 if [ "$(k8s_kubectl auth can-i create namespaces 2>/dev/null || true)" = "yes" ]; then
     ok "you may create namespaces: an admin here (aidc k8s setup, aidc k8s build, aidc user add|creds|remove)"
-elif [ -n "$K8S_ADMIN_LOGIN" ]; then
+elif [ -z "$K8S_ADMIN_LOGIN" ]; then
+    note "you may not create namespaces: an admin runs \`aidc k8s setup\`, \`aidc k8s build\` and \`aidc user add\`"
+fi
+if [ -n "$K8S_ADMIN_LOGIN" ]; then
     admin_key=kubernetes.admin_kubeconfig; [ "$K8S_ADMIN_LOGIN" != 1 ] || admin_key=kubernetes.admin_context
     # Asked with the admin's login in a shell of its own: the rest of this check is about the machine's own.
     # shellcheck disable=SC2034  # k8s_admin_login reads it
-    if (AIDC_K8S_ADMIN_SAID=1; k8s_as_admin; k8s_admin_login
+    if (AIDC_K8S_ADMIN_SAID=1; k8s_as_admin; k8s_admin_login || exit 1
             [ "$(k8s_kubectl auth can-i create namespaces --request-timeout=10s 2>/dev/null || true)" = yes ]); then
         ok "the admin's login (${admin_key}) may create namespaces: aidc k8s setup, aidc k8s build and aidc user add|creds|remove use it, everyday commands do not"
     else
         note "the admin's login (${admin_key}) may not create namespaces, or the cluster did not answer it: aidc k8s setup, aidc k8s build and aidc user add need one that may"
     fi
-else
-    note "you may not create namespaces: an admin runs \`aidc k8s setup\`, \`aidc k8s build\` and \`aidc user add\`"
 fi
 
 sys_ns=$(k8s_system_ns)

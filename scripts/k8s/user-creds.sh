@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # aidc user creds <name> [--out FILE] [--duration D] [--token] [--revoke]: a kubeconfig for the
 # user's ServiceAccount (aidc-user in <prefix>-u-<name>), holding a token from the TokenRequest
-# API and the cluster's server and CA from the credentials in use. The admin runs it (aidc user
+# API and the cluster's server and CA from the credentials in use (one replaced where it is keeps its own). The admin runs it (aidc user
 # add does), and so may the user, with their own kubeconfig, to renew it before it expires.
 #
 # The token goes only into the file (mode 0600, never inside a git work tree), or to stdout with
@@ -117,6 +117,18 @@ if [ -n "$OUT" ]; then
         ""|"${sa_prefix}${USER_NAME}:${SA}") ;;
         "${sa_prefix}${USER_NAME}:"*) die "${NAMED} holds another login to ${USER_NAME}'s area (${held##*:}), not ${SA}'s: nothing was written or revoked; write this one to another file with --out FILE" ;;
     esac
+    # The cluster as the credentials in use reach it: its server and CA. A login replaced where it is keeps its own:
+    # the admin's may reach the cluster another way. Read from the files alone, before anything is revoked or made.
+    view=$(k8s_kubectl config view --minify --raw -o json 2>/dev/null) || die "cannot read the current kubeconfig context"
+    if [ -n "$HERE" ] && [ "$NAMED" = "$HERE" ]; then
+        # shellcheck disable=SC2030,SC2034  # k8s_kubectl's, in this subshell alone
+        theirs=$(AIDC_K8S_KUBECONFIG="$HERE" AIDC_K8S_CONTEXT="$ctx"; k8s_kubectl config view --minify --raw -o json 2>/dev/null) \
+            && [ -n "$(printf '%s' "$theirs" | jq -r '.clusters[0].cluster.server // empty')" ] || theirs="$view"
+        ca_of() { printf '%s' "$1" | jq -r '.clusters[0].cluster["certificate-authority-data"] // empty'; }
+        [ -z "$(ca_of "$view")" ] || [ -z "$(ca_of "$theirs")" ] || [ "$(ca_of "$view")" = "$(ca_of "$theirs")" ] \
+            || die "the admin's login and ${HERE} are for two different clusters (their CAs differ): nothing was written or revoked"
+        view="$theirs"
+    fi
     # Never into a repo: a kubeconfig committed by mistake is a credential on GitHub. The nearest
     # folder that exists is asked, before anything is made; a path the repo ignores is allowed.
     probe=$(dirname "$OUT")
@@ -161,18 +173,6 @@ if [ -n "$PRINT_TOKEN" ]; then
     exit 0
 fi
 
-# The cluster as the credentials in use reach it: its server and CA. A login replaced where it is keeps its own:
-# the admin's may reach the cluster another way.
-view=$(k8s_kubectl config view --minify --raw -o json 2>/dev/null) || die "cannot read the current kubeconfig context"
-if [ -n "$HERE" ] && [ "$NAMED" = "$HERE" ]; then
-    # shellcheck disable=SC2030,SC2034  # k8s_kubectl's, in this subshell alone
-    theirs=$(AIDC_K8S_KUBECONFIG="$HERE" AIDC_K8S_CONTEXT="$ctx"; k8s_kubectl config view --minify --raw -o json 2>/dev/null) \
-        && [ -n "$(printf '%s' "$theirs" | jq -r '.clusters[0].cluster.server // empty')" ] || theirs="$view"
-    ca_of() { printf '%s' "$1" | jq -r '.clusters[0].cluster["certificate-authority-data"] // empty'; }
-    [ -z "$(ca_of "$view")" ] || [ -z "$(ca_of "$theirs")" ] || [ "$(ca_of "$view")" = "$(ca_of "$theirs")" ] \
-        || die "the admin's login and ${HERE} are for two different clusters (their CAs differ): nothing written"
-    view="$theirs"
-fi
 server=$(printf '%s' "$view" | jq -r '.clusters[0].cluster.server // empty')
 [ -n "$server" ] || die "the current kubeconfig context names no cluster server"
 ca=$(printf '%s' "$view" | jq -r '.clusters[0].cluster["certificate-authority-data"] // empty')

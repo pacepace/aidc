@@ -41,6 +41,7 @@ case "$*" in *"apply -f -"*) cat ;;
     *"auth whoami -o"*) echo "${K_ME:-system:serviceaccount:aidc-u-alice:aidc-user}" ;;
     *"get pvc disk"*) echo persistentvolumeclaim/disk ;;
     *"api-resources"*) echo validatingadmissionpolicies.admissionregistration.k8s.io ;;
+    *"config get-contexts"*) printf 'boss\naidc-u-alice\n' ;;
     *"config current-context"*) echo "${K_CTX:-aidc-u-alice}" ;;
     *"can-i create namespaces"*) case "$*" in *admin.kubeconfig*) echo "${K_ADMIN_MAY:-yes}" ;; *) echo no ;; esac ;;
     *"--kubeconfig $K_OTHER "*"config view"*) echo '{"clusters":[{"name":"c","cluster":{"server":"https://mine.example","certificate-authority-data":"'"${K_OTHER_CA:-Q0E=}"'"}}]}' ;;
@@ -289,6 +290,9 @@ has "...with the cluster's address as it was" "https://mine.example" "$(cat "$HO
 before=$(cat "$HOME/.kube/config")
 has "an admin's login for another cluster is refused" "two different clusters" "$(K_OTHER="$HOME/.kube/config" K_OTHER_CA=eA== asadm user creds alice)"
 has "...and nothing is written" "$before" "$(cat "$HOME/.kube/config")"
+: > "$K_LOG"
+has "...nor revoked" "two different clusters" "$(K_OTHER="$HOME/.kube/config" K_OTHER_CA=eA== asadm user creds alice --revoke)"
+hasnt "......no account there is touched" "delete serviceaccount" "$(cat "$K_LOG")"
 mv "$HOME/.kube" "$SCRATCH/kube"; ln -s "$SCRATCH/kube" "$HOME/.kube"
 # (git is away: the scratch folder is in this repo, where a link's far side does not count as ignored)
 mkdir -p "$SCRATCH/nogit"; printf '#!/bin/bash\nexit 128\n' > "$SCRATCH/nogit/git"; chmod +x "$SCRATCH/nogit/git"
@@ -310,6 +314,18 @@ cp "$SCRATCH/config.one" "$CFG"; printf '  admin_context: boss\n' >> "$CFG"; : >
 out=$(aidc k8s setup)
 has "aidc k8s check names the setting that is set" "the admin's login (kubernetes.admin_context)" "$(aidc k8s check)"
 has "a context alone: the same file, that context" "--kubeconfig $KC --context boss" "$(cat "$K_LOG")"
+for bad in "admin_kubeconfig: /no/such/file" "admin_context: nobody"; do
+    cp "$SCRATCH/config.one" "$CFG"; printf '  %s\n' "$bad" >> "$CFG"
+    for cmd in "user creds alice" "user add bob" "k8s build" "k8s setup" "images prune --backend kubernetes"; do
+        # shellcheck disable=SC2086  # a command line
+        out=$(aidc $cmd)
+        has "$bad: aidc $cmd names the setting" "kubernetes.${bad%%:*} names ${bad#*: }, which is not" "$out"
+        has "...and stops" "exit=1" "$out"
+        hasnt "...blaming nothing else" "Kubernetes 1.30" "$out"
+    done
+    has "...everyday commands go on" "exit=0" "$(list)"
+    has "...and aidc k8s check says it" "names ${bad#*: }, which is not" "$(aidc k8s check)"
+done
 cp "$SCRATCH/config.one" "$CFG"; : > "$K_LOG"
 out=$(aidc k8s setup)
 hasnt "with neither set, one login, as before" "admin's login" "$out"

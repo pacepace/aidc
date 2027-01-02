@@ -837,7 +837,7 @@ builds ("Images"), and, once a user has encrypted storage, the storage pod, whic
 
 **The kubeconfig.** A TokenRequest token for `aidc-user` (`kubectl create token`), lifetime
 `kubernetes.user_token_ttl` (default 720h; the API server may cap it, and aidc prints the real
-expiry), and the cluster's server and CA from the credentials in use. Written mode 0600 in a
+expiry), and the cluster's server and CA from the credentials in use (a login replaced where it is keeps its own). Written mode 0600 in a
 0700 folder (aidc's `~/.config/aidc/users`, or one `--out` makes; an existing folder `--out`
 names, such as `$HOME` or `/tmp`, is left as it is), never inside a git work tree unless the repo ignores the path, and never printed:
 `aidc user creds <name> --token` prints the bare token to stdout on request, and nothing else

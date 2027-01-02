@@ -40,7 +40,7 @@ aidc user <use|add|creds|allow-network|move|remove> <name> [options]
   creds <name> [--for PERSON] [--out FILE] [--duration D] [--token] [--revoke]
            Issue <name>'s kubeconfig again: a new token (kubernetes.user_token_ttl, default
            720h, or --duration) and the cluster's server and CA from the credentials in
-           use. Written mode 0600 to ~/.config/aidc/users/<name>.kubeconfig (or --out;
+           use (a login replaced where it is keeps its own). Written mode 0600 to ~/.config/aidc/users/<name>.kubeconfig (or --out;
            renewed in place when aidc is configured with <name>'s own kubeconfig); never
            inside a git work tree. A file there already keeps its other contexts: only
            <name>'s context, user and cluster entries change. The token is printed only with --token (then no file).

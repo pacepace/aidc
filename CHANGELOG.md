@@ -12,6 +12,11 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 > do not exist in the public repo — 1.0.0 is the first public release.
 
 ## [Unreleased]
+
+## [2.0.0-beta.45] - 2027-01-02
+The forty-fifth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): your sessions can write to each other, and to other
+people's, through a messaging service. Without one nothing is different.
+
 To use messages: `aidc update`, `aidc rebuild` (on a cluster its admin's `aidc k8s build`), then `aidc upgrade mcp`. Set the service
 (`aidc messages service <address>`) and sign in (`aidc login messages`). A session that runs already needs `aidc upgrade <name>` after that, then
 `aidc messages join <name>`.
@@ -25,7 +30,6 @@ To use messages: `aidc update`, `aidc rebuild` (on a cluster its admin's `aidc k
   people's agents.
 - **Sessions an orchestrator makes have messages too.** aidc's server gets a key that can add sessions' agents and do nothing else. Your own
   key never goes into a container, and where the server is given your home folder, an empty folder covers it.
-
 - **A Claude with no login is named, and gets no prompts.** `aidc list`, `aidc status` and `session_status` say "not logged in" and what to do:
   `aidc attach <name>`, then `/login`. `aidc send` and `session_send` refuse with that reason; before, they said the prompt was sent and
   nobody answered. `aidc create` with no container says it at once. This is common on a Mac over ssh, where macOS keeps the login from it.

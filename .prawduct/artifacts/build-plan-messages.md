@@ -116,7 +116,7 @@ squid containers of aidc's own image (2.0.0-beta.44; its files are the same here
 The messaging client ran on the machine with the proxy settings of a session, not in one, and no network policy of a cluster was in it.
 
 **Tried, 2027-01-02, in a Docker session.** The images of 2.0.0-beta.45 with the messaging client at 3tears commit
-`90a1aa5acf7a5dc9a04659ba7173ada4affba5a0` (the one in `.devcontainer/messaging.txt`), and the service's image from the same code. The whole
+`90a1aa5acf7a5dc9a04659ba7173ada4affba5a0` (the one beta.45 pinned), and the service's image from the same code. The whole
 smoke passed, step 9c with it: the session joined as its person's agent, a message landed, the person's key was not in the container, and
 the service was not reached past the session's proxy.
 

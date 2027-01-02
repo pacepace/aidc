@@ -815,3 +815,6 @@ NATS on [our cluster]."
 hasn't logged into something, it is easy to get it updated properly."
 
 **2027-01-02, the name.** Owner: "and aidc's new name is "AI Dev Connection"". The command, repo and package stay `aidc`.
+
+**2027-01-02, rewrite the docs.** Owner: "please rewrite docs as you can tell this system is becomig bigger and much more useful". Style as ruled
+before: bottom line up front, short, direct, clear, no jargon.

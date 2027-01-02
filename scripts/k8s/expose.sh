@@ -41,7 +41,7 @@ k8s_expose_check() {
     local s="$1" login="$2" p first=1 host
     shift 2
     [ -n "$AIDC_K8S_INGRESS_DOMAIN" ] || {
-        printf -- '--expose needs kubernetes.ingress.domain in your config: the wildcard domain your pages live under (README, Kubernetes backend)\n' >&2
+        printf -- '--expose needs kubernetes.ingress.domain in your config: the wildcard domain your pages live under (docs/guide/kubernetes.md)\n' >&2
         return 1; }
     k8s_valid_domain "$AIDC_K8S_INGRESS_DOMAIN" || {
         printf 'kubernetes.ingress.domain %s is not a domain name\n' "'$AIDC_K8S_INGRESS_DOMAIN'" >&2; return 1; }

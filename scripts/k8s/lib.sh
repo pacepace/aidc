@@ -4,7 +4,7 @@
 # Everything cluster-specific comes from the `kubernetes:` block of the global config
 # (~/.config/aidc/config.yaml), so the backend works on any cluster that has Sysbox (or
 # another runtime that runs Docker without privileged mode) and a storage class several pods on
-# one node can share. docs/design-12-kubernetes.md is the design; README "Kubernetes backend"
+# one node can share. docs/design-12-kubernetes.md is the design; docs/guide/kubernetes.md
 # shows the block.
 #
 # Sourced by scripts/k8s/*.sh and by the cmd-*.sh verbs that route to them. Sources the
@@ -605,7 +605,7 @@ k8s_require() {
     [ "$bad" = 0 ] || return 1
     k8s_load_settings || return 1
     if [ "$AIDC_K8S_CONFIGURED" != "true" ]; then
-        err "no kubernetes block in $(_aidc_global_config_file || true) (see README, Kubernetes backend)"
+        err "no kubernetes block in $(_aidc_global_config_file || true) (see docs/guide/kubernetes.md)"
         return 1
     fi
     k8s_valid_label "$AIDC_K8S_PREFIX" || { err "kubernetes.namespace_prefix '${AIDC_K8S_PREFIX}' is not a DNS label"; bad=1; }

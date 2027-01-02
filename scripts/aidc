@@ -137,7 +137,7 @@ if [ -n "$act" ]; then
         # Docker has no users, so the switch means the cluster.
         [ "$BACKEND" != docker ] || { err "--user names an aidc user of the cluster; Docker on this machine has no users: drop one of --user and --backend docker"; exit 2; }
         bash "$AIDC_SCRIPTS/k8s/session-where.sh" --configured \
-            || { err "--user names an aidc user of a cluster, and none is configured here (README, Kubernetes backend)"; exit 2; }
+            || { err "--user names an aidc user of a cluster, and none is configured here (docs/guide/kubernetes.md)"; exit 2; }
         [ "$SUBCOMMAND" = config ] || BACKEND=kubernetes
         AIDC_ACT_AS_SWITCH=" --user ${USER_FLAG}"; export AIDC_ACT_AS_SWITCH
     fi

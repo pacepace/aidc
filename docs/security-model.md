@@ -433,7 +433,7 @@ Just write the flag file. No additional action. Surfaced in `aidc status` and `a
 
 **Use case:** unattended runs where humans review afterward. Useful for batch / automated workloads.
 
-#### `notify` (default — SEC-08)
+#### `notify`
 
 Write the flag + push an alert:
 
@@ -441,11 +441,11 @@ Write the flag + push an alert:
 - Optional: hit a webhook URL configured in `~/.config/aidc/config.yaml` (`notify_webhook: https://...`).
 - Optional: on macOS, `osascript -e 'display notification ...'`; on Linux with notify-send, use that.
 
-The container keeps running while the alert goes out. Pace decides what to do next.
+The container keeps running while the alert goes out. You decide what to do next.
 
-**Use case:** default interactive mode. Pace is around; he wants to know now but doesn't want his session vaporized mid-thought.
+**Use case:** you are at the keyboard and want to know now, without the session stopping mid-thought.
 
-#### `freeze`
+#### `freeze` (default — SEC-08)
 
 Write the flag + immediately `docker pause aidc-<session>-dev`. Claude is frozen mid-process; nothing further executes until `aidc kill` (which can't be undone to pause). Even attaching via `aidc attach` will succeed but the underlying processes are frozen, so the user sees a stopped terminal.
 

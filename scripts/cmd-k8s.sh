@@ -22,7 +22,7 @@ aidc k8s <subcommand>
            while any user remains (aidc user remove <user> first).
 
 The cluster, the runtime class, the storage class and the rest come from the
-`kubernetes:` block of ~/.config/aidc/config.yaml (see the README, "Kubernetes backend").
+`kubernetes:` block of ~/.config/aidc/config.yaml (see docs/guide/kubernetes.md).
 EOF
 }
 

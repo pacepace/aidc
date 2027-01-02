@@ -207,7 +207,7 @@ case "$KIND" in
             || die "fast-forward pull failed; resolve it in ${AIDC_ROOT} by hand"
         ;;
     *)
-        die "cannot tell how aidc was installed at ${AIDC_ROOT}; update it the way you installed it (see README)"
+        die "cannot tell how aidc was installed at ${AIDC_ROOT}; update it the way you installed it (see docs/guide/install.md)"
         ;;
 esac
 

@@ -16,6 +16,7 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 ### Changed
 
 - aidc now stands for **AI Dev Connection**. The command, the repo and the package are still `aidc`.
+- The README is one page. Everything else it held is in short guides, one per task, in `docs/guide/`.
 
 ## [2.0.0-beta.42] - 2027-01-01
 The forty-second 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): your login to the cluster renews itself,

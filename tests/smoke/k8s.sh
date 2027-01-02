@@ -5,7 +5,7 @@
 # checks the Docker one: the session's only way out is its own Squid, Docker runs inside it
 # without privileged mode, the malware feeds are loaded, a blocklisted request taints the
 # session, and `aidc kill` removes it. Needs a configured cluster on which `aidc k8s setup`,
-# `aidc k8s build` and `aidc user add <you>` have run (README, "Kubernetes backend").
+# `aidc k8s build` and `aidc user add <you>` have run (docs/guide/kubernetes.md).
 #
 # Usage: bash tests/smoke/k8s.sh            (uses ~/.config/aidc/config.yaml)
 #        AIDC_SMOKE_HOME=<dir> bash tests/smoke/k8s.sh   (a HOME holding another config)
@@ -181,7 +181,7 @@ if [ -n "$AIDC_K8S_INGRESS_DOMAIN" ]; then
     assert "and serves the session's page with it" "WANT=200 page -u '$LOGIN'"
     assert "a wrong password is refused" "WANT=401 page -u 'nobody:wrong'"
 else
-    echo "  note: kubernetes.ingress is not configured; no page checked (README, Kubernetes backend)"
+    echo "  note: kubernetes.ingress is not configured; no page checked (docs/guide/kubernetes.md)"
 fi
 if [ "${AIDC_SMOKE_GPU:-}" = 1 ]; then
     assert "--gpu: the GPU is in the session (nvidia-smi -L)" "in_dev 'nvidia-smi -L | grep -q GPU'"

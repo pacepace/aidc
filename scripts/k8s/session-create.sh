@@ -148,7 +148,7 @@ while [ $# -gt 0 ]; do
         --profile) PROFILE_OVERRIDE="${2:-}"; shift 2 ;;
         --profile=*) PROFILE_OVERRIDE="${1#--profile=}"; shift ;;
         # Docker's flags a cluster session deliberately lacks, each refused with its reason
-        # (README, "Docker and Kubernetes").
+        # (docs/guide/kubernetes.md, "Docker and Kubernetes").
         --workspace|--workspace=*)
             die "--workspace is not used on the kubernetes backend: the session sees your whole disk. Name the repo to work in with --repo <owner/name or your local copy>" ;;
         --egress|--egress=*)

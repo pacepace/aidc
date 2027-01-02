@@ -9,6 +9,9 @@ aidc attach my-feature          # Claude is already running; Ctrl-b d leaves it 
 aidc kill my-feature            # when the work is done
 ```
 
+This page is about sessions in a container, which is what you get unless you ask for another kind. For Claude with none around it, see
+[With no container](connections.md#with-no-container).
+
 The first time, type `/login` once. To skip that in every new session, see [Claude logins and accounts](claude-accounts.md).
 
 ## Start one

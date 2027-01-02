@@ -38,9 +38,9 @@ the session is gone. See [Kept audit trails](sessions.md#kept-audit-trails).
 - **A bad package from a real registry.** New versions wait 14 days, which catches most, not all.
 - **A malware site too new to be on a list.**
 - **An escape through the kernel.** On Docker, sessions run privileged, so keep your machine patched.
-
 - **A session with no container.** You can make one on a [`tmux` connection](connections.md#with-no-container), by naming it each time.
   Nothing on this page holds for it: Claude runs as you, and asks before it acts.
+  A program can give it work only after you run [`aidc mcp connect`](orchestrators.md#your-other-machines-and-sessions-with-no-container).
 
 ## Options that loosen it
 

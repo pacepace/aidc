@@ -122,6 +122,7 @@ First the sessions and aidc's own parts, or their containers and storage are lef
 ```bash
 aidc list
 aidc kill <name>               # each one
+aidc mcp disconnect <name>     # each connection aidc mcp status lists, if any
 aidc mcp stop
 aidc git stop
 aidc claude broker stop

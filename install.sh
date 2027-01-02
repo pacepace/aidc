@@ -112,7 +112,7 @@ do_install() { # tag
     expected="$(published_sha256 "$tag")"
     if [ -z "$expected" ]; then
         err "the Homebrew tap publishes no checksum for ${tag}; refusing to install unverified bytes."
-        err "install that version from source instead: git clone https://github.com/${REPO} (see README)."
+        err "install that version from source instead: git clone https://github.com/${REPO} (see docs/guide/install.md)."
         exit 1
     fi
 

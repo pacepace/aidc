@@ -134,7 +134,7 @@ On Docker, five containers named `aidc-<name>-…`:
 
 `aidc kill <name>` removes the session's containers, storage and network. Your repo stays as it is, and so do:
 
-- **its record,** until you trim it (below)
+- **its record,** until you [trim it](#kept-audit-trails)
 - **Claude's working files,** in `/tmp/claude-<your user id>/`, so a later session finds them. A restart of your machine clears them.
 
 ## Kept audit trails

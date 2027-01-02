@@ -1,267 +1,262 @@
 # Network access
 
-## Reaching what's running inside
+A session reaches the public internet through a proxy that blocks known malware sites. It reaches nothing else until you say so.
 
-Dev work happens inside the container. **Testing what you built** — pointing a host browser at the web app, hitting an API from a host CLI tool — that's where you need a path from your host through to the container. Two ways:
+| I want to… | Use |
+|---|---|
+| open my app, running in a session, in my browser | [`aidc proxy` or `--port`](#open-what-runs-in-a-session) |
+| let a session use a database in another Docker project on this machine | [`--network`](#reach-another-docker-project) |
+| let a session use a database on my LAN or VPN | [`--egress-tcp`](#reach-a-database-on-your-lan-or-vpn) |
+| let a session look up names on my VPN or overlay network | [`--dns`](#use-your-own-dns) |
+| take the network filter off | [`--egress direct`](#turn-the-filter-off) |
+| know why a session froze | [Taint](#taint) |
+| stop Docker networks colliding with my LAN | [Network address ranges](#network-address-ranges-docker) |
 
-**Declared ports** (set at create time, ride in the compose stack, survive restart):
+- `aidc status <name>` shows a session's ports, relays and attached networks, and whether the filter is on.
+- **Settings below go in your own `~/.config/aidc/config.yaml`.** In a repo's `.aidc/config.yaml` the ones that open the network are ignored
+  unless you create the session with `--trust-repo-config`. See [Settings](config.md).
+- **On a cluster** most commands are the same. What differs is said below, and in [Run on a cluster](kubernetes.md).
+
+## Open what runs in a session
+
+Decided just now, with the session running:
+
+```bash
+aidc proxy my-feature add 3000          # localhost:3000 goes to port 3000 in the session
+aidc proxy my-feature add 8080:80       # localhost:8080 goes to port 80 in the session
+aidc proxy my-feature ls
+aidc proxy my-feature rm 3000           # stop one, by the port on your machine
+aidc proxy my-feature clear             # stop them all
+```
+
+Known from the start:
 
 ```bash
 aidc create my-feature --port 3000 --port 8080:80
 ```
 
-`--port N` shorthand publishes `localhost:N` → `dev:N`. `--port H:C` lets you remap. Repeatable. You can also list them in your `~/.config/aidc/config.yaml` (a repo's `.aidc/config.yaml` needs `--trust-repo-config` for this; see [Config](config.md)):
-
 ```yaml
+# or for every session, in ~/.config/aidc/config.yaml
 ports:
   - 3000
   - "8080:80"
 ```
 
-**Adhoc ports** (turn on / off live, no restart needed) — recommended for the "I just decided to expose this" case:
+- **Ports given at create come back** after `aidc restart` and `aidc upgrade`. Ports added with `aidc proxy` do not: add them again.
+- **On Docker the port is open on every address of your machine,** not only `localhost`, so others on your network may reach it.
+- **On a cluster** the port is a tunnel on this machine's `localhost` only. A page for your whole network is `--expose`. See
+  [Run on a cluster](kubernetes.md).
+
+## Reach another Docker project
+
+For a database, queue or cache that runs in another compose project on the same machine. Attach the session to that project's network, and
+it finds the containers by name.
 
 ```bash
-aidc proxy my-feature add 3000          # localhost:3000 -> dev:3000
-aidc proxy my-feature add 8080:80       # host 8080 -> container 80
-aidc proxy my-feature ls                # show active adhoc forwards
-aidc proxy my-feature rm 3000           # stop one
-aidc proxy my-feature clear             # stop all adhoc forwards
+docker network ls                                  # find the network's name
+aidc create api --network webapp_default           # from the start
+aidc network api add webapp_default                # or to a session that is running
 ```
 
-A tiny `aidc/forwarder` (alpine + socat) sidecar handles each adhoc forward. Lifecycle is session-scoped: `aidc restart` and `aidc kill` both wipe adhoc forwards (re-add explicitly after restart). Declared ports come back automatically.
-
-`aidc status <name>` shows both kinds.
-
-## Reaching another stack's services (databases, queues, caches)
-
-Port forwards go host → container. The other direction — the session needs to reach a
-postgres, a NATS, a redis that's already running in **another compose project** on the same
-host — is a network attachment. Point the session at that project's bridge and it resolves
-those containers by name.
-
-**Declared** (survives restart, upgrade, and recreate):
+Then, in the session:
 
 ```bash
-docker network ls                                  # find the network
-aidc create api --network webapp_default           # attach at create time
+psql -h webapp-postgres-1 -U webapp
 ```
+
+**Know what you open.** Attach the smallest network that does the job:
+
+- The session reaches everything on that network, on every port, and everything there reaches the session.
+- That traffic skips the proxy: nothing in it is blocked, and it can never mark the session tainted.
+- Most compose networks have internet access, so the session usually gets unfiltered internet too. Detaching the network ends that.
+
+To attach for every session, and to look or detach:
 
 ```yaml
-# or in ~/.config/aidc/config.yaml (a repo's .aidc/config.yaml needs --trust-repo-config)
+# ~/.config/aidc/config.yaml; added to any --network you give
 networks:
   - webapp_default
 ```
 
-Repeatable, and CLI **merges** with config (unlike `--dns`, which overrides) — more sources
-just means more networks. Everything is validated before any image build, so a typo costs
-you a message, not a `dev-base` rebuild.
-
-**Adhoc** (attach a session that's already running, no recreate):
-
 ```bash
-aidc network api add webapp_default
-aidc network api ls                                # marks declared vs adhoc
+aidc network api ls                                # also says which were given at create
 aidc network api rm webapp_default
 ```
 
-Then, from inside the session:
-
-```bash
-psql -h webapp-postgres-1 -U webapp                # resolves over docker DNS
-```
-
-| | `aidc restart` | `aidc upgrade` | `aidc kill` + `create` |
+| On Docker | `aidc restart` | `aidc upgrade` | `aidc kill`, then `create` |
 |---|---|---|---|
-| declared (`--network` / config) | survives | survives | survives |
-| adhoc (`aidc network … add`) | survives | lost | lost |
+| `--network` or `networks:` | stays | stays | comes back when you give it again, or from your settings |
+| `aidc network … add` | stays | lost | lost |
 
-Adhoc attachments survive a restart — unlike adhoc *port forwards*, which `aidc restart`
-sweeps. The difference is real: a port forward is a separate sidecar container pointed at a
-container that's going away, while a network endpoint is part of the dev container's own
-config and comes back with it.
+- A network given at create and detached with `rm` comes back at the next `aidc upgrade`.
+- `host`, `none` and Docker's default `bridge` are refused, and so is any network that is not a bridge.
+- `--network` needs Docker Compose 2.34 or later; `aidc create` tells you if yours is older.
+- `aidc network … add` wants Docker 28 or later. On an older one it warns and attaches anyway, and the session's outgoing traffic then goes
+  through that network.
+- Only the session's main container is attached. Its proxy and its record-keeping stay apart.
+- **On a cluster** you name a namespace, not a Docker network. See [Run on a cluster](kubernetes.md).
 
-**This widens the sandbox, and you should size that honestly.** Everything on an attached
-network is reachable from the session on **every port**; that traffic does **not** go through
-squid, so the blocklist doesn't apply and **taint detection can't see it**; and the
-attachment is bidirectional. Attach the narrowest network that does the job. `host`, `none`,
-and Docker's default `bridge` are refused outright. `aidc status <name>` lists current
-attachments so you can see what a session can reach.
+## Reach a database on your LAN or VPN
 
-Only the dev container is attached — squid, refresher, policy, and audit stay isolated on
-the session's own network, which also keeps the default route, so ordinary egress still
-leaves through the proxied path instead of silently rerouting through the network you
-attached. (That last part needs `gw_priority`, so declared attachments require Docker
-Compose 2.34+; `aidc create` checks and tells you if yours is older.)
-
-## Reaching a database on another network (ZeroTier, VPN, LAN)
-
-A proxied session has no route out, and squid only carries HTTP. When the session needs a
-postgres, a redis or an SSH host that **the host** can reach — over ZeroTier, a VPN, the
-office LAN — name that one destination:
-
-```yaml
-# ~/.config/aidc/config.yaml
-egress_tcp:
-  - db.internal.example:5432
-  - cache.internal.example:6379
-```
+Name the one address. The session gets that, and nothing else on that network.
 
 ```bash
-aidc create api --egress-tcp db.internal.example:5432     # same thing, per session
-aidc egress api add db.internal.example:5432              # a session that's already running
-aidc egress api ls
-aidc egress api rm db.internal.example:5432
+aidc create api --egress-tcp db.internal.example:5432     # from the start
+aidc egress api add db.internal.example:5432              # or a session that is running
 ```
 
-Inside the session nothing changes about how you connect:
+Connect as you would from your own machine:
 
 ```bash
 psql "postgresql://app@db.internal.example:5432/app?sslmode=require"
 ```
 
-Each destination gets a small relay (`aidc/forwarder`, socat) that answers to that name on
-the session network and forwards to that one address and port. The name is resolved **on
-the host** when the relay is made, so overlay and split-horizon DNS work; if the address
-changes later, `rm` and `add` it again (or recreate). TLS is end to end — the relay never
-sees inside it, so `sslmode=verify-full` checks the real hostname as usual (if your server's
-certificate names that host). Every connection is logged to a file named after the host and port (e.g. `egress-db-internal-example-5432.log`) in
-the session's audit dir. A bare IP works too; the session then reaches it by the relay's
-name, which `aidc egress <s> ls` shows.
+It works for anything that uses TCP: a database, a cache, ssh. For every session:
 
-A relay is reached through the session's proxy too, so a tool that sends its traffic through
-the proxy settings (`HTTPS_PROXY`: curl, Node, Python, an MCP client) gets there without a
-`NO_PROXY` entry: the proxy resolves a relayed name to its relay, not to the address outside,
-and lets it through.
+```yaml
+# ~/.config/aidc/config.yaml; added to any --egress-tcp you give
+egress_tcp:
+  - db.internal.example:5432
+  - cache.internal.example:6379
+```
 
-To reach every name under a domain on one address (a reverse proxy serving many sites, say),
-relay the domain:
+To look, and to remove:
+
+```bash
+aidc egress api ls                                 # and the address each one goes to
+aidc egress api rm db.internal.example:5432
+aidc egress api clear                              # every one added with `add`; on a cluster, every one
+```
+
+| | `aidc restart` | `aidc upgrade` | `aidc kill` |
+|---|---|---|---|
+| `--egress-tcp` or `egress_tcp:` | stays | stays | removed; comes back when you give it again, or from your settings |
+| `aidc egress … add` | stays | stays | removed |
+
+**How it works.** Each host gets a relay: a small container that answers to the host's name and passes the connection on to that address and
+port.
+
+- **The name is looked up once,** on your machine, when the relay is made, so names only your VPN knows work. If the address changes, `rm`
+  it and `add` it again. If it was given at create on Docker, create the session again.
+- **Encryption is end to end.** `sslmode=verify-full` checks the real host name as usual.
+- **A bare IPv4 address works too.** The session then connects to the relay's name, which `aidc egress <session> ls` shows.
+- **Programs that use the proxy settings** (curl, Node, Python, an MCP client) get there without a `NO_PROXY` entry.
+- **Another port on the same host** restarts its relay, which drops that host's open connections. On Docker, a host given at create cannot
+  be changed with `add` or `rm`: change the setting and create the session again.
+- **Each connection is logged** in the session's record, in a file named after the host and port, such as
+  `egress-db-internal-example-5432.log`. A direct connection does not pass the proxy, so it is not checked against the malware list.
+- **Refused:** aidc's own MCP server, and loopback addresses such as `127.0.0.1`.
+
+### A whole domain at one address
+
+For a reverse proxy that serves many sites:
 
 ```bash
 aidc egress api add '*.internal.example:443'    # internal.example and every name under it
 ```
 
-The domain's own name is resolved on the host, and every name under it goes to that one address
-and port. On Kubernetes those names resolve in the session as well. On Docker they are reached
-through the proxy only (Docker's DNS has no wildcard), which is how HTTP clients reach them; a
-client that ignores the proxy settings needs each name relayed on its own.
+All those names go to the address of `internal.example` itself. On Docker only programs that use the proxy settings reach them, which HTTP
+clients do; for any other program, add each name on its own. On a cluster every program does.
 
-| | `aidc restart` | `aidc upgrade` | `aidc kill` |
-|---|---|---|---|
-| declared (`--egress-tcp` / `egress_tcp:`) | survives | survives | removed; comes back on `create` |
-| live (`aidc egress … add`) | survives | survives | removed |
+### A database with several nodes
 
-What it opens, precisely: that address, those ports, nothing else — much narrower than
-`--network` or `--egress direct`. A direct connection doesn't pass through squid, so the
-blocklist and taint detection don't see it; the connection log is the record (a proxied one is
-in squid's log too). The relay refuses
-aidc-mcp's own address and port, and loopback.
+Some drivers find the other nodes by themselves (YugabyteDB's smart drivers, Cassandra's). List every node, or turn that off
+(`load_balance=false`).
 
-`egress_tcp` is operator-only: a repo's own `.aidc/config.yaml` can't open it (see
-[Config](config.md)). A session created by an orchestrator through the MCP's `session_create`
-never trusts the repo's config either; the names in your own `egress_tcp:` are then resolved
-inside the aidc-mcp container, which uses the host's upstream DNS servers but not a per-link
-resolver (systemd-resolved routing a ZeroTier domain, say). Such a name may not resolve
-there, or may resolve to a different, public address than it does on the host. Check with
-`aidc egress <s> ls` (it shows the address each relay forwards to), and list the IP address
-instead when they differ. For a clustered database whose driver discovers other nodes (YugabyteDB
-smart drivers, Cassandra), list each node, or turn discovery off (`load_balance=false`).
+### Sessions made by an orchestrator
 
-## Egress is enforced, not requested
+When a program creates the session through `session_create`, the names in your `egress_tcp:` are looked up inside aidc's MCP server. It may
+not know names that only your VPN's resolver knows, or may find a different, public address. Check with `aidc egress <session> ls`, and list
+the IP address if it is wrong.
 
-The session bridge is a Docker **`internal`** network. Docker installs no NAT for
-it, so there is no route to the internet at all — squid, dual-homed onto a
-separate egress network, is the only way out.
+## Turn the filter off
 
-That distinction matters. Before v1.3.0 the proxy was advisory: `HTTP_PROXY`
-pointed at squid, but `env -u HTTP_PROXY curl https://example.com` returned 200
-and left no trace in `access.log`, so the blocklist didn't apply and taint
-detection couldn't see it. The dev container is `--privileged` (it needs DinD),
-so any rule *inside* it can be flushed by whatever is running there — enforcement
-has to live where the agent can't reach. Now a privileged process that adds its
-own default route, enables `ip_forward`, and installs its own `MASQUERADE` still
-gets `Network is unreachable`.
-
-Only `squid`, `refresher` (fetches threat feeds), `policy` (POSTs the taint
-webhook) and the one-target socat sidecars (port forwards, TCP egress relays) sit
-on the egress network. `dev` and `audit` never do.
-
-**Two deliberate ways out**, both visible:
+Only when nothing narrower will do:
 
 ```bash
-aidc create myproj --egress direct     # restores the old NATed bridge
+aidc create myproj --egress direct
 ```
 
 ```yaml
-egress: direct                          # or in ~/.config/aidc/config.yaml
+egress: direct                          # or in ~/.config/aidc/config.yaml; the default is proxied
 ```
 
-Use it only when a session needs reachability nothing narrower provides. To reach a
-few services over ZeroTier/Tailscale/a VPN, name them with `egress_tcp` instead (above):
-it keeps enforcement on. `aidc create` tells you plainly when enforcement is off.
+The session then has ordinary internet access. Programs still use the proxy unless they choose not to, and what goes round it is neither
+blocked nor recorded. `aidc create` says so. This is for Docker; on a cluster the filter is always on.
 
-The other is attaching a network (below): it grants whatever that network grants,
-and most compose bridges are NATed, so attaching one restores general internet
-egress as a side effect. aidc can't prevent that — it doesn't own that network.
-Detaching closes it again.
+**With the filter on, there is no way round it.** The session's network has no route out except the proxy, even for a program that ignores
+the proxy settings or has root. Only you can open it, with `--egress direct`, `--network` or `--egress-tcp`.
 
-**Existing sessions are not converted.** `aidc upgrade` reuses the compose file rendered
-at create time, so a session created before v1.3.0 keeps its NATed bridge — upgraded, but
-still bypassable. `aidc status <name>` reports which posture a session is in, and
-`aidc upgrade` warns before preserving an unenforced one. Recreate to convert:
-`aidc kill <name> && aidc create <name> ...`.
+**Sessions made before aidc 1.3.0 can go round it,** and `aidc upgrade` does not change that. `aidc status <name>` says which kind a session
+is, and `aidc upgrade` warns. To fix one: `aidc kill <name>`, then `aidc create <name> …`.
 
-Declared `--port` forwards and `aidc proxy` still work: each becomes a small
-dual-homed `aidc/forwarder` sidecar that publishes the host port and reaches dev
-across the internal bridge, since an internal network can't publish ports itself.
+## Use your own DNS
 
-## Network address ranges (Docker)
-
-Every network aidc makes on Docker gets a fixed range: each session's two (`aidc-<name>-net`,
-`aidc-<name>-egress`) and the git container's two take a free `/24` of `docker_network_pool`
-(default `172.29.0.0/16`), and the account broker's network is on `claude_broker_subnet`
-(default `172.29.254.0/24`). Docker is never left to pick: its own address pools include
-`192.168.0.0/16`, and a network it puts on a range covering your LAN makes the machine send that
-LAN's traffic into the bridge, cutting it off from its own devices. A range is free when no
-Docker network and no route of the machine Docker runs on (a LAN, a VPN) overlaps it; those
-routes are read on that machine, so this holds when Docker is another machine's or Docker
-Desktop's VM. If your networks use `172.29.x`, set both settings to a range they do not (in
-your own `~/.config/aidc/config.yaml`; a repo's config cannot set them).
-
-Networks made by an older aidc are moved: a session's by `aidc upgrade <name>` (the whole
-session goes down and comes back, as its networks cannot move under it; aidc's MCP server
-still knows it as the same session and drops nothing queued for it, and its live relays from
-`aidc egress add` are joined to the new networks), the git container's by `aidc upgrade git`, the
-broker's by `aidc upgrade broker`. Only IPv4 ranges are placed: an IPv6 range a dual-stack
-daemon adds does not make a network count as off the pool.
-
-## Per-session DNS (overlay networks like ZeroTier / Tailscale)
-
-By default every session resolves through Quad9 (`9.9.9.9`, `149.112.112.112`) — a threat-intel resolver that blocks known-malware domains at the DNS layer. But sessions that need to reach hosts on an overlay network (ZeroTier-managed DNS names, Tailscale MagicDNS) need that network's resolver instead.
+Sessions look names up with Quad9 (`9.9.9.9`, `149.112.112.112`), which refuses known malware domains. A session that needs names from
+ZeroTier, Tailscale or your office has to ask that network's server:
 
 ```bash
-# CLI (order matters; first listed is tried first):
-aidc create myproj --dns 10.0.0.1 --dns 9.9.9.9
-
-# Or in ~/.config/aidc/config.yaml (a repo's .aidc/config.yaml needs --trust-repo-config):
-dns_servers:
-  - 10.0.0.1     # a private-network DNS
-  - 9.9.9.9         # fall back to Quad9
+aidc create myproj --dns 10.0.0.1 --dns 9.9.9.9      # tried in this order
 ```
 
-**Override semantics, not merge:** if you specify any DNS (CLI wins over config), it replaces the Quad9 default entirely. Resolver order must be deterministic — silently appending Quad9 behind your overlay DNS would give flaky resolution for overlay names. Want the fallback? List it explicitly, as above.
+```yaml
+# or in ~/.config/aidc/config.yaml
+dns_servers:
+  - 10.0.0.1        # your network's own
+  - 9.9.9.9         # then Quad9
+```
 
-The override applies to **both** resolution paths: the dev container's direct lookups (database connections, ssh, `dig`) AND squid's resolution of proxied HTTP(S) traffic (squid does its own DNS via `dns_nameservers`, rewritten at container start from the same list).
-
-**Security note:** overriding DNS trades away Quad9's DNS-level malware blocking for that session. The squid blocklist — the primary enforcement layer — still applies in full. You're removing one layer of defense-in-depth, not opening a hole.
+- **Yours replace Quad9.** To keep it as a fallback, list it, as above. `--dns` replaces `dns_servers`.
+- They are used for everything: direct lookups in the session, and web requests through the proxy.
+- Without Quad9 you lose its blocking. The proxy's own malware list still applies in full.
+- This finds names; it does not open a way to them. For a database, use [`--egress-tcp`](#reach-a-database-on-your-lan-or-vpn).
+- **On a cluster:** at most three, IPv4 only, and for the proxy only. See [Run on a cluster](kubernetes.md).
 
 ## Taint
 
-A session is "tainted" the moment the proxy blocks a request to a known-malware domain, or to any subdomain of one. The policy sidecar handles this. The malware list refreshes every 6 hours and takes effect without restarting the proxy, so connections never drop for it.
+A session that asks the proxy for a known malware domain, or any name under one, is marked **tainted**. By default it also freezes.
 
-Three responses (`taint_response` config):
+You cannot clear the mark. Look at what it did, then start again:
 
-- `log` — write the flag, no other action. Quietest.
-- `notify` — flag + notify (webhook + a FIFO under the audit dir).
-- `freeze` (default) — flag + `docker pause` on the dev container. The agent stops mid-step; you investigate via `aidc status` / `aidc logs` / audit dir before deciding whether to kill+recreate. Strictest, and the right stance for a sandbox. On Kubernetes your MCP server freezes the session when its policy sidecar tells it: every way out of the session is cut (its pods keep running, reaching nothing), and `aidc status` says `freeze: FROZEN`, or `PENDING` while your server is not running (`aidc mcp start`).
+```bash
+aidc status <name>
+aidc logs <name> --component policy
+aidc kill <name>                 # your committed work and the session's record are kept
+aidc create <name> --repo <path>
+```
 
-Once tainted, **kill and recreate** is the only path. The session does not get "cleaned." Your committed work in the host repo is unaffected.
+`taint_response` in your [settings](config.md) decides what happens when a session is marked:
+
+| | |
+|---|---|
+| `freeze` (default) | you are told, and the session stops where it is |
+| `notify` | you are told, and the session carries on |
+| `log` | the same as `notify` today |
+
+- **How you are told:** `aidc list` and `aidc status` show it, a line goes into `taint-events.log` in the session's record, and
+  `notify_webhook` is called if you set one.
+- **On a cluster, your MCP server does the freezing:** it cuts every way out of the session, whose programs keep running and reach
+  nothing. `aidc status` says `freeze: FROZEN`, or `PENDING` while that server is not running. Start it with `aidc mcp start`.
+- The malware list is fetched again every 6 hours, without dropping connections. `aidc refresh <name>` fetches it now.
+- Sites under some countries' domains are blocked too, but do not taint a session unless you set `tld_taints: true`.
+
+## Network address ranges (Docker)
+
+You need this only if your own networks use `172.29.x`. If they do, move aidc's:
+
+```yaml
+# ~/.config/aidc/config.yaml only; a repo's settings cannot change these
+docker_network_pool: 172.29.0.0/16        # sessions and the git container: a free /24 for each network
+claude_broker_subnet: 172.29.254.0/24     # the Claude account broker
+```
+
+Those are the defaults. aidc chooses the ranges because Docker may pick one that covers your LAN, which cuts your machine off from it. It
+skips any range that a Docker network, or a LAN or VPN of the machine Docker runs on, already uses. Only IPv4 ranges are set.
+
+Networks made by an older aidc move when you upgrade what uses them:
+
+| | |
+|---|---|
+| `aidc upgrade <name>` | a session's. It goes down and comes back, and keeps its relays and any prompts waiting for it |
+| `aidc upgrade git` | the git container's |
+| `aidc upgrade broker` | the Claude account broker's |

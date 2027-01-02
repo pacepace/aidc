@@ -3,7 +3,7 @@
 #
 # Usage: aidc k8s <check|setup|build|teardown> [args]
 #
-# The cluster comes from the `kubernetes:` block of ~/.config/aidc/config.yaml (README,
+# The cluster comes from the `kubernetes:` block of ~/.config/aidc/config.yaml (docs/guide/kubernetes.md,
 # "Kubernetes backend"). Each subcommand is scripts/k8s/k8s-<name>.sh.
 
 set -euo pipefail

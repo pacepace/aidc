@@ -429,7 +429,7 @@ The policy sidecar's `taint_response` setting (from effective config) determines
 
 #### `log`
 
-Just write the flag file. No additional action. Surfaced in `aidc status` and `aidc list`. The container keeps running.
+Write the flag and tell you, as `notify` does. Today the two do the same. Surfaced in `aidc status` and `aidc list`. The container keeps running.
 
 **Use case:** unattended runs where humans review afterward. Useful for batch / automated workloads.
 
@@ -437,9 +437,8 @@ Just write the flag file. No additional action. Surfaced in `aidc status` and `a
 
 Write the flag + push an alert:
 
-- Default channel: write to a host-visible FIFO at `${audit_dir}/taint-events` that any subscriber can `tail -f`.
+- Always: a line in `taint-events.log` in the session's audit dir, which you can `tail -f`. (A FIFO you make yourself at `taint-events` there is written to instead.)
 - Optional: hit a webhook URL configured in `~/.config/aidc/config.yaml` (`notify_webhook: https://...`).
-- Optional: on macOS, `osascript -e 'display notification ...'`; on Linux with notify-send, use that.
 
 The container keeps running while the alert goes out. You decide what to do next.
 
@@ -478,7 +477,7 @@ Once tainted, **there is no rehabilitation**. The only way out is `aidc kill <na
 The audit aggregator (`design-04-proxy-stack.md`) preserves everything needed for post-hoc review. After a taint event:
 
 1. Note the audit dir: `~/aidc-audit/<session>-<timestamp>/`.
-2. Read `taint-events` to see what triggered.
+2. Read `taint-events.log` to see what triggered.
 3. Read `squid-access.log` to see the full request leading up to the taint, including any earlier requests that might indicate how Claude got there.
 4. Read `dev-shell-history` to see what commands ran.
 5. Read `claude-transcript/` if available — what was Claude reasoning about?

@@ -612,12 +612,7 @@ delivery stands (2026-11-24):
   as gitreq for the one waiting request the question names, then sends the answer into the
   question (design-10 S10). Whether the question widget takes the pasted answer is checked by
   hand with a logged-in git agent (tests/smoke/README.md); the decision does not depend on it.
-- Kubernetes: the question does not reach an orchestrator yet. The MCP server's session tools
-  reach cluster sessions only through the per-user MCP server (K8S-07). Owner ruling 2026-11-24
-  ("aidc 2.0 is the Kubernetes work and the 3tears adoption, released together"): the Kubernetes
-  backend ships only in 2.0, with that server, and 2.0 must route Kubernetes git approvals
-  through the orchestrator before it ships. Until then the user answers with `aidc git
-  approve|deny`.
+- Kubernetes: the same, through the user's own MCP server in the cluster (K8S-07).
 - Both: `aidc git requests|approve|deny` always work, and answer the request whatever the agent
   is asking.
 
@@ -2037,6 +2032,5 @@ Built first, with no behaviour change (branch `refactor/backend-seam`):
 | Syncthing in a pod | built (chunk 19); live: one per-user pod paired with a laptop |
 | Alias symlinks: purge, retention, `/resume` picker, long hashed names | live test on a Mac |
 | Git agent's question answered by `session_send` (Docker) | the decision: `mcp/tests/test_git_approve.py` (approve, deny with a reason, a request not waiting, ambiguous and unclear answers, the gitreq command); the answer into the widget and the request run: live check with a logged-in git agent (tests/smoke/README.md) |
-| Git agent's question reaching an orchestrator on Kubernetes | owner ruling; aidc 2.0's per-user MCP server |
 | A real push, PR, merge, tidy and protect through the git container | the smokes' GitHub part, with a login and a scratch repo |
 | The Docker git container on macOS (volume ownership, the mount check) | live test on a Mac |

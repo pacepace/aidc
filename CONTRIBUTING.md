@@ -6,7 +6,7 @@ mind. Keep contributions focused and verifiable.
 
 ## Development setup
 
-You need the same runtime prerequisites as a user (see the README's *Requirements*): Docker,
+You need the same runtime prerequisites as a user (see [What you need](docs/guide/install.md#what-you-need)): Docker,
 `bash`, `jq`, `docker compose`, and `yq`. For the MCP control plane and its tests you also
 need [`uv`](https://docs.astral.sh/uv/).
 

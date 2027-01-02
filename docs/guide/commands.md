@@ -1,41 +1,210 @@
 # Commands
 
-## Commands
+Every command, and what it is for. `aidc <command> --help` shows all its switches.
+
+These work with most commands:
+
+| Switch | |
+|---|---|
+| `--backend docker` or `--backend kubernetes` | use this machine's Docker, or your cluster, this once |
+| `--user <name>` | work as another aidc user of your cluster, this once |
+
+Without `--backend`, a command that names a session finds it wherever it is. If both places have one of that name, aidc asks you to say
+which. New sessions and everything else go to your [default backend](config.md#where-sessions-run).
+
+## Sessions
 
 | Command | What it does |
-|---------|--------------|
-| `aidc create <name> [--profile P] [--repo PATH] [--workspace PATH] [--port H:C ...] [--dns IP ...] [--network NET ...] [--egress-tcp HOST:PORT ...] [--egress proxied\|direct] [--trust-repo-config] [--cpu N] [--memory Q] [--cpu-limit N] [--memory-limit Q] [--gpu]` | Start a session. ~30s. `--port` declares published ports baked into compose. `--dns` overrides Quad9 for sessions needing overlay-network resolution (applies to both container and squid). `--network` attaches the dev container to an existing docker bridge so it can reach another stack's services; repeatable, merges with the `networks:` config list. `--egress-tcp` lets the session reach one TCP destination the host can reach (see "Reaching a database on another network"). `--egress direct` disables enforced egress (see "Egress is enforced"). `--trust-repo-config` applies the sandbox-widening settings in the repo's own `.aidc/config.yaml` (see "Config"). `--cpu`/`--memory` reserve, and `--cpu-limit`/`--memory-limit` cap, the dev container (the cluster's quantities: `2`, `1.5`, `500m`; `8Gi`, `512Mi`; the CPU request is the session's CPU weight, its share when CPUs are contended, since Docker keeps no CPU reservation outside swarm; the memory request a compose reservation, which Docker makes a soft limit; the limits compose limits); a request above its limit is refused; without them, no reservation and no limit. `--gpu` gives it one NVIDIA GPU (the host needs the NVIDIA Container Toolkit, or the session does not start). |
-| `aidc list` | All sessions, Docker's and the cluster's in one table: status, taint flag, and WHERE each runs (`this machine` or `cluster`). |
-| `aidc status [<name>]` | No name: every session on both backends, as `aidc list`, with one count saying how many are on this machine and how many in the cluster. With a name: component health, taint, the malware feeds (a feed lost at 0 entries, a failed refresh, a list older than twice the refresh interval), declared + adhoc ports, TCP egress relays, attached networks, audit dir path. |
-| `aidc attach <name> [--share\|--watch\|--take-over]` | Into the session's tmux as `vscode`. It never disconnects anyone unasked: when someone is connected it says so and stops, and you choose to join them (`--share`), only look (`--watch`) or disconnect them (`--take-over`). Runs `docker exec` on Docker, `kubectl exec` in a cluster (found where it lives). |
-| `aidc proxy <name> {add\|rm\|ls\|clear}` | Manage adhoc host->container port forwards (not persisted across restart/kill). On Kubernetes: tunnels to this machine, which come back after a restart; `up` starts the declared ones here. |
-| `aidc network <name> {add\|rm\|ls}` | Attach a running session's dev container to another docker bridge so it can reach that stack's services by name. Survives `restart`, not `upgrade`/`kill` — use `create --network` for permanent. Widens the sandbox: see "Reaching another stack's services". |
-| `aidc egress <name> {add\|rm\|ls\|clear}` | Let a running session reach a TCP `host:port` the host can reach (a database over ZeroTier), directly or through its proxy; `'*.domain:port'` relays a domain and every name under it. Survives `restart` and `upgrade`, not `kill`; use `create --egress-tcp` or `egress_tcp:` for permanent. |
-| `aidc logs <name> [--component dev\|squid\|refresher\|policy\|audit]` | Tail logs. |
-| `aidc refresh <name>` | Force a blocklist refresh. |
-| `aidc restart <name>` | Restart the dev container in place from its existing image (proxy stack stays; adhoc forwards do NOT survive). Does **not** pick up image rebuilds — use `upgrade` for that. |
-| `aidc rebuild [--backend docker\|kubernetes]` | Rebuild all `aidc/*` images at the current VERSION, always fetching the current Claude Code release into `dev-base`. Does NOT touch any running session. Pair with `aidc upgrade`. On the kubernetes backend (the flag, or `backend: kubernetes`) it runs `aidc k8s build --force`; from a cluster user's kubeconfig, which cannot build (the admin's step), it says whether this version's images are in the cluster. |
-| `aidc update [--check]` | Update the aidc CLI itself to the latest release, by whichever method installed it (install.sh, Homebrew, or git). Then `aidc rebuild`, then `aidc upgrade --all`. |
-| `aidc images prune [--dry-run] [--backend docker\|kubernetes]` | Remove aidc's images of older versions (and of no version), keeping this version's, any newer version's and those of any version a container or pod runs a part of. On Docker, `docker rmi`, aidc's untagged images too (a rebuild under the same version leaves the old one untagged; aidc labels its builds `org.aidc.image`, and a one-time `docker image prune` clears untagged ones built before that label); on a cluster, the old tags and builds in the shared registry, then its garbage collection and a restart, then a check that every image it kept is whole (a kept image missing a part fails the prune, naming the `aidc k8s build --force --only <image>` that mends it; it waits for no build to be running, and needs the cluster credentials `aidc k8s build` uses). `--dry-run` only says what would go. |
-| `aidc upgrade <name> [--yes]` | Move a session onto this version's images: its proxy sidecars (squid, refresher, policy, audit) first, when any is on another image (the session has no network for the seconds it takes; their state, the taint flag included, is kept), then its dev container. A tainted session is refused: look at it, then kill it. Adhoc forwards removed. Recreates from the compose file rendered at create time, kept in `~/.local/state/aidc/sessions/<name>.yaml`. A session made before v1.9.9 kept it in `/tmp`: if that copy is still there it is moved into place and the upgrade goes ahead; if a reboot or a cleanup took it, the session can only be recreated. Does **not** replace the session's Claude Code: it lives in the dev-home volume and auto-updates in-session. Prompts before interrupting an in-flight claude conversation. |
-| `aidc upgrade git\|mcp\|broker\|sync [--yes]` | Move one of aidc's own running parts onto this version: your git container, MCP server, account broker or the cluster's Syncthing. What it keeps stays; one that is off stays off. |
-| `aidc upgrade --all [--yes]` | Everything that runs an older version, on this machine and in your cluster (`--backend` for one): lists it, asks, then the parts first and the sessions last. A tainted session is left; one failure does not stop the others. |
-| `aidc kill <name>` | Tear down. Audit dir preserved. Overlay volumes (container-only paths) removed. |
-| `aidc audit list` / `aidc audit trim [--older-than <age>] [<name>...] [--yes] [--dry-run]` | List kept audit trails (both backends), or remove old or named ones; never a running session's (see "Kept audit trails"). |
-| `aidc clean-env <name>\|--project <path>` | Remove stray container-only-path overlay volumes after a botched session. On Kubernetes (`--backend kubernetes`, or `backend: kubernetes`): what a session that is no longer running left in the cluster, except its audit claim. |
-| `aidc claude account add\|remove\|list\|use`, `aidc claude broker start\|stop\|status\|logs` | Your Claude accounts, logged in once in the account broker and used by every session made while it runs, switched as their weekly usage runs out, with a hard limit for each if you want one. Docker by default; `--backend kubernetes` for a cluster's. See "Several Claude accounts" above. |
-| `aidc claude-token <verb>` | Manage a long-lived OAuth token that new sessions use instead of logging in (`setup\|show\|clear`). Inference-only: Remote Control needs an in-session `/login` instead. See "Claude auth" above. |
-| `aidc config [global\|<name>]` | Show / edit config. `<name>`: the session's frozen config snapshot, on Docker or in the cluster (where the session lives). |
-| `aidc mcp <verb>` | Control-plane lifecycle (see "Driving from another machine" above). |
-| `aidc k8s {check\|setup\|build\|teardown}` | Check the cluster in the `kubernetes:` config, make its registry, build aidc's images in it, and remove what setup made once no user remains (see "Kubernetes backend"). |
-| `aidc user use [<name>\|--own]`, `--user <name>` on any command | Kubernetes backend: work as another aidc user, from now on or for one command (see "Working as another user"). |
-| `aidc user {add\|creds\|move\|remove} <name>` | Kubernetes backend: make a user's namespace, disk and own credentials (a kubeconfig), renew or revoke the kubeconfig, give each person who shares the user a login of their own (`creds <name> --for <person>`), move what they have onto encrypted storage, remove the user and everything made for them (see "Admins and users"). |
-| `aidc git {start\|stop\|login\|logout\|attach\|status\|push\|pr\|merge\|tidy\|protect\|requests\|approve\|deny\|mode}` | Your git container (Docker or Kubernetes), which holds your GitHub login and pushes, opens and merges PRs for you and your sessions (see "The git container"). |
-| `aidc repo {add\|list\|remove}` | The repos your git container works on: your own working copies on Docker, clones on your disk in a cluster. |
-| `aidc storage check [<repo>]` | Whether each place that holds a repo's content is on an encrypted disk, here and on your cluster (see "Encrypted storage" above). Changes nothing. |
-| `aidc storage {setup --cluster\|unlock\|lock\|keys}` | Your encrypted storage on a cluster: make its key, open it, close it, say who keeps the key (see "Encrypted storage" above). |
-| `aidc storage {setup [<folder>]\|move}` | Make a folder in your encrypted disk ready for what aidc and Claude keep on this machine, and move what is here into it (see "Encrypted storage" above). |
+|---|---|
+| `aidc create <name>` | start a session ([switches](#aidc-create)) |
+| `aidc list` | every session, here and on your cluster |
+| `aidc status` | the same, and what runs an older version |
+| `aidc status <name>` | one session: its parts, taint, malware lists, ports, networks and where its record is |
+| `aidc attach <name> [--share\|--watch\|--take-over]` | open it in your terminal. If someone is already there, choose one of the three |
+| `aidc logs <name> [--component <part>] [--follow]` | the log of a part: `dev` (the default), `squid`, `refresher`, `policy` or `audit` |
+| `aidc restart <name>` | restart it on the image it has. Ports added with `aidc proxy` are dropped on Docker |
+| `aidc kill <name>` | remove it. Its record and your repo stay |
+| `aidc clean-env <name>` | remove what a session that is gone left behind. `--yes` does not ask |
+| `aidc clean-env --project <path>` | on Docker: remove leftover build folders of a repo, from every session |
+| `aidc audit list` | the records kept |
+| `aidc audit trim [<name>...] [--older-than <age>] [--dry-run] [--yes]` | remove records, never those of a session that still exists |
 
-## Profiles
+More: [Work in a session](sessions.md).
 
-`--profile` picks which language toolchain the dev container ships with: `python` · `node` · `go` · `rust` · `multi` (all of them; default).
+## Network
+
+| Command | What it does |
+|---|---|
+| `aidc proxy <name> add <port>` or `add <yours>:<its>` | open a port of the session on your machine. Also `rm <port>`, `ls`, `clear` |
+| `aidc proxy <name> up` | on a cluster: open the session's own ports on this machine too |
+| `aidc network <name> add <network>` | let it reach everything on a Docker network, or a namespace of the cluster. Also `rm`, `ls` |
+| `aidc network <name> sync` | on a cluster: learn names added to those namespaces since |
+| `aidc egress <name> add <host:port>` | let it reach one address your machine can reach. `'*.domain:port'` covers a domain. Also `rm`, `ls`, `clear` |
+| `aidc refresh <name>` | fetch the malware lists again now |
+
+What lasts, on Docker:
+
+| Added with | after `restart` | after `upgrade` | after `kill` |
+|---|---|---|---|
+| `aidc proxy` | no | no | no |
+| `aidc network` | yes | no | no |
+| `aidc egress` | yes | yes | no |
+
+On a cluster all three last until `kill`. For one that is always there, use the switch on `aidc create` or the setting. More:
+[Network access](network.md).
+
+## Keep aidc current
+
+| Command | What it does |
+|---|---|
+| `aidc update [--check] [--beta] [--version vX.Y.Z]` | update the program itself |
+| `aidc rebuild` | build this version's images, with the newest Claude Code. Changes nothing that runs |
+| `aidc upgrade <name> [--yes]` | move a session onto this version's images. It asks before it interrupts Claude |
+| `aidc upgrade git\|mcp\|broker\|sync` | move one of aidc's own parts. One that is off stays off |
+| `aidc upgrade --all [--yes]` | move everything that is behind. Lists it and asks first |
+| `aidc images prune [--dry-run]` | remove older versions' images that nothing runs |
+
+- `aidc upgrade` keeps the session's own Claude Code, which updates itself.
+- A tainted session is not upgraded, and with `--all` the rest go on without it.
+- `aidc upgrade` makes the session again from `~/.local/state/aidc/sessions/<name>.yaml`, on Docker. A session made before v1.9.9 may not be
+  upgradable after a restart of your machine. Then create it again.
+- `aidc images prune` leaves untagged images built by an old aidc, which lack its label `org.aidc.image`. `docker image prune` removes
+  those, and every other unused untagged image.
+- On a cluster, `aidc images prune` is for an admin, and waits until no build runs. If it says an image is missing a part, run the command
+  it names.
+
+More: [Install, update and remove](install.md).
+
+## Git
+
+| Command | What it does |
+|---|---|
+| `aidc git start` / `stop` | turn your git container on or off. It holds your GitHub login and does the pushing |
+| `aidc git login` / `logout` | log it in to GitHub, or out |
+| `aidc git status` | is it running and logged in, its mode, and what waits |
+| `aidc git log [<lines>]` | what it changed on GitHub, and who asked |
+| `aidc git attach` | open its terminal |
+| `aidc git requests [<id>]` | what sessions asked for and waits for you |
+| `aidc git approve <id>` / `deny <id> [why]` | answer one |
+| `aidc git mode` | your mode, and the repos and sessions with their own |
+| `aidc git mode <session> rules\|own-branch\|ask\|default` | give one session its own |
+| `aidc git push <repo> <branch>` | push a branch yourself |
+| `aidc git pr <repo> <branch> [--base B] --title T --body-file F` | push it and open a pull request |
+| `aidc git merge <repo> <number>` | merge one, and tidy up |
+| `aidc git tidy [<repo>]` | delete merged branches, and list what is left |
+| `aidc git protect <repo>` | show GitHub's protections of the default branch, and offer to turn on what is missing |
+| `aidc repo add` / `list` / `remove` | the repos it works on: a path on Docker, `owner/name` on a cluster |
+
+More: [Pushes and pull requests](git.md).
+
+## Claude logins
+
+| Command | What it does |
+|---|---|
+| `aidc claude account add <name>` | log in once, for every new session |
+| `aidc claude account list` | your accounts, how much is used, and when each login ends |
+| `aidc claude account use <name> [<session>]` | switch every session to it, or one |
+| `aidc claude account remove <name>` | log it out and forget it |
+| `aidc claude broker start\|stop\|status\|logs` | the container that holds the logins |
+| `aidc claude-token setup\|show\|clear` | a one-year token instead. Remote Control does not work with it |
+
+More: [Claude logins and accounts](claude-accounts.md).
+
+## Settings and storage
+
+| Command | What it does |
+|---|---|
+| `aidc config` | the settings that apply in this folder |
+| `aidc config edit` | change this repo's |
+| `aidc config global [edit]` | show or change your own. `edit` opens `$EDITOR`, or vim |
+| `aidc config <session>` | what a session was created with |
+| `aidc storage check [<repo>]` | is every place that holds the repo's content encrypted? Changes nothing |
+| `aidc storage setup [<folder>]` | use a folder on your encrypted disk for what aidc and Claude keep |
+| `aidc storage move` | move what is here already into it |
+| `aidc storage setup --cluster` | make the key of your encrypted storage on a cluster |
+| `aidc storage unlock` / `lock` | open it, or stop your sessions and close it |
+| `aidc storage keys [keep\|forget\|hold\|release\|passphrase\|replace]` | who keeps the key, and change that |
+
+More: [Settings](config.md) and [Encrypted storage](encrypted-storage.md).
+
+## Orchestrators
+
+| Command | What it does |
+|---|---|
+| `aidc mcp start\|stop\|status` | the server another program drives sessions through |
+| `aidc mcp logs [--follow]` | its log |
+| `aidc mcp token show\|rotate` | its token, or a new one |
+
+More: [Drive sessions from another program](orchestrators.md).
+
+## Clusters
+
+| Command | What it does |
+|---|---|
+| `aidc user use [<name>\|--own]` | work as another aidc user from now on, or as yourself again |
+| `aidc user creds <name>` | renew a login to the cluster |
+| `aidc sync setup` / `pair` | keep one Claude history on all your machines: prepare this one, then connect it |
+| `aidc sync start\|stop\|status\|logs` | the cluster's end of it |
+| `aidc sync push-settings` | copy your Claude settings to the cluster, for new sessions |
+| `aidc sync prune --older-than <age>` | remove old conversations, on every machine |
+| `aidc sync reconcile` | on a Mac: match its history folders with the cluster's |
+
+For an admin of the cluster:
+
+| Command | What it does |
+|---|---|
+| `aidc k8s check` | can this cluster run sessions, and what is missing? Anyone can run it |
+| `aidc k8s setup` | make aidc's namespace and image registry |
+| `aidc k8s build [--force] [--only <image>]` | build the images in the cluster |
+| `aidc k8s teardown --yes [--dry-run]` | undo `setup`, once no user is left |
+| `aidc user add <name> [--encrypted]` | add a person: their own space, disk and login |
+| `aidc user creds <name> --for <person>` | give each person who shares a user their own login. `--list`, `--remove` and `--revoke` too |
+| `aidc user allow-network <name> <namespace>` | let their sessions reach a namespace. `--remove` takes it back |
+| `aidc user move <name>` | move what they have onto encrypted storage |
+| `aidc user remove <name>` | remove them and everything made for them |
+
+More: [Run on a cluster](kubernetes.md).
+
+`aidc help` lists the commands and shows the version.
+
+## aidc create
+
+```bash
+aidc create my-feature --repo ~/code/some-project
+```
+
+A session starts in about 30 seconds, once the images are built. Its name has lowercase letters, digits and dashes, and at most 31 of
+them. On a cluster it starts with a letter and does not end with a dash. `git`, `mcp`, `broker` and `sync` are taken.
+
+| Switch | |
+|---|---|
+| `--repo <path>` | the repo to work on; the folder you are in when left out. On a cluster also `owner/name` or a GitHub address |
+| `--workspace <path>` | Docker: a folder around the repo, when it needs the ones beside it |
+| `--profile <p>` | the languages in it: `python`, `node`, `go`, `rust` or `multi` (all, the default) |
+| `--resume`, `--no-resume` | go on with the last conversation, or start fresh |
+| `--conversation <id>` or `latest` | go on with that one of the repo's conversations. Exit Claude there first |
+| `--git-name <n> --git-email <e>` | whom it commits as; your own git settings when left out. Give both |
+| `--trust-repo-config` | let the repo's own settings file loosen the rules |
+
+**Network.** You can repeat each of these, except `--egress` and `--login`:
+
+| Switch | |
+|---|---|
+| `--port <yours>:<its>` | open a port on your machine. `--port 3000` is 3000 on both |
+| `--dns <ip>` | look names up here instead of Quad9, in the order given |
+| `--network <name>` | reach everything on a Docker network, or a namespace of the cluster |
+| `--egress-tcp <host:port>` | reach that one address |
+| `--egress direct` | Docker: turn the network filter off |
+| `--expose <port>` | cluster: serve it as a page on your network |
+| `--login` | cluster: put a username and password in front of those pages |
+
+**Size.** CPUs as `2`, `1.5` or `500m`; memory as `8Gi` or `512Mi`:
+
+| Switch | On Docker | On a cluster |
+|---|---|---|
+| `--cpu` | its share when CPUs are busy | always its own; 2 when left out |
+| `--memory` | what Docker tries to leave it when memory is short | always its own; 8Gi when left out |
+| `--cpu-limit`, `--memory-limit` | the most it may use; no limit when left out | the most it may use; 16 and 32Gi when left out |
+| `--gpu` | one NVIDIA GPU; the machine needs the NVIDIA Container Toolkit | one GPU |
+
+If you give both, the first may not be more than the limit.

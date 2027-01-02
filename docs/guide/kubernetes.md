@@ -1,351 +1,294 @@
 # Run on a cluster
 
-Sessions run on a Kubernetes cluster with the same commands as on Docker (design:
-[docs/design-12-kubernetes.md](../design-12-kubernetes.md)). Every feature works the same on
-both wherever the two can; "Docker and Kubernetes" below lists each difference that stays and
-why. On a cluster:
-
-- `aidc k8s check`: whether the cluster can run sessions, what is missing, and what the
-  credentials in use may and may not do (read-only).
-- `aidc k8s setup`: the `<prefix>-system` namespace and a private image registry in it, on the
-  session node(s). Pulls go through the node's loopback (no node configuration); only aidc's
-  builder pods can push.
-- `aidc k8s build [--force] [--only ROLE]`: builds aidc's images in the cluster and pushes them
-  there; nothing goes to a public registry. The builder pod is privileged for the length of a
-  build (the squid image's base owns files as a UID no user namespace has), takes no
-  connections, and is deleted afterwards. Its namespace is the only one aidc labels to allow
-  privileged pods. When users have encrypted storage, it also moves the storage pod onto the image it built.
-- `aidc k8s teardown --yes [--dry-run]`: undoes `aidc k8s setup`: deletes the `<prefix>-system`
-  namespace, the registry and the images on its volume (set to Delete first, so a retaining
-  class keeps nothing). Setup makes nothing outside that namespace. Refuses while any user
-  namespace (`<prefix>-u-*`) remains; `aidc user remove` each first.
-- `aidc user add|creds|remove <name>`: a user's namespace, disk and own credentials; see
-  "Admins and users" below.
-- `aidc git ...` and `aidc repo ...`: the user's git container, the one thing in the cluster
-  that pushes and opens PRs (sessions cannot); see "The git container" above. In a cluster it
-  runs in your namespace with its request folder at `/home/<user>/.aidc/git-requests` on your
-  disk; its agent runs as its own user (uid 2000, in the sessions' group), unprivileged, with
-  no API token, and reaches public addresses and Quad9 DNS only (NetworkPolicy); nothing may
-  connect to it. `aidc repo add` clones onto your disk; sessions make group-writable files
-  (umask 002), so the git container can tidy their worktrees. `aidc git status` warns when its
-  private copies take more than `git.storage_warn` (default 1Gi; `kubernetes.git_storage_warn`
-  is still read when that is not set).
-- `aidc create <name> --backend kubernetes [--repo REPO] [--profile P] [--cpu N] [--memory Q] [--cpu-limit N]
-  [--memory-limit Q] [--resume|--no-resume] [--conversation ID|latest] [--trust-repo-config]`: a session in the cluster, in
-  your namespace. `--cpu`/`--memory` are what
-  it is guaranteed, the limits what it may use when the node has room (defaults below); a request
-  above the configured limit raises the limit with it, and `aidc status` shows the size.
-  `--resume`/`--no-resume` and `--trust-repo-config` mean what they do on Docker. Before it makes
-  anything, create has a node pull this version's images and stops, saying to run `aidc k8s
-  build`, when one is not in the cluster's registry; it warns when `taint_response: freeze` is set
-  and your MCP server (which does the freeze) is not running, and says so when your config sets
-  `share_plugins` or `share_scratchpad`, which a cluster session cannot use.
-
-  **Working on a repo** is the same command as on Docker:
-  ```bash
-  aidc create app --repo owner/app   # or --repo <your local copy>, or run it inside one
-  aidc attach app
-  ```
-  Your git agent clones the repo from GitHub onto your cluster disk if it isn't there yet (at
-  `/home/<user>/<name>`, or for a local copy at the same path under your home), and the session
-  starts in it. Nothing is uploaded from your machine, so push local work first. Every session
-  sees your whole disk; one created without a repo starts at the current directory's place on it.
-  To carry on in the cluster with the conversation you were having here, exit Claude, push, and
-  name it: `aidc create app --conversation latest` in the repo's folder (or a conversation's id).
-  It needs `aidc sync`; the session waits until the whole conversation has synced. aidc refuses one
-  it knows is open (`aidc sync setup --hooks` is what tells it). It works on Docker too. Without it a new cluster session starts a new conversation.
-  A session makes its own worktree and branch in the repo
-  (`git -C <repo> worktree add -b <branch> <repo>/<folder> origin/HEAD`). Its commits carry your
-  git identity (this machine's `git config user.name` and `user.email`), as on Docker. A top-level
-  `backend: kubernetes` in the config makes the cluster the default for `create`, and for `aidc
-  git` and `aidc repo` alike (one rule: `--backend`, else that line, else Docker; a
-  `kubernetes:` block alone changes nothing).
-- `aidc attach | status | logs | kill <name>` find the session where it lives (the cluster is
-  asked first when one is configured); `aidc list` shows both backends in one table, each session saying where it runs. `kill` keeps the
-  session's audit volume (`<name>-audit-<UTC time>`, named for when it was made, so a later
-  session of the same name never writes over it) and your disk, and records the trail's size on
-  the claim. Kept audit volumes add up: `aidc audit list` and `aidc audit trim` (see "Kept audit
-  trails") remove them with their volume and data, whatever the storage class retains.
-- `aidc restart <name>` gives the session a new dev pod on the same image, `aidc upgrade <name>`
-  new proxy and dev pods on this aidc version's images (after `aidc k8s build`; the proxy first,
-  its state and the taint flag kept; a tainted session is refused), and `aidc refresh <name>`
-  re-pulls its malware feeds. The session home and your disk are kept, so Claude resumes its
-  conversation (`--continue`).
-- **Ports on your machine:** `aidc create ... --port H:C` (repeatable; also the `ports:` config)
-  tunnels the session's port C to `localhost:H` here: a local process runs `kubectl
-  port-forward` with your own cluster credentials, on 127.0.0.1, and starts it again when it
-  drops or the dev pod is replaced (restart, upgrade, a node reboot). `aidc proxy <name>
-  add|rm|ls|clear` manages tunnels on this machine; `aidc proxy <name> up` starts the session's
-  declared ports on another machine. Logs: `~/.local/state/aidc/tunnels/` (capped at 1 MiB
-  plus one older copy, and deleted with the tunnel). `aidc kill` stops them, and `aidc status`
-  lists them; a tunnel on another machine stops by itself once the session is gone. A moment
-  when the cluster does not answer keeps a working tunnel up.
-- **A page on your network:** `--expose <port>` serves the port through the cluster's ingress at
-  `<name>-<user>.<domain>` (a further port: `<name>-<port>-<user>.<domain>`), only the ingress
-  controller's pods being let in to it. No login unless you add `--login`, which prints a
-  generated username and password once (kept in the cluster only as an htpasswd hash) and puts
-  it in front of every exposed page: with Traefik (a basicAuth Middleware) or ingress-nginx (its
-  auth annotations). With another controller `--login` is refused rather than dropped: add your
-  controller's own basic-auth to the session's Ingress (`<name>-expose-<port>`) by hand. The
-  domain, the ingress class and the certificate come from `kubernetes.ingress` in your config
-  (below), never from aidc; the domain's names must point at the ingress (a wildcard DNS
-  record). `aidc kill` removes the pages.
-- **TCP egress:** `--egress-tcp HOST:PORT` (and `egress_tcp:`) and `aidc egress <name>
-  add|rm|ls|clear` work as on Docker (see "Reaching a database on another network"): one relay
-  per host in your namespace, reached by the host's own name, allowed to open only that address
-  and those ports, logging every connection to the audit trail. Changes are live: the session
-  keeps running.
-- **`--gpu`** gives the session one GPU (`nvidia.com/gpu: 1`); without it, none.
-- **`--dns IP`** (at most three; IPv4) makes the session's Squid resolve through your servers
-  instead of Quad9. Squid still refuses private addresses, so a resolver's internal names are
-  refused, not reached: reach an internal service with `--egress-tcp`, whose names this machine
-  resolves.
-- **`--network <namespace>`** (and `networks:`) and `aidc network <name> add|rm|ls|sync`: the
-  session may reach every pod of that namespace on any port, and its Services by name
-  (`<svc>.<namespace>`). The names are read at create and on each `add`, `rm`, `sync` and egress
-  change: a Service made there later resolves after `aidc network <name> sync` (its pods are
-  reachable by address at once). Like Docker's `--network` this widens the sandbox: that traffic does
-  not pass Squid. aidc's own namespaces and the cluster's system ones are refused, and that
-  namespace's own NetworkPolicies may still refuse. With a user's own credentials (`aidc user
-  add`), an admin first lets the user give their sessions that namespace: `aidc user
-  allow-network <user> <namespace>` (see "Admins and users").
-- `aidc clean-env <name> --backend kubernetes` removes what a session that is no longer running
-  left behind (a create or kill that stopped half way), keeping its audit claim.
-- A tainted session is frozen by your MCP server in the cluster (its way out cut, see "Taint"
-  below), or reported as pending while the server is not running.
-- **Claude logins, once for every session.** `aidc claude account add <name>` logs an account in, and
-  every new session starts logged in. Open the link it prints, sign in, paste the code back. Your account
-  broker holds the logins, in a pod only you have, and sessions never get the long-lived part of one. Add
-  more accounts and sessions move between them as each runs low, or pause at a limit you set: see
-  "Several Claude accounts" above. Your sessions share one conversation history and memory per repo.
-  **Until you add an account** there are two ways, as on Docker: log in inside the session
-  (`aidc attach <name>`, then `/login`), or store a one-year token once with `aidc claude-token setup`.
-  Each session made after that gets the token, which has no Remote Control. Once a broker runs, new
-  sessions use the broker instead.
-- **One Claude history per repo, on every machine** (`aidc sync`): a Syncthing pod in your
-  namespace keeps folders in step with your own machines, at the LAN or VPN addresses you
-  list (`sync.peers`), with no discovery and no relays: `aidc-claude-projects` (every session's
-  conversations and memory, your disk's `.claude/projects` and each machine's
-  `~/.claude/projects`, both ways) and `aidc-claude-shared` (`CLAUDE.md`, `rules/`, `skills/`,
-  `agents/`, `commands/`, `output-styles/`, `hooks/`, `keybindings.json`, `statusline-command.sh`: each machine's `~/.claude`,
-  between your machines both ways, and to the cluster, never from it; sessions read them and
-  cannot change them, so nothing a session writes reaches what a Claude on your machine loads).
-  A third, `aidc-settings`, holds your git settings per repo and goes between your machines only
-  (see "The same on all your machines").
-  Never synced: credentials, `.claude.json`, live state.
-  On each machine, with Syncthing installed and running (aidc does not install it):
-  `aidc sync setup --hooks` writes the ignore lists and adds aidc's hooks to your
-  `~/.claude/settings.json` (`aidc sync lease-hook`, the conversation lease, so two machines
-  never write one conversation at once; on a Mac `aidc sync reconcile --hook`); then
-  `aidc sync pair` configures that machine's Syncthing: the folders, the pod and your other
-  machines as devices, and LAN/VPN only (one TCP listener; no discovery, relays, NAT traversal,
-  usage or crash reports; `--keep-options` leaves Syncthing's own options alone, for one that
-  serves other folders too). It prints the machine's device ID: add it under `sync.peers`, the
-  same list in each machine's config, then `aidc sync start` (the pod) and `aidc sync pair`
-  again on the others. `aidc sync status` says whether each machine is connected. The machines
-  sync with each other as well as with the pod, so history keeps moving with the cluster down.
-  `aidc sync prune --older-than 30d` removes conversations not written to for that long, with
-  their subagent logs and saved tool output (`--logs-only` keeps the transcripts, `--project
-  <text>` keeps to matching history folders, `--dry-run` only lists); never memory, never a
-  conversation open on some machine; what it removes is removed on every synced machine.
-  A machine the cluster reaches at another address than your other machines do (another VPN
-  network) gives both: `address` for the machines, `cluster_address` for the pod. The pod's verbs (`start`, `stop`, `status`, `logs`, `push-settings`) are the cluster's alone: `--backend docker` is refused, since a Docker
-  session already uses this machine's own history (`share_memory`). `aidc sync push-settings` copies this machine's `settings.json` (the template new
-  cluster sessions start from, aidc's own hooks left out) to the
-  cluster, one way. The status line's script is synced when it is `~/.claude/statusline-command.sh` (what Claude's `/statusline`
-  writes); another file directly under `~/.claude` is copied by the push, and it says when a script cannot get there. A running session keeps its own copy: each one that is not the template
-  is listed (saying whether it was changed in the session) and, when you say so, the template
-  is written into them, each one's copy kept as `settings.json.aidc-before`; its Claude reads
-  it at its next start (`--sessions` without asking, `--no-sessions` to only list). The
-  cluster records which machine pushed its template; a push from another machine whose
-  settings differ (or over a template pushed before the origin was recorded) asks first, and
-  with no terminal pushes nothing: `--replace-template` replaces it without asking. A hook of yours runs in a session as written, so its script must be under
-  `~/.claude/hooks/` (synced); one that names another file under a home directory stops the
-  push, and `--skip-hooks` pushes without such hooks, naming each. History is kept under the Linux name (`-home-<user>-...`); on a Mac each
-  such folder gets a `-Users-<name>-...` alias, so Claude there finds the same transcripts and
-  memory; a folder the Mac already has under its own name is merged into the Linux-named one
-  (nothing of either is lost: a file that differs is kept beside the other as
-  `<name>.sync-conflict-...-aidc`). A cluster session resumes only its own conversation, not one another machine holds,
-  and a prompt to a conversation open elsewhere is refused with where it is open. Symlinks inside
-  a synced conversation folder are removed when a session starts there (they would point at
-  whatever that path is on the receiving machine).
-
-Inside a cluster session the lockdown is the Docker backend's, enforced by NetworkPolicy outside
-the pod: the dev pod reaches only its own Squid (plus the relays and namespaces you gave it) and
-has no cluster DNS: its one nameserver, in its proxy pod, answers only the names of its relays
-and `--network` Services and forwards nothing (Squid resolves everything else), so tools must use
-the proxy settings in the environment; Docker runs inside without privileged mode (Sysbox), and
-an inner container reaches the internet only when handed `$HTTPS_PROXY`. Image builds are handed it
-(`docker build`, `docker buildx build` and `docker compose build`, on both backends).
-
-The cluster needs a runtime that runs Docker inside a pod without privileged mode (Sysbox,
-measured with Sysbox 0.7.2 on k3s 1.35) and a storage class whose volumes several pods on one
-node can mount at once (each user's repos live on one volume). Everything about the cluster is
-configuration, in the global config:
-
-```yaml
-kubernetes:
-  context: my-cluster            # kubeconfig context (default: kubectl's current one)
-  kubeconfig: ~/.kube/config     # optional
-  user: alice                    # whose sessions (default: your login name)
-  namespace_prefix: aidc         # every namespace aidc makes starts with this
-  runtime_class: sysbox-runc     # runs session pods
-  storage_class: shared-zfs      # the user's disk (required)
-  node_selector: {}              # added to session pods
-  tolerations: []                # added to session pods
-  session_storage_class: ""      # each session's home and taint-flag volumes, deleted with it
-                                 # (default: storage_class); like storage_class, several pods on
-                                 # a node must be able to mount one volume (the audit sidecar reads
-                                 # the home), and it should delete its volumes when released
-  scratch_size: 100Gi            # with encrypted storage of your own: the most each session's
-                                 # temporary files and inner Docker take, deleted with its pod
-  mcp_state_size: 5Gi            # your MCP server's state and access log (aidc mcp start)
-  sync_size: 10Gi                # aidc sync's index of your conversations (aidc sync start)
-  api_endpoints: []              # where your MCP server reaches the API server, ["<ipv4>:<port>"]
-                                 # (default: your kubeconfig's server, resolved here)
-                                 # These two, transcripts_size and claude_config_size grow what is
-                                 # there at the next start that uses it, where the class allows;
-                                 # nothing is ever shrunk.
-  transcripts_size: 10Gi         # the transcript mirror your MCP server reads (on the session
-                                 # class; each session sees only its own folder of it)
-  claude_config_size: 20Gi       # every session's Claude config dir (on the session class; each
-                                 # session sees only its own folder; your account broker writes
-                                 # their credentials there)
-  git_store_size: 10Gi           # the git container's private copies of GitHub repos (on the
-                                 # session class: a cache of GitHub)
-  # git_storage_warn, git_mode: the 2.0 betas' keys, still read when the top-level git: block
-  # does not set storage_warn or mode (see git: below, now for both backends)
-  cpu: 2                         # guaranteed per session; cpu_limit / memory_limit: the ceiling
-  memory: 8Gi                    #   (default 16 and 32Gi)
-  user_disk_size: 100Gi          # each user's disk
-  ingress:                       # pages on your network (aidc create --expose); all yours, none aidc's
-    domain: pages.example.org    # the wildcard domain pages live under (<name>-<user>.<domain>)
-    class: traefik               # the IngressClass that serves it
-    tls_secret: ""               # a TLS Secret in your namespace, or
-    cluster_issuer: ""           # a cert-manager ClusterIssuer; neither: the controller's default
-                                 # certificate (a wildcard one serves every page)
-    controller: ""               # traefik | ingress-nginx | other (default: the IngressClass's
-                                 # spec.controller, matched exactly): how a --login is put in
-                                 # front. create then opens each page once without the login and
-                                 # removes it again unless it answers 401
-    controller_namespace: ""     # the controller's pods, the only ones let in to a page (default
-    controller_labels: {}        # kube-system + app.kubernetes.io/name=traefik for Traefik, as
-                                 # k3s installs it; ingress-nginx + app.kubernetes.io/name=ingress-nginx)
-  registry:                      # where aidc keeps the images it builds in the cluster
-    port: 5000                   # push: registry.<prefix>-system.svc.cluster.local:<port>
-                                 # pull: localhost:<port> (the node, through a loopback-only host port)
-    storage_class: ""            # the registry's volume (default: storage_class)
-    size: 50Gi
-```
-
-With one registry on one node's loopback, only that node pulls: keep sessions on it (the node
-selector and the runtime class's own scheduling do).
-
-## Docker and Kubernetes
-
-The same commands, flags and settings work on both backends, with these differences, each for
-a reason:
-
-- **Where the session's files come from.** `aidc create --repo` works on both. On Docker the
-  session works in your local copy; on the cluster your git agent clones the repo from GitHub
-  onto your cluster disk and the session works in that clone, so local work must be pushed first.
-  `--workspace` is Docker's only (a cluster session already sees your whole disk);
-  `container_only_paths` and `aidc clean-env --project` exist only on Docker, where a host
-  folder is shared with a container of another architecture.
-- **Egress.** A cluster's NetworkPolicy lockdown is always on: `--egress direct` and the `egress:`
-  setting are Docker's. `--network` attaches a Docker bridge on Docker and reaches another
-  namespace in a cluster (after `aidc user allow-network`); `--dns` there is IPv4, at most three,
-  and applies to the proxy only.
-- **Pages and tunnels.** `--expose`, `--login`, `aidc proxy ... up` and `aidc network ... sync`
-  are the cluster's ways in; Docker publishes `--port`s.
-- **Things only a cluster has.** `aidc user ...` and `aidc k8s ...` (users, the registry, image
-  builds), and `aidc sync` (Docker sessions share this machine's Claude history directly,
-  `share_memory`). `share_plugins` and `share_scratchpad` bind folders of this machine, so a
-  cluster session does not use them, and `aidc create` says so; it installs the plugins your
-  settings and the repo's enable itself.
-- **Names and persistence.** A cluster session's name starts with a letter and may not be `mcp`;
-  a cluster's tunnels and network grants survive `restart` and `upgrade`, Docker's ad-hoc
-  forwards and networks do not.
-- **The MCP server's settings.** `mcp.bind_address` and `mcp.port` are Docker's; a cluster server
-  is reached at its Service, or `mcp.kubernetes.expose`. `audit_dir` is Docker's; a cluster keeps
-  trails on claims (`aidc audit list` shows both).
-- **Images.** Docker builds a missing image at `aidc create`; a cluster's are built by an admin
-  with `aidc k8s build`, and `aidc create` refuses, naming that command, when they are missing.
-- **Sessions the MCP server creates in a cluster** get no long-lived Claude token and no git
-  identity: the server runs in the cluster and holds neither (both live on your machine). They
-  log in through the account broker (`aidc claude`); whom they commit as is `session_create`'s
-  `git_name` and `git_email` (`aidc create --git-name N --git-email E` is the same by hand).
-
-## Admins and users
-
-An **admin** (credentials that may make namespaces, such as the cluster's own kubeconfig) runs
-`aidc k8s setup`, `aidc k8s build` and, for each person:
+Your sessions run on a Kubernetes cluster instead of your machine, with the same commands. They keep going when your machine is off, and you
+can attach from any of your machines.
 
 ```bash
-aidc user add alice            # namespace aidc-u-alice, her disk, her credentials, a kubeconfig
-aidc user creds alice          # a new kubeconfig (renew; --revoke kills every earlier token)
-aidc user allow-network alice shop   # her sessions may be given namespace shop (--network)
-aidc user remove alice         # alice and everything made for her: refuses while she has sessions
+aidc create app --repo owner/app     # cloned from GitHub onto your disk in the cluster
+aidc attach app
+aidc kill app
 ```
 
-`aidc user add` labels the namespace Pod Security `baseline` (no privileged pods, host paths,
-host network or extra capabilities; aidc's sessions, Sysbox included, and git container pass)
-and makes a ServiceAccount for the user whose Role may do exactly what aidc's commands do in
-that namespace and nothing in any other, a second one for the user's MCP server (sessions
-only), and read-only cluster-wide rights for the runtime class, storage class, ingress class,
-nodes and volumes, plus setting her own volumes to Delete (`aidc audit trim`; an admission policy
-refuses any other volume change). Further admission policies hold what she makes in her
-namespace to what aidc makes: Ingresses only at her own page names (`<session>-alice.<domain>`,
-the domain the admin's `kubernetes.ingress.domain` when `aidc user add` ran; with none set, no
-pages) with aidc's annotations, Services only as ClusterIPs, no ServiceAccount token Secrets,
-Traefik Middlewares only as a page's basicAuth login; so a user name ending in `-<another user's
-name>` or starting with `<another user's name>-` is refused. The policies need
-ValidatingAdmissionPolicy (Kubernetes 1.30 or later): on an older cluster `aidc user add` and
-`aidc user creds` refuse, and `aidc k8s check` says so. Her credentials reach no other namespace:
-`aidc user allow-network` grants one, for `--network` (listing its Services, nothing else; her
-own NetworkPolicies are still hers to write).
-It writes her kubeconfig (the cluster's server and CA, a token valid
-`user_token_ttl`, default 720h) to `~/.config/aidc/users/alice.kubeconfig` (a 0700 folder; with
-`--out`, a folder that exists is left as it is), mode 0600, and
-prints the path, never the token (`aidc user creds alice --token` prints only the token, when
-you want it). Hand the file over privately. `aidc user remove` sets the user's volumes to
-Delete, so her disk and kept audit trails go with their data, and asks for her name first
-unless `--yes`.
+| You are | Start at |
+|---|---|
+| joining a cluster that already runs aidc | [Join a cluster](#join-a-cluster) |
+| sharing one aidc user with other people | [Work as another user](#work-as-another-user) |
+| setting a cluster up, or adding people | [Set up a cluster](#set-up-a-cluster) |
+| looking up a setting | [Settings](#settings) |
 
-A **user** puts the file somewhere private and points their config at it:
+## Join a cluster
+
+You need `kubectl`, `yq` and `jq`, and two things from the cluster's admin: a login file (a *kubeconfig*) and the cluster's settings.
+
+**1. Save the login file somewhere private, and add the settings** to `~/.config/aidc/config.yaml`:
 
 ```yaml
-backend: kubernetes
+backend: kubernetes              # new sessions go to the cluster; without this line, to Docker
 kubernetes:
   kubeconfig: ~/.kube/aidc-alice.kubeconfig
   user: alice
-  storage_class: shared-zfs      # and the rest of the cluster's block, as the admin has it
-  # user_token_ttl: 720h         # lifetime of the kubeconfig aidc user creds issues
+  storage_class: shared-zfs      # this and the rest of the block: as the admin has it
 ```
 
-With it they run every session, git and repo command and `aidc audit`; `aidc k8s check` says
-what their credentials may and may not do (the registry is the admin's, so it shows as a note).
-aidc renews it by itself: a cluster command run in the login's last week puts a new one, good for as long again, in the
-same file, and says so. One made for a week or less (`--duration`) is not renewed: aidc says once a day when it ends.
-`aidc user creds alice` renews it at any time. A login that has ended cannot be renewed, so a machine left unused for a
-month needs a new one from an admin: aidc says which file it is and what to run. A user may bring their own kubeconfig instead; the check says what it lacks.
-
-**Working as another user.** One aidc user can be shared, say by the people who look after an
-orchestrator that has a user of its own. `--user <name>` on a command makes it about that user's
-sessions, repos, git, Claude accounts and MCP server; `aidc user use <name>` keeps the choice for
-the commands after it, and `aidc user use --own` goes back. The switch wins over the kept choice, and
-the kept choice over `kubernetes.user`. Such a command says `[aidc] as <name>`. It uses
-`~/.config/aidc/users/<name>.kubeconfig` when this machine has one, else your own credentials.
+**2. Check it, and log in once to Claude and GitHub:**
 
 ```bash
-aidc list --user team                  # their sessions
-aidc user use team                     # from now on
-aidc config global edit                # their settings, kept on the cluster
-aidc user use --own
+aidc k8s check                   # what works, what is missing, what your login may do; changes nothing
+aidc claude account add work     # open the link, sign in, paste the code back
+aidc git start                   # your git container: it clones your repos, pushes and opens pull requests
+aidc git login
+aidc mcp start                   # freezes a session that tries a malware site; also for orchestrators
 ```
 
-**Give each person their own login**, so you can remove one without touching the others. An admin makes
-it and hands over the file privately:
+The check notes that you cannot see the image registry. That is normal: it is the admin's.
+
+**3. Start a session,** as above.
+
+More on each: [Claude logins and accounts](claude-accounts.md), [Pushes and pull requests](git.md),
+[Drive sessions from another program](orchestrators.md).
+
+**Without a Claude account added,** log in inside each session (`aidc attach <name>`, then `/login`), or store a one-year token once with
+`aidc claude-token setup`. Sessions made after that get the token, which has no Remote Control. Once you add an account, new sessions use
+that instead.
+
+### Your login to the cluster
+
+It lasts 30 days unless the admin chose otherwise, and **renews itself**: a cluster command run in its last week puts a new one in the same
+file and says so.
+
+- `aidc user creds alice` renews it at any time.
+- One that has ended cannot be renewed. If a machine was unused for a month, ask an admin for a new file; aidc says which file and what to
+  run.
+- One made for a week or less is not renewed. aidc says once a day when it ends.
+- You may use a kubeconfig of your own instead. `aidc k8s check` says what it lacks.
+
+### Cluster or Docker?
+
+`backend: kubernetes` makes the cluster the default for `create`, `git`, `repo`, `mcp` and `claude`. For one command, add
+`--backend docker` or `--backend kubernetes`. A `kubernetes:` block alone changes nothing.
+
+Commands that name a session find it wherever it runs, and `aidc list` shows both places in one table.
+
+## Start a session
+
+```bash
+aidc create app --repo owner/app            # a GitHub repo
+aidc create app --repo ~/code/app           # the GitHub repo of your local copy
+aidc create app                             # the same, run inside that copy
+```
+
+- **Push local work first.** The repo is cloned from GitHub; nothing is uploaded from your machine.
+- It goes to `/home/<user>/<name>`, or for a local copy to the same path under your home. If it is there already, it is used as it is.
+- Every session sees your whole disk. One created without a repo starts at the current folder's place on it.
+- Claude makes its own branch and folder in the repo:
+  `git -C <repo> worktree add -b <branch> <repo>/<folder> origin/HEAD`.
+- Commits carry this machine's `git config user.name` and `user.email`. To change that: `--git-name N --git-email E`, both together.
+- If this aidc version's images are not in the cluster, `create` stops and names the command an admin runs.
+
+**Carry on a conversation you started on your machine.** Exit Claude there, push, and in the repo's folder:
+
+```bash
+aidc create app --conversation latest       # or a conversation's id
+```
+
+This needs [`aidc sync`](#keep-one-claude-history-on-every-machine); the session waits until the whole conversation has arrived. A
+conversation still open elsewhere is refused only if you set up the sync hooks. Without `--conversation` a new session starts a new one. The
+switch works on Docker too.
+
+### Size
+
+| | Default | What it is |
+|---|---|---|
+| `--cpu`, `--memory` | `2`, `8Gi` | always yours |
+| `--cpu-limit`, `--memory-limit` | `16`, `32Gi` | the most it may use when the machine has room |
+| `--gpu` | none | one NVIDIA GPU |
+
+Asking for more than the configured limit raises the limit too. `aidc status` shows the size.
+
+`--profile`, `--resume`, `--no-resume` and `--trust-repo-config` work as on Docker.
+
+## Restart, upgrade and end one
+
+| | What happens |
+|---|---|
+| `aidc restart <name>` | a fresh container on the same image |
+| `aidc upgrade <name>` | moves it to this aidc version's images, once an admin has built them. A tainted session is refused |
+| `aidc refresh <name>` | fetches the malware list again now |
+| `aidc kill <name>` | removes it. Your disk and the record of the session are kept |
+| `aidc clean-env <name> --backend kubernetes` | removes what a `create` or `kill` that stopped halfway left. The record is kept |
+
+After a restart or upgrade Claude resumes its conversation. **The images and volumes of the session's own Docker are deleted**, so copy a
+database kept in one to your disk first.
+
+Each killed session's record stays on a volume of its own, `<name>-audit-<UTC time>`, with its size noted on it. They add up:
+see [Kept audit trails](sessions.md#kept-audit-trails) for removing them.
+
+**A tainted session** (one that asked for a known malware site) is frozen by your MCP server: every way out of it is cut. While that server
+is not running, the freeze is reported as pending. `aidc create` warns you about this. See [Network access](network.md).
+
+## Reach what runs in a session
+
+### On your own machine
+
+```bash
+aidc create app --port 3000 --port 8080:80   # localhost:3000, and localhost:8080 to the session's port 80
+aidc proxy app add 5173                      # a running session; also rm, ls, clear
+aidc proxy app up                            # the --port ones, on another of your machines
+```
+
+Each is a tunnel through your own cluster login, open to this machine only. It comes back by itself after a dropped connection, a restart or
+an upgrade, and ends with `aidc kill`. `aidc status` lists them. Logs are in `~/.local/state/aidc/tunnels/`, at most about 2 MiB for each,
+and go with the tunnel. The `ports:` setting works too.
+
+### As a page on your network
+
+```bash
+aidc create app --expose 3000                # https://app-alice.<domain>
+aidc create app --expose 3000 --login        # with a generated username and password
+```
+
+- **Without `--login` anyone on your network can open it.**
+- The username and password are shown once. They cover every page of the session.
+- A second `--expose` is served at `<name>-<port>-<user>.<domain>`.
+- The admin has to have set up a domain: see [Pages](#pages).
+- `--login` needs `openssl` and `curl` on your machine, and Traefik or ingress-nginx in the cluster. aidc then opens each page without the
+  login, and removes the pages if they are not refused.
+- With another ingress controller `--login` is refused. Add its own login by hand to the session's Ingress, `<name>-expose-<port>`.
+- `aidc kill` removes the pages.
+
+## Let a session reach more
+
+A session reaches the internet only through its own filtering proxy, and nothing else in the cluster or on your network. That is always on.
+
+| To reach | Use | |
+|---|---|---|
+| one database or server | `--egress-tcp HOST:PORT`, or `aidc egress <name> add` | only that address and port; each connection is recorded |
+| everything in another namespace | `--network <namespace>`, or `aidc network <name> add` | every port there, past the filter |
+| names through your own DNS | `--dns IP`, up to three, IPv4 | used by the proxy in place of Quad9 |
+
+- **`--egress-tcp`** is the narrowest. Use the host's own name inside the session. Changes apply while it runs. The `egress_tcp:` setting
+  works too.
+- **`--network` widens the sandbox:** that traffic is not filtered. An admin first allows it
+  (`aidc user allow-network <user> <namespace>`). Services there answer to `<service>.<namespace>`. For one made later, run
+  `aidc network <name> sync`; its pods can be reached by address at once. aidc's own namespaces, `default` and the system ones are refused,
+  and the other namespace's own rules may still refuse you. The `networks:` setting works too.
+- **`--dns` does not open private addresses:** the proxy still refuses them. For an internal service use `--egress-tcp`, whose name your
+  machine looks up.
+
+Inside a session, tools must use the proxy settings in the environment; other names do not resolve. `docker build`, `docker buildx build`
+and `docker compose build` get them by themselves. A container you run gets to the internet only if you hand it `$HTTPS_PROXY`.
+
+More in [Network access](network.md).
+
+## Keep one Claude history on every machine
+
+`aidc sync` keeps your Claude conversations and memory the same in the cluster and on each of your machines. It uses
+[Syncthing](https://syncthing.net), over your own network or VPN only. The machines also sync with each other, so it goes on with the
+cluster down.
+
+| What | Goes |
+|---|---|
+| conversations and memory | every way |
+| from `~/.claude`: `CLAUDE.md`, `rules/`, `skills/`, `agents/`, `commands/`, `output-styles/`, `hooks/`, `keybindings.json`, `statusline-command.sh` | between your machines, and to the cluster. Never back: sessions can read them, not change them |
+| your git settings per repo | between your machines only. See [Pushes and pull requests](git.md) |
+| logins, `.claude.json`, live state | never |
+
+### Set it up
+
+On each machine, with Syncthing installed and running (aidc does not install it):
+
+```bash
+aidc sync setup --hooks          # what to sync, and the hooks that stop two machines writing one conversation
+aidc sync pair                   # sets up this machine's Syncthing, and prints its device ID
+```
+
+List every machine in the config, the same list on each:
+
+```yaml
+sync:
+  peers:
+    - {name: laptop, device_id: ABCDEFG-..., address: 192.168.1.20}   # a LAN or VPN address; port 22000 unless given
+```
+
+Then `aidc sync start` once for the cluster, and `aidc sync pair` again on every machine. `aidc sync status` says whether each is connected.
+
+- `pair` turns off Syncthing's discovery, relays, NAT traversal, and usage and crash reports. If your Syncthing serves other folders too,
+  `--keep-options` leaves its options alone.
+- If the cluster reaches a machine at another address than your other machines do, add `cluster_address:` to its entry.
+- A public address is refused.
+- A prompt to a conversation that is open elsewhere is refused, and says where. Two machines that start the same one within seconds are not
+  caught.
+- A cluster session resumes only its own conversation, unless you name one with `--conversation`.
+- Links (symlinks) inside a conversation's folder are removed when a session starts there.
+- `aidc sync start`, `stop`, `status`, `logs` and `push-settings` are about the cluster. Docker sessions use this machine's history
+  directly.
+
+**On a Mac,** history folders are kept under their Linux name (`-home-<user>-...`), with a link under the Mac's own. A folder the Mac
+already had is merged in. Nothing is lost: a file that differs is kept beside the other as `<name>.sync-conflict-...-aidc`. The hooks keep
+this up to date; `aidc sync reconcile` does it by hand.
+
+### Send your Claude settings to the cluster
+
+```bash
+aidc sync push-settings
+```
+
+New cluster sessions start from this machine's `settings.json`. It goes one way, to the cluster.
+
+- **Running sessions keep their own copy.** They are listed, with whether each was changed, and you are asked whether to replace them. The
+  old one is kept as `settings.json.aidc-before`, and Claude reads the new one when it next starts. `--sessions` replaces without asking;
+  `--no-sessions` only lists.
+- **Your hooks must be in `~/.claude/hooks/`,** which is synced. One that uses another file in your home stops the push. `--skip-hooks`
+  pushes without those, and names each.
+- **Your status line script** is synced when it is `~/.claude/statusline-command.sh`, as Claude's `/statusline` names it. Another file
+  directly in `~/.claude` is copied. aidc says when a script cannot get there.
+- **If another machine pushed different settings,** you are asked first. With no terminal, nothing is pushed. `--replace-template` replaces
+  them without asking.
+
+### Remove old conversations
+
+```bash
+aidc sync prune --older-than 30d --dry-run   # drop --dry-run to remove them
+```
+
+It removes conversations not written to for that long, **on every synced machine**, with their subagent logs and saved tool output. It lists
+them and asks first. Memory stays, and so does a conversation open anywhere. `--logs-only` keeps the conversations themselves;
+`--project <text>` limits it to matching folders.
+
+## Work as another user
+
+One aidc user can be shared, say by the people who look after an orchestrator. Add `--user` to a command to work on that user's sessions,
+repos, git, Claude accounts and MCP server:
+
+```bash
+aidc list --user team                  # one command
+aidc user use team                     # every command from now on; each says "[aidc] as team"
+aidc user use --own                    # back to your own
+```
+
+`--user` wins over `aidc user use`, which wins over `kubernetes.user` in your config.
+
+aidc uses `~/.config/aidc/users/team.kubeconfig` if this machine has it, else your own login. You need the `kubernetes:` block in your
+config too. **Leave `user` in it as a name of your own, not `team`.**
+
+**The shared user's settings are kept on the cluster,** for everyone who works as them:
+
+```bash
+aidc config global edit --user team
+```
+
+- There: `orchestrator`, `mcp`, `git`, `claude_accounts` and the rest.
+- In your own config, as each belongs to a machine: `backend`, `kubernetes`, `storage`, `sync`, `ports`, `testament` and `audit_dir`.
+- The shared settings refuse one that names a file, and text with a quote, a line break, a backslash, a backtick or a dollar sign.
+- After a change, start what uses it again: `aidc mcp start`, `aidc git start` or `aidc claude broker start`, with `--user team`.
+
+**What stays yours:** a session made for another user gets none of your Claude state or login token. `aidc sync` and this machine's
+`aidc storage` commands are always about you; `aidc storage unlock`, `lock`, `keys` and `setup --cluster` are about the user you work as.
+Docker has no users.
+
+### Give each person their own login
+
+Then you can remove one without touching the others. An admin makes it, and hands over the file privately:
 
 ```bash
 aidc user creds team --for ann              # writes ~/.config/aidc/users/team.ann.kubeconfig
@@ -363,32 +306,176 @@ aidc user creds team --for ann --remove     # hers stops at once; everyone else'
 - the team's own login: `aidc user creds team --revoke`
 - the GitHub and Claude logins the team uses
 
-A shared user's settings (`orchestrator`, `mcp`, `git`, `claude_accounts` and the rest) are kept in
-that user's namespace for everyone who works as them, so nobody's own config replaces them. What
-belongs to a machine stays in your own config: `backend`, `kubernetes`, `storage`, `sync`, `ports`,
-`testament` and `audit_dir`. A session made for another user gets none of your own Claude state or login token, and
-`aidc sync` and this machine's own `aidc storage` commands stay about you; `aidc storage unlock`, `lock`,
-`keys` and `setup --cluster` are about that user's storage. Docker has no users.
+## Set up a cluster
 
-**testament** (optional): when your config names its repo, sessions on both backends come with
-testament (a distributed test runner) at its newest release. The repo is private for now, so this is opt-in and uses
-your own SSH key: aidc reads the newest `vX.Y.Z` tag with `git ls-remote`, clones that tag
-shallowly, builds a wheel with `uv build` (cached in `~/.cache/aidc/testament/<tag>`), and puts
-only the wheel into the dev image (whenever it is built: `aidc rebuild`, the first `aidc create`
-that has no image yet, `aidc k8s build`, and `--force` there for a new release under the same
-version) and into a running session (`aidc upgrade`). The build resolves its build backend under
-the same 14-day cooldown as every other dependency, and the cache keeps the newest three
-releases. Without the setting, without access or without `uv`, it says so in one
-line and the build or upgrade goes on.
+For an admin: someone whose cluster login may make namespaces.
+
+**The cluster needs:**
+
+- Kubernetes 1.30 or later. aidc gives out no user logins on an older one.
+- [Sysbox](https://github.com/nestybox/sysbox) or another runtime that runs Docker in a pod without privileged mode. Tested with Sysbox
+  0.7.2 on k3s 1.35.
+- A storage class whose volumes several pods on one node can use at once.
+
+Put the cluster's details in your config ([Settings](#settings); only `storage_class` has no default), then:
+
+```bash
+aidc k8s check                   # what is missing; changes nothing
+aidc k8s setup                   # a namespace for aidc, with a private image registry in it
+aidc k8s build                   # builds aidc's images there; nothing goes to a public registry
+aidc user add alice              # then hand over her login file
+```
+
+`setup` and `user add` are safe to run again. If you want [pages](#pages), set the domain before you add people.
+
+**After each aidc update,** run `aidc k8s build` again. `--force` rebuilds images this version already has, for a newer Claude Code;
+`--only <image>` builds one. People then move their sessions with `aidc upgrade --all`.
+
+- The pod that builds images is privileged. It takes no connections and is deleted when the build ends.
+- Only one machine in the cluster holds the registry, so sessions have to run on that one. The node settings see to it.
+
+**To undo it,** remove every user, then `aidc k8s teardown --yes`. It deletes the namespace, the registry and the images, whatever the
+storage class would keep. `--dry-run` shows what would go. It refuses while any user is left.
+
+## Add and remove people
+
+```bash
+aidc user add alice                  # her namespace, disk and login
+aidc user creds alice                # a new login file
+aidc user creds alice --revoke       # the same, and every earlier one stops working
+aidc user allow-network alice shop   # her sessions may be given the namespace shop
+aidc user allow-network alice        # which ones she has; --remove after a name takes it back
+aidc user remove alice               # her and everything made for her
+```
+
+**The login file** is `~/.config/aidc/users/alice.kubeconfig`, or where `--out FILE` says. Hand it over privately. It is valid for
+`user_token_ttl` (default `720h`), or `--duration`. aidc prints where it is, never what is in it; `aidc user creds alice --token` prints
+only the token.
+
+**What she can do:** everything aidc does, in her own namespace, and nothing in anyone else's. She cannot run privileged pods, use the
+machine's files or network, or open her services to the outside other than as pages under her own name. She can read a few cluster-wide
+facts: runtime, storage and ingress classes, machines and volumes.
+
+**Names:** lowercase letters, digits and dashes. A name that starts with `<another user>-` or ends with `-<another user>` is refused, as
+their page names could clash.
+
+**Removing her** deletes her disk and kept audit records too, whatever the storage class would keep. It refuses while she has sessions, and
+asks you to type her name unless you pass `--yes`.
+
+To give her storage under a key only she has, see [Encrypted storage](encrypted-storage.md).
+
+## Settings
+
+In `~/.config/aidc/config.yaml`. Only `storage_class` is required; the rest show their defaults unless marked.
+
+```yaml
+kubernetes:
+  # The cluster, and who you are
+  context: my-cluster            # example; default: kubectl's current one
+  kubeconfig: ~/.kube/config     # default: kubectl's own choice
+  user: alice                    # example; whose sessions; default: your login name
+  namespace_prefix: aidc         # every namespace aidc makes starts with this
+  user_token_ttl: 720h           # how long a login from aidc user add or creds lasts
+
+  # Where sessions run
+  runtime_class: sysbox-runc     # what runs them
+  node_selector: {}              # which machines
+  tolerations: []
+  cpu: 2                         # always theirs
+  memory: 8Gi
+  cpu_limit: 16                  # the most they may use
+  memory_limit: 32Gi
+
+  # Storage classes: several pods on one machine must be able to use one volume
+  storage_class: shared-zfs      # REQUIRED, example; each user's disk
+  session_storage_class: ""      # what goes when a session does; default: storage_class. One that deletes its volumes is best
+
+  # Sizes
+  user_disk_size: 100Gi          # each user's disk
+  home_size: 50Gi                # each session's home
+  scratch_size: 100Gi            # with your own encrypted storage: a session's temporary files and its own Docker, at most
+  claude_config_size: 20Gi       # every session's Claude folder
+  transcripts_size: 10Gi         # the copies of conversations your MCP server reads
+  mcp_state_size: 5Gi            # your MCP server's state and access log
+  sync_size: 10Gi                # the index aidc sync keeps
+  git_store_size: 10Gi           # the git container's private copies of your repos
+
+  api_endpoints: []              # where your MCP server reaches the cluster's API, ["<ipv4>:<port>"]
+                                 # default: the server in your kubeconfig. Set it when that is this machine (127.0.0.1) or IPv6
+
+  registry:                      # aidc's own images
+    port: 5000
+    size: 50Gi
+    storage_class: ""            # default: storage_class
+    push: ""                     # default: registry.<prefix>-system.svc.cluster.local:<port>
+    pull: ""                     # default: localhost:<port>, on the machine the session runs on
+```
+
+- Raising `claude_config_size`, `transcripts_size`, `mcp_state_size` or `sync_size` grows what is there at the next start that uses it, if
+  the storage class allows. Nothing is ever shrunk.
+- Two old settings, `git_mode` and `git_storage_warn`, are still read when the top-level `git:` block does not set `mode` or `storage_warn`.
+
+### Pages
+
+For `aidc create --expose`. The domain's names must lead to the cluster's ingress, with a wildcard DNS record.
+
+```yaml
+kubernetes:
+  ingress:
+    domain: pages.example.org    # required; pages are at <name>-<user>.<domain>
+    class: traefik               # required; the IngressClass that serves it
+    tls_secret: ""               # a TLS Secret in your namespace, or
+    cluster_issuer: ""           # a cert-manager ClusterIssuer; with neither, the controller's own certificate
+    controller: ""               # traefik, ingress-nginx or other; default: what the class says
+    controller_namespace: ""     # where the controller's pods are, the only ones let in to a page
+    controller_labels: {}        # and their labels
+```
+
+- For Traefik the last two default to `kube-system` and `app.kubernetes.io/name: traefik`, as k3s installs it. For ingress-nginx, to
+  `ingress-nginx` and `app.kubernetes.io/name: ingress-nginx`. For any other controller, set both.
+- People can make pages only under the domain the admin had set when `aidc user add` ran. After setting or changing it, run that again for
+  each.
+
+## Docker and Kubernetes
+
+Commands, switches and settings are the same on both, except:
+
+| | Docker | Cluster |
+|---|---|---|
+| The repo | your local copy | a clone from GitHub: push first |
+| `--workspace` | yes | no: a session sees your whole disk |
+| `container_only_paths`, `aidc clean-env --project` | yes | no: nothing is shared with your machine |
+| The network filter | `--egress direct` or `egress:` turns it off | always on |
+| `--network` | joins a Docker network | reaches a namespace, once an admin allows it |
+| `--dns` | for the whole session | three at most, IPv4, for the proxy |
+| `--port` | published | a tunnel |
+| Ports and networks added later | ports are lost on `restart` and `upgrade`, networks on `upgrade` | survive both |
+| `--expose`, `--login`, `aidc proxy ... up`, `aidc network ... sync` | no | yes |
+| `aidc user`, `aidc k8s`, the cluster side of `aidc sync` | no | yes |
+| `share_plugins`, `share_scratchpad` | share folders of your machine | not used; `create` says so if you set them. Plugins your settings or the repo turn on are installed |
+| Session names | may start with a digit | start with a letter |
+| `mcp.bind_address`, `mcp.port` | yes | no: see `mcp.kubernetes.expose` in [Settings](config.md) |
+| Audit records | in `audit_dir` | on volumes. `aidc audit list` shows both |
+| Missing images | built by `aidc create` | built by an admin with `aidc k8s build` |
+
+**Sessions your MCP server creates in a cluster** get no long-lived Claude token and no git name, since both are on your machine. Add a
+Claude account (`aidc claude account add`), and have the orchestrator pass `git_name` and `git_email` to `session_create`.
+
+## testament in every session
+
+Optional, on Docker and on a cluster. testament is a distributed test runner whose repo is private for now. If you have access, name it, and
+sessions come with its newest release (the highest `vX.Y.Z` tag):
 
 ```yaml
 testament:
-  repo: git@github.com:<owner>/<repo>.git   # an ssh URL your key can fetch
+  repo: git@github.com:<owner>/<repo>.git   # an ssh address your key can fetch
 ```
 
-`aidc k8s check` reads it and checks, without changing anything, that kubectl reaches the
-cluster, the runtime class and storage class exist, the cluster has ValidatingAdmissionPolicy
-(Kubernetes 1.30 or later; aidc issues no user credentials without it), a ready node can take
-session pods, and you
-may create pods in your namespace (and, for `setup` and `user add`, namespaces). Needs `kubectl`
-and `yq`.
+- Your machine builds it, with your ssh key and `uv`. Only the built package goes into a session.
+- It goes into the image when that is built (`aidc rebuild`, `aidc k8s build`, or the first `aidc create`), and into a running session with
+  `aidc upgrade`. For a new release under the same aidc version: `aidc k8s build --force`.
+- What it needs to build is held to the same 14-day wait as other packages. The newest three releases are kept in
+  `~/.cache/aidc/testament`.
+- Without access or `uv`, aidc says so in one line and goes on without it.
+
+The design, and the reasons behind it: [Design 12](../design-12-kubernetes.md).

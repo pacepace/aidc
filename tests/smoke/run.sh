@@ -18,6 +18,10 @@
 # the scratch folder, adds it, and checks a second session's requests. With the git container
 # logged in and AIDC_SMOKE_GIT_REPO=<owner/name> naming a scratch repo you own, a real push,
 # PR, merge and tidy there; with AIDC_SMOKE_GIT_CLAUDE=1, the git agent's question.
+#
+# Step 9c is messages between sessions (tests/smoke/messages.sh): a messaging service, NATS and a
+# database in containers of its own, and a session that joins. AIDC_SMOKE_MESSAGES_IMAGE (default
+# threetears-messaging:latest) is the service's image; without it here the step is skipped.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -61,6 +65,7 @@ cleanup() {
         echo "  Tear down manually: $AIDC kill $SESSION"
         echo "  Scratch dir:        $SCRATCH"
         echo "  Audit dir:          $AUDIT_DIR"
+        [ -z "$SM_MADE" ] || echo "  Messages (step 9c): docker rm -f -v ${SM_NET}-service ${SM_NET}-nats ${SM_NET}-db; docker network rm ${SM_NET}"
         return
     fi
     echo
@@ -81,6 +86,7 @@ cleanup() {
         docker rm -f "$MCP_SMOKE" >/dev/null 2>&1 || true
     fi
     git_cleanup
+    sm_cleanup
     # The MCP transcript folder aidc create made for each of the smoke's sessions (empty: no
     # Claude ran), so reruns leave nothing in the host's state.
     rmdir "${XDG_STATE_HOME:-$HOME/.local/state}/aidc-mcp/transcripts/${SESSION}" \
@@ -154,6 +160,8 @@ sg_make_gh_wc() {
 }
 # shellcheck source=git.sh
 . "$SCRIPT_DIR/git.sh"
+# shellcheck source=messages.sh
+. "$SCRIPT_DIR/messages.sh"
 git_cleanup() {
     [ "${AIDC_SMOKE_GIT:-1}" = 1 ] || return 0
     sg_cleanup_github 2>/dev/null || true
@@ -1051,6 +1059,11 @@ else
         "'$AIDC' repo remove '$SG_WC' --on local </dev/null && ! '$AIDC' repo list --on local </dev/null | grep -qF '$SG_WC'"
     assert "and leaves the working copy itself" "test -d '$SG_WC/.git'"
 fi
+echo
+
+# --- step 9c: messages between sessions ------------------------------------
+echo "[9c/11] messages"
+sm_part "$EGRESS_HOST_IP"
 echo
 
 # --- step 10: kill tears everything down ----------------------------------

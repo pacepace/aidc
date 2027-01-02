@@ -745,7 +745,7 @@ run() {
         # No login is the usual first failure: say it plainly, not in git's or gh's words.
         case "$R_OUTPUT$out" in
             *"could not read Username for 'https://github.com'"*|*"gh auth login"*)
-                result "$id" failed "the git container is not logged in to GitHub (the user runs: aidc git login)" ;;
+                result "$id" failed "the git container is not logged in to GitHub (the user runs: aidc login)" ;;
             *) result "$id" failed "$(printf '%s\n' "$out" | grep -v '^$' | tail -n1 | printable 600)" ;;
         esac
     fi

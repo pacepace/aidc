@@ -80,8 +80,8 @@ info "the git container is ready, with ${n} working cop$([ "$n" = 1 ] && echo y 
 # git setup ask.
 case "$(gb_exec sh -c 'gitctl status 2>/dev/null' 2>/dev/null)" in
     yes) info "It is logged in to GitHub. Add the working copies" ;;
-    no) info "Next: \`aidc git login\` (a device code you approve in your browser); add the working copies" ;;
-    *) info "Whether GitHub accepts its login is not known now (aidc git status asks again; aidc git login if it is not). Add the working copies" ;;
+    no) info "Next: \`aidc login local\` (a code for GitHub, which you approve in your browser); add the working copies" ;;
+    *) info "Whether GitHub accepts its login is not known now (aidc git status asks again; aidc login local if it is not). Add the working copies" ;;
 esac
 info "it pushes for with \`aidc repo add <path>\`. Sessions created from now on can ask it with gh pr create;"
 info "a session created before this has no request folder: create it again to give it one."

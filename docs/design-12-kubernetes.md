@@ -853,7 +853,11 @@ of the machine's own.
 - **The choice is never taken from the environment:** the dispatcher unsets it, so one command's cannot leak into the next.
 - **One function (`k8s_login_for`) says which file everyday commands use for a user, and whose login it holds.**
   `aidc user creds <name>` replaces that one where it is, ended or not, as the same person's, with the cluster address it had,
-  and the message about an ended login promises that only when it is so. A person's removed login is made again only by name. The login renewing itself (`AIDC_K8S_OWN_LOGIN`) never uses the admin's.
+  and `aidc login` runs it when the admin's login is here. A person's removed login is made again only by name. The login renewing itself (`AIDC_K8S_OWN_LOGIN`) never uses the admin's.
+- **Every message about a missing, ended or refused login is one line: `aidc login <connection>`** (`k8s_login_fix`), but for the admin's own.
+  With no admin's login here it asks the user's other machines over ssh, each of which makes a new token with its own login
+  (`aidc login <connection> --give`). Of the answer only the address, certificate and token are used (`scripts/lib/kubeconfig.py`), so a
+  kubeconfig from elsewhere can never name a program to run.
 - Accepted: both files are readable by anything running as their owner. This prevents mistakes, not theft.
 
 **A login per person** (K8S-29). `aidc user creds <name> --for <person>` (an admin;

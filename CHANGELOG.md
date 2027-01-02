@@ -22,6 +22,9 @@ If your config has a `backend:` line, aidc tells you the one command to run.
   <name>` makes one the default, and `aidc connection list` says whether each answers. See `docs/guide/connections.md`.
 - **Several clusters.** Each has its own login, which renews itself, its own admin login, MCP server token, kept user and open ports.
 - **The same connections on all your machines,** when they are paired with `aidc sync`. Names and addresses are shared, logins never.
+- **`aidc login`: one command for every login.** It shows what is logged in, and logs in to what is not: a cluster, by asking another of
+  your machines over ssh for a new login; GitHub; and Claude accounts whose login ended. `--check` only says it. Every message about a
+  missing or ended login now ends with it, and in a terminal a command that needs a cluster login offers it and goes on.
 
 ### Removed
 - **`--backend` and the config's `backend:`.** `--backend docker` is `--on local`, `--backend kubernetes` is `--on cluster`, and a

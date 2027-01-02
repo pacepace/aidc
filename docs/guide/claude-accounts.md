@@ -49,10 +49,10 @@ aidc claude broker logs            # --follow to keep watching
 ### When a login ends
 
 A login ends after a while, and only you can renew it. Three days before, every session's status line and `aidc claude account list` say
-which one and when. Log in again under the same name:
+which one and when. Log in again:
 
 ```bash
-aidc claude account add work
+aidc login
 ```
 
 Until you do, that account is skipped. If the others are at their limits, sessions move to it as soon as you log in.

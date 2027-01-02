@@ -40,6 +40,6 @@ aidc_act_as_own_only() {
         case "${2:-}" in unlock|lock|keys) return 1 ;; esac
         case " $* " in *" --cluster "*) return 1 ;; esac
     fi
-    case "${1:-}" in help|connection|login|user|k8s|rebuild|update|images|sync|storage|claude-token) return 0 ;; esac
+    case "${1:-}" in help|connection|user|k8s|rebuild|update|images|sync|storage|claude-token) return 0 ;; esac
     return 1
 }

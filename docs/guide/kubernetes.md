@@ -36,7 +36,7 @@ kubernetes:
 aidc k8s check                   # what works, what is missing, what your login may do; changes nothing
 aidc claude account add work     # open the link, sign in, paste the code back
 aidc git start                   # your git container: it clones your repos, pushes and opens pull requests
-aidc git login
+aidc login                       # GitHub, for the git container; shows every other login too
 aidc mcp start                   # freezes a session that tries a malware site; also for orchestrators
 ```
 
@@ -56,9 +56,9 @@ that instead.
 It lasts 30 days unless the admin chose otherwise, and **renews itself**: a cluster command run in its last week puts a new one in the same
 file and says so.
 
+- **If it has ended, or is not there:** `aidc login`. It gets a new one from another of your machines, or says what to ask the admin for.
+  See [Log in](connections.md#log-in).
 - `aidc user creds alice` renews it at any time.
-- One that has ended cannot be renewed. If a machine was unused for a month, ask an admin for a new file; aidc says which file and what to
-  run.
 - One made for a week or less is not renewed. aidc says once a day when it ends.
 - You may use a kubeconfig of your own instead. `aidc k8s check` says what it lacks.
 
@@ -68,6 +68,8 @@ file and says so.
 `--on local` or `--on cluster`. A `kubernetes:` block alone changes nothing.
 
 Commands that name a session find it wherever it runs, and `aidc list` shows both places in one table.
+
+**Another cluster too?** Add it with a name of its own: [Connections](connections.md#add-a-cluster).
 
 ## Start a session
 
@@ -376,7 +378,7 @@ kubernetes:
 
 - **These use the admin's, and say so:** `aidc k8s setup`, `build` and `teardown`; `aidc rebuild` and `aidc images prune` on the cluster;
   `aidc user add`, `creds`, `move`, `remove` and `allow-network`. Nothing else does, except that `aidc k8s check` asks what it may do.
-- If your own login has ended, `aidc user creds alice` puts a new one in its place.
+- If your own login has ended, `aidc login` makes a new one with the admin's.
 - Keep the admin's file outside `~/.config/aidc`: an MCP server on Docker can read that folder.
 - This guards against mistakes. A program running as you can still read both files.
 

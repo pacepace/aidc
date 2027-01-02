@@ -169,7 +169,7 @@ assert_has "from a machine of another aidc user: with the login kept for the tea
 assert_eq "...hers" "aidc-user-ann" "$(whose "$USERS/team.kubeconfig")"
 rm -f "$USERS/team.kubeconfig"
 out=$(K_ME=system:serviceaccount:aidc-u-ann:aidc-user aidc creds team)
-assert_has "...with none kept: says who makes one" "an admin makes one with aidc user creds team" "$out"
+assert_has "...with none kept: says what makes one" "aidc login cluster --user team" "$out"
 # An admin whose own login is to the same area never has it overwritten by another person's.
 printf 'kubernetes:\n  storage_class: s\n  user: team\n  kubeconfig: %s\n' "$SCRATCH/shared.kubeconfig" > "$CFG"
 out=$(K_CTX=aidc-u-team aidc creds team --for bob)

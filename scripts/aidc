@@ -245,7 +245,7 @@ if [ -z "$CONN" ]; then
             fi ;;
     esac
     # Docker has no users, so --user means the cluster.
-    [ -z "$USER_FLAG" ] || where=cluster
+    [ -z "$USER_FLAG" ] || [ "$SUBCOMMAND" = login ] || where=cluster
     case "$where" in
         default) CONN=$(aidc_default_connection) || { wants_help "${@:-help}" || exit 2; CONN=local; } ;;
         cluster) CONN=$(aidc_the_cluster) || { wants_help "${@:-help}" || exit 2; CONN=""; } ;;

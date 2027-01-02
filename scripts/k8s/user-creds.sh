@@ -72,7 +72,7 @@ kept=$(k8s_user_kubeconfig "$USER_NAME")
 case "$me" in
     "${sa_prefix}${USER_NAME}:"*) ;;
     "$sa_prefix"*)
-        [ -f "$kept" ] || die "you are ${me#system:serviceaccount:} here, and this machine keeps no login for ${USER_NAME} (${kept}): an admin makes one with aidc user creds ${USER_NAME}"
+        [ -f "$kept" ] || die "you are ${me#system:serviceaccount:} here, and this machine keeps no login for ${USER_NAME} (${kept}): aidc login ${AIDC_CONNECTION:-cluster} --user ${USER_NAME}"
         AIDC_K8S_KUBECONFIG="$kept"
         # shellcheck disable=SC2034  # k8s_kubectl reads it
         AIDC_K8S_CONTEXT="$ctx"
@@ -252,4 +252,4 @@ if [ "$NAMED" != "$AIDC_K8S_KUBECONFIG" ] && { [ -z "$MINE" ] || [ "$NAMED" != "
         info "hand it to ${PERSON} privately; on their machine it is $(k8s_user_kubeconfig "$USER_NAME" | sed "s|^${HOME}/|~/|") (mode 0600), and they add --user ${USER_NAME} to a command, or keep it with aidc user use ${USER_NAME}"
     else info "hand it to ${USER_NAME} privately; on their machine, once: aidc connection add <a name for this cluster> cluster --kubeconfig <that file>"; fi
 fi
-info "renew before it expires: aidc user creds ${USER_NAME} (${PERSON:-${USER_NAME}} with this kubeconfig, or an admin${PERSON:+ with --for ${PERSON}})"
+info "it renews itself while it is used; once it has ended: aidc login, where it is kept"

@@ -203,10 +203,10 @@ assert_eq "...nothing applied" "" "$(gh_size)"
 out=$(run git setup)
 assert_has "setup reports the container ready" "the git container is ready" "$out"
 assert_has "and exits 0" "exit=0" "$out"
-assert_has "and points the user at adding their own GitHub login" "aidc git login" "$out"
+assert_has "and points the user at adding their own GitHub login" "aidc login cluster" "$out"
 out=$(K_GH=yes run git setup)
 assert_has "logged in already: setup says so" "the git container is ready (git mode: ask), logged in to GitHub." "$out"
-assert_not_has "...and never sends the user to log in again" "aidc git login" "$out"
+assert_not_has "...and never sends the user to log in again" "aidc login" "$out"
 out=$(K_GH=stored run git setup)
 assert_has "GitHub did not confirm the login: said as not known, never as not logged in" "whether GitHub accepts its login is not known now" "$out"
 out=$(run git setup)
@@ -534,7 +534,7 @@ assert_has "a request folder the watcher refuses: status gives its reason, not '
 assert_has "while the login, asked in the same exec, is still answered" "github:   not logged in" "$out"
 assert_has "the egress policy is reported enforced" "egress:   enforced" "$out"
 out=$(run git status)
-assert_has "no login is no, with what to do" "github:   not logged in (aidc git login)" "$out"
+assert_has "no login is no, with what to do" "github:   not logged in (aidc login cluster)" "$out"
 out=$(K_GH=stored run git status)
 assert_has "a stored login GitHub did not confirm is unknown, not no" \
     "github:   unknown (GitHub did not confirm the login)" "$out"

@@ -39,6 +39,7 @@ More: [Work in a session](sessions.md).
 | `aidc connection add <name> cluster --kubeconfig <file>` | add a Kubernetes cluster ([switches](connections.md#add-a-cluster)) |
 | `aidc connection use <name>` | make it the default. With no name: say which it is |
 | `aidc connection remove <name>` | forget it. Its sessions are left alone |
+| `aidc login [<name>] [--check]` | log in wherever a login is missing or ended: clusters, GitHub, Claude accounts |
 
 More: [Connections](connections.md).
 

@@ -320,7 +320,7 @@ storage_keys() {
             printf 'storage: %s\nkey held by aidc: %s\n' "$R_KEY" "$([ "$R_HELD" = yes ] && echo 'yes: it opens by itself after a restart' || echo 'no')"
             kept_key
             printf 'this machine: %s\n' "$(if [ -n "$KEPT" ]; then echo 'keeps the key, and opens the storage after a restart'; elif [ -e "$(kept_file).refused" ]; then echo 'kept a key that has since been replaced'; else echo 'does not keep the key'; fi)"
-            [ -z "$KEPT" ] || { say_last; m=$(login_ends); [ -z "$m" ] || printf '  its login to the cluster ends %s: a new one before then (aidc user creds, an admin)\n' "$m"; }
+            [ -z "$KEPT" ] || { say_last; m=$(login_ends); [ -z "$m" ] || printf '  its login to the cluster ends %s: a new one before then: aidc login %s\n' "$m" "${AIDC_CONNECTION:-cluster}"; }
             m=$(machines | paste -sd' ' -); printf 'machines that keep it: %s\n' "${m:-none}"
             [ "$R_HELD" = yes ] || [ -n "$m" ] || printf 'after a restart of the server it waits for you: aidc storage unlock%s\n' "$ME" ;;
         keep)
@@ -333,7 +333,7 @@ storage_keys() {
             note "aidc/machine.$(this_machine)=$(date -u +%F)" || true
             [ "$(uname)" = Darwin ] || pgrep -x 'cron|crond' >/dev/null 2>&1 || err "cron does not seem to be running on this machine: start it, or the key is not sent"
             info "this machine keeps your key ($(kept_file)) and opens the storage within a minute or two of a restart, while it is on"
-            m=$(login_ends); [ -z "$m" ] || info "its login to the cluster ends ${m}, and it cannot send the key after that: have an admin give you a new one before then (aidc user creds). aidc storage keys${ME} says how it goes"
+            m=$(login_ends); [ -z "$m" ] || info "its login to the cluster ends ${m}, and it cannot send the key after that: aidc storage keys${ME} says how it goes. A new login before then: aidc login ${AIDC_CONNECTION:-cluster}"
             [ "$(aidc_enc_path "$(dirname "$(kept_file)")" | cut -d' ' -f1)" = yes ] || info "that disk is not shown to be encrypted: whoever has it has the key (aidc storage check)" ;;
         forget)
             f=$(kept_file)

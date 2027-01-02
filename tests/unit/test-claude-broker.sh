@@ -244,14 +244,14 @@ assert_has "the list names the account to log in again" "no account can be used:
 assert_not_has "...and does not call it a limit" "no account is under its limit" "$list"
 assert_has "a usage from before its week reset is not shown as its usage" "a  switch at 90%  usage ? (its week has reset since it was last seen)" "$list"
 assert_eq "...and list --json marks it" "true false" "$(broker list --json | jq -r '[.accounts[] | select(.name != "c") | .usage_reset] | join(" ")')"
-assert_eq "the session is told what to do" "a's login ended: aidc claude account add a (no other has room: staying on b)" "$(cat "$BROKER_ACCESS/s1/.aidc-notice")"
+assert_eq "the session is told what to do" "a's login ended: aidc login (no other has room: staying on b)" "$(cat "$BROKER_ACCESS/s1/.aidc-notice")"
 assert_has "the log says the same" "login ended: a; the others at a limit" "$(cat "$W/log1")"
 C_RENEW_FAIL=1 broker pass 2>"$W/log2"
 assert_eq "a login past its end is tried once, not every pass" "1" "$(grep -c '^a|-p' "$C_LOG")"
 assert_eq "...and logged once" "" "$(cat "$W/log2")"
 out=$(broker use a 2>&1); rc=$?
 assert_eq "switching to it by hand is refused" "1 b" "$rc $(broker list --json | jq -r '.accounts[] | select(.active) | .name')"
-assert_has "...saying how to log it in" "aidc claude account add a" "$out"
+assert_has "...saying how to log it in" "aidc login" "$out"
 out=$(broker use a s1 2>&1); rc=$?
 assert_eq "...for one session too" "1 {}" "$rc $(broker list --json | jq -c .own)"
 broker login a >/dev/null 2>&1
@@ -266,15 +266,15 @@ login_end b 345600; broker pass 2>/dev/null
 assert_eq "four days before, nothing is said" "no" "$([ -e "$BROKER_ACCESS/s1/.aidc-notice" ] && echo yes || echo no)"
 login_end a 172800; login_end b 86400; broker pass 2>/dev/null
 assert_has "within three days the sessions are told, the first to end named" "b's login ends " "$(cat "$BROKER_ACCESS/s1/.aidc-notice")"
-assert_has "...with the command" "aidc claude account add b" "$(cat "$BROKER_ACCESS/s1/.aidc-notice")"
+assert_has "...with the command" "aidc login" "$(cat "$BROKER_ACCESS/s1/.aidc-notice")"
 assert_eq "the list warns of both" "2" "$(broker list 2>/dev/null | grep -c 'LOGIN ENDS ')"
 login_end b -60; broker pass 2>/dev/null
-assert_eq "ended, with its last token still good: the sessions are told it ended" "b's login ended: aidc claude account add b" "$(cat "$BROKER_ACCESS/s1/.aidc-notice")"
-assert_has "...and so does the list say" ": aidc claude account add b" "$(broker list 2>/dev/null | grep '  b  .*  LOGIN ENDED ')"
+assert_eq "ended, with its last token still good: the sessions are told it ended" "b's login ended: aidc login" "$(cat "$BROKER_ACCESS/s1/.aidc-notice")"
+assert_has "...and so does the list say" ": aidc login" "$(broker list 2>/dev/null | grep '  b  .*  LOGIN ENDED ')"
 assert_eq "...and list --json" "false true" "$(broker list --json | jq -r '[.accounts[].login_ended] | join(" ")')"
 login_end b -60 ended; C_RENEW_FAIL=1 broker pass 2>/dev/null
 assert_eq "...and the list says it once when the token is gone too" "0 1" "$(broker list 2>/dev/null | grep -c 'LOGIN ENDED ') $(broker list 2>/dev/null | grep -c 'its login ended')"
-assert_eq "an unused account's login that ended is said at once, before it is needed" "b's login ended: aidc claude account add b" "$(cat "$BROKER_ACCESS/s1/.aidc-notice")"
+assert_eq "an unused account's login that ended is said at once, before it is needed" "b's login ended: aidc login" "$(cat "$BROKER_ACCESS/s1/.aidc-notice")"
 broker use a s1 2>/dev/null
 assert_has "a session on its own account hears of that account's login only" "a's login ends " "$(cat "$BROKER_ACCESS/s1/.aidc-notice")"
 
@@ -286,17 +286,17 @@ broker use b s2 2>/dev/null
 login_end b -60 ended
 usage s1 a 60 "$(( $(date +%s) + 86400 ))"
 C_RENEW_FAIL=1 broker pass 2>/dev/null
-assert_has "paused: it says which account to log in again" "another account has room. b's login ended: aidc claude account add b" "$(cat "$BROKER_ACCESS/s1/.aidc-notice")"
-assert_has "...and so does what its hook shows" "aidc claude account add b" "$(jq -r .why "$BROKER_ACCESS/s1/.aidc-paused")"
+assert_has "paused: it says which account to log in again" "another account has room. b's login ended: aidc login" "$(cat "$BROKER_ACCESS/s1/.aidc-notice")"
+assert_has "...and so does what its hook shows" "aidc login" "$(jq -r .why "$BROKER_ACCESS/s1/.aidc-paused")"
 assert_has "...and the list" "SESSIONS ARE PAUSED: the active account is at its hard limit; they go on when its week resets or another account has room; log in again: b" "$(broker list 2>/dev/null)"
-assert_eq "its own account's login ended: its notice says that, with the command" "b's login ended: aidc claude account add b" "$(cat "$BROKER_ACCESS/s2/.aidc-notice")"
+assert_eq "its own account's login ended: its notice says that, with the command" "b's login ended: aidc login" "$(cat "$BROKER_ACCESS/s2/.aidc-notice")"
 broker login b >/dev/null 2>&1
 assert_eq "logged in again, the paused session goes on with it" "b no" "$(cat "$BROKER_ACCESS/s1/.aidc-account") $([ -e "$BROKER_ACCESS/s1/.aidc-paused" ] && echo yes || echo no)"
 broker use b 2>/dev/null; broker use b s2 2>/dev/null
 login_end a -60 ended
 usage s2 b 100 "$(( $(date +%s) + 86400 ))"
 C_RENEW_FAIL=1 broker pass 2>/dev/null
-assert_eq "its own account at its limit, the other logged out: it says which to log in" "b is at its limit; a's login ended: aidc claude account add a" "$(cat "$BROKER_ACCESS/s2/.aidc-notice")"
+assert_eq "its own account at its limit, the other logged out: it says which to log in" "b is at its limit; a's login ended: aidc login" "$(cat "$BROKER_ACCESS/s2/.aidc-notice")"
 
 echo "== a failure is cleared when the token is found renewed already"
 fresh 20
@@ -494,7 +494,7 @@ assert_eq "(a is active)" "a" "$(cat "$BROKER_ACCESS/s1/.aidc-account")"
 jq '.claudeAiOauth.expiresAt = 1000' "$BROKER_HOME/accounts/a/.credentials.json" > "$W/c" && mv "$W/c" "$BROKER_HOME/accounts/a/.credentials.json"
 C_RENEW_FAIL=1 broker pass 2>"$W/log1"
 assert_eq "its sessions move to the next healthy account" "b" "$(cat "$BROKER_ACCESS/s1/.aidc-account")"
-assert_eq "list says why, with the command" "its login ended (renewal failing): aidc claude account add a" \
+assert_eq "list says why, with the command" "its login ended (renewal failing): aidc login" \
     "$(broker list --json | jq -r '.accounts[] | select(.name == "a") | .why')"
 assert_has "the log says the change and the switch" "a: its login ended (renewal failing)" "$(cat "$W/log1")"
 C_RENEW_FAIL=1 broker pass 2>"$W/log2"
@@ -502,7 +502,7 @@ assert_eq "...once: a pass with no change logs nothing of it" "0" "$(grep -c 'a:
 jq '.claudeAiOauth.expiresAt = 1000' "$BROKER_HOME/accounts/b/.credentials.json" > "$W/c" && mv "$W/c" "$BROKER_HOME/accounts/b/.credentials.json"
 C_RENEW_FAIL=1 broker pass 2>/dev/null
 assert_has "with no account usable, the sessions are told every account needs adding again" \
-    "every Claude account's login has ended: aidc claude account add <name> again for each" "$(cat "$BROKER_ACCESS/s1/.aidc-notice")"
+    "every Claude account's login has ended: aidc login" "$(cat "$BROKER_ACCESS/s1/.aidc-notice")"
 assert_has "...and the list" "NO ACCOUNT CAN BE USED" "$(broker list 2>/dev/null)"
 fresh 16 '{"accounts":[{"name":"a"},{"name":"b"}],"switch":"wait"}'
 broker login a >/dev/null 2>&1; broker login b >/dev/null 2>&1

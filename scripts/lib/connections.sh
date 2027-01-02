@@ -187,6 +187,9 @@ aidc_find_session() {
     for c in $all; do
         rc=0
         where=$(aidc_on "$c" +session-where "$name") || rc=$?
+        if [ "$rc" = 4 ] && aidc_login_offer "$c"; then
+            rc=0; where=$(aidc_on "$c" +session-where "$name") || rc=$?
+        fi
         case "$rc" in
             0) found="${found:+${found} }${c}" ;;
             2) printf "[aidc] %s did not answer: looking for '%s' elsewhere (--on %s to insist)\n" "$(aidc_connection_words "$c")" "$name" "$c" >&2 ;;
@@ -213,6 +216,17 @@ aidc_find_session() {
             return 1 ;;
     esac
     printf '%s' "$found"
+}
+
+# aidc_login_offer <connection>: a login is missing, and that was said: asks whoever is at the terminal
+# whether to log in now, and does. Returns 1 for no, and when nobody is there to ask (a script).
+aidc_login_offer() {
+    local answer
+    [ -t 0 ] && [ -t 2 ] || return 1
+    printf '[aidc] log in now? [Y/n] ' >&2
+    read -r answer || return 1
+    case "$answer" in ""|[Yy]*) ;; *) return 1 ;; esac
+    bash "${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}/aidc" login "$1" --cluster ${AIDC_USER_ASKED:+--user "$AIDC_USER_ASKED"} >&2
 }
 
 # aidc_connection_words <name>: a connection as a sentence starts with it.

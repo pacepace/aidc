@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+"""aidc login [<connection>] [--check]: every login aidc needs, for one connection or all of them.
+
+What is logged in is asked of each connection (docker/logins.sh, k8s/logins.sh). What is missing is
+done by the command that always did it: `aidc user creds`, `aidc git login`, `aidc claude account add`.
+Only getting a cluster login from another of the user's machines is new, and it is here.
+
+`aidc login <connection> --give` is the other machine's side of that, run over ssh: it prints a login
+it has just made, never to a terminal. What arrives is data: its address, certificate and token are
+taken, and nothing else of it (lib/kubeconfig.py). Standard library only; Python 3.9.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import connections as places
+from connections import kubeconfig, yamlfile
+
+AIDC = str(places.SCRIPTS / "aidc")
+USER = os.environ.get("AIDC_USER_ASKED", "")
+ADDRESS = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.:-]{0,252}[A-Za-z0-9])?")
+ACCOUNT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+FINE = ("ok", "ends")
+
+USAGE = """\
+aidc login [<connection>] [--check] [--cluster] [--user NAME]
+
+Logs in wherever a login is missing or ended, and skips what is fine. With no connection: all of them.
+
+  --check      only say what is logged in. Exit 1 when something is not
+  --cluster    only the login to the cluster itself
+  --user NAME  on a cluster: the login this machine keeps for that aidc user
+
+  a cluster         a new login from another of your machines, over ssh (the ones in sync.peers). If
+                    none has one: the command its admin runs, and where the file goes
+  GitHub            for the git container: a code you approve in your browser
+  Claude accounts   each account whose login ended, in your browser
+"""
+
+
+@dataclass(frozen=True)
+class Row:
+    """One login of a connection. All but the first three are a cluster's: where the login is kept,
+    the aidc user, their namespace, the context to keep it under, whose it is by its token, the
+    command an admin makes it again with, and whether the admin's login is on this machine."""
+
+    what: str
+    state: str
+    detail: str
+    file: str = ""
+    user: str = ""
+    namespace: str = ""
+    context: str = ""
+    whose: str = ""
+    renew: str = ""
+    admin: str = ""
+
+    @property
+    def title(self) -> str:
+        if self.what == "cluster":
+            return "the cluster"
+        if self.what == "github":
+            return "GitHub"
+        return (
+            f"Claude account {self.what[len('claude:') :]}"
+            if self.what.startswith("claude:")
+            else self.what
+        )
+
+    @property
+    def words(self) -> str:
+        said = {
+            "ok": "logged in",
+            "ends": "logged in",
+            "missing": "NOT LOGGED IN",
+            "ended": "LOGIN ENDED",
+            "refused": "LOGIN REFUSED",
+            "unknown": "unknown",
+        }.get(self.state, self.state)
+        return f"{said}{', ' + self.detail if self.detail else ''}"
+
+
+def logins(conn: places.Connection, only: str = "") -> list[Row]:
+    """What a connection has and lacks, as its own side says it."""
+    if conn.problem:
+        return [Row("connection", "unknown", conn.problem)]
+    done = subprocess.run(
+        ["bash", str(places.SCRIPTS / "on.sh"), conn.name, "+logins", *([only] if only else [])],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    rows = []
+    for line in done.stdout.splitlines():
+        cells = line.split("\t")
+        if 3 <= len(cells) <= len(dataclasses.fields(Row)):
+            rows.append(Row(*cells))
+    if done.returncode != 0 and not rows:
+        why = (done.stderr.strip().splitlines() or ["it cannot be asked"])[-1]
+        rows.append(Row("connection", "unknown", why.replace("[aidc] error: ", "")))
+    return rows
+
+
+def aidc(conn: places.Connection, *args: str, user: bool = True) -> int:
+    """An aidc command on a connection, in this terminal."""
+    sys.stdout.flush()
+    who = ["--user", USER] if user and USER else []
+    return subprocess.run(["bash", AIDC, *args, "--on", conn.name, *who], check=False).returncode
+
+
+def renew_here(conn: places.Connection, row: Row) -> bool:
+    """A new login made on this machine: with the admin's, or with the one it replaces."""
+    return aidc(conn, "user", "creds", row.user, "--out", row.file, user=False) == 0
+
+
+def other_machines() -> list[tuple[str, str]]:
+    """The user's other machines, name and address: those `aidc sync` is paired with."""
+    sync = places.main_config().get("sync")
+    peers = sync.get("peers") if isinstance(sync, dict) else None
+    me = socket.gethostname().split(".")[0].lower()
+    found = []
+    for peer in peers if isinstance(peers, list) else []:
+        address = peer.get("address") if isinstance(peer, dict) else None
+        if not isinstance(address, str) or not ADDRESS.fullmatch(address):
+            continue
+        name = peer.get("name")
+        name = name if isinstance(name, str) and ACCOUNT.fullmatch(name) else address
+        if me not in (name.lower(), address.split(".")[0].lower()):
+            found.append((name, address))
+    return found
+
+
+def ask_machine(address: str, conn: places.Connection, user: str) -> bytes:
+    """What another machine answers when asked for a login: the command it runs is one of ours, with
+    checked names in it. It never asks for a password: one that wants one is passed over.
+
+    :raises places.ConnectionProblem: saying why there is none
+    """
+    command = f"aidc login {conn.name} --give --user {user}"
+    try:
+        done = subprocess.run(
+            # A login shell: aidc is often on the PATH of that one only (Homebrew, ~/.local/bin).
+            ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", address]
+            + [f"exec \"${{SHELL:-sh}}\" -lc '{command}'"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise places.ConnectionProblem("did not answer within a minute") from exc
+    if done.returncode == 0:
+        return done.stdout
+    said = done.stderr.decode(errors="replace").strip().splitlines() or ["no answer"]
+    last = "".join(c for c in said[-1] if c.isprintable())[:200].replace("[aidc] error: ", "")
+    raise places.ConnectionProblem(f"ssh: {last}" if done.returncode == 255 else last)
+
+
+def take(answer: bytes, row: Row) -> kubeconfig.Login:
+    """The login in another machine's answer, for this machine's file.
+
+    :raises kubeconfig.KubeconfigError: when it is not one, or not this user's
+    """
+    new = kubeconfig.login(yamlfile.parse_mapping(answer, "what it gave"))
+    kubeconfig.check_received(new)
+    whose = kubeconfig.token_claims(new.token).get("sub")
+    area = f"system:serviceaccount:{row.namespace}:aidc-user"
+    if not isinstance(whose, str) or not (whose == area or whose.startswith(f"{area}-")):
+        raise kubeconfig.KubeconfigError(
+            f"it gave a login of someone else ({whose}), not {row.user}'s"
+        )
+    if row.whose and whose != row.whose:
+        raise kubeconfig.KubeconfigError("its login there is another person's than the one here")
+    return dataclasses.replace(new, context=row.context or row.namespace, namespace=row.namespace)
+
+
+def log_in_cluster(conn: places.Connection, row: Row) -> bool:
+    """A login to a cluster: made here, else by another machine, else the words for its admin."""
+    if (row.admin or row.state == "ends") and renew_here(conn, row):
+        now = logins(conn, "cluster")
+        if now and now[0].state in FINE:
+            return True
+    if row.state != "missing" and not row.whose:
+        places.say(f"aidc did not make the login in {row.file}, and cannot make it again.")
+        places.say("Get a new one from whoever gave you that one, and save it there")
+        return False
+    tried = []
+    askable = shutil.which("ssh") and places.LABEL.fullmatch(row.user)
+    for name, address in other_machines() if askable else []:
+        places.say(f"asking {name} for a login to {conn.name}")
+        try:
+            new = take(ask_machine(address, conn, row.user), row)
+            kubeconfig.put(Path(row.file), new)
+        except (
+            places.ConnectionProblem,
+            kubeconfig.KubeconfigError,
+            yamlfile.YamlFileError,
+        ) as exc:
+            tried.append(f"{name}: {exc}")
+            continue
+        now = logins(conn, "cluster")
+        if now and now[0].state in FINE:
+            places.say(f"logged in to {conn.name}, with a new login made on {name}: {row.file}")
+            return True
+        tried.append(f"{name}: its login is in {row.file}, and does not work here")
+    for line in tried:
+        places.say(f"  {line}")
+    places.say(
+        f"{'none of your other machines gave a login' if tried else 'no login can be made from here'}. To get one:"
+    )
+    command = row.renew or f"aidc user creds {row.user}"
+    places.say(f"  1. ask the admin of the cluster to run: {command}")
+    places.say(f"  2. save the file they give you as {row.file}")
+    return False
+
+
+def log_in(conn: places.Connection, row: Row) -> bool:
+    """One missing login, done. False when it is not."""
+    if row.what == "cluster":
+        return log_in_cluster(conn, row)
+    if not sys.stdin.isatty():
+        if row.state == "ends":
+            return True
+        places.say(f"{row.title} ({conn.name}) needs you, in a terminal: aidc login {conn.name}")
+        return False
+    print(f"\n{row.title} ({conn.name})")
+    if row.what == "github":
+        return aidc(conn, "git", "login") == 0
+    account = row.what[len("claude:") :]
+    return bool(ACCOUNT.fullmatch(account)) and aidc(conn, "claude", "account", "add", account) == 0
+
+
+def give(conn: places.Connection) -> None:
+    """Prints a new login to a cluster, for another of the user's machines."""
+    if sys.stdout.isatty():
+        raise places.ConnectionProblem(
+            "--give is for another of your machines to run: a login is never shown"
+        )
+    rows = logins(conn, "cluster")
+    row = rows[0] if rows else None
+    if row is not None and row.state not in FINE and row.admin:
+        subprocess.run(
+            ["bash", AIDC, "user", "creds", row.user, "--on", conn.name, "--out", row.file],
+            stdout=sys.stderr,
+            check=False,
+        )
+        row = (logins(conn, "cluster") or [None])[0]
+    if row is None or row.what != "cluster" or row.state not in FINE:
+        raise places.ConnectionProblem(f"it has no login to {conn.name} that works either")
+    done = subprocess.run(
+        ["bash", AIDC, "user", "creds", row.user, "--on", conn.name, "--token"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode != 0:
+        why = (done.stderr.strip().splitlines() or ["no reason given"])[-1]
+        raise places.ConnectionProblem(f"it could not make a login ({why})")
+    have = kubeconfig.login(yamlfile.read_mapping(Path(row.file)), row.context)
+    cluster: dict[str, Any] = {"server": have.server}
+    if have.ca_data:
+        cluster["certificate-authority-data"] = have.ca_data
+    if have.tls_server_name:
+        cluster["tls-server-name"] = have.tls_server_name
+    name = row.namespace
+    context = {"cluster": name, "user": name, "namespace": name}
+    json.dump(
+        {
+            "apiVersion": "v1",
+            "kind": "Config",
+            "current-context": name,
+            "clusters": [{"name": name, "cluster": cluster}],
+            "contexts": [{"name": name, "context": context}],
+            "users": [{"name": name, "user": {"token": done.stdout.strip()}}],
+        },
+        sys.stdout,
+    )
+
+
+def main(argv: list[str]) -> int:
+    check = giving = False
+    only = ""
+    names = []
+    for arg in argv:
+        if arg in ("-h", "--help", "help"):
+            print(USAGE, end="")
+            return 0
+        if arg == "--check":
+            check = True
+        elif arg == "--cluster":
+            only = "cluster"
+        elif arg == "--give":
+            giving = True
+        elif arg.startswith("-"):
+            places.fail(f"unknown switch: {arg} (aidc login --help)", 2)
+        else:
+            names.append(arg)
+    if len(names) > 1 or (giving and not names):
+        places.fail("one connection: aidc login <name>, or none for all of them", 2)
+    config = places.main_config()
+    chosen = [places.find(names[0], config)] if names else places.everything(config)
+    if USER or only:
+        chosen = [c for c in chosen if c.type == "cluster"]
+        if not chosen:
+            places.fail("that is about a cluster, and Docker on this machine is none", 2)
+    if giving:
+        give(chosen[0])
+        return 0
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        found = list(zip(chosen, pool.map(lambda c: logins(c, only), chosen)))
+    for conn, rows in found:
+        for row in rows:
+            print(f"{conn.name:<20} {row.title:<24} {row.words}")
+        if not rows:
+            print(f"{conn.name:<20} {'-':<24} needs no login")
+    bad = [(c, r) for c, rows in found for r in rows if r.state not in FINE]
+    if check:
+        return 1 if bad else 0
+    left = False
+    for conn, rows in found:
+        for row in rows:
+            if row.state == "unknown":
+                left = True
+            elif row.state != "ok":
+                done = log_in(conn, row)
+                left = left or not (done or row.state == "ends")
+                # What else it needs could not be asked before.
+                if done and row.what == "cluster" and row.state != "ends" and not only:
+                    for more in logins(conn):
+                        if more.what != "cluster" and more.state in ("missing", "ended"):
+                            left = not log_in(conn, more) or left
+    return 1 if left else 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except (
+        places.ConnectionProblem,
+        yamlfile.YamlFileError,
+        kubeconfig.KubeconfigError,
+    ) as problem:
+        places.fail(str(problem))

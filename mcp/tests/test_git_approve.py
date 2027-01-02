@@ -100,7 +100,7 @@ class Holder:
     recorded state as the real one does ("request:  <id> (<state>)"); `legacy` is a git
     container from before EXIT_NOT_WAITING, which exits 1 for a request not waiting too."""
 
-    FAILED = "the git container is not logged in to GitHub (the user runs: aidc git login)"
+    FAILED = "the git container is not logged in to GitHub (the user runs: aidc login)"
 
     def __init__(self, waiting=(A,), list_exit=0, decide_exit=0, legacy=False, show_exit=0):
         self.waiting = set(waiting)

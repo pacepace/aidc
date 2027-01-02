@@ -195,7 +195,7 @@ assert_eq "a verb that fails fails the request, with gitctl's reason" "failed|gi
 reset_calls; id=$(newid); put "$id" "$(req "$id" push)"
 OUT=$(G_FAIL=push G_MSG="fatal: could not read Username for 'https://github.com': terminal prompts disabled" AIDC_GIT_MODE=rules bash "$GR" once 2>&1)
 assert_eq "no GitHub login is said plainly, with what the user runs" \
-    "the git container is not logged in to GitHub (the user runs: aidc git login)" "$(jq -r .message "$REQ/results/$id.json")"
+    "the git container is not logged in to GitHub (the user runs: aidc login)" "$(jq -r .message "$REQ/results/$id.json")"
 OUT=$(AIDC_GIT_MODE=yolo bash "$GR" once 2>&1)
 id=$(newid); put "$id" "$(req "$id" push)"; reset_calls
 OUT=$(AIDC_GIT_MODE=yolo bash "$GR" once 2>&1)
@@ -626,7 +626,7 @@ assert_eq "a fetch gitctl refuses fails the request, with gitctl's reason" "fail
 reset_calls; id=$(newid); put "$id" "$(req "$id" fetch)"
 OUT=$(G_FAIL=fetch G_MSG="fatal: could not read Username for 'https://github.com': terminal prompts disabled" bash "$GR" once 2>&1)
 assert_eq "a git container with no login says so, with what the user runs" \
-    "the git container is not logged in to GitHub (the user runs: aidc git login)" "$(jq -r .message "$REQ/results/$id.json")"
+    "the git container is not logged in to GitHub (the user runs: aidc login)" "$(jq -r .message "$REQ/results/$id.json")"
 reset_calls; id=$(newid); put "$id" "$(req "$id" fetch | jq --arg r "$S/disk/nowhere" '.repo = $r')"
 OUT=$(bash "$GR" once 2>&1)
 assert_eq "a fetch of a folder that is no working copy is refused, and gitctl never runs" "failed|" "$(state "$id")|$(calls)"

@@ -163,10 +163,21 @@ Liftable means: a folder of its own, no import from the rest of aidc, no aidc na
   kept by the cluster's own id.
 - **A machine paired before this** has an ignore list that lets no connection through. `aidc connection add` and `list` replace it, and say so.
 - **A crontab line from before** (`aidc storage unlock --kept`) names no connection, and means `cluster`. New ones name theirs.
+- **A machine's cluster login is a new token of the same account.** The other machine makes it, and keeps its own. Nothing has to be added
+  to the cluster and no admin is needed. What it does not give: one lost machine cannot be cut off alone; `aidc user creds <name> --revoke`
+  ends them all. Who wants that gives the machine an account of its own today: `aidc user creds <name> --for <machine>`.
+- **The other machines are those in `sync.peers`,** asked over ssh that works without a password (never a prompt). Chunk 4's ssh
+  connections can be asked too once they exist.
+- **What another machine gives is data.** Only the address, certificate and token are taken, the token must be this user's, and a file
+  that names another cluster or another person's login is not written over.
+- **Offered there and then: the cluster login.** It is the one that stops a command. GitHub and Claude logins stop nothing here; their
+  messages say `aidc login`.
+- **Messages from inside the containers say `aidc login`,** with no name: the broker and the git container do not know what the user
+  calls the place they run in.
+- **The cluster admin's own login is the exception:** aidc did not make it, so its message says to get it from whoever gave it.
 - **Until chunk 5,** a command about every place shows Docker and one cluster, the default or else the first, and names the others.
 
 ## To settle
 
 - A second cluster to try it on.
-- Whether each machine gets a cluster login of its own, so one lost machine can be cut off without ending the others (chunk 3).
 - How the MCP server, itself in a container, reaches remote and tmux connections (chunk 6: an ssh key of its own, or none).

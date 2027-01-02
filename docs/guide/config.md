@@ -138,7 +138,7 @@ Run `aidc claude broker start` after changing these. See [Claude logins and acco
 
 ## Your other machines
 
-For `aidc sync`. Put the same list on each machine. See [Run on a cluster](kubernetes.md).
+For `aidc sync`, and for [`aidc login`](connections.md#log-in), which asks them over ssh at `address`. Put the same list on each machine. See [Run on a cluster](kubernetes.md).
 
 | Setting | Default | |
 |---|---|---|

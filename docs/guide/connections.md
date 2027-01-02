@@ -45,8 +45,7 @@ MCP server token, kept user (`aidc user use`) and open ports.
 If your machines are [paired with `aidc sync`](kubernetes.md#keep-one-claude-history-on-every-machine), a connection you add on one is on all of them.
 
 - **Shared:** its name, type, address, your user name there and its storage classes, in `~/.config/aidc/synced/`.
-- **Never shared:** your login. On each other machine, give it one with the same command:
-  `aidc connection add lab cluster --kubeconfig <file>`. `aidc connection list` says which still need it.
+- **Never shared:** your login. On each other machine, `aidc login lab` makes one. `aidc connection list` says which still need it.
 - **Each machine's own:** the default, the settings in `~/.config/aidc/connections/`, and the kept user.
 
 `aidc connection add cluster cluster` shares the cluster in your `kubernetes:` block too.
@@ -65,6 +64,26 @@ Commands that name a session find it wherever it is. If two connections have a s
 
 **With several clusters,** `aidc list`, `aidc status`, `aidc audit`, `aidc storage check` and `aidc upgrade --all` show Docker and one
 cluster: your default, or else the first. They name the others. Add `--on <name>` to see one.
+
+## Log in
+
+```bash
+aidc login                      # everything: what is logged in, and what is not, one after the other
+aidc login lab                  # one connection
+aidc login --check              # only say it
+```
+
+| Login | How you get it |
+|---|---|
+| a cluster | aidc asks your other machines over ssh, and one that is logged in makes a new login for this one. If none can, aidc says what the cluster's admin runs, and where the file goes |
+| GitHub, for the git container | a code you approve in your browser |
+| a Claude account whose login ended | in your browser |
+
+- **Your other machines** are the ones under [`sync.peers`](config.md#your-other-machines). `ssh <address>` must work from here without a password.
+- **With the cluster admin's login on this machine,** `aidc login` uses it, and asks nobody.
+- A login is never printed. Of what another machine sends, aidc takes the address, the certificate and the token, and nothing else.
+- **When a command finds a cluster login missing or ended,** it offers to log in, then goes on. A script gets the line
+  `aidc login <name>` instead, and the command fails.
 
 ## Remove one
 

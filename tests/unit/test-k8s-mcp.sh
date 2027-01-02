@@ -247,6 +247,7 @@ export AIDC_K8S_IMAGE_CHECK_WAIT=0
 . "$SCRIPT_DIR/lib/stub-tools.sh"
 stub_tools "$SCRATCH/bin"
 CFG="$HOME/.config/aidc/config.yaml"
+mkdir -p "$HOME/.kube"; : > "$HOME/.kube/alice.yaml"   # a login is there; the kubectl stub does not read it
 write_config() {
     cat > "$CFG" <<'CFG_K8S_MCP_x41'
 connection: cluster

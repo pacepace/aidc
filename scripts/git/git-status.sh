@@ -43,7 +43,7 @@ if [ "$GB_UP" = 1 ]; then
         gitctl storage 2>/dev/null | sed "s/^/storage-/"' 2>/dev/null | aidc_printable || true)
     case "$(printf '%s\n' "$out" | sed -n 's/^github=//p')" in
         yes) github="logged in" ;;
-        no) github="not logged in (aidc git login)" ;;
+        no) github="not logged in (aidc login ${AIDC_CONNECTION:-})" ;;
         stored) github="unknown (GitHub did not confirm the login)" ;;
     esac
     n=$(printf '%s\n' "$out" | sed -n 's/^waiting=//p')

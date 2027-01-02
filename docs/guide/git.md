@@ -9,7 +9,7 @@ Once:
 
 ```bash
 aidc git start                           # start the git container
-aidc git login                           # approve a one-time code in your browser
+aidc login                               # approve a one-time code in your browser
 aidc repo add ~/code/some-project        # let it push this repo (on a cluster: aidc repo add owner/name)
 ```
 

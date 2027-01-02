@@ -51,6 +51,7 @@ export HOME="$T/home" XDG_STATE_HOME="$T/state" XDG_CACHE_HOME="$T/cache" K_LOG=
 stub_tools "$T/bin"
 K_SYNC_NAME=$(sed -n 's/^K8S_SYNC_NAME=//p' "$AIDC_ROOT"/scripts/k8s/*.sh | head -n1 | tr -d '"'"'"); export K_SYNC_NAME
 CFG="$HOME/.config/aidc/config.yaml"
+: > "$HOME/admin.kubeconfig"   # a login is there; the kubectl stub does not read it
 cat > "$CFG" <<'Y'
 connection: cluster
 claude_mode: safe
@@ -117,7 +118,7 @@ aidc status demo --user team >/dev/null
 has "with one, theirs" "--kubeconfig $HOME/.config/aidc/users/team.kubeconfig --context aidc-u-team" "$(cat "$K_LOG")"
 hasnt "...for every call" "admin.kubeconfig" "$(cat "$K_LOG")"
 rm "$HOME/.config/aidc/users/team.kubeconfig"
-out=$(K_FORBIDDEN=aidc-u-team aidc attach demo --user team); has "no right to it is said, with the way to a login" "aidc user creds team" "$out"
+out=$(K_FORBIDDEN=aidc-u-team aidc attach demo --user team); has "no right to it is said, with the way to a login" "aidc login cluster --user team" "$out"
 
 aidc user use team >/dev/null
 hasnt "aidc config --on local is this machine's own" "aidc-settings" "$(aidc config --on local >/dev/null; cat "$K_LOG")"

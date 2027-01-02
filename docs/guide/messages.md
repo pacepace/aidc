@@ -74,7 +74,7 @@ On your machine this needs [uv](https://docs.astral.sh/uv), which gets the progr
 ## Sessions an orchestrator makes
 
 They are your agents too. `aidc mcp start` gives aidc's server a key of its own, which can add the agents of sessions and do nothing else:
-it cannot write, read, let anybody in or approve. On a cluster, a service in the cluster or behind a name the cluster cannot look up takes
+it cannot let anybody in or approve. Keep it safe all the same, since whoever has it can take a session's place. On a cluster, a service in the cluster or behind a name the cluster cannot look up takes
 [`messages_address`](config.md#the-mcp-server) and its companions.
 
 `session_send` and `reply_to` are not changed. They are the orchestrator's way to a session, and these messages are the sessions' own.

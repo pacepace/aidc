@@ -732,6 +732,15 @@ assert_has "a repo config's widening setting is listed and not applied without -
     "dns_servers: 10.0.0.53" "$out"
 assert_eq "...so squid keeps Quad9" "0" "$(grep -c '10.0.0.53' "$K_APPLIED")"
 assert_eq "a repo's claude_resume: (a safe key) applies, as on Docker" "false" "$(resume_env)"
+messages_env() { q 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "dev") | .env[] | select(.name == "AIDC_MESSAGES") | .value' | tail -1 | tr -d '"'; }
+assert_eq "no messaging service set: Claude gets no tools for it" "" "$(messages_env)"
+assert_not_has "...and no word of it" "messages:" "$out"
+mkdir -p "$HOME/.config/aidc/synced"; printf 'url: https://messages.test\n' > "$HOME/.config/aidc/synced/messages.yaml"
+out=$(run create demo --on cluster)
+assert_eq "one set: it gets them" "1" "$(messages_env)"
+assert_has "...and not signed in to it, the session is made, saying so" "messages: none in demo yet: this machine is not signed in to messages: aidc login messages" "$out"
+assert_has "......ready" "session demo is ready" "$out"
+rm "$HOME/.config/aidc/synced/messages.yaml"
 out=$(run create demo --on cluster --trust-repo-config)
 assert_not_has "--trust-repo-config is taken on the cluster" "not supported on a cluster" "$out"
 assert_has "...and the create completes" "session demo is ready" "$out"

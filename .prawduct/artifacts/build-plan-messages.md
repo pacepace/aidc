@@ -1,7 +1,7 @@
 # Build plan: messages in every session
 
 scope: messages
-Status: building, 2027-01-02. Branch `feat/messages`, on `feat/places`.
+Status: built, 2027-01-02. Branch `feat/messages`.
 
 **What it gives.** With one setting, the address of a messaging service, each session aidc makes is an agent in its
 person's own space (`ann/demo`), gets its messages by itself, and has tools to write to others. Without the setting

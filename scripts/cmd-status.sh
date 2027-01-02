@@ -28,6 +28,8 @@ trap '' PIPE
 . "$AIDC_SCRIPTS/lib/egress.sh"
 # shellcheck source=lib/feeds.sh
 . "$AIDC_SCRIPTS/lib/feeds.sh"
+# shellcheck source=lib/claude-seen.sh
+. "$AIDC_SCRIPTS/lib/claude-seen.sh"
 
 case "${1:-}" in
     -h|--help)
@@ -83,6 +85,9 @@ for role in squid refresher policy audit dev; do
     started=$(docker inspect --format '{{.State.StartedAt}}' "$ct" 2>/dev/null || printf '?')
     printf '%-10s  state=%s  health=%s  started=%s\n' "$role" "$state" "$health" "$started"
 done
+
+login=$(aidc_claude_login docker exec -u vscode "$(container_name "$NAME" dev)")
+[ -z "$login" ] || printf '\nclaude:     %s: open it and type /login, aidc attach %s\n' "$login" "$NAME"
 
 # Taint detail.
 POLICY_CT="$(container_name "$NAME" policy)"

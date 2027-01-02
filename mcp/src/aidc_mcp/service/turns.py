@@ -64,6 +64,8 @@ PREDATES_HOOK_EVENTS = "session_predates_hook_events"
 # (screen.LIMIT_MENU) the screen's `dialog` names which. Not screen.NOT_AT_PROMPT, which is
 # an input_box value.
 WHY_NOT_AT_PROMPT = "claude_not_at_prompt"
+#: why no prompt goes in: Claude Code has no login, and would answer none
+WHY_NOT_LOGGED_IN = "claude_not_logged_in"
 #: why nothing is known of a session: the machine it is on cannot be asked now (places.look)
 WHY_AWAY = "place_not_reached"
 #: why a session waits inside a turn: on a permission prompt, or on its question tool's menu
@@ -160,10 +162,26 @@ async def _sync_session_markers(name: str) -> None:
 
 async def read_screen(container: str, name: str) -> scr.ScreenState:
     await _sync_session_markers(name)
-    raw = ((await places.look(name)).screen if places.elsewhere(name)
-           else await tmx.capture_screen(container, tmx.SESSION_WINDOW))
+    there = await places.look(name) if places.elsewhere(name) else None
+    raw = there.screen if there is not None else await tmx.capture_screen(
+        container, tmx.SESSION_WINDOW)
     ss.last_screen_raw[name] = raw
-    return scr.classify(raw)
+    screen = scr.classify(raw)
+    if screen.login == scr.NOT_LOGGED_IN and (
+            there.login if there is not None else await tmx.has_login(container)):
+        # One came since (the account broker's, say). Claude goes on showing that it has none
+        # until a prompt makes it look, so the prompt has to go in.
+        return dataclasses.replace(screen, login="")
+    return screen
+
+
+def login_remedy(name: str) -> str:
+    """What the person does about a Claude with no login, or one that ended."""
+    seen = places.last_seen(name) if places.elsewhere(name) else None
+    attach = "aidc git attach" if backend.is_git_session(name) else f"aidc attach {name}"
+    why = (" (macOS keeps the login the user has there from a program started over ssh)"
+           if seen is not None and seen.keychain else "")
+    return f"the user opens the session ({attach}) and types /login{why}"
 
 
 def session_transcript(name: str) -> tuple[list[dict], float, str]:
@@ -513,6 +531,7 @@ def paste_reason(state: SessionState) -> str:
                             not shown up in the transcript yet
       agent_list_selected   the background-agent list has the keyboard (a person is
                             in it), where typed keys are list commands
+      claude_not_logged_in  Claude Code has no login: it would answer nothing
       input_has_text        a person has unsent text in the input box
     """
     if state.why == WHY_AWAY:
@@ -529,6 +548,8 @@ def paste_reason(state: SessionState) -> str:
         return "claude_busy"
     if state.screen.list_focused:
         return "agent_list_selected"
+    if state.screen.login == scr.NOT_LOGGED_IN:
+        return WHY_NOT_LOGGED_IN
     if state.screen.input_box == scr.HAS_TEXT:
         return "input_has_text"
     return ""

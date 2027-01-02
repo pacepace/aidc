@@ -917,6 +917,7 @@ a plain-language `waiting_because`, and `paste_attempts`):
 | `claude_busy` | the transcript shows a turn in progress |
 | `input_has_text` | the person has unsent text in Claude's input box |
 | `agent_list_selected` | the person has the keyboard in Claude Code's background-agent list, where typed keys are list commands |
+| `claude_not_logged_in` | Claude Code shows that it has no login, so it would answer nothing. A new prompt is refused with this code and what the user does (`/login` in the session); one that waited already goes in after that. The row is redrawn only by a prompt, so with a login on the session's disk by now it is not believed. A login that ended shows only in the answer to a prompt: `session_status` names it (`login`: `login_ended`), and prompts go in, since that is how Claude finds a renewed one |
 | `claude_not_running` | the `claude` window is at a shell |
 | `claude_not_at_prompt` | Claude is running and showing a dialog (e.g. the folder-trust or login screen) instead of its input box |
 | `conversation_held_elsewhere` | a cluster session: its conversation is open on another of the user's machines (its lease, design 12 "One history per repo"); a prompt pasted then was refused and kept queued; the paste is tried again a minute later (this server's clock), and goes in once that machine has let the conversation go |

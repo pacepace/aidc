@@ -25,6 +25,10 @@ needs `aidc upgrade <name>` before it can have them.
 - **Sessions an orchestrator makes have messages too.** aidc's server gets a key that can add sessions' agents and do nothing else. Your own
   key never goes into a container, and where the server is given your home folder, an empty folder covers it.
 
+- **A Claude with no login is named, and gets no prompts.** `aidc list`, `aidc status` and `session_status` say "not logged in" and what to do:
+  `aidc attach <name>`, then `/login`. `aidc send` and `session_send` refuse with that reason; before, they said the prompt was sent and
+  nobody answered. `aidc create` with no container says it at once. This is common on a Mac over ssh, where macOS keeps the login from it.
+
 ### Changed
 - **`aidc egress add` for a name whose address has changed** makes that relay again, to the new address. Before, it said the port was open.
 

@@ -190,7 +190,21 @@ def must_be(args: list[str], command: str) -> str:
 
 def window(name: str) -> driver.Window:
     # Nothing contains Claude here, so a prompt must not be a command it runs without asking.
-    return driver.Window(lambda args, text: tmux(name, *args, text=text), commands=False)
+    return driver.Window(
+        lambda args, text: tmux(name, *args, text=text), commands=False, has_login=has_login
+    )
+
+
+def has_login() -> bool:
+    return driver.keeps_login(lambda args: subprocess.run(args, check=False).returncode)
+
+
+#: Claude Code keeps its login in the keychain there, and macOS opens that to no program started over ssh.
+KEYCHAIN = (
+    " (macOS keeps the login you have there from a program started over ssh)"
+    if sys.platform == "darwin" and os.environ.get("SSH_CONNECTION")
+    else ""
+)
 
 
 def claude() -> str:
@@ -270,10 +284,13 @@ def create(args: list[str]) -> None:
     say(f"{name} has no container. Claude runs as you on {PLACE}, and asks before it acts:")
     print(WITHOUT, file=sys.stderr)
     print(f"{name} is running in {folder}. Open it: aidc attach {name}")
-    if window(name).started() == driver.TRUST:
+    state = window(name).started()
+    if state == driver.TRUST:
         print(
             "Claude first asks whether you trust this folder: answer it there. Until then it takes no prompt."
         )
+    elif state == driver.LOGGED_OUT:
+        print(f"Claude is {STATES[state].format(name + SWITCH)}")
 
 
 def rows() -> None:
@@ -285,7 +302,8 @@ def rows() -> None:
             if made.isdigit()
             else "-"
         )
-        print(f"{name}|running|-|{when}|-|no container")
+        status = {driver.LOGGED_OUT: "not logged in", driver.LOGIN_ENDED: "login ended"}.get(window(name).state(), "running")
+        print(f"{name}|{status}|-|{when}|-|no container")
 
 
 STATES = {
@@ -295,6 +313,8 @@ STATES = {
     driver.PERMISSION: "waiting for you to answer a permission question: aidc attach {0}",
     driver.ASKING: "asking you something: aidc attach {0}",
     driver.TYPED: "waiting, with text in its input box that nobody sent: aidc attach {0}",
+    driver.LOGGED_OUT: f"not logged in, and answers nothing: open it and type /login, aidc attach {{0}}{KEYCHAIN}",
+    driver.LOGIN_ENDED: "waiting, and its login has ended: open it and type /login, aidc attach {0}",
     driver.NOT_RUNNING: "not running: aidc attach {0}, and start it there with claude",
     driver.UNKNOWN: "showing something aidc does not know: aidc attach {0}",
 }
@@ -366,7 +386,8 @@ def follow_it(args: list[str]) -> None:
         own = []
     answer = follow.answer(notes(name) / "hook-events", [Path(p) for p in own], have)
     answer.update(
-        instance=instance, command=command, screen=screen, repo=repo.strip(), tainted=None
+        instance=instance, command=command, screen=screen, repo=repo.strip(), tainted=None,
+        login=has_login(), keychain=bool(KEYCHAIN),
     )
     print(json.dumps({**answer, "now": time.time()}))
 
@@ -378,9 +399,12 @@ def send(args: list[str]) -> None:
     prompt = sys.stdin.read() if words == ["-"] else " ".join(words)
     if not prompt.strip():
         fail("there is no prompt: aidc send <name> <prompt>, or - for one on stdin", 2)
+    before = window(name).state()
     state = type_in(name, prompt)
     if state == driver.FREE:
         print(f"sent to {name}")
+        if before == driver.LOGIN_ENDED:
+            say(f"Claude's login there had ended. If it says so again: open it and type /login, aidc attach {name}{SWITCH}")
         return
     if state == driver.COMMAND:
         fail(

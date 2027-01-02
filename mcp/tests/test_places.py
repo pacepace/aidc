@@ -5,6 +5,7 @@ line `aidc mcp connect` puts in ~/.ssh/authorized_keys; behind it are the real a
 for Claude Code. Docker on that machine is a stand-in too, its session's tmux the same real one."""
 
 import asyncio
+import dataclasses
 import json
 import os
 import pathlib
@@ -263,6 +264,26 @@ async def test_a_permission_question_is_named_and_nothing_is_typed_into_it(there
     sent = await snd.send("demo@desk", "another", "conv-1", announce=announce)
     assert sent["data"]["status"] == "queued"
     assert sent["data"]["waiting_reason"] == tn.WHY_NOT_AT_PROMPT
+
+
+async def test_a_claude_with_no_login_is_named_and_gets_no_prompt(there, replies, monkeypatch):
+    turn_on(there)
+    (there.home / "not-logged-in").touch()
+    assert (await ses.create("demo", repo="work/shop", connection="desk"))["ok"]
+
+    async def said():
+        report = await ses.session_report("demo@desk")
+        return report if report.get("login") == "not_logged_in" else None
+    report = await until(said, "the missing login")
+    assert "aidc attach demo@desk" in report["login_remedy"]
+    assert "macOS" not in report["login_remedy"]
+    sent = await snd.send("demo@desk", "hello", "conv-1", announce=announce)
+    assert sent["error_code"] == tn.WHY_NOT_LOGGED_IN
+    assert not ss.pending_sends.get("demo@desk")
+    # on a Mac reached over ssh, why
+    look = places.last_seen("demo@desk")
+    monkeypatch.setattr(places, "last_seen", lambda name: dataclasses.replace(look, keychain=True))
+    assert "macOS keeps the login" in tn.login_remedy("demo@desk")
 
 
 async def test_a_machine_that_is_away_keeps_its_prompts_and_says_so(there, replies,

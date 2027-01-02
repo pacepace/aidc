@@ -67,6 +67,9 @@ aidc logs <name> --component policy      # malware matches
 aidc refresh <name>                      # fetch the malware list again now
 ```
 
+**"not logged in"?** Claude Code there has no login and answers nothing. Open the session with `aidc attach <name>` and type `/login`. Until
+then `aidc send` and an orchestrator's prompts are refused. "login ended" is the same for a login that ran out.
+
 ## What comes from your machine
 
 | | In the session |

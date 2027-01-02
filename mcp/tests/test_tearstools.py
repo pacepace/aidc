@@ -122,7 +122,10 @@ EXTENDED_IN_2_0 = {
          "again once your account broker has moved the session to another account, and\n"
          "otherwise (switching waits for you, or every account is spent) it waits for a\n"
          "person at the session; absent\n"
-         "otherwise), claude_running,"),
+         "otherwise), login (only when Claude Code there cannot answer: \"not_logged_in\", it has\n"
+         "no login and session_send refuses; \"login_ended\", its last prompt was refused for\n"
+         "that) with login_remedy (what the user\n"
+         "does), claude_running,"),
         # ... and the usage-limit menu (K8S-17, owner ruling 2026-11-28): an orchestrator
         # whose prompts wait behind it sees whether aidc will close it or a person must
     ],
@@ -131,7 +134,8 @@ EXTENDED_IN_2_0 = {
     "session_list": [
         ("turn right now), the conversation its",
          "turn right now), dialog (as session_status\n"
-         "gives it, only while Claude shows one instead of its input box), the conversation its"),
+         "gives it, only while Claude shows one instead of its input box), login (as session_status\n"
+         "gives it), the conversation its"),
         # sessions on the user's other machines and with no container (aidc mcp connect): an
         # orchestrator must know a name's second half, and what such a session has not
         ("one record each.", "one record each, and the places they can be in."),

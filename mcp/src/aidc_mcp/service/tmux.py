@@ -10,6 +10,7 @@ import json
 from collections.abc import Awaitable
 
 from aidc_mcp import backend
+from claude_terminal import driver
 
 SESSION_WINDOW = "claude"
 
@@ -126,6 +127,16 @@ async def capture_screen(container: str, window: str) -> str:
     )
     stdout, _ = await _killed_on_cancel(proc, proc.communicate())
     return stdout.decode("utf-8", errors="replace")
+
+
+async def has_login(container: str) -> bool:
+    """Whether a login of Claude's is on the session's disk (driver.keeps_login)."""
+    proc = await asyncio.create_subprocess_exec(
+        *backend.exec_argv(container, ["sh", "-c", driver.HAS_LOGIN], user="vscode"),
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    return await _killed_on_cancel(proc, proc.wait()) == 0
 
 
 async def _pane_current_command(container: str, window: str) -> str:

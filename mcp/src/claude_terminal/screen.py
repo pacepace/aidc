@@ -100,6 +100,17 @@ LIMIT_MENU = "limit_menu"
 _LIMIT_RULE_CHAR = "▔"
 _LIMIT_TITLE = "What do you want to do?"
 _LIMIT_OPTION_RE = re.compile(r"(?:❯\s+)?(?:\d+\.\s+)?Stop and wait for limit to reset")
+# Claude Code has no login, measured on 2.1.358 with an empty config folder: the status row ends
+# with this (a narrow window puts it on a row of its own, and `⚠ ` may come before it). It is drawn
+# again only by a prompt or /login: a login that reached the disk since does not take it away.
+NOT_LOGGED_IN = "not_logged_in"
+_NOT_LOGGED_IN_RE = re.compile(
+    r"(?:.*\s{2}|\s*)(?:⚠\s+)?Not logged in · run /login\s*", re.IGNORECASE)
+# A login that ended or is refused, measured on 2.1.358, shows in no status row: only the answer to
+# a prompt says it, the last row above the input box ("∷ Login expired · Please run /login",
+# "∷ Please run /login · API Error: 401 …"). Claude's own words start with another sign (●).
+LOGIN_ENDED = "login_ended"
+_LOGIN_ENDED_RE = re.compile(r"∷ (?:[^·]+ · )?Please run /login(?: · .*)?")
 # The live box's second rule is the last rule on screen, with only the status row(s)
 # below it. More trailing rows than this means the rules belong to something else.
 _MAX_ROWS_BELOW_BOX = 4
@@ -157,6 +168,9 @@ class ScreenState:
     # The background-agent list has the keyboard: its key hints replace the status
     # row. Keys typed now are list commands, so nothing is pasted.
     list_focused: bool = field(default=False, compare=False)
+    # NOT_LOGGED_IN or LOGIN_ENDED, beside an input box that takes text all the same: a prompt
+    # typed there is answered with that and nothing else. "" when nothing says so.
+    login: str = field(default="", compare=False)
 
 
 def same_text(a: str, b: str) -> bool:
@@ -329,6 +343,14 @@ def _question_menu(plain: list[str], rules: list[int]) -> QuestionMenu | None:
                         several=several)
 
 
+def _login(plain: list[str], top: int, bottom: int, end: int) -> str:
+    """What the rows around the input box say of Claude's login: ScreenState.login."""
+    if any(_NOT_LOGGED_IN_RE.fullmatch(text) for text in plain[bottom + 1:end]):
+        return NOT_LOGGED_IN
+    above = next((text.strip() for text in reversed(plain[:top]) if text.strip()), "")
+    return LOGIN_ENDED if _LOGIN_ENDED_RE.fullmatch(above) else ""
+
+
 def classify(ansi: str) -> ScreenState:
     """Classify a `tmux capture-pane -p -e -J` capture of the claude window."""
     rows: list[list[tuple[str, bool]]] = []
@@ -364,10 +386,12 @@ def classify(ansi: str) -> ScreenState:
 
     pointed = any(text.startswith(_POINTER) for text in plain[end:])
     focused = pointed and any(_hints(text, _LIST_KEY_HINTS) for text in plain[bottom + 1:end])
+    login = _login(plain, top, bottom, end)
     rows_typed = [box[0][len(_BOX_GLYPH):], *box[1:]]
     if not any(not ch.isspace() and not is_dim for row in rows_typed for ch, is_dim in row):
-        return ScreenState(EMPTY, working, agent_pointed=pointed, list_focused=focused)
+        return ScreenState(EMPTY, working, agent_pointed=pointed, list_focused=focused,
+                           login=login)
     text = "\n".join("".join(ch for ch, is_dim in row if not is_dim).strip()
                      for row in rows_typed)
     return ScreenState(HAS_TEXT, working, typed=text.strip(), agent_pointed=pointed,
-                       list_focused=focused)
+                       list_focused=focused, login=login)

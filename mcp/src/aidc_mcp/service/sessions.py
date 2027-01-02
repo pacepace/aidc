@@ -143,6 +143,7 @@ async def session_report(name: str) -> dict[str, Any]:
         # does not say which.
         **({"dialog": state.screen.dialog}
            if state.screen is not None and state.screen.dialog else {}),
+        **_login(name, state),
         # What the open turn is: what opened it, since when, its newest step. Read
         # from the transcript only while the agent is working, so an idle session
         # names no work.
@@ -151,6 +152,13 @@ async def session_report(name: str) -> dict[str, Any]:
         "watched_conversation_id": dlv.watched_conversation(name) or None,
         "claude_account": claude_account(name),
     }
+
+
+def _login(name: str, state: tn.SessionState) -> dict[str, str]:
+    """`login` and what to do, while Claude shows that it has none or that it ended."""
+    if state.screen is None or not state.screen.login:
+        return {}
+    return {"login": state.screen.login, "login_remedy": tn.login_remedy(name)}
 
 
 async def _report_elsewhere(name: str) -> dict[str, Any]:
@@ -177,6 +185,7 @@ async def _report_elsewhere(name: str) -> dict[str, Any]:
         "turn": state.turn, "why": state.why,
         **({"dialog": state.screen.dialog}
            if state.screen is not None and state.screen.dialog else {}),
+        **_login(name, state),
         **(tv.turn_info(objs) if working else tv.NO_TURN),
         "last_reply_at": tv.last_reply_at(objs),
         "watched_conversation_id": dlv.watched_conversation(name) or None,
@@ -449,7 +458,7 @@ async def list_sessions() -> dict[str, Any]:
                 "tainted": report["tainted"], "repo": report["repo"],
                 "branch": report["branch"], "claude_running": report["claude_running"],
                 "working": report["working"],
-                **({"dialog": report["dialog"]} if "dialog" in report else {}),
+                **{k: report[k] for k in ("dialog", "login", "login_remedy") if k in report},
                 "watched_conversation_id": report["watched_conversation_id"],
                 "claude_account": report["claude_account"],
                 "queue_depth": len(ss.pending_sends.get(name, []))}

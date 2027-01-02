@@ -119,6 +119,19 @@ aidc send fresh hello; eq "...a prompt waits for the answer" 3 "$rc"; has "...an
 tmux -S "${SOCKET%/*}/fresh.sock" send-keys -t main:claude Enter; until_says "waiting for a prompt" status fresh && ok "...once it is answered it takes one" || no "...once it is answered it takes one" "$out"
 aidc kill fresh; rm "$HOME/new-folder"
 
+echo "=== Claude has no login ==="
+touch "$HOME/not-logged-in"; aidc create out --on desk --repo "$HOME/code/app"; eq "it is made" 0 "$rc"
+has "...and create says at once what to do" "Claude is not logged in, and answers nothing: open it and type /login, aidc attach out" "$out"; hasnt "...with no word of a Mac" "macOS" "$out"
+aidc send out hello; eq "no prompt goes in" 3 "$rc"; has "...and why" "not sent: Claude in out is not logged in" "$out"
+aidc logs out; hasnt "...none did" "DID: hello" "$out"
+aidc status out; has "status says it" "Claude:     not logged in" "$out"; aidc list; has "...and list" "not logged in" "$(grep '^out ' <<<"$out")"
+mkdir -p "$HOME/.claude"; echo '{"claudeAiOauth":{}}' > "$HOME/.claude/.credentials.json"
+aidc send out hello; eq "a login that came since is used, whatever the row still says" 0 "$rc"; until_says "DID: hello" logs out && ok "...it went in" || no "...it went in" "$out"
+rm "$HOME/not-logged-in"; touch "$HOME/login-ended"; aidc send out again; until_says "its login has ended" status out && ok "one that ended: status says it" || no "one that ended: status says it" "$out"
+aidc list; has "...and list" "login ended" "$(grep '^out ' <<<"$out")"
+rm "$HOME/login-ended"; aidc send out "once more"; eq "...a prompt goes in, which is how Claude finds a new one" 0 "$rc"; has "...with a word on it" "login there had ended" "$out"; until_says "DID: once more" logs out && ok "...and it is answered" || no "...and it is answered" "$out"
+aidc kill out; rm "$HOME/.claude/.credentials.json"
+
 echo "=== aidc is updated while a session runs ==="
 # As an update does it: a new folder beside the old one, the name on the PATH moved, the old one deleted.
 mkdir -p "$T/v1/mcp" "$T/path"; cp -R "$AIDC_ROOT/scripts" "$AIDC_ROOT/VERSION" "$T/v1/"; cp -R "$AIDC_ROOT/mcp/src" "$T/v1/mcp/"

@@ -29,6 +29,8 @@ PERMISSION = "permission"  # whether it may do the next thing
 TYPED = "typed"
 UNKNOWN = "unknown"
 NOT_TAKEN = "not_taken"
+LOGGED_OUT = "logged_out"  # Claude Code has no login, and answers no prompt
+LOGIN_ENDED = "login_ended"  # its last prompt was refused for that; the next one finds a new login
 COMMAND = "command"  # it would run as a shell command, and this window takes none
 
 #: How often, and how far apart, the screen is read after a key, for Claude to have drawn it.
@@ -36,6 +38,18 @@ _POLLS, _POLL_S = 20, 0.25
 
 #: Characters that are drawn as nothing and count as letters or symbols.
 _BLANK = frozenset("\u115f\u1160\u2800\u3164\uffa0")
+
+
+def keeps_login(run: Callable[[list[str]], int]) -> bool:
+    """Whether a login is on disk where Claude Code runs. `run` runs a command there and gives its
+    exit code. Claude Code goes on showing that it has none until its next prompt uses this one."""
+    return run(["sh", "-c", HAS_LOGIN]) == 0
+
+
+#: Ends with 0 when Claude Code's folder holds a login. Of it, nothing is printed.
+HAS_LOGIN = (
+    "grep -q claudeAiOauth \"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json\" 2>/dev/null"
+)
 
 
 def one_line(prompt: str) -> str:
@@ -55,9 +69,18 @@ def is_command(line: str) -> bool:
 
 class Window:
     """One tmux window that Claude Code runs in. `commands=False`: a prompt that would run as a
-    shell command is not typed there, for a Claude that nothing contains."""
+    shell command is not typed there, for a Claude that nothing contains. `has_login` is asked when
+    Claude shows that it has none: whether one has come since (`keeps_login`)."""
 
-    def __init__(self, run: Run, target: str = "main:claude", *, commands: bool = True) -> None:
+    def __init__(
+        self,
+        run: Run,
+        target: str = "main:claude",
+        *,
+        commands: bool = True,
+        has_login: Callable[[], bool] = lambda: False,
+    ) -> None:
+        self._has_login = has_login
         self._commands = commands
         self._run = run
         self._target = target
@@ -67,7 +90,8 @@ class Window:
         return screen.classify(out)
 
     def state(self) -> str:
-        """FREE, or what Claude is doing that a prompt must not go into."""
+        """FREE, or what Claude is doing that a prompt must not go into. LOGIN_ENDED: one may, since
+        it is how Claude finds out that its login was renewed."""
         code, out = self._run(
             ["display-message", "-t", self._target, "-p", "#{pane_current_command}"], ""
         )
@@ -81,10 +105,12 @@ class Window:
             }.get(seen.dialog, ASKING)
         if seen.working:
             return WORKING
+        if seen.login == screen.NOT_LOGGED_IN and not self._has_login():
+            return LOGGED_OUT
         if seen.input_box == screen.HAS_TEXT:
             return TYPED
         if seen.input_box == screen.EMPTY and not seen.list_focused:
-            return FREE
+            return LOGIN_ENDED if seen.login == screen.LOGIN_ENDED else FREE
         return UNKNOWN
 
     def started(self) -> str:
@@ -105,7 +131,7 @@ class Window:
         state = self.state()
         if state == TYPED and text and screen.same_text(self.screen().typed, text):
             return self._enter()  # from a time it was typed and not taken
-        if state != FREE or not text:
+        if state not in (FREE, LOGIN_ENDED) or not text:
             return state
         code, _ = self._run(["load-buffer", "-b", "prompt", "-"], text)
         if code == 0:

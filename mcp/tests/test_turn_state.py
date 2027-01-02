@@ -21,6 +21,7 @@ from aidc_mcp import session_facts as sf
 from aidc_mcp import transcript as ts
 from aidc_mcp.service import delivery as dlv
 from aidc_mcp.service import sending as snd
+from aidc_mcp.service import sessions as ses
 from aidc_mcp.service import state as ss
 from aidc_mcp.service import tmux as tmx
 from aidc_mcp.service import turns as tn
@@ -138,6 +139,33 @@ class TestCheckFree:
 
     async def test_free_when_nothing_has_been_sent_yet(self, session):
         assert await session.check() == ""
+
+    async def test_a_claude_with_no_login_takes_no_prompt(self, session, monkeypatch):
+        session.write(FINISHED)
+        session.screen = (SCREENS / "claude-2.1.358-not-logged-in.ansi").read_text()
+        there = []
+
+        async def has_login(container):
+            return bool(there)
+        monkeypatch.setattr(tmx, "has_login", has_login)
+        assert await session.check() == "claude_not_logged_in"
+        sent = await toolcall.tool("session_send")(name="proj", prompt="hello")
+        assert sent["error_code"] == "claude_not_logged_in"
+        assert "aidc attach proj) and types /login" in sent["error"]
+        assert not ss.pending_sends.get("proj")
+        report = await ses.session_report("proj")
+        assert report["login"] == "not_logged_in" and "/login" in report["login_remedy"]
+        # one the account broker brought since: the row stays until a prompt, which goes in
+        there.append(True)
+        assert await session.check() == ""
+        assert "login" not in await ses.session_report("proj")
+
+    async def test_an_ended_login_is_named_and_holds_nothing_up(self, session):
+        """A prompt is how Claude finds out that it was renewed."""
+        session.write(FINISHED)
+        session.screen = (SCREENS / "claude-2.1.358-login-ended.ansi").read_text()
+        assert await session.check() == ""
+        assert (await ses.session_report("proj"))["login"] == "login_ended"
 
     async def test_claude_not_running(self, session):
         session.running = False

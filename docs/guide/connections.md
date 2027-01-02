@@ -105,6 +105,8 @@ You need tmux and Claude Code on that machine, and for another one aidc and ssh 
 
 - It goes in only when Claude is waiting for one. If Claude is working, is asking you something, or somebody has typed and not sent, nothing
   is typed, aidc says why, and the exit code is 3. Try again later.
+- **On a Mac you reach over ssh, Claude may be "not logged in"** though you are logged in there: macOS keeps that login from a program
+  started over ssh. Open the session with `aidc attach <name>` and type `/login`.
 - `aidc status <name>` says whether Claude is working. `aidc logs <name>` shows the answer.
 - A prompt is one line to Claude: new lines become spaces. One that starts with `!` is refused, because Claude would run it without asking.
 - Only a person can answer Claude's questions, with `aidc attach`.

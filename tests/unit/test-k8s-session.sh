@@ -191,6 +191,7 @@ case "$*" in
     *"delete pod demo-dev-0"*) [ "${K_NEVER_BACK:-}" = 1 ] || printf 'new' > "$K_UID_FILE" ;;
     *"exec pod/demo-proxy-abc -c refresher -- /usr/local/bin/refresh.sh"*) echo "refreshed: 9 entries from urlhaus=4 hagezi=5 additions=0 (took 1s)" ;;
     *"exec -i demo-dev-0 -c dev -- sudo -u vscode -H env HOME=/home/vscode sh -c"*) : ;;
+    *"exec demo-dev-0 -c dev --request-timeout=10s -- sudo -u vscode -H sh -c"*"capture-pane"*) [ -z "${K_SCREEN:-}" ] || { echo 1; cat "$K_SCREEN"; } ;;
     # the session's names: read to the end, as the real one does, or whoever writes them fails
     *"exec -i "*" -c names -- sh -c"*) cat > /dev/null ;;
     *"get pod demo-dev-0 -o jsonpath={.status.phase}"*) printf 'Running' ;;
@@ -1414,6 +1415,11 @@ out=$(K_GIT=1 run list --on cluster)
 assert_has "aidc list shows the git agent" "git                  running         git-agent" "$out"
 out=$(run list --on cluster)
 assert_not_has "only when it is there" "git-agent" "$out"
+K_SCREEN="$AIDC_ROOT/mcp/tests/fixtures/screens/claude-2.1.358-not-logged-in.ansi"; export K_SCREEN
+assert_eq "a Claude with no login is named in aidc list" 1 "$(K_EXISTS=1 run list --on cluster | grep -c '^demo  *not logged in ')"
+assert_has "and in aidc status, with what to do" "claude:   not logged in: open it and type /login, aidc attach demo" "$(K_EXISTS=1 run status demo --on cluster)"
+unset K_SCREEN
+assert_not_has "one that has a login: nothing is said" "claude:   " "$(K_EXISTS=1 run status demo --on cluster)"
 # The cluster leaves readyReplicas out when none is ready.
 out=$(K_EXISTS=1 K_GIT=1 K_READY="" run list --on cluster)
 assert_has "a session that is not ready is starting, its profile and start in their columns" \

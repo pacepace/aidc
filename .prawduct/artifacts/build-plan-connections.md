@@ -93,6 +93,19 @@ It covers what a connection needs, and skips what is fine:
 List, find a session, status, versions and `upgrade --all` are one loop over connections that merges rows. It replaces `LIST_BOTH`,
 `STATUS_BOTH`, `parts_backends` and `aidc_session_backend`.
 
+## What is written in Python, and what is not
+
+The owner: "only do the things that make sense". So:
+
+- **Python:** what is new here and handles structured data: the connection list, `aidc connection`, finding a session, merging rows, `aidc login`'s
+  checks. Standard library only, so nothing is installed with it, and it runs on the Python a machine already has. YAML is read
+  through `yq`, which aidc already needs.
+- **Shared with the MCP server:** only what both really need, which is the connection list and how a session is reached on each type
+  (`mcp/src/aidc_mcp/backend.py` has that now). One module, used by both, not a copy.
+- **Stays bash:** every script that works today. The new code calls them. None is rewritten for its language alone; one is moved only when a
+  change would rewrite most of it anyway, and then with its tests.
+- **Always bash:** what runs inside the containers, and the dispatcher's first step.
+
 ## Rules
 
 - A session name on two connections is refused with both named, never guessed.
@@ -105,6 +118,7 @@ List, find a session, status, versions and `upgrade --all` are one loop over con
 
 ## Chunks
 
+0. The shell tests run side by side in CI, as they do on a developer's machine.
 1. Connections in the config, `aidc connection`, `--on`, the default, `aidc_on`; `local` and one cluster through it; the old spellings.
 2. Several clusters: per-connection files, login messages and renewal, admin login. The shared list, and what stays on each machine.
 3. `aidc login`, and every login message pointing at it.

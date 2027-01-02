@@ -825,3 +825,7 @@ hasn't logged into something, it is easy to get it updated properly."
 
 **2027-01-02, rewrite the docs.** Owner: "please rewrite docs as you can tell this system is becomig bigger and much more useful". Style as ruled
 before: bottom line up front, short, direct, clear, no jargon.
+
+**2027-01-02, Python only where it makes sense.** Asked "so do we switch to python?", and told that connections could be written in Python over
+today's bash scripts, the owner said: "Thinkgs like our mcp are python, so we should be careful to only do the things that make sense". Read as:
+new code that suits Python may be Python; nothing that works is rewritten for its language.

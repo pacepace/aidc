@@ -250,6 +250,7 @@ PLATFORM_CODES: dict[str, str | None] = {
     "tainted": PERMISSION_DENIED,
     "no_such_session": None,
     "not_there": None,
+    "claude_not_logged_in": None,
     "not_created_here": None,
     "taint_unknown": None,
     "turn_running": None,

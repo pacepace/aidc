@@ -631,6 +631,8 @@ if gpod=$(k8s_git_pod "$ns" 2>/dev/null) \
 else
     info "git container: not running, so ${NAME} is not registered yet: its requests wait for your approval until aidc git start"
 fi
+# Its person's agent at their messaging service, when one is set (docs/guide/messages.md).
+aidc_messages_created "$NAME"
 # aidc attach finds a session where it lives (the cluster is asked first when one is configured),
 # so the name is all it needs.
 info "attach: aidc attach ${NAME}"

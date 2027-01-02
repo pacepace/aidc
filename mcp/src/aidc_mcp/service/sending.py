@@ -187,6 +187,8 @@ def _join_refusal(name: str, state: tn.SessionState) -> str:
         return "screen_unrecognized"
     if state.screen.list_focused:
         return "agent_list_selected"
+    if state.screen.login == scr.NOT_LOGGED_IN:
+        return tn.WHY_NOT_LOGGED_IN
     if state.screen.input_box == scr.HAS_TEXT and not _own_unsent_text(name, state.screen):
         return "input_has_text"
     if state.why == "interrupt_not_reported_yet":
@@ -1300,6 +1302,9 @@ WAITING_EXPLAINED = {
                            "(`dialog` \"limit_menu\"), which aidc closes once the account "
                            "broker has moved the session to another account, sending the "
                            "refused prompt again first"),
+    tn.WHY_NOT_LOGGED_IN: ("Claude Code in the session has no login and would answer nothing; the "
+                           "prompt goes in once the user has opened the session and typed "
+                           "/login"),
     tn.WAIT_ON_QUESTION: ("Claude is asking a question (its question menu is open, "
                           "session_status says why \"waiting_on_question\"), and text typed "
                           "now would not answer it; the prompt goes in once the question is "
@@ -1964,6 +1969,13 @@ async def _send_accepted(name: str, prompt: str, conversation_id: str | None, se
             if deliver == DELIVER_JOIN and first == "idle" and wait_reason == "claude_busy":
                 # Idle at the first reading, and a turn started during the wait.
                 await try_join()
+            if wait_reason == tn.WHY_NOT_LOGGED_IN:
+                audit.log_event("tool_call", tool="session_send_failed", session=name,
+                                prompt_len=len(prompt), reason=tn.WHY_NOT_LOGGED_IN)
+                return com.envelope_err(
+                    f"Not sent: Claude in session '{name}' is not logged in and would answer "
+                    f"nothing. To put it right, {tn.login_remedy(name)}. Then send it again.",
+                    code="claude_not_logged_in")
         if (not joined and not wait_reason
                 and not await inject(container, this_prompt.paste(), tmx.SESSION_WINDOW,
                                      session=name, sent_by=sent_by,

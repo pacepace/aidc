@@ -13,7 +13,9 @@ from claude_terminal.screen import (
     FIRST_LAUNCH_DIALOGS,
     HAS_TEXT,
     LIMIT_MENU,
+    LOGIN_ENDED,
     NOT_AT_PROMPT,
+    NOT_LOGGED_IN,
     PERMISSION_MENU,
     QUESTION_MENU,
     TRUST_PROMPT,
@@ -469,3 +471,37 @@ def test_extended_colour_values_are_not_the_dim_attribute(colour):
 def test_dim_inside_a_combined_sgr_still_counts():
     row = "❯\xa0\x1b[38;5;246;2mTry something\x1b[0m"
     assert classify(_box(row)).input_box == EMPTY
+
+
+@pytest.mark.parametrize("name", ["not-logged-in", "not-logged-in-narrow"])
+def test_claude_with_no_login_is_seen_in_its_status_row(name):
+    """Measured on 2.1.358 with an empty config folder: the box is there and takes text."""
+    state = classify((SCREENS / f"claude-2.1.358-{name}.ansi").read_text())
+    assert (state.input_box, state.login) == (EMPTY, NOT_LOGGED_IN)
+
+
+@pytest.mark.parametrize("name", ["login-ended", "login-refused"])
+def test_a_login_that_ended_is_seen_in_the_answer_to_a_prompt(name):
+    """Measured on 2.1.358: no status row says it. An ended one and a refused token."""
+    state = classify((SCREENS / f"claude-2.1.358-{name}.ansi").read_text())
+    assert (state.input_box, state.login) == (EMPTY, LOGIN_ENDED)
+
+
+def test_an_ended_login_is_not_seen_before_a_prompt_was_refused():
+    state = classify((SCREENS / "claude-2.1.358-login-ended-at-start.ansi").read_text())
+    assert (state.input_box, state.login) == (EMPTY, "")
+
+
+@pytest.mark.parametrize("above, status, login", [
+    ("", "  ⏵⏵ auto mode on      ⚠ Not logged in · run /login", NOT_LOGGED_IN),
+    ("● Not logged in · run /login", "  ⏵⏵ auto mode on", ""),              # said by Claude
+    ("● Login expired · Please run /login", "  ⏵⏵ auto mode on", ""),
+    ("∷ Login expired · Please run /login\n❯ /login\n  ⎿  Login successful", "  ok", ""),
+])
+def test_only_claude_codes_own_rows_say_it(above, status, login):
+    assert classify("\n".join([above, RULE, "❯\xa0", RULE, status])).login == login
+
+
+def test_text_in_the_box_hides_no_missing_login():
+    state = classify("\n".join([RULE, "❯\xa0hi", RULE, "  x    Not logged in · run /login"]))
+    assert (state.input_box, state.login) == (HAS_TEXT, NOT_LOGGED_IN)

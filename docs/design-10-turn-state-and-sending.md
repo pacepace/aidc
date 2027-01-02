@@ -378,6 +378,7 @@ missing a code or uses one outside the set:
 | Code | Meaning | Caller | Retryable |
 |---|---|---|---|
 | `not_there` | the session has no container, or is on another machine, and the call needs the container from here | use what it does have: send, status, transcript, end | no |
+| `claude_not_logged_in` | `session_send`: Claude Code in the session has no login and would answer nothing; nothing was sent | tell the person: open the session and type `/login` | no |
 | `no_such_session` | the session does not exist (its network is gone) | tell the person, no retry | no |
 | `queue_full` | 25 prompts already waiting: the session is wedged | tell the person, no retry | no |
 | `request_key_reused` | `session_send`: this `request_key` was already sent to the session with another prompt (S11); nothing was sent, and `data` names the first (`prompt_id`, `fate`) | give a new send its own key | no |
@@ -917,6 +918,7 @@ a plain-language `waiting_because`, and `paste_attempts`):
 | `claude_busy` | the transcript shows a turn in progress |
 | `input_has_text` | the person has unsent text in Claude's input box |
 | `agent_list_selected` | the person has the keyboard in Claude Code's background-agent list, where typed keys are list commands |
+| `claude_not_logged_in` | Claude Code shows that it has no login, so it would answer nothing. A new prompt is refused with this code and what the user does (`/login` in the session); one that waited already goes in after that. The row is redrawn only by a prompt, so with a login on the session's disk by now it is not believed. A login that ended shows only in the answer to a prompt: `session_status` names it (`login`: `login_ended`), and prompts go in, since that is how Claude finds a renewed one |
 | `claude_not_running` | the `claude` window is at a shell |
 | `claude_not_at_prompt` | Claude is running and showing a dialog (e.g. the folder-trust or login screen) instead of its input box |
 | `conversation_held_elsewhere` | a cluster session: its conversation is open on another of the user's machines (its lease, design 12 "One history per repo"); a prompt pasted then was refused and kept queued; the paste is tried again a minute later (this server's clock), and goes in once that machine has let the conversation go |

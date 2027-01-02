@@ -37,7 +37,7 @@ session's audit dir (egress-*.log).
 
 Subcommands:
   add   <host:port>   relay a destination. The name is resolved on this machine now;
-                      if its address changes, rm and add it again.
+                      if its address changes, add it again.
                       '*.<domain>:<port>' relays the domain and every name under it
                       to its own name's address (reached through the proxy only:
                       Docker's DNS has no wildcard).
@@ -115,8 +115,12 @@ restart_adhoc() {
     fi
 }
 
+# What aidc adds for messages by itself (docker/connector.sh) is marked with its port, so that aidc messages leave
+# takes that away and nothing a person added. A person who adds the same one has it from then on.
+FOR="${AIDC_EGRESS_FOR:-}"
+
 do_add() {
-    local spec="${1:-}" existing kind ports ip why port
+    local spec="${1:-}" existing kind ports ip why port moved=""
     [ -n "$spec" ] || die "add requires host:port (e.g. db.internal.example:5432)"
     aidc_egress_parse "$spec" || die "invalid destination: ${spec}"
     local host="$AIDC_EGRESS_HOST" want="$AIDC_EGRESS_PORT"
@@ -124,12 +128,27 @@ do_add() {
     existing=$(relay_for_host "$host")
     kind=$(printf '%s' "$existing" | cut -d'|' -f2)
     ports=$(printf '%s' "$existing" | cut -d'|' -f5)
+    AIDC_EGRESS_MESSAGES=""
+    if [ "$kind" = adhoc ]; then AIDC_EGRESS_MESSAGES=$(aidc_egress_messages_port "$NAME" "$host"); fi
     for port in $ports; do
-        if [ "$port" = "$want" ]; then
+        [ "$port" = "$want" ] || continue
+        if [ "$FOR" != messages ] && [ "$AIDC_EGRESS_MESSAGES" = "$want" ]; then
+            info "${host}:${want} was there for messages only: it is yours now"
+            AIDC_EGRESS_MESSAGES=""
+            ports=$(printf '%s\n' $ports | grep -vx -- "$want" | tr '\n' ' ') || true
+            continue
+        fi
+        # A live one follows its name to another address; a declared one is in the compose file.
+        if [ "$kind" = "declared" ] || ! ip=$(aidc_egress_resolve "$host") \
+                || { aidc_docker_side_ip "$ip"; [ "$AIDC_DOCKER_SIDE_IP" = "$(printf '%s' "$existing" | cut -d'|' -f4)" ]; }; then
             info "${host}:${want} is already relayed (${kind})"
             return 0
         fi
+        info "${host} is at another address now"
+        ports=$(printf '%s\n' $ports | grep -vx -- "$want" | tr '\n' ' ') || true
+        moved=1
     done
+    if [ "$FOR" = messages ] && [ -z "$moved" ]; then AIDC_EGRESS_MESSAGES="$want"; fi
     if [ "$kind" = "declared" ]; then
         # One relay per host carries the host's name; a second would share it.
         die "${host} has a relay declared at create time (ports: ${ports}); add ${host}:${want} to egress_tcp: and recreate the session"
@@ -175,6 +194,10 @@ do_rm() {
         info "${host}:${want} is not relayed (already gone?)"
         return 0
     fi
+    AIDC_EGRESS_MESSAGES=""
+    if [ "$kind" = adhoc ]; then AIDC_EGRESS_MESSAGES=$(aidc_egress_messages_port "$NAME" "$host"); fi
+    if [ "$FOR" = messages ] && [ "$AIDC_EGRESS_MESSAGES" != "$want" ]; then return 0; fi   # a person's
+    if [ "$AIDC_EGRESS_MESSAGES" = "$want" ]; then AIDC_EGRESS_MESSAGES=""; fi
     [ "$kind" = "declared" ] && \
         die "${host}:${want} was declared at create time; remove it from egress_tcp: and recreate the session"
     [ -n "$left" ] && info "keeping ${host} port(s) ${left}: the relay restarts and its open connections will drop"

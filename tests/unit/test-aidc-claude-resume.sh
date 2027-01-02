@@ -38,6 +38,7 @@ WRAPPER="$SCRATCH/aidc-claude"
 awk '/^RUN cat > \/usr\/local\/bin\/aidc-claude <<.EOF./ {on = 1; getline; next}
      on && /^EOF$/ {exit} on {print}' "$AIDC_ROOT/.devcontainer/Dockerfile" \
     | sed -e "s#/usr/local/bin/aidc-claude-state-install.sh#$AIDC_ROOT/.devcontainer/claude-state-install.sh#" \
+          -e "s#/opt/aidc/connector#$SCRATCH/connector#" \
           -e "s#/usr/local/bin/aidc-claude-lease#$AIDC_ROOT/.devcontainer/claude-lease.sh#" \
           -e "s#/usr/local/bin/aidc-claude-plugins.sh#$AIDC_ROOT/.devcontainer/claude-plugins.sh#" \
     > "$WRAPPER"
@@ -59,6 +60,21 @@ run env
 assert "a bare launch with a conversation to resume gets --continue" "grep -qx -- --continue '$SEEN'"
 run env AIDC_CLAUDE_RESUME=false
 assert "AIDC_CLAUDE_RESUME=false turns it off" "! grep -qx -- --continue '$SEEN'"
+echo
+
+echo "[1b] messages: the connector's hooks and tools"
+PLUGIN="$SCRATCH/connector/plugin/3tears"; mkdir -p "$PLUGIN"
+run env
+assert "none when no service is set" "! grep -qx -- --plugin-dir '$SEEN'"
+run env AIDC_MESSAGES=1
+assert "a service is set: Claude gets them, before the session has joined" "grep -qx -- --plugin-dir '$SEEN' && grep -qx '$PLUGIN' '$SEEN'"
+mkdir -p "$HOMEDIR/.3tears-connector"; echo '{}' > "$HOMEDIR/.3tears-connector/folders.json"
+run env
+assert "a session that joined later gets them too" "grep -qx -- --plugin-dir '$SEEN'"
+ARGS=(--print x); run env AIDC_MESSAGES=1; ARGS=()
+assert "a headless run does not: it is not the agent" "! grep -qx -- --plugin-dir '$SEEN'"
+rm -rf "$HOMEDIR/.3tears-connector"; run env AIDC_MESSAGES=1; rm -rf "$SCRATCH/connector"; run env AIDC_MESSAGES=1
+assert "nor does an image without them" "! grep -qx -- --plugin-dir '$SEEN'"
 echo
 
 echo "[2/5] a headless run never resumes"

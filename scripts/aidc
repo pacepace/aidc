@@ -178,6 +178,7 @@ storage_gate() {
     for a in "$@"; do case "$a" in -h|--help) return 0 ;; esac; done
     case "$1" in
         help|list|status|logs|attach|storage|update|rebuild|images|config|claude-token|user|k8s|sync|connection|login) return 0 ;;
+        messages) case "${2:-}" in join|leave|check) ;; *) return 0 ;; esac ;;   # these three are in a session
         git|repo|mcp|claude|audit|egress|network|proxy)
             case "${2:-}" in ""|status|stop|list|ls|logs|attach|requests|token) return 0 ;; esac
             case "$1 ${2:-} ${3:-}" in "claude account list"|"claude account "|"claude broker "|"claude broker status"|"claude broker stop") return 0 ;; esac ;;
@@ -261,6 +262,9 @@ if [ -z "$CONN" ]; then
         list|audit) where=every ;;
         connection|login|update|claude-token) where=none ;;
         send) where=none; case "${1:-}" in ""|-*) ;; *) where=session ;; esac ;;
+        messages)
+            where=none
+            case "${1:-}" in join|leave|check) case "${2:-}" in ""|-*) ;; *) where=session ;; esac ;; esac ;;
         *)
             where=none
             if names_session "$SUBCOMMAND"; then
@@ -279,7 +283,8 @@ if [ -z "$CONN" ]; then
         session)
             # A name no session can have is the command's own to refuse, with nothing asked.
             if [ "$SUBCOMMAND" = config ]; then validate_session_name "$1"; fi
-            CONN=$(aidc_find_session "$1") || exit 2 ;;
+            if [ "$SUBCOMMAND" = messages ]; then CONN=$(aidc_find_session "$2") || exit 2
+            else CONN=$(aidc_find_session "$1") || exit 2; fi ;;
         every)
             if [ "$SUBCOMMAND" = config ]; then SIDE=$(aidc_side_cluster) || exit 2
             else
@@ -301,6 +306,13 @@ storage_gate "$BACKEND" "$SUBCOMMAND" "$@" || exit 1
 
 # Said for every command that acts as someone else (never one about Docker: AIDC_ACT_AS is a cluster's).
 say_act_as
+
+# Sessions that could not join their messaging service yet: on with them (lib/messages.sh).
+case "$SUBCOMMAND" in create|attach|list|status)
+    # shellcheck source=lib/messages.sh
+    . "$AIDC_SCRIPTS/lib/messages.sh"
+    aidc_messages_later ;;
+esac
 
 # Another machine: the command as it was typed, for the aidc there to make out.
 if [ "$BACKEND" = ssh ]; then aidc_on_exec "$CONN" "$SUBCOMMAND" "$@"; fi

@@ -7,6 +7,8 @@ set -euo pipefail
 : "${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}"
 # shellcheck source=lib.sh
 . "$AIDC_SCRIPTS/k8s/lib.sh"
+# shellcheck source=../lib/claude-seen.sh
+. "$AIDC_SCRIPTS/lib/claude-seen.sh"
 ROWS_ONLY="${AIDC_LIST_ROWS:-}"
 # no_answer: 4 tells who asks several places that the login is what is missing.
 no_answer() { [ -z "$ROWS_ONLY" ] || [ -z "${K8S_LOGIN_ENDED:-}" ] || exit 4; exit 1; }
@@ -17,7 +19,8 @@ row() {
 k8s_require || no_answer
 ns=$(k8s_user_ns "$AIDC_K8S_USER")
 errf=$(mktemp) || die "cannot write a temporary file"
-trap 'rm -f "$errf"' EXIT
+logins=$(mktemp -d) || die "cannot write a temporary folder"
+trap 'rm -rf "$errf" "$logins"' EXIT
 cluster_down() {
     K8S_LOGIN_ENDED=""
     k8s_no_sessions_why "$ns" "$(cat "$errf")"
@@ -36,9 +39,16 @@ if [ -z "$rows" ] && [ -z "$git" ]; then
     exit 0
 fi
 [ -n "$ROWS_ONLY" ] || row SESSION STATUS PROFILE STARTED TAINTED WHERE
+# What each Claude shows of its login, all asked at once: each answer crosses the network.
+while IFS='|' read -r s ready _; do
+    case "${ready:-0}" in 0|'') continue ;; esac
+    aidc_claude_login k8s_kubectl -n "$ns" exec "${s}-dev-0" -c dev --request-timeout=10s -- sudo -u vscode -H > "$logins/$s" &
+done <<<"$rows"
+wait
 printf '%s\n' "$rows" | while IFS='|' read -r s ready profile started; do
     [ -n "$s" ] || continue
     case "${ready:-0}" in 0|'') st="starting" ;; *) st="running" ;; esac
+    [ ! -s "$logins/$s" ] || st=$(cat "$logins/$s")
     row "$s" "$st" "${profile:-?}" "$started" \
         "$(k8s_session_taint "$ns" "$s" | cut -d' ' -f1)" "${AIDC_CONNECTION:-cluster}"
 done

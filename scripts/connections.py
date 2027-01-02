@@ -609,11 +609,11 @@ def paired() -> bool:
     return (SYNCED / ".stignore").exists()
 
 
-def let_through() -> bool:
-    """Whether this machine was paired with an ignore list from before connections, which it then replaces:
-    with it, none left this machine and none came in."""
+def let_through(what: str = "connection-") -> bool:
+    """Whether this machine was paired with an ignore list from before files of this kind, which it then
+    replaces: with it, none left this machine and none came in."""
     try:
-        if not paired() or "!/connection-" in (SYNCED / ".stignore").read_text(encoding="utf-8"):
+        if not paired() or f"!/{what}" in (SYNCED / ".stignore").read_text(encoding="utf-8"):
             return False
     except (OSError, ValueError):
         return False
@@ -626,10 +626,12 @@ def let_through() -> bool:
     )
 
 
-def say_sharing() -> None:
-    let_through()
+def say_sharing(
+    what: str = "connection-", login: str = "without its login: each logs in itself"
+) -> None:
+    let_through(what)
     if paired():
-        say("your other machines get it too, without its login: each logs in itself")
+        say(f"your other machines get it too, {login}")
     else:
         say("it is on this machine only until your machines are paired (aidc sync pair)")
 

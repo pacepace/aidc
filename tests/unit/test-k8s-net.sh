@@ -58,7 +58,7 @@ assert_not_has() {
 # kubectl stub. Logs every call to $K_LOG; apply appends stdin to $K_APPLIED. State in $K_STATE:
 #   uid           the dev pod's uid (the supervisor watches it)
 #   relays.json   what `get deployment -l ...app=egress -o json` answers
-#   names         what the names responder was last given (exec -i ... -c names)
+#   names         what the names responder was last given (exec -i ... -c names), names.sh the script that took it
 #   pf.<n>        each port-forward the supervisor started
 #   sts_gone      present: the dev StatefulSet is not found (the session was killed elsewhere)
 #   pod_fail      present: reading the dev pod fails (the cluster not answering)
@@ -96,13 +96,17 @@ case "$*" in
     *"-A get ingress"*) [ "${K_INGRESS_A:-}" = forbidden ] && { echo 'Error from server (Forbidden): ingresses.networking.k8s.io is forbidden' >&2; exit 1; }
         ingress_json ;;
     *"-n ${K_INGRESS_NS:-other} get ingress -o json"*) ingress_json ;;
-    *"get statefulset demo-dev --ignore-not-found -o name"*)
+    *"get statefulset demo-dev --ignore-not-found -o name"*|*"get statefulset demo-dev -o name --ignore-not-found"*)
         [ -e "$K_STATE/sts_fail" ] && { echo 'Unable to connect to the server' >&2; exit 1; }
         [ -e "$K_STATE/sts_gone" ] || echo "statefulset.apps/demo-dev" ;;
     *"get ingressclass"*) [ "${K_IC:-}" = fail ] && { echo 'Error from server (Forbidden): ingressclasses' >&2; exit 1; }
         printf '%s' "${K_IC:-traefik.io/ingress-controller}" ;;
     *"get runtimeclass"*"-o json"*) echo '{"scheduling":{"nodeSelector":{"kubernetes.io/hostname":"n1"}}}' ;;
-    *"apply -f -"*) cat >> "$K_APPLIED" ;;
+    *"apply -f -"*)
+        # refused-applies: how often an apply fails from here on, with the words of K_APPLY_SAYS
+        left=$(cat "$K_STATE/refused-applies" 2>/dev/null || echo 0)
+        if [ "$left" -gt 0 ]; then echo $((left - 1)) > "$K_STATE/refused-applies"; cat >/dev/null; [ -z "$K_APPLY_SAYS" ] || printf 'one line\n%s\n' "$K_APPLY_SAYS" >&2; exit 1; fi
+        cat >> "$K_APPLIED" ;;
     *"rollout status"*) : ;;
     *"get deployment,statefulset -l aidc/session=demo"*)
         { [ "${K_EXISTS:-}" = 1 ] && echo "dev statefulset.apps/demo-dev"
@@ -126,12 +130,18 @@ case "$*" in
     *"get networkpolicy -l aidc/session=demo,app=network -o json"*) cat "$K_STATE/nets.json" 2>/dev/null ;;
     *"-n shop get service -o json"*) echo '{"items":[{"metadata":{"name":"db"},"spec":{"clusterIP":"10.45.8.8"}},{"metadata":{"name":"headless"},"spec":{"clusterIP":"None"}}]}' ;;
     *"get pod -l aidc/session=demo,app=proxy"*) echo "pod/demo-proxy-abc" ;;
-    *"exec -i pod/demo-proxy-abc -c names"*) cat > "$K_STATE/names" ;;
+    *"exec -i pod/demo-proxy-abc -c names"*) cat > "$K_STATE/names"; for last; do :; done; printf '%s\n' "$last" > "$K_STATE/names.sh" ;;
     # The taint flag in the policy sidecar: clean unless K_TAINTED=1; K_POLICY_DOWN=1: no answer.
     *"exec pod/demo-proxy-abc -c policy -- sh -c"*)
         [ "${K_POLICY_DOWN:-}" = 1 ] && { echo 'error: container not found' >&2; exit 1; }
         if [ "${K_TAINTED:-}" = 1 ]; then echo 'yes {"trigger":"malware_domains"}'; else echo no; fi ;;
     *"exec demo-dev-0 -c dev -- getent hosts"*) exit 0 ;;
+    # K_MESSAGES_PORT: the port of a relay that aidc added for messages by itself
+    *"get deployment demo-egress-"*"aidc/egress-messages"*) printf '%s' "${K_MESSAGES_PORT:-}" ;;
+    *"exec -i demo-dev-0 -c dev -- sh -c"*) echo "${K_HOOKS:-}" ;;
+    # K_NO_CONNECTOR=1: a session made by an aidc without messages
+    *"exec -i demo-dev-0 -c dev -- test -x /usr/local/bin/3tears-connector"*) [ "${K_NO_CONNECTOR:-}" != 1 ]; exit ;;
+    *"exec -i demo-dev-0 -c dev -- sudo --preserve-env=HTTP_PROXY,HTTPS_PROXY,NO_PROXY,http_proxy,https_proxy,no_proxy -u vscode -H env HOME=/home/vscode 3tears-connector "*) cat > "$K_STATE/connector.in" ;;
     *"get pod demo-dev-0"*"jsonpath="*)
         [ -e "$K_STATE/pod_fail" ] && { echo 'Unable to connect to the server' >&2; exit 1; }
         u=$(cat "$K_STATE/uid" 2>/dev/null || echo uid1)
@@ -242,6 +252,12 @@ assert_eq "it runs on the node of the session's proxy pod, which holds the audit
 r=$(k8s_render_relay demo 192.168.5.21 192.168.5.21 live demo-audit-1 "$SEL" 22)
 assert_eq "an IPv4 destination is reached by the relay's name, as on Docker" '"aidc-demo-egress-192-168-5-21"' \
     "$(yj 'select(.kind == "Deployment") | .metadata.annotations["aidc/egress-reach-as"]' "$r")"
+assert_eq "...and through the session's proxy at its own address: squid's pod may open that /32, on that port" \
+    '[{"to":[{"podSelector":{"matchLabels":{"aidc/relay":"demo-egress-192-168-5-21"}}},{"ipBlock":{"cidr":"192.168.5.21/32"}}],"ports":[{"protocol":"TCP","port":22}]}]' \
+    "$(yj 'select(.kind == "NetworkPolicy" and .metadata.name == "demo-egress-192-168-5-21-proxy") | .spec.egress' "$r")"
+assert_eq "...which the dev pod may not" \
+    '[{"to":[{"podSelector":{"matchLabels":{"aidc/relay":"demo-egress-192-168-5-21"}}}],"ports":[{"protocol":"TCP","port":22}]}]' \
+    "$(yj 'select(.kind == "NetworkPolicy" and .metadata.name == "demo-egress-192-168-5-21-dev") | .spec.egress' "$r")"
 long="a$(printf 'b%.0s' $(seq 1 60)).example.org"
 n=$(k8s_relay_name demo "$long")
 assert_eq "a long host name still makes a valid object name (63 at most)" "yes" "$([ "${#n}" -le 63 ] && echo yes)"
@@ -319,6 +335,19 @@ assert_eq "sync writes that into the responder: the hosts file, no domains, and 
 
 == relays
 db.lan.example.org" "$(cat "$K_STATE/names")"
+cp "$K_STATE/relays.json" "$K_STATE/relays.was"
+k8s_render_relay demo 192.168.5.21 192.168.5.21 live a "$SEL" 8080 \
+    | yq -N ea 'select(.kind == "Deployment")' -o=json - | jq -s '{items: .}' > "$K_STATE/relays.json"
+k8s_names_sync aidc-u-alice demo 2>/dev/null
+assert_eq "an IPv4 destination: squid lets the address through too, and no name is made of it" "== hosts
+10.45.7.7 aidc-demo-egress-192-168-5-21
+10.45.8.8 db.shop db.shop.svc db.shop.svc.cluster.local
+== domains
+
+== relays
+aidc-demo-egress-192-168-5-21
+192.168.5.21" "$(cat "$K_STATE/names")"
+mv "$K_STATE/relays.was" "$K_STATE/relays.json"
 assert_has "  through the proxy pod's names container" "exec -i pod/demo-proxy-abc -c names" "$(cat "$K_LOG")"
 
 echo "=== a domain relay: the domain and every name under it (owner ruling 2026-12-04) ==="
@@ -543,6 +572,32 @@ assert_not_has "  and never touches the dev pod" "demo-dev-0 --" "$(grep -E 'del
 assert_not_has "  (no StatefulSet change)" "statefulset" "$(grep -E 'apply|patch' "$K_LOG")"
 assert_not_has "  a proxy that takes its relays: nothing to advise" "from before aidc 2.0.0-beta.13" "$out"
 rm -f "$K_STATE/relays.json"
+# What writes the names in the pod, run for real in a folder of this test. The first writer's input stays open
+# while a second one writes all of its own.
+N="$SCRATCH/names"; sed "s#/var/aidc/names#$N#g" "$K_STATE/names.sh" > "$SCRATCH/names.sh"
+names_of() { printf '== hosts\n10.0.0.%s host%s\n== domains\n10.0.0.%s dom%s\n== relays\nrelay%s\n' "$1" "$1" "$1" "$1" "$1"; }
+written() { tr '\n' ' ' < "$N/hosts"; tr '\n' ' ' < "$N/relay/domains"; tr '\n' ' ' < "$N/relay/relays"; find "$N" -type f | wc -l | tr -d ' '; }
+rc=0; sh "$SCRATCH/names.sh" < "$K_STATE/names" || rc=$?
+assert_eq "what aidc sends is written in the pod, whole" "0 $(grep -v '^== ' "$K_STATE/names" | grep .)" "$rc $(cat "$N/hosts" "$N/relay/domains" "$N/relay/relays")"
+mkfifo "$SCRATCH/slow"; sh "$SCRATCH/names.sh" < "$SCRATCH/slow" & first=$!
+exec 7> "$SCRATCH/slow"; names_of 1 | head -n 2 >&7
+for _ in $(seq 50); do [ -z "$(find "$N" -name '.hosts*')" ] || break; sleep 0.1; done
+rc=0; names_of 2 | sh "$SCRATCH/names.sh" || rc=$?
+assert_eq "a second writer at the same moment writes all of its own" "0 10.0.0.2 host2 10.0.0.2 dom2 relay2 " "$rc $(written | sed 's/[0-9]*$//')"
+names_of 1 | tail -n +3 >&7; exec 7>&-; rc=0; wait "$first" || rc=$?
+assert_eq "  and so does the first, and nothing else is left" "0 10.0.0.1 host1 10.0.0.1 dom1 relay1 3" "$rc $(written)"
+there='Error from server (AlreadyExists): error when creating "STDIN": services "demo-egress-192-168-5-21" already exists'
+echo 1 > "$K_STATE/refused-applies"; out=$(K_EXISTS=1 K_APPLY_SAYS="$there" run egress demo add 192.168.5.21:22)
+assert_has "a relay that another command made at the same moment is taken" "exit=0" "$out"
+assert_not_has "  without a word of it" "AlreadyExists" "$out"
+rm -f "$K_STATE/relays.json"
+echo 9 > "$K_STATE/refused-applies"; out=$(K_EXISTS=1 K_APPLY_SAYS="Error from server (Forbidden): not yours" run egress demo add 192.168.5.21:22)
+assert_has "one the cluster refuses fails" "exit=1" "$out"
+assert_has "  with the cluster's reason" "did not take the relay for 192.168.5.21: Error from server (Forbidden): not yours" "$out"
+assert_eq "  and is not asked for again" 8 "$(cat "$K_STATE/refused-applies")"
+out=$(K_EXISTS=1 K_APPLY_SAYS="" run egress demo add 192.168.5.21:22)
+assert_has "  one that fails without a word fails too" "exit=1" "$out"
+rm -f "$K_STATE/relays.json" "$K_STATE/refused-applies"
 out=$(K_EXISTS=1 K_OLD_PROXY=1 run egress demo add '*.sites.example.org:443' 2>&1)
 assert_has "a proxy from before: the relay is made, and it says it is reached directly only, a domain relay not at all, and what to run" \
     "proxy is from before aidc 2.0.0-beta.13: it is reached directly only (not through the proxy settings), and a domain relay not at all; aidc upgrade demo brings its proxy along" "$out"
@@ -605,6 +660,53 @@ assert_has "a tainted session gets no new relay (SEC-06: never cleaned, no new w
 assert_eq "  (nothing applied)" "" "$(cat "$K_APPLIED")"
 out=$(K_EXISTS=1 K_POLICY_DOWN=1 run egress demo add 192.168.5.21:5432)
 assert_has "a session whose taint cannot be read gets none either" "cannot tell whether demo is tainted" "$out"
+
+echo "=== a relay whose name is at another address now, and a session's messages (k8s/connector.sh) ==="
+k8s_render_relay demo sites.example.org 192.0.2.80 live a "$SEL" 443 \
+    | yq -N ea 'select(.kind == "Deployment")' -o=json - | jq -s '{items: [.[] | .status = {readyReplicas: 1}]}' > "$K_STATE/relays.json"
+: > "$K_APPLIED"
+out=$(K_EXISTS=1 run egress demo add sites.example.org:443)
+assert_eq "at the same address: nothing is made" "" "$(cat "$K_APPLIED")"
+k8s_render_relay demo sites.example.org 192.0.2.79 live a "$SEL" 443 \
+    | yq -N ea 'select(.kind == "Deployment")' -o=json - | jq -s '{items: [.[] | .status = {readyReplicas: 1}]}' > "$K_STATE/relays.json"
+in_cluster() { : > "$K_LOG"; AIDC_K8S_USER=alice bash "$AIDC_SCRIPTS/k8s/connector.sh" demo "$@"; }
+: > "$K_APPLIED"
+out=$(K_EXISTS=1 in_cluster --way sites.example.org:443 </dev/null 2>/dev/null)
+assert_eq "a session's way to its messaging service is its own, past the proxy" "direct" "$out"
+assert_has "...a relay to where the name is now" "TCP:192.0.2.80:443" "$(cat "$K_APPLIED")"
+echo '{"code": "c0de"}' | in_cluster join --stdin
+assert_eq "what it joins with goes over standard input" '{"code": "c0de"}' "$(cat "$K_STATE/connector.in")"
+assert_has "...as the session's user" "-u vscode -H env HOME=/home/vscode 3tears-connector join --stdin" "$(cat "$K_LOG")"
+assert_has "...with the proxy of its session, which sudo would drop" "sudo --preserve-env=HTTP_PROXY,HTTPS_PROXY,NO_PROXY," "$(cat "$K_LOG")"
+assert_not_has "...and in no command line" "c0de" "$(cat "$K_LOG")"
+K_NO_CONNECTOR=1 in_cluster --way sites.example.org:443 </dev/null >/dev/null 2>&1; assert_eq "made before messages were: said so" 5 "$?"
+touch "$K_STATE/sts_gone"; in_cluster status </dev/null >/dev/null 2>&1; assert_eq "no such session" 6 "$?"; rm "$K_STATE/sts_gone"
+touch "$K_STATE/sts_fail"; in_cluster status </dev/null >/dev/null 2>&1; assert_eq "a cluster that does not answer is not a session that is gone" 1 "$?"; rm "$K_STATE/sts_fail"
+
+assert_eq "whether its Claude has the hooks is asked in the session" no "$(K_HOOKS=no in_cluster --hooks)"
+echo "--- a service at an IPv4 address"
+rm -f "$K_STATE/relays.json"; : > "$K_APPLIED"
+out=$(K_EXISTS=1 in_cluster --way 192.168.5.30:8080 </dev/null 2>/dev/null)
+assert_eq "the session calls it through its proxy: no relay has that address" "proxy" "$out"
+assert_has "...which may go there" "cidr: 192.168.5.30/32" "$(sed -n '/name: demo-egress-192-168-5-30-proxy/,/^---/p' "$K_APPLIED")"
+rm -f "$K_STATE/relays.json"; : > "$K_APPLIED"
+out=$(K_EXISTS=1 K_LOCAL_ADDRS=192.168.5.30 K_ROUTE_SRC=10.0.23.7 in_cluster --way 192.168.5.30:8080 </dev/null 2>&1); rc=$?
+assert_eq "this machine, which the cluster reaches at another address: refused, not tried for days" 7 "$rc"
+assert_has "...and it says which to set" "which the cluster reaches at 10.0.23.7" "$out"
+assert_eq "...with nothing opened" "" "$(cat "$K_APPLIED")"
+out=$(K_EXISTS=1 K_LOCAL_ADDRS=10.0.23.7 K_ROUTE_SRC=10.0.23.7 in_cluster --way 10.0.23.7:8080 </dev/null 2>/dev/null)
+assert_eq "that one works" proxy "$out"
+out=$(K_EXISTS=1 in_cluster --way 192.168.5.30:8080 </dev/null 2>/dev/null)
+echo "--- whose relay it is"
+assert_has "what aidc adds for messages is marked so" "annotate --overwrite deployment/demo-egress-192-168-5-30 aidc/egress-messages=8080" "$(cat "$K_LOG")"
+k8s_render_relay demo sites.example.org 192.0.2.80 live a "$SEL" 443 \
+    | yq -N ea 'select(.kind == "Deployment")' -o=json - | jq -s '{items: [.[] | .status = {readyReplicas: 1}]}' > "$K_STATE/relays.json"
+K_EXISTS=1 in_cluster --way sites.example.org:443 </dev/null >/dev/null 2>&1
+assert_not_has "one a person added is not taken over" "annotate" "$(cat "$K_LOG")"
+K_EXISTS=1 in_cluster --no-way sites.example.org:443 2>/dev/null; assert_not_has "...nor taken away with the messages" "delete" "$(cat "$K_LOG")"
+K_EXISTS=1 K_MESSAGES_PORT=443 in_cluster --no-way sites.example.org:443 2>/dev/null; assert_has "aidc's own is" "delete deployment/demo-egress-sites-example-org" "$(cat "$K_LOG")"
+: > "$K_LOG"; out=$(K_EXISTS=1 K_MESSAGES_PORT=443 run egress demo add sites.example.org:443)
+assert_has "a person who adds the same one has it from then on" "annotate --overwrite deployment/demo-egress-sites-example-org aidc/egress-messages-" "$(cat "$K_LOG")"
 
 echo "=== aidc network on Kubernetes ==="
 rm -f "$K_STATE/relays.json" "$K_STATE/nets.json"

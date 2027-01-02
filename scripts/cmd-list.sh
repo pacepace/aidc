@@ -17,6 +17,8 @@ trap '' PIPE
 . "$AIDC_SCRIPTS/lib/common.sh"
 # shellcheck source=lib/git-common.sh
 . "$AIDC_SCRIPTS/lib/git-common.sh"
+# shellcheck source=lib/claude-seen.sh
+. "$AIDC_SCRIPTS/lib/claude-seen.sh"
 
 require_docker
 
@@ -77,11 +79,15 @@ while IFS="$(printf '\t')" read -r ct_name status; do
         esac
     fi
 
+    # Claude with no login answers nothing: that is what its session is, more than running.
+    login=""
+    case "$status" in Up*) login=$(aidc_claude_login docker exec -u vscode "$ct_name") ;; esac
     if [ -n "$ROWS_ONLY" ]; then
         case "$status" in Up*) status=running ;; Exited*|Created*|Dead*) status=stopped ;; Restarting*) status=restarting ;; Paused*) status=paused ;; esac
+        status="${login:-$status}"
         printf '%s|%s|%s|%s|%s\n' "$session" "$status" "$profile" "$started" "$tainted"
     else
-        printf '%-20s %-15s %-10s %-25s %s\n' "$session" "$status" "$profile" "$started" "$tainted"
+        printf '%-20s %-15s %-10s %-25s %s\n' "$session" "${login:-$status}" "$profile" "$started" "$tainted"
     fi
 done <<EOF
 $PRIMARY

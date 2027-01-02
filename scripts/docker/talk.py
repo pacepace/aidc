@@ -54,6 +54,12 @@ def in_tmux(name: str, args: list[str], text: str = "") -> tuple[int, str]:
     return done.returncode, done.stdout
 
 
+def has_login(name: str) -> bool:
+    return driver.keeps_login(
+        lambda args: docker("exec", "-u", "vscode", f"aidc-{name}-dev", *args).returncode
+    )
+
+
 def taint(name: str) -> dict[str, str] | None:
     """What its policy sidecar marked it with; `unknown` when that could not be asked."""
     done = docker("exec", f"aidc-{name}-policy", "cat", "/var/state/tainted")
@@ -93,6 +99,7 @@ def follow_it(name: str) -> None:
         screen=screen,
         repo=repo,
         tainted=taint(name),
+        login=has_login(name),
         now=time.time(),
     )
     print(json.dumps(answer))
@@ -107,7 +114,10 @@ def send(name: str) -> None:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if taint(name) is not None:
             fail(f"{name} is tainted, or whether it is cannot be told: not sent")
-        print(driver.Window(lambda args, text: in_tmux(name, args, text)).send(prompt))
+        window = driver.Window(
+            lambda args, text: in_tmux(name, args, text), has_login=lambda: has_login(name)
+        )
+        print(window.send(prompt))
 
 
 if __name__ == "__main__":

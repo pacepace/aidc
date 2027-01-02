@@ -4,6 +4,7 @@ mcp/src/claude_terminal/screen.py reads them, and nothing behind them. A prompt 
 "DID: <prompt>". `work ...` takes 4 seconds, and as long as $HOME/keep-working is there, `ask ...` asks for a permission until Esc, `/exit` ends
 it. It runs the hooks `--settings` gives it, and writes a transcript in $HOME/claude-transcripts as Claude
 Code does. With $HOME/new-folder it first asks whether the folder is trusted, until Enter.
+With $HOME/login-ended it answers as Claude Code does then. With $HOME/not-logged-in its status row says so, as Claude Code's does.
 It writes its arguments and environment to $HOME/claude.started.
 """
 
@@ -23,6 +24,8 @@ RULE = "─" * 60
 
 
 def draw(typed: str, status: str) -> None:
+    if os.path.exists(os.path.expanduser("~/not-logged-in")):
+        status += "      ⚠ Not logged in · run /login"
     sys.stdout.write(f"\r\x1b[J{RULE}\r\n❯\xa0{typed}\r\n{RULE}\r\n  {status}\x1b[3A\r")
     sys.stdout.flush()
 
@@ -110,6 +113,8 @@ def main(clock: Callable[[], float], new_id: Callable[[], object]) -> None:
                         talk.write("user", typed)
                         doing = typed
                         say(f"DID: {typed}")
+                        if os.path.exists(os.path.expanduser("~/login-ended")):
+                            say("∷ Login expired · Please run /login")
                         asking = "ask me" in typed or typed.startswith("ask")
                         until = clock() + 4 if typed.startswith("work") or "work hard" in typed else 0.0
                         if asking:

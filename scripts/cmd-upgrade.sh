@@ -39,6 +39,8 @@ trap '' PIPE
 . "$AIDC_SCRIPTS/lib/testament.sh"
 # shellcheck source=lib/egress.sh
 . "$AIDC_SCRIPTS/lib/egress.sh"
+# shellcheck source=lib/messages.sh
+. "$AIDC_SCRIPTS/lib/messages.sh"
 # shellcheck source=docker/subnets.sh
 . "$AIDC_SCRIPTS/docker/subnets.sh"
 
@@ -275,6 +277,9 @@ if [ "$ADD_RESOLVER" = 1 ]; then
         || die "could not give ${COMPOSE_FILE} squid's resolver; recreate the session instead (aidc kill ${NAME} && aidc create ${NAME} ...)"
     info "${NAME}'s proxy gets its own resolver, so its relays are reached through it too"
 fi
+# Messages (docs/guide/messages.md): Claude starts with their hooks and tools when a service is set now.
+aidc_compose_set_messages "$COMPOSE_FILE" \
+    || info "WARNING: ${NAME} comes back without the tools for messages: ${COMPOSE_FILE} is not one aidc renders"
 aidc_storage_strict_binds "$COMPOSE_FILE" || die "${NAME} was not upgraded"
 # wait_squid <what-is-left>: until the session's squid reports healthy; dies saying what is left
 # as it is otherwise.

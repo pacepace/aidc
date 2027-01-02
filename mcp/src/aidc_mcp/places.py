@@ -311,6 +311,9 @@ class Look:
     tainted: dict[str, str] | None = None
     clock_off: float = 0.0
     container: bool = True
+    #: whether a login of Claude's is on disk there, and whether its machine keeps one from it
+    login: bool = False
+    keychain: bool = False
 
     @property
     def running(self) -> bool:
@@ -325,6 +328,11 @@ _looking: dict[str, asyncio.Lock] = {}
 def forget(name: str) -> None:
     """What was seen of it is not good any more: the next look asks."""
     _looks.pop(name, None)
+
+
+def last_seen(name: str) -> Look | None:
+    """What the last look at it said, without asking again."""
+    return _looks.get(name)
 
 
 async def look(name: str) -> Look:
@@ -367,6 +375,7 @@ async def _look(name: str) -> Look:
             seen = Look(EXISTS, instance=instance, command=str(said["command"]),
                         screen=str(said["screen"]), repo=str(said["repo"]),
                         tainted=_taint(said["tainted"]), container=place.container,
+                        login=said.get("login") is True, keychain=said.get("keychain") is True,
                         clock_off=off if abs(off) > CLOCK_OFF_S else 0.0)
         except PlaceError as exc:
             return Look(UNKNOWN, str(exc))

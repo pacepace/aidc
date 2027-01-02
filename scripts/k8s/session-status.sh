@@ -7,6 +7,8 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/k8s/lib.sh"
 # shellcheck source=../lib/feeds.sh
 . "$AIDC_SCRIPTS/lib/feeds.sh"
+# shellcheck source=../lib/claude-seen.sh
+. "$AIDC_SCRIPTS/lib/claude-seen.sh"
 # shellcheck source=manifests.sh
 . "$AIDC_SCRIPTS/k8s/manifests.sh"
 # shellcheck source=net.sh
@@ -52,6 +54,8 @@ k8s_kubectl -n "$ns" get pods -l "aidc/session=${NAME}" --request-timeout=10s \
     -o custom-columns='  NAME:.metadata.name,READY:.status.containerStatuses[*].ready,STATUS:.status.phase,NODE:.spec.nodeName,STARTED:.status.startTime' 2>/dev/null \
     || printf '  unknown (the cluster did not answer)\n'
 [ "$(printf '%s' "$sts" | yq -p=json '.status.readyReplicas // 0')" != 0 ] || k8s_settle_storage "$ns" || true
+login=$(aidc_claude_login k8s_kubectl -n "$ns" exec "${NAME}-dev-0" -c dev --request-timeout=10s -- sudo -u vscode -H)
+[ -z "$login" ] || printf 'claude:   %s: open it and type /login, aidc attach %s\n' "$login" "$NAME"
 taint=$(k8s_session_taint "$ns" "$NAME")
 case "$taint" in
     yes*) printf 'taint:    TAINTED %s\n' "${taint#yes }" ;;

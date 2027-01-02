@@ -163,6 +163,9 @@ services:
     image: aidc/audit:v0.0.1
   dev:
     image: aidc/dev-base:v0.0.1
+    environment:
+      AIDC_CLAUDE_RESUME: "true"
+      AIDC_BACKEND: "docker"
 COMPOSE_DOCKER_UPGRADE_u9
     if [ "${D_WITH_RESOLVER:-}" = 1 ]; then
         bash -c '. "$1/scripts/lib/common.sh"; aidc_compose_add_resolver "$2"' _ "$AIDC_ROOT" "$COMPOSE" \
@@ -195,6 +198,23 @@ assert_has "it says the proxy is on this version" "proxy of demo is on aidc ${VE
 assert_has "it says the sidecars are replaced, and that their state is kept" \
     "the proxy sidecars (squid refresher policy audit) are replaced first" "$out"
 assert_has "its relays are told to squid's resolver (none here)" "exec -i -u 0 aidc-demo-squid perl -e" "$(cat "$D_LOG")"
+
+assert_not_has "no messaging service is set: no word of messages" "MESSAGES" "$(cat "$COMPOSE")"
+
+echo "=== a messaging service is set since the session was made (docs/guide/messages.md) ==="
+mkdir -p "$SCRATCH/home/.config/aidc/synced"; echo 'url: https://messages.example' > "$SCRATCH/home/.config/aidc/synced/messages.yaml"
+out=$(run D_WITH_RESOLVER=1)
+assert_eq "its Claude comes back with the hooks and tools, so that it can join" 1 \
+    "$(yq '.services.dev.environment.AIDC_MESSAGES' "$COMPOSE")"
+assert_eq "...beside what it had, and in no other container" "true docker 1" \
+    "$(yq '.services.dev.environment.AIDC_CLAUDE_RESUME, .services.dev.environment.AIDC_BACKEND' "$COMPOSE" | paste -sd' ') $(grep -c AIDC_MESSAGES "$COMPOSE")"
+assert_eq "...in the file still 0600" 600 "$(stat -c %a "$COMPOSE" 2>/dev/null || stat -f %Lp "$COMPOSE")"
+again() { env -i PATH="$SCRATCH/bin:/usr/bin:/bin" HOME="$SCRATCH/home" AIDC_SCRIPTS="$AIDC_ROOT/scripts" bash -c '. "$AIDC_SCRIPTS/lib/messages.sh"; aidc_compose_set_messages "$1"' _ "$COMPOSE"; }
+rm "$SCRATCH/home/.config/aidc/synced/messages.yaml"; again
+assert_eq "no service any more: the line stays and says so" "" "$(yq '.services.dev.environment.AIDC_MESSAGES' "$COMPOSE")"
+printf 'services: {}\n' > "$COMPOSE"; echo 'url: https://messages.example' > "$SCRATCH/home/.config/aidc/synced/messages.yaml"
+if again; then assert_eq "a file aidc did not render is refused" refused taken; else assert_eq "a file aidc did not render is refused, and left as it is" "services: {}" "$(cat "$COMPOSE")"; fi
+rm -r "$SCRATCH/home/.config/aidc/synced"
 
 echo "=== a session made before squid had its own resolver (owner ruling 2026-12-04) ==="
 out=$(run D_PROXY_NEW=1 D_RELAY=1)

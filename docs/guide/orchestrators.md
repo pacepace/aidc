@@ -44,6 +44,8 @@ when it is under another name.
 Off by default. Set `mcp.session_create: true`, then `aidc mcp start`. On Docker this gives the server your home folder, because it
 has to read the repo and write Claude's memory there.
 
+With a [messaging service](messages.md#sessions-an-orchestrator-makes) set, these sessions can also write to your others.
+
 ### Your other machines, and sessions with no container
 
 The server uses the sessions where it runs: this machine's Docker, or your cluster. To let it use another

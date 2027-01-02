@@ -143,6 +143,8 @@ async def session_report(name: str) -> dict[str, Any]:
         # does not say which.
         **({"dialog": state.screen.dialog}
            if state.screen is not None and state.screen.dialog else {}),
+        **_login(name, state),
+        **_no_messages(name),
         # What the open turn is: what opened it, since when, its newest step. Read
         # from the transcript only while the agent is working, so an idle session
         # names no work.
@@ -151,6 +153,28 @@ async def session_report(name: str) -> dict[str, Any]:
         "watched_conversation_id": dlv.watched_conversation(name) or None,
         "claude_account": claude_account(name),
     }
+
+
+def _login(name: str, state: tn.SessionState) -> dict[str, str]:
+    """`login` and what to do, while Claude shows that it has none or that it ended."""
+    if state.screen is None or not state.screen.login:
+        return {}
+    return {"login": state.screen.login, "login_remedy": tn.login_remedy(name)}
+
+
+def _no_messages(name: str) -> dict[str, Any]:
+    """`messages`, while a session this server made is not at the person's messaging service yet:
+    why, and whether that is tried again by itself (scripts/messages.py keeps these files)."""
+    folder = Path(os.environ.get("AIDC_MESSAGES_WAITING") or "/nonexistent")
+    for path in folder.glob(f"*.{name}.json"):
+        try:
+            left = json.loads(path.read_text(encoding="utf-8"))
+            return {"messages": {"waiting": str(left["why"]),
+                                 "tried_again": not left["stuck"]}}
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            audit.log_event("messages_waiting_unreadable", session=name,
+                            error_type=type(exc).__name__)
+    return {}
 
 
 async def _report_elsewhere(name: str) -> dict[str, Any]:
@@ -177,6 +201,7 @@ async def _report_elsewhere(name: str) -> dict[str, Any]:
         "turn": state.turn, "why": state.why,
         **({"dialog": state.screen.dialog}
            if state.screen is not None and state.screen.dialog else {}),
+        **_login(name, state),
         **(tv.turn_info(objs) if working else tv.NO_TURN),
         "last_reply_at": tv.last_reply_at(objs),
         "watched_conversation_id": dlv.watched_conversation(name) or None,
@@ -449,7 +474,7 @@ async def list_sessions() -> dict[str, Any]:
                 "tainted": report["tainted"], "repo": report["repo"],
                 "branch": report["branch"], "claude_running": report["claude_running"],
                 "working": report["working"],
-                **({"dialog": report["dialog"]} if "dialog" in report else {}),
+                **{k: report[k] for k in ("dialog", "login", "login_remedy") if k in report},
                 "watched_conversation_id": report["watched_conversation_id"],
                 "claude_account": report["claude_account"],
                 "queue_depth": len(ss.pending_sends.get(name, []))}

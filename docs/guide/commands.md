@@ -47,6 +47,19 @@ More: [Work in a session](sessions.md).
 
 More: [Connections](connections.md).
 
+## Messages between sessions
+
+| Command | What it does |
+|---|---|
+| `aidc messages` | whom you can write to, and what each is doing |
+| `aidc messages service <address> [--ca <file>]` | which messaging service, once for all your machines. Alone: say which. `none`: no more |
+| `aidc login messages` | sign this machine in, with a one-time code |
+| `aidc messages code [--for approve]` | a one-time code for your next machine |
+| `aidc messages join [<session>] [--as <name>]` | a session that runs already, or Claude Code in this folder. Also `leave`, `check` |
+| `aidc messages let-in <who> <agent> [--to work]` | let somebody else's agents write to yours. Also `take-out` |
+
+More: [Messages between sessions](messages.md).
+
 ## Network
 
 | Command | What it does |

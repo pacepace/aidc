@@ -13,6 +13,34 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.45] - 2027-01-02
+The forty-fifth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): your sessions can write to each other, and to other
+people's, through a messaging service. Without one nothing is different.
+
+To use messages: `aidc update`, `aidc rebuild` (on a cluster its admin's `aidc k8s build`), then `aidc upgrade mcp`. Set the service
+(`aidc messages service <address>`) and sign in (`aidc login messages`). A session that runs already needs `aidc upgrade <name>` after that, then
+`aidc messages join <name>`.
+
+### Added
+- **Your sessions can write to each other, and to other people's.** Set a messaging service once with `aidc messages service <address>`, sign
+  each machine in with `aidc login messages`, and every session you make is an agent of yours, `<you>/<session>`, with nothing more to do. A
+  question wakes an idle Claude. On Docker, a cluster, another machine and with no container. With no service set nothing is different. See
+  `docs/guide/messages.md`.
+- **`aidc messages`** lists whom you can write to. `join`, `leave` and `check` are for a session that runs, `let-in` and `take-out` for other
+  people's agents.
+- **Sessions an orchestrator makes have messages too.** aidc's server gets a key that can add sessions' agents and do nothing else. Your own
+  key never goes into a container, and where the server is given your home folder, an empty folder covers it.
+- **A Claude with no login is named, and gets no prompts.** `aidc list`, `aidc status` and `session_status` say "not logged in" and what to do:
+  `aidc attach <name>`, then `/login`. `aidc send` and `session_send` refuse with that reason; before, they said the prompt was sent and
+  nobody answered. `aidc create` with no container says it at once. This is common on a Mac over ssh, where macOS keeps the login from it.
+
+### Changed
+- **`aidc egress add` for a name whose address has changed** makes that relay again, to the new address. Before, it said the port was open.
+- **On a cluster, `aidc egress add <IPv4 address>:<port>` opens that address for programs that use the proxy settings too,** as on Docker. Before,
+  only the relay's own name worked.
+- **On a cluster, two commands may open the same destination of a session at the same moment.** Before, one of them failed. When the cluster
+  refuses a destination, the message has its reason.
+
 ## [2.0.0-beta.44] - 2027-01-02
 The forty-fourth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): sessions run on named connections, which can be Docker
 here, one or several clusters, another machine over ssh, or a tmux with no container. From a 2.0 beta, `aidc update`, then `aidc rebuild`

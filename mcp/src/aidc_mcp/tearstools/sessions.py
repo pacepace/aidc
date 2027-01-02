@@ -150,7 +150,8 @@ class SessionList(AidcTool):
         `sessions` holds, per session: name, container status, profile, started,
         tainted ({at, trigger, domain} or null), repo, branch, claude_running, working
         (whether its coding agent is working on a turn right now), dialog (as session_status
-        gives it, only while Claude shows one instead of its input box), the conversation its
+        gives it, only while Claude shows one instead of its input box), login (as session_status
+        gives it), the conversation its
         webhook delivers to, and how many sent prompts wait to be pasted. A container
         that is up is not an agent that is working: read `working`. `raw` is the CLI's
         own table, of this server's own place.
@@ -186,7 +187,13 @@ class SessionStatus(AidcTool):
         again once your account broker has moved the session to another account, and
         otherwise (switching waits for you, or every account is spent) it waits for a
         person at the session; absent
-        otherwise), claude_running, and while working, what the turn is: working_on (the
+        otherwise), login (only when Claude Code there cannot answer: "not_logged_in", it has
+        no login and session_send refuses; "login_ended", its last prompt was refused for
+        that) with login_remedy (what the user
+        does), messages (only while a session made here could not join the user's messaging
+        service: {waiting: why, tried_again: whether that is tried again by itself}; the
+        session works all the same),
+        claude_running, and while working, what the turn is: working_on (the
         prompt it answers, or what else started it, e.g. "background task completed:
         ..."), started_by (what opened the turn: "prompt" a person's or a session_send
         prompt, "background_task" a background task finishing, "session_message" another

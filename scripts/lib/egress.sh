@@ -300,6 +300,12 @@ aidc_egress_relays() {
         2>/dev/null | sort
 }
 
+# aidc_egress_messages_port <session> <host>: the port of a live relay that aidc added for messages by itself
+# (docker/connector.sh, AIDC_EGRESS_FOR=messages), "" for none. Any other port a person added.
+aidc_egress_messages_port() {
+    docker inspect -f '{{with index .Config.Labels "aidc.egress.messages"}}{{.}}{{end}}' "$(aidc_egress_adhoc_name "$1" "$2")" 2>/dev/null || true
+}
+
 # aidc_egress_describe <session>: the relays as display lines,
 # "kind  reach-as:port -> ip:port  [state]" (state shown only when not running).
 aidc_egress_describe() {
@@ -352,7 +358,8 @@ aidc_egress_adhoc_name() {
 
 # aidc_egress_start_adhoc <session> <audit_dir> <image> <host> <ip> <port>...: run a
 # live relay. Started on the egress network, then joined to the session network under
-# the destination's name, like the declared ones. Rolled back if the join fails.
+# the destination's name, like the declared ones. Rolled back if the join fails. AIDC_EGRESS_MESSAGES:
+# the port aidc added for messages (aidc_egress_messages_port), when it is one of them.
 aidc_egress_start_adhoc() {
     local session="$1" audit_dir="$2" image="$3" host="$4" ip="$5" ct
     shift 5
@@ -362,6 +369,7 @@ aidc_egress_start_adhoc() {
         --label "aidc.session=${session}" --label "aidc.egress=adhoc" \
         --label "aidc.egress.host=${host}" --label "aidc.egress.ip=${ip}" \
         --label "aidc.egress.ports=$*" \
+        ${AIDC_EGRESS_MESSAGES:+--label "aidc.egress.messages=${AIDC_EGRESS_MESSAGES}"} \
         --network "aidc-${session}-egress" \
         --restart unless-stopped \
         "${AIDC_BIND[@]}" \

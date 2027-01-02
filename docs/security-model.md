@@ -180,6 +180,19 @@ session's audit directory and `.claude.json`. The orchestrator decides what the 
 and for how long; aidc only carries it. The server's host is `orchestrator.callback_url`, never the
 caller's choice, and the session's egress policy still decides whether the session can reach it.
 
+### Messages between sessions (CLI-38)
+
+With a [messaging service](guide/messages.md) set, text another agent wrote reaches Claude in a session. Only the person's own agents and
+those they let in can send it, and the service says who each message is from. What Claude does with it is bounded by the session, as with
+anything else it reads.
+
+- **The person's key** is on their machine, in `~/.local/state/aidc/messages/`, and goes into no container. aidc's server, where it is given
+  the home folder, has an empty folder in its place. It cannot answer an approval unless it was made for that.
+- **The server's key** can add the agents of sessions and do nothing else. Who takes it can become one of the person's sessions: read what
+  is sent to it, and write as it.
+- **A session's key** is made inside and can be read by what runs there. It is that one agent's. `aidc kill` ends it with its disk.
+- **A session with no container** runs as the person, and can read their key. So that key cannot approve.
+
 ### A repo configuring its own sandbox (SEC-09)
 
 A `.aidc/config.yaml` in the repo or the workspace is writable from inside the session,
@@ -374,6 +387,11 @@ with Syncthing (docs/design-12-kubernetes.md, "One history per repo"). What hold
 - The git settings per repo (`~/.config/aidc/synced/git.yaml`: admin merge and the repo modes) go
   between the user's machines only, never to the cluster, so nothing there can loosen what its
   own requests need. Each machine trusts the others with them; they take effect only when the user runs `aidc git start`.
+- Which messaging service, and its certificate authority when it has one of its own
+  (`~/.config/aidc/synced/messages.yaml`), go the same way. So one of the user's machines can have the others'
+  new sessions use another service, or trust another authority for it. It cannot have them signed in there: a login
+  is for the one service it was made at, and a machine signed in elsewhere says so and joins nothing. The synced
+  file holds no login.
 - A machine's Syncthing, as `aidc sync pair` sets it, uses no discovery or relay servers and
   dials only the addresses in `sync.peers`.
 - The Syncthing pod reaches only the machines in `sync.peers`, at their private addresses, and

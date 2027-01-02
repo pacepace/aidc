@@ -26,9 +26,10 @@ from pathlib import Path
 from typing import NoReturn
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "mcp" / "src"), str(ROOT / "scripts" / "lib")]
+sys.path[:0] = [str(ROOT / "mcp" / "src"), str(ROOT / "scripts" / "lib"), str(ROOT / "scripts")]
 
 import follow  # noqa: E402
+import messages  # noqa: E402
 from claude_terminal import driver  # noqa: E402
 
 HOME = Path(os.environ["HOME"])
@@ -40,9 +41,10 @@ SWITCH = os.environ.get("AIDC_ACT_AS_SWITCH", "")
 SOCKET_MAX = 103
 
 #: Of this process's environment, what a session must not get: aidc's own words about this run, the
-#: tmux this was typed in, and a Claude Code this was typed by, which another refuses to start inside.
+#: tmux this was typed in, whose agent the one who typed it is, and a Claude Code this was typed by, which
+#: another refuses to start inside.
 NOT_PASSED = re.compile(
-    r"AIDC_.*|TMUX.*|CLAUDECODE|CLAUDE_CODE_(ENTRYPOINT|SESSION_ID|SSE_PORT|CHILD_SESSION)"
+    r"AIDC_.*|TMUX.*|THREETEARS_CONNECTOR_.*|CLAUDECODE|CLAUDE_CODE_(ENTRYPOINT|SESSION_ID|SSE_PORT|CHILD_SESSION)"
 )
 
 #: What a container gives a session, as `create` and `status` say that this one has none of it.
@@ -125,6 +127,38 @@ def notes(name: str) -> Path:
     return socket_of(name).with_suffix(".notes")
 
 
+def agent_home(name: str) -> Path:
+    """Where the session's agent has its key, when it is one (docs/guide/messages.md)."""
+    return messages.STATE / "sessions" / name
+
+
+def with_messages(name: str) -> list[str]:
+    """The folder of its agent's key and that of the hooks and tools, for a new session's Claude; empty when no
+    messaging service is set, or the program for it cannot be had."""
+    shutil.rmtree(agent_home(name), ignore_errors=True)  # of an earlier session of this name
+    try:
+        if messages.setting() is None:
+            return []
+        return [str(agent_home(name)), messages.with_plugin(agent_home(name))]
+    except messages.Problem as exc:
+        say(f"messages: none in {name}: {exc}")
+        return []
+
+
+def in_session(args: list[str]) -> None:
+    """The messages connector as the session has it (docker/connector.sh says what is asked and answered)."""
+    name, rest = args[0], args[1:]
+    if not NAME.fullmatch(name) or not alive(name):
+        sys.exit(messages.GONE)
+    if rest[:1] in (["--no-way"], ["--hooks"]):
+        return  # it is on this machine's own network, and its Claude has the hooks or there is no joining it
+    if not (agent_home(name) / "plugin").exists():
+        fail(f"{name} was made when no messaging service was set: aidc kill {name} and create it again", messages.TOO_OLD)
+    if rest[:1] != ["--way"]:
+        done = subprocess.run([messages.program(), *rest], env=messages.environment(agent_home(name)), check=False)
+        sys.exit(done.returncode)
+
+
 def reports(name: str) -> str:
     """The hook command of a new session's Claude. It outlives this aidc: an update removes the folder this
     runs from, and maybe this Python. So the program is the session's own copy. And it always ends with 0:
@@ -156,7 +190,21 @@ def must_be(args: list[str], command: str) -> str:
 
 def window(name: str) -> driver.Window:
     # Nothing contains Claude here, so a prompt must not be a command it runs without asking.
-    return driver.Window(lambda args, text: tmux(name, *args, text=text), commands=False)
+    return driver.Window(
+        lambda args, text: tmux(name, *args, text=text), commands=False, has_login=has_login
+    )
+
+
+def has_login() -> bool:
+    return driver.keeps_login(lambda args: subprocess.run(args, check=False).returncode)
+
+
+#: Claude Code keeps its login in the keychain there, and macOS opens that to no program started over ssh.
+KEYCHAIN = (
+    " (macOS keeps the login you have there from a program started over ssh)"
+    if sys.platform == "darwin" and os.environ.get("SSH_CONNECTION")
+    else ""
+)
 
 
 def claude() -> str:
@@ -214,11 +262,15 @@ def create(args: list[str]) -> None:
     shell = os.environ.get("SHELL") or "/bin/sh"
     # Job control, so that tmux names Claude and not this bash while it runs. macOS's own bash takes it only
     # as a command: `bash -mc` does nothing there.
-    start = 'set -m; "$1" --permission-mode default --settings "$3"; set +m; exec "$2" -l'
+    start = (
+        'set -m; c=$1 s=$2 h=$3; shift 3; [ $# = 0 ] || { export THREETEARS_CONNECTOR_HOME="$1"; set -- --plugin-dir "$2"; }; '
+        '"$c" --permission-mode default --settings "$h" "$@"; set +m; exec "$s" -l'
+    )
+    talks = with_messages(name)
     code, _ = tmux(
         name,
         *("new-session", "-d", "-s", "main", "-n", "claude", "-c", folder, "-x", "200", "-y", "50"),
-        *("bash", "-c", start, "aidc-claude", runs, shell, json.dumps({"hooks": hooks})),
+        *("bash", "-c", start, "aidc-claude", runs, shell, json.dumps({"hooks": hooks}), *talks),
         *(";", "set-option", "-g", "history-limit", "50000"),
         *(";", "set-option", "-g", "default-terminal", "screen-256color"),
         *(";", "set-option", "-g", "status-right", f"{PLACE}: no container "),
@@ -227,13 +279,18 @@ def create(args: list[str]) -> None:
     )
     if code != 0 or not alive(name):
         fail(f"tmux on {PLACE} did not start the session")
+    if talks:
+        messages.created(name)
     say(f"{name} has no container. Claude runs as you on {PLACE}, and asks before it acts:")
     print(WITHOUT, file=sys.stderr)
     print(f"{name} is running in {folder}. Open it: aidc attach {name}")
-    if window(name).started() == driver.TRUST:
+    state = window(name).started()
+    if state == driver.TRUST:
         print(
             "Claude first asks whether you trust this folder: answer it there. Until then it takes no prompt."
         )
+    elif state == driver.LOGGED_OUT:
+        print(f"Claude is {STATES[state].format(name + SWITCH)}")
 
 
 def rows() -> None:
@@ -245,7 +302,8 @@ def rows() -> None:
             if made.isdigit()
             else "-"
         )
-        print(f"{name}|running|-|{when}|-|no container")
+        status = {driver.LOGGED_OUT: "not logged in", driver.LOGIN_ENDED: "login ended"}.get(window(name).state(), "running")
+        print(f"{name}|{status}|-|{when}|-|no container")
 
 
 STATES = {
@@ -255,6 +313,8 @@ STATES = {
     driver.PERMISSION: "waiting for you to answer a permission question: aidc attach {0}",
     driver.ASKING: "asking you something: aidc attach {0}",
     driver.TYPED: "waiting, with text in its input box that nobody sent: aidc attach {0}",
+    driver.LOGGED_OUT: f"not logged in, and answers nothing: open it and type /login, aidc attach {{0}}{KEYCHAIN}",
+    driver.LOGIN_ENDED: "waiting, and its login has ended: open it and type /login, aidc attach {0}",
     driver.NOT_RUNNING: "not running: aidc attach {0}, and start it there with claude",
     driver.UNKNOWN: "showing something aidc does not know: aidc attach {0}",
 }
@@ -289,6 +349,7 @@ def kill(args: list[str]) -> None:
     tmux(name, "kill-server")
     socket_of(name).unlink(missing_ok=True)
     shutil.rmtree(notes(name), ignore_errors=True)
+    shutil.rmtree(agent_home(name), ignore_errors=True)
     print(f"{name} has ended. Your folder is as it was left, and aidc keeps no record of it.")
 
 
@@ -325,7 +386,8 @@ def follow_it(args: list[str]) -> None:
         own = []
     answer = follow.answer(notes(name) / "hook-events", [Path(p) for p in own], have)
     answer.update(
-        instance=instance, command=command, screen=screen, repo=repo.strip(), tainted=None
+        instance=instance, command=command, screen=screen, repo=repo.strip(), tainted=None,
+        login=has_login(), keychain=bool(KEYCHAIN),
     )
     print(json.dumps({**answer, "now": time.time()}))
 
@@ -337,9 +399,12 @@ def send(args: list[str]) -> None:
     prompt = sys.stdin.read() if words == ["-"] else " ".join(words)
     if not prompt.strip():
         fail("there is no prompt: aidc send <name> <prompt>, or - for one on stdin", 2)
+    before = window(name).state()
     state = type_in(name, prompt)
     if state == driver.FREE:
         print(f"sent to {name}")
+        if before == driver.LOGIN_ENDED:
+            say(f"Claude's login there had ended. If it says so again: open it and type /login, aidc attach {name}{SWITCH}")
         return
     if state == driver.COMMAND:
         fail(
@@ -384,8 +449,14 @@ def main(command: str, args: list[str]) -> None:
         follow_it(args)
     elif command == "+send":
         print(type_in(must_be(args, "send"), sys.stdin.read()))
-    elif command in ("+logins", "+versions"):
-        pass  # Claude is the user's own, with its own login, and nothing of aidc's runs in a session
+    elif command == "+connector":
+        in_session(args)
+    elif command == "+logins":
+        # Claude is the user's own, with its own login. Another machine that asks is told of this one's to messages
+        if os.environ.get("AIDC_HERE"):
+            messages.main(["+login-row"])
+    elif command == "+versions":
+        pass  # nothing of aidc's runs in a session
     elif command in COMMANDS:
         COMMANDS[command](args)
     else:

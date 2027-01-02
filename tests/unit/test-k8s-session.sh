@@ -191,6 +191,7 @@ case "$*" in
     *"delete pod demo-dev-0"*) [ "${K_NEVER_BACK:-}" = 1 ] || printf 'new' > "$K_UID_FILE" ;;
     *"exec pod/demo-proxy-abc -c refresher -- /usr/local/bin/refresh.sh"*) echo "refreshed: 9 entries from urlhaus=4 hagezi=5 additions=0 (took 1s)" ;;
     *"exec -i demo-dev-0 -c dev -- sudo -u vscode -H env HOME=/home/vscode sh -c"*) : ;;
+    *"exec demo-dev-0 -c dev --request-timeout=10s -- sudo -u vscode -H sh -c"*"capture-pane"*) [ -z "${K_SCREEN:-}" ] || { echo 1; cat "$K_SCREEN"; } ;;
     # the session's names: read to the end, as the real one does, or whoever writes them fails
     *"exec -i "*" -c names -- sh -c"*) cat > /dev/null ;;
     *"get pod demo-dev-0 -o jsonpath={.status.phase}"*) printf 'Running' ;;
@@ -732,6 +733,15 @@ assert_has "a repo config's widening setting is listed and not applied without -
     "dns_servers: 10.0.0.53" "$out"
 assert_eq "...so squid keeps Quad9" "0" "$(grep -c '10.0.0.53' "$K_APPLIED")"
 assert_eq "a repo's claude_resume: (a safe key) applies, as on Docker" "false" "$(resume_env)"
+messages_env() { q 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "dev") | .env[] | select(.name == "AIDC_MESSAGES") | .value' | tail -1 | tr -d '"'; }
+assert_eq "no messaging service set: Claude gets no tools for it" "" "$(messages_env)"
+assert_not_has "...and no word of it" "messages:" "$out"
+mkdir -p "$HOME/.config/aidc/synced"; printf 'url: https://messages.test\n' > "$HOME/.config/aidc/synced/messages.yaml"
+out=$(run create demo --on cluster)
+assert_eq "one set: it gets them" "1" "$(messages_env)"
+assert_has "...and not signed in to it, the session is made, saying so" "messages: none in demo yet: this machine is not signed in to messages: aidc login messages" "$out"
+assert_has "......ready" "session demo is ready" "$out"
+rm "$HOME/.config/aidc/synced/messages.yaml"
 out=$(run create demo --on cluster --trust-repo-config)
 assert_not_has "--trust-repo-config is taken on the cluster" "not supported on a cluster" "$out"
 assert_has "...and the create completes" "session demo is ready" "$out"
@@ -1085,6 +1095,8 @@ assert_not_has "not set image and then a rollout restart (two revisions)" "rollo
 assert_eq "the patch moves every container on dev-base, found in the session's own StatefulSet" \
     "dev=localhost:5000/aidc/dev-base:${ver} seed-home=localhost:5000/aidc/dev-base:${ver} repo-dir=localhost:5000/aidc/dev-base:${ver}" \
     "$(printf '%s' "$patch" | jq -r '[.spec.template.spec.containers[], .spec.template.spec.initContainers[]] | map(.name + "=" + .image) | join(" ")')"
+assert_eq "no messaging service set: Claude comes back with no tools for it" "dev=" \
+    "$(printf '%s' "$patch" | jq -r '.spec.template.spec.containers[] | select(.env) | .name + "=" + (.env[] | select(.name == "AIDC_MESSAGES") | .value)')"
 assert_eq "and nothing on another image (mirror, wait-proxy)" "" \
     "$(printf '%s' "$patch" | jq -r '[.spec.template.spec.containers[], .spec.template.spec.initContainers[]] | map(select(.name == "mirror" or .name == "wait-proxy")) | .[].name')"
 assert_eq "with a restartedAt stamp, so the pod is new even under the same tag" yes \
@@ -1116,6 +1128,11 @@ assert_eq "...its squid seed gets the render's command, which keeps the refreshe
 # session (beta.16's seed fix did). Every proxy container the render gives a command must get
 # the same one from the upgrade.
 upgrade_log=$(cat "$K_LOG")
+mkdir -p "$HOME/.config/aidc/synced"; printf 'url: https://messages.test\n' > "$HOME/.config/aidc/synced/messages.yaml"; rm -f "$K_UID_FILE"
+K_EXISTS=1 run upgrade demo --yes >/dev/null
+assert_eq "one set since the session was made: it comes back with them, and can join" "dev=1" \
+    "$(grep "patch statefulset demo-dev --type=strategic -p " "$K_LOG" | tail -1 | sed "s/^.* -p //" | jq -r '.spec.template.spec.containers[] | select(.env) | .name + "=" + (.env[] | select(.name == "AIDC_MESSAGES") | .value)')"
+rm "$HOME/.config/aidc/synced/messages.yaml"
 run create demo --on cluster >/dev/null
 rendered_cmds=$(q 'select(.kind == "Deployment" and .metadata.name == "demo-proxy") | [(.spec.template.spec.containers[], .spec.template.spec.initContainers[]) | select(.command) | {"name": .name, "command": .command}] | unique_by(.name) | sort_by(.name)' | tail -1)
 assert_eq "every proxy container the render gives a command gets that command from the upgrade too" \
@@ -1405,6 +1422,11 @@ out=$(K_GIT=1 run list --on cluster)
 assert_has "aidc list shows the git agent" "git                  running         git-agent" "$out"
 out=$(run list --on cluster)
 assert_not_has "only when it is there" "git-agent" "$out"
+K_SCREEN="$AIDC_ROOT/mcp/tests/fixtures/screens/claude-2.1.358-not-logged-in.ansi"; export K_SCREEN
+assert_eq "a Claude with no login is named in aidc list" 1 "$(K_EXISTS=1 run list --on cluster | grep -c '^demo  *not logged in ')"
+assert_has "and in aidc status, with what to do" "claude:   not logged in: open it and type /login, aidc attach demo" "$(K_EXISTS=1 run status demo --on cluster)"
+unset K_SCREEN
+assert_not_has "one that has a login: nothing is said" "claude:   " "$(K_EXISTS=1 run status demo --on cluster)"
 # The cluster leaves readyReplicas out when none is ready.
 out=$(K_EXISTS=1 K_GIT=1 K_READY="" run list --on cluster)
 assert_has "a session that is not ready is starting, its profile and start in their columns" \

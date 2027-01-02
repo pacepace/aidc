@@ -79,3 +79,17 @@ async def test_a_reopened_webhook_tells_the_clients_the_tool_list_changed(monkey
         await coro
     assert told == [True]
 
+
+
+async def test_a_session_that_could_not_join_its_messages_goes_on_after_a_restart(tmp_path, monkeypatch):
+    from aidc_mcp.service import startup
+    asked = []
+    monkeypatch.setattr(com, "run_cli", asked.append)
+    monkeypatch.delenv("AIDC_MESSAGES_WAITING", raising=False)
+    await startup.join_later()
+    monkeypatch.setenv("AIDC_MESSAGES_WAITING", str(tmp_path))
+    await startup.join_later()
+    assert asked == []                  # none is left over: nothing is started
+    (tmp_path / "local.s1.json").write_text("{}", encoding="utf-8")
+    await startup.join_later()
+    assert asked == [["messages", "+release"]]

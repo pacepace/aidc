@@ -38,9 +38,9 @@ for f in "$AIDC_SCRIPTS"/cmd-*.sh; do
     [ "$(gate docker "$c" x)" = refused ] || free="${free:+$free }$c"
 done
 assert_eq "only these run while it is locked, whatever they are asked" \
-    "attach claude-token config connection help images k8s list login logs rebuild status storage sync update user" "$free"
+    "attach claude-token config connection help images k8s list login logs messages rebuild status storage sync update user" "$free"
 for c in "git start" "git login" "repo add /x" "repo remove x" "claude broker start" "claude account add x" "claude account use x" "egress add s h:1" \
-         "audit trim" "mcp start" "create r" "kill s" "restart s" "upgrade s" "refresh s"; do
+         "audit trim" "mcp start" "messages join s" "create r" "kill s" "restart s" "upgrade s" "refresh s"; do
     # shellcheck disable=SC2086  # words
     assert_eq "aidc ${c}: refused" refused "$(gate docker $c)"
 done

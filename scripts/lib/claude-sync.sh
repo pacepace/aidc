@@ -6,7 +6,8 @@
 # self-contained (tests/unit/test-lib-self-contained.sh).
 
 # Three Syncthing folders (docs/design-12-kubernetes.md, "One history per repo"):
-#   aidc-settings         the user's connections, and git.yaml, their git settings per repo (GIT-10;
+#   aidc-settings         the user's connections, git.yaml, their git settings per repo (GIT-10), and
+#                         messages.yaml, their messaging service (CLI-38;
 #                         ~/.config/aidc/synced): between their machines only. The cluster is
 #                         never given it, so nothing there can put a repo in admin merge mode.
 #   aidc-claude-projects  conversations and memory (~/.claude/projects on a machine, the user's
@@ -59,12 +60,12 @@ aidc_sync_stignore_shared() {
     printf '*\n'
 }
 
-# aidc_sync_stignore_settings: the settings folder's .stignore: git.yaml, the connections
-# (scripts/connections.py: names and addresses, never a login) and nothing else, so a copy Syncthing
+# aidc_sync_stignore_settings: the settings folder's .stignore: git.yaml, the connections and
+# messages.yaml (scripts/connections.py, messages.py: names and addresses, never a login) and nothing else, so a copy Syncthing
 # sets aside, or anything put beside them, stays on its machine. The first pattern that matches decides.
 aidc_sync_stignore_settings() {
-    printf '%s\n' '// aidc (GIT-10): your git settings per repo and your connections, between your machines only. Written by aidc.' \
-        '*.sync-conflict-*' '!/git.yaml' '!/connection-*.yaml' '*'
+    printf '%s\n' '// aidc (GIT-10): your git settings per repo, your connections and which messaging service, between your machines only. Written by aidc.' \
+        '*.sync-conflict-*' '!/git.yaml' '!/connection-*.yaml' '!/messages.yaml' '*'
 }
 
 # aidc_sync_statusline_file <command> <claude-dir>: the path under ~/.claude of the script a

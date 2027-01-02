@@ -1,6 +1,7 @@
 """claude_terminal/driver.py: a prompt goes in only when Claude is there to take it. The same against a
 real tmux is tests/unit/test-tmux-sessions.sh."""
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -54,6 +55,7 @@ def test_a_prompt_is_pasted_then_submitted_as_one_line():
      driver.PERMISSION),
     ((SCREENS / "claude-2.1.358-permission.ansi").read_text(), "claude", driver.PERMISSION),
     ((SCREENS / "claude-2.1.358-trust-folder.ansi").read_text(), "claude", driver.TRUST),
+    ((SCREENS / "claude-2.1.358-not-logged-in.ansi").read_text(), "claude", driver.LOGGED_OUT),
     ("starting", "claude", driver.UNKNOWN),
 ])
 def test_nothing_is_typed_when_it_cannot_take_one(screen: str, command: str, why: str):
@@ -89,3 +91,29 @@ def test_other_prompts_are_no_shell_command(prompt: str):
 def test_in_a_container_a_shell_command_is_typed():
     tmux = Tmux(box(), box(), box("!ls"), box(status="esc to interrupt"))
     assert driver.Window(tmux).send("!ls") == driver.FREE
+
+
+def test_a_login_that_came_since_is_used_though_claude_shows_none():
+    out = box(status="x    Not logged in · run /login")
+    tmux = Tmux(out, out, out.replace("❯\xa0", "❯\xa0do it"), box(status="esc to interrupt"))
+    assert driver.Window(tmux, has_login=lambda: True).send("do it") == driver.FREE
+
+
+def test_an_ended_login_is_said_and_a_prompt_still_goes_in():
+    """It is how Claude finds out that the login was renewed."""
+    ended = (SCREENS / "claude-2.1.358-login-ended.ansi").read_text()
+    assert driver.Window(Tmux(ended)).state() == driver.LOGIN_ENDED
+    tmux = Tmux(ended, ended, box("do it"), box(status="esc to interrupt"))
+    assert driver.Window(tmux).send("do it") == driver.FREE
+
+
+def test_whether_a_login_is_on_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def run(args: list[str]) -> int:
+        return subprocess.run(args, check=False).returncode
+
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    assert not driver.keeps_login(run)
+    (tmp_path / ".credentials.json").write_text('{"mcpOAuth": {}}')   # logged out, with MCP logins
+    assert not driver.keeps_login(run)
+    (tmp_path / ".credentials.json").write_text('{"claudeAiOauth": {}}')
+    assert driver.keeps_login(run)

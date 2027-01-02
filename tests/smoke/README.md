@@ -125,6 +125,22 @@ an orchestrator connected:
 
 On Kubernetes the question does not reach an orchestrator until aidc 2.0's per-user MCP server.
 
+## Messages (step 9c, Docker only)
+
+A messaging service, NATS and a database start in containers of their own. aidc signs in with a one-time code, a session is created and
+joins, `aidc messages check` sends it a message that must land, and `aidc kill` ends it. Claude needs no login for this: a message lands
+before the model is asked.
+
+```bash
+AIDC_SMOKE_MESSAGES_IMAGE=<image> make smoke     # default: threetears-messaging:latest
+```
+
+- **Skipped, with one line,** when that image is not on this machine (`docker buildx bake threetears-messaging` in 3tears builds it), and when
+  `uv` is not on PATH.
+- **Your own messages are not touched:** aidc has a HOME of its own for this step, in the scratch folder. Only uv's download cache is shared.
+- **The service listens on this machine's own address** while the step runs, as the relay and this machine must both reach it. Everything is
+  removed at the end, also when a step fails.
+
 ## What it does NOT cover
 
 - Claude Code is never invoked in a session (the git agent's Claude only with

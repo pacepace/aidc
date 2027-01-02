@@ -63,6 +63,7 @@ Some options loosen the rest, and say so when you use them. Read [What keeps you
 | reach a database, a web page or another network | [Network access](docs/guide/network.md) |
 | use a cluster, alone or with others | [Run on a cluster](docs/guide/kubernetes.md) |
 | use several places to run sessions | [Connections](docs/guide/connections.md) |
+| let sessions write to each other | [Messages between sessions](docs/guide/messages.md) |
 | encrypt code and conversations | [Encrypted storage](docs/guide/encrypted-storage.md) |
 | drive sessions from another program | [Orchestrators](docs/guide/orchestrators.md) |
 | look up a command | [Commands](docs/guide/commands.md) |

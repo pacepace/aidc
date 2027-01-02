@@ -155,7 +155,7 @@ has "a setting that is missing names the file to put it in" "$OWN/work/settings.
 echo "=== shared with the user's other machines ==="
 printf '// old\n!/git.yaml\n*\n' > "$SHARED/.stignore"
 aidc connection list; has "a machine paired before connections lets them through from now on" "it does now" "$out"
-eq "...only them and git.yaml, and no copy sync set aside" "*.sync-conflict-* !/git.yaml !/connection-*.yaml *" "$(grep -v '^//' "$SHARED/.stignore" | paste -sd' ' -)"
+eq "...only them, git.yaml and messages.yaml, and no copy sync set aside" "*.sync-conflict-* !/git.yaml !/connection-*.yaml !/messages.yaml *" "$(grep -v '^//' "$SHARED/.stignore" | paste -sd' ' -)"
 aidc connection list; hasnt "...said once" "it does now" "$out"
 rm "$SHARED/.stignore"
 

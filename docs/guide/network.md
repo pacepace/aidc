@@ -136,10 +136,11 @@ aidc egress api clear                              # every one added with `add`;
 **How it works.** Each host gets a relay: a small container that answers to the host's name and passes the connection on to that address and
 port.
 
-- **The name is looked up once,** on your machine, when the relay is made, so names only your VPN knows work. If the address changes, `rm`
-  it and `add` it again. If it was given at create on Docker, create the session again.
+- **The name is looked up once,** on your machine, when the relay is made, so names only your VPN knows work. If the address changes,
+  `add` it again: the relay is made anew, to the new address. If it was given at create on Docker, create the session again.
 - **Encryption is end to end.** `sslmode=verify-full` checks the real host name as usual.
-- **A bare IPv4 address works too.** The session then connects to the relay's name, which `aidc egress <session> ls` shows.
+- **A bare IPv4 address works too.** A program that uses the proxy settings calls the address itself. Any other connects to the relay's name,
+  which `aidc egress <session> ls` shows.
 - **Programs that use the proxy settings** (curl, Node, Python, an MCP client) get there without a `NO_PROXY` entry.
 - **Another port on the same host** restarts its relay, which drops that host's open connections. On Docker, a host given at create cannot
   be changed with `add` or `rm`: change the setting and create the session again.

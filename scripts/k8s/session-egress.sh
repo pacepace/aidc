@@ -78,15 +78,14 @@ proxy_relays() {
 
 # apply_relay <host> <ip> <kind> <port>...: make or re-make the relay.
 apply_relay() {
-    local host="$1" ip="$2" kind="$3" audit sel made said try
+    local host="$1" ip="$2" kind="$3" audit sel said try
     shift 3
     audit=$(k8s_get "$ns" statefulset "${NAME}-dev" -o jsonpath='{.metadata.annotations.aidc/audit}') \
         || die "cannot read ${NAME}: the cluster did not answer (${audit})"
     [ -n "$audit" ] || die "cannot find ${NAME}'s audit claim (its StatefulSet has no aidc/audit annotation)"
     sel=$(k8s_node_selector) || exit 1
-    made=$(k8s_render_relay "$NAME" "$host" "$ip" "$kind" "$audit" "$sel" "$@") || exit 1
     for try in 1 2 3; do
-        if said=$(printf '%s\n' "$made" | k8s_kubectl apply -f - 2>&1); then
+        if said=$(k8s_render_relay "$NAME" "$host" "$ip" "$kind" "$audit" "$sel" "$@" | k8s_kubectl apply -f - 2>&1); then
             printf '%s\n' "$said" >&2; said=""; break
         fi
         # Another command made it at the same moment (messages that join by themselves, another machine).

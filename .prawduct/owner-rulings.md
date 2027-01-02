@@ -850,3 +850,12 @@ and the messaging design says where it is met before the part it belongs to is b
 **2027-01-02, the name is AI Dev Command.** Owner: ""AI Dev Command" is that better than communication?" Told that it is the best of the three,
 because it covers running, directing and approving agents, and because "connections" is now a feature's name, and asked whether to change it:
 "1 yes". It replaces "AI Dev Connection" of the same day, which was never released.
+
+**2027-01-02, how the work is done.** Owner: "launch up to 3 subagents to get this work done, be efficient, do not rull full suites until your work is merged, do not
+make a make, be sure to clean up merged branches and workstrees". So: at most three helpers, targeted tests until the parts are merged, then the full suites and one
+review; merged branches and worktrees are removed as they merge.
+
+**2027-01-02, a removed person's inboxes.** Asked whether administrators take them over: "1. yesish, in the future I told you we want e2e encryption, so when that happens,
+the admin should take the messages, but they will be useless, but what we want is to make sure we can clean things up." Then, corrected: "and no, there are two modes, were in
+non-e2e mode now, an admin takes ove rand can read me message, we wil, in the future, have e2e mode, what we are doing now is making sure we don't make that difficult in
+the future". So: today the administrator takes over and can read; a later end-to-end mode, where they cannot, must stay easy to add.

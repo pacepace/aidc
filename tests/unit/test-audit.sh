@@ -306,7 +306,7 @@ assert_eq "listing refreshes the cached total" "aidc-u-alice 2097152 3" \
 out=$(K_NO_PV=1 run audit list)
 assert_has "volumes it may not read: said, and the claims still listed" "released audit volumes are not listed" "$out"
 assert_has "the claims" "demo-audit-20260101000000" "$out"
-out=$(K_DOWN=1 run audit list --backend kubernetes)
+out=$(K_DOWN=1 run audit list --on cluster)
 assert_has "a cluster that does not answer is an error, not an empty list" "the cluster did not answer" "$out"
 assert_has "and fails" "exit=1" "$out"
 
@@ -377,7 +377,7 @@ touch "$HOME/.config/aidc/config.yaml"
 out=$(run list)
 assert_has "a config changed since (another cluster or user) makes the cache stale" "aidc/kept=audit" "$(cat "$K_LOG")"
 printf '%s aidc-u-alice 999999999 0\n' "$now" > "$XDG_CACHE_HOME/aidc/audit-k8s-size"
-out=$(run list --backend docker)
+out=$(run list --on local)
 assert_not_has "a Docker command never asks the cluster" "aidc/kept=audit" "$(cat "$K_LOG")"
 assert_not_has "nor warns about the cluster's trails" "in the cluster" "$out"
 out=$(K_DOWN=1 AIDC_AUDIT_CACHE_SECONDS=0 run list)

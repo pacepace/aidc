@@ -241,7 +241,7 @@ assert_not_has "...nothing recreated" "force-recreate" "$(cat "$D_LOG")"
 
 echo "=== a proxy image missing here: refused before anything changes ==="
 out=$(run D_NO_IMAGE=policy)
-assert_has "says which image and what to run" "no local image found for aidc/policy:${VER}; run 'aidc rebuild --backend docker' first" "$out"
+assert_has "says which image and what to run" "no local image found for aidc/policy:${VER}; run 'aidc rebuild --on local' first" "$out"
 assert_not_has "...nothing recreated" "force-recreate" "$(cat "$D_LOG")"
 assert_has "...the compose file untouched" "image: aidc/policy:v0.0.1" "$(cat "$COMPOSE")"
 

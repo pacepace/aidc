@@ -173,16 +173,16 @@ echo "=== a command that names a session ==="
 # docker: a stub with the one session "here".
 printf '#!/bin/bash\ncase "$*" in "ps -a"*aidc-here-dev*) echo abc ;; esac\n' > "$SCRATCH/bin/docker"; chmod +x "$SCRATCH/bin/docker"
 aidc() { "$AIDC_ROOT/scripts/aidc" "$@" 2>&1 </dev/null; echo "exit=$?"; }
-where() { (. "$AIDC_SCRIPTS/lib/git-common.sh"; aidc_session_backend "$1"; echo "rc=$?") 2>&1; }
+where() { (. "$AIDC_SCRIPTS/lib/git-common.sh"; aidc_find_session "$1"; echo "rc=$?") 2>&1; }
 for how in ended refused; do
     if [ "$how" = ended ]; then login "$KC" 31 -1; unset K_SAY; else login "$KC" 0 30; export K_SAY=refused; fi
     for verb in attach logs status; do
         out=$(aidc "$verb" web)
         has "$verb, login $how: the fix is said" "run: aidc user creds alice" "$out"
         hasnt "...not as no answer" "did not answer" "$out"
-        hasnt "...and no session is looked for on Docker" "trying Docker" "$out"
+        hasnt "...and no session is looked for on Docker" "elsewhere" "$out"
     done
-    has "one on this machine is still reached, login $how" "docker" "$(where here | tail -n 1 | sed 's/rc=0//')"
+    has "one on this machine is still reached, login $how" "local" "$(where here | tail -n 1 | sed 's/rc=0//')"
 done
 unset K_SAY
 login "$KC" 31 -1
@@ -212,7 +212,7 @@ hasnt "...only" "own=0" "$(used)"
 hasnt "...and speaks of no admin" "admin" "$out"
 : > "$K_LOG"; out=$(AIDC_K8S_AS_ADMIN=1 aidc list)
 has "...whatever the environment says" "admin=0" "$(used)"
-for cmd in "k8s setup" "k8s build" "k8s teardown --yes --dry-run" "images prune --dry-run --backend kubernetes" "user add bob" "user remove bob --yes" \
+for cmd in "k8s setup" "k8s build" "k8s teardown --yes --dry-run" "images prune --dry-run --on cluster" "user add bob" "user remove bob --yes" \
         "user move bob" "user allow-network bob shop" "user creds bob" "user creds alice --list"; do
     : > "$K_LOG"
     # shellcheck disable=SC2086  # a command line
@@ -316,7 +316,7 @@ has "aidc k8s check names the setting that is set" "the admin's login (kubernete
 has "a context alone: the same file, that context" "--kubeconfig $KC --context boss" "$(cat "$K_LOG")"
 for bad in "admin_kubeconfig: /no/such/file" "admin_context: nobody"; do
     cp "$SCRATCH/config.one" "$CFG"; printf '  %s\n' "$bad" >> "$CFG"
-    for cmd in "user creds alice" "user add bob" "k8s build" "k8s setup" "images prune --backend kubernetes"; do
+    for cmd in "user creds alice" "user add bob" "k8s build" "k8s setup" "images prune --on cluster"; do
         # shellcheck disable=SC2086  # a command line
         out=$(aidc $cmd)
         has "$bad: aidc $cmd names the setting" "kubernetes.${bad%%:*} names ${bad#*: }, which is not" "$out"

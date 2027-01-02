@@ -37,11 +37,11 @@ FAIL=0
 START_TS=$(date +%s)
 
 mkdir -p "$TMP_REPO" "$AUDIT_DIR_OVERRIDE" "$TMP_REPO/.aidc"
-# This is the Docker smoke: every aidc it runs is on Docker, whatever backend this machine's config
-# names (`backend: kubernetes` would send create to the cluster). --backend is read anywhere on
+# This is the Docker smoke: every aidc it runs is on Docker, whatever connection this machine's config
+# names (`connection: cluster` would send create to the cluster). --on is read anywhere on
 # aidc's line, so a wrapper that adds it covers every call, those in assert strings included.
 mkdir -p "$SCRATCH/bin"
-printf '#!/usr/bin/env bash\nexec "%s" "$@" --backend docker\n' "$AIDC_ROOT/scripts/aidc" > "$SCRATCH/bin/aidc"
+printf '#!/usr/bin/env bash\nexec "%s" "$@" --on local\n' "$AIDC_ROOT/scripts/aidc" > "$SCRATCH/bin/aidc"
 chmod +x "$SCRATCH/bin/aidc"
 AIDC="$SCRATCH/bin/aidc"
 # Tell aidc create where to put audit data -- overrides the global config's
@@ -145,7 +145,7 @@ sg_make_gh_wc() {
     local def
     mkdir -p "$SG_GH_WC_PATH" && git -C "$SG_GH_WC_PATH" init -q \
         && git -C "$SG_GH_WC_PATH" remote add origin "https://github.com/${AIDC_SMOKE_GIT_REPO}" || return 1
-    "$AIDC" repo add "$SG_GH_WC_PATH" --backend docker </dev/null >&2 || return 1
+    "$AIDC" repo add "$SG_GH_WC_PATH" --on local </dev/null >&2 || return 1
     sg_git gitctl fetch "$SG_GH_WC_PATH" >&2 || return 1
     def=$(git -C "$SG_GH_WC_PATH" for-each-ref --format='%(refname:lstrip=3)' 'refs/remotes/origin/main' 'refs/remotes/origin/master' | head -n1)
     [ -n "$def" ] || def=$(git -C "$SG_GH_WC_PATH" for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin | head -n1)
@@ -161,7 +161,7 @@ git_cleanup() {
     local wc
     for wc in "$SG_WC" "$SG_GH_WC_PATH"; do
         if grep -qxF -- "$wc" "$HOME/.config/aidc/git-repos" 2>/dev/null; then
-            "$AIDC" repo remove "$wc" --backend docker </dev/null >/dev/null 2>&1 || true
+            "$AIDC" repo remove "$wc" --on local </dev/null >/dev/null 2>&1 || true
         fi
     done
     if [ "$GIT_CT_OWNED" = 1 ] && [ "$GIT_OWNED" != 1 ]; then
@@ -1037,7 +1037,7 @@ else
     printf '.aidc/\n' >> "$SG_WC/.git/info/exclude"
     chmod -R a+rwX "$SG_WC"
     assert "aidc repo add takes the user's working copy of ${PUBLIC_REPO}" \
-        "'$AIDC' repo add '$SG_WC' --backend docker </dev/null"
+        "'$AIDC' repo add '$SG_WC' --on local </dev/null"
     assert "a session created after setup, on the working copy" \
         "'$AIDC' create '$SG_SESSION' --workspace '$SG_WS' --repo '$SG_WC' --trust-repo-config </dev/null"
     SG_SESSION_MADE=1
@@ -1048,7 +1048,7 @@ else
     "$AIDC" kill "$SG_SESSION" >/dev/null 2>&1 || true
     SG_SESSION_MADE=""
     assert "aidc repo remove forgets the working copy and drops the git container's copy" \
-        "'$AIDC' repo remove '$SG_WC' --backend docker </dev/null && ! '$AIDC' repo list --backend docker </dev/null | grep -qF '$SG_WC'"
+        "'$AIDC' repo remove '$SG_WC' --on local </dev/null && ! '$AIDC' repo list --on local </dev/null | grep -qF '$SG_WC'"
     assert "and leaves the working copy itself" "test -d '$SG_WC/.git'"
 fi
 echo

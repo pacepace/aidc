@@ -20,7 +20,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-aidc egress <session> <subcommand> [args]     (kubernetes backend)
+aidc egress <session> <subcommand> [args]     (on a cluster)
 
 Let the session reach one TCP destination this machine can reach -- a database on
 the LAN or a VPN -- without giving it a route out. The session connects to the same

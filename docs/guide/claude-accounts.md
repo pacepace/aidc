@@ -33,7 +33,7 @@ never the part that renews it.
   one, `aidc kill` it and `aidc create` it again.
 - **Your [git container](git.md)** uses it from the next `aidc git start`.
 - **It needs Docker Engine 26 or later.** On an older one sessions log in themselves, and `aidc create` says so.
-- **On a cluster** the commands are the same. If Docker is your default, add `--backend kubernetes`.
+- **On a cluster** the commands are the same. If Docker is your default, add `--on cluster`.
 - **If its network, `172.29.254.0/24`, is taken where you are,** set `claude_broker_subnet`. See
   [Network address ranges](network.md#network-address-ranges-docker).
 

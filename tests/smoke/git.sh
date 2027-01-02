@@ -3,7 +3,7 @@
 # tests/smoke/k8s.sh and tests/smoke/run.sh. Sourced; the smoke that sources it defines:
 #
 #   assert <desc> <command>   eval the command, count PASS/FAIL (both smokes have one)
-#   SG_BACKEND                docker or kubernetes (passed to every aidc command as --backend)
+#   SG_BACKEND                docker or kubernetes: the connection every aidc command is given (--on local or --on cluster)
 #   SG_SESSION                a session created AFTER `aidc git start` (so it has the request
 #                             folder), on a workspace from which SG_WC is reachable
 #   SG_WC                     the working copy the git container works on, at the path both the
@@ -41,7 +41,8 @@ SG_PR=""           # the scratch repo's PR the GitHub part opened (for cleanup)
 SG_GH_WC=""        # the scratch repo's working copy (for cleanup)
 SG_IDENT=""        # this machine's git identity, "<name> <<email>>", which sessions commit as
 
-sg_aidc() { "$AIDC" "$@" --backend "$SG_BACKEND" </dev/null 2>&1; }
+SG_ON=local; [ "$SG_BACKEND" != kubernetes ] || SG_ON=cluster
+sg_aidc() { "$AIDC" "$@" --on "$SG_ON" </dev/null 2>&1; }
 # sg_has <text> <aidc args...>: the command's output contains <text> (captured first, so the
 # command's exit code does not matter: refusals exit non-zero on purpose).
 sg_has() { local want="$1" out; shift; out=$(sg_aidc "$@"); case "$out" in *"$want"*) return 0 ;; esac; return 1; }
@@ -241,7 +242,7 @@ sg_part_github() {
         "[ -n \"\$(sg_git git config --get user.name)\" ] && [ -n \"\$(sg_git git config --get user.email)\" ]"
     assert "aidc git protect reads the default branch's protections" "sg_has 'force' git protect '${wc}'"
     if [ "${AIDC_SMOKE_GIT_PROTECT:-0}" = 1 ]; then
-        assert "and turns missing ones on when told yes" "printf 'y\\n' | '$AIDC' git protect '${wc}' --backend '${SG_BACKEND}'"
+        assert "and turns missing ones on when told yes" "printf 'y\\n' | '$AIDC' git protect '${wc}' --on '${SG_ON}'"
     fi
     sg_aidc git mode "$SG_SESSION" default >/dev/null || true
 }

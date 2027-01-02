@@ -81,40 +81,41 @@ STUB_PARTS_LIB
 export HOME="$SCRATCH/home" LOG="$SCRATCH/log"
 unset AIDC_BACKEND_FLAG AIDC_HOST_HOME XDG_STATE_HOME AIDC_ROOT AIDC_SCRIPTS
 CFG="$HOME/.config/aidc/config.yaml"
-config() { printf 'backend: %s\nkubernetes: {context: lab, user: alice, storage_class: user-disk, session_storage_class: session-disk}\n' "$1" > "$CFG"; }
+# config <connection>: the default one.
+config() { printf 'connection: %s\nkubernetes: {context: lab, user: alice, storage_class: user-disk, session_storage_class: session-disk}\n' "$1" > "$CFG"; }
 aidc() { : > "$LOG"; out=$(bash "$R/scripts/aidc" "$@" 2>&1); rc=$?; ran=$(grep '^RAN' "$LOG" || true); }
 
 echo "=== each part that runs is rolled by its own start code ==="
-config docker
+config local
 D_UP=aidc-git-dev aidc upgrade git --yes; assert_eq "Docker: git" "0 RAN docker/git-setup.sh  flag=docker recreate=" "$rc ${ran/flag= /flag=docker }"
 D_UP=aidc-mcp aidc upgrade mcp --yes; assert_eq "Docker: mcp, a running one replaced" "0 RAN cmd-mcp.sh start flag=docker recreate=1" "$rc $ran"
 D_UP=aidc-claude-broker aidc upgrade broker --yes; assert_eq "Docker: broker" "0 RAN cmd-claude.sh broker start flag=docker recreate=" "$rc $ran"
-config kubernetes
+config cluster
 K_UP=git aidc upgrade git --yes; assert_eq "cluster: git" 0 "$rc"; assert_has "...by its setup" "RAN k8s/git-setup.sh" "$ran"
 K_UP=aidc-mcp aidc upgrade mcp --yes; assert_eq "cluster: mcp" "0 RAN cmd-mcp.sh start flag=kubernetes recreate=1" "$rc $ran"
 K_UP=claude-broker aidc upgrade broker --yes; assert_eq "cluster: broker" "0 RAN cmd-claude.sh broker start flag=kubernetes recreate=" "$rc $ran"
 K_UP=syncthing aidc upgrade sync --yes; assert_eq "cluster: sync" "0 RAN cmd-sync.sh start flag=kubernetes recreate=" "$rc $ran"
-D_UP=aidc-mcp aidc upgrade mcp --yes --backend docker; assert_eq "--backend names the other one" "0 RAN cmd-mcp.sh start flag=docker recreate=1" "$rc $ran"
+D_UP=aidc-mcp aidc upgrade mcp --yes --on local; assert_eq "--on names the other one" "0 RAN cmd-mcp.sh start flag=docker recreate=1" "$rc $ran"
 
 echo "=== nothing is turned on, and no answer is not 'off' ==="
-for b in docker kubernetes; do
+for b in local cluster; do
     config "$b"
     for p in git mcp broker; do
         aidc upgrade "$p" --yes; assert_eq "$b: $p does not run: refused, not started" "1 " "$rc $ran"
-        assert_has "...naming what turns it on" "start --backend $b turns it on" "$out"
+        assert_has "...naming what turns it on" "start --on $b turns it on" "$out"
     done
 done
-config docker
+config local
 D_OFF=aidc-mcp aidc upgrade mcp --yes; assert_eq "one that is stopped stays stopped" "1 " "$rc $ran"
 D_DOWN=1 aidc upgrade mcp --yes; assert_eq "docker not answering: not rolled" "1 " "$rc $ran"
 aidc upgrade sync --yes; assert_eq "sync on this machine is the user's own" "1 " "$rc $ran"
 assert_has "...said" "your own program" "$out"
-config kubernetes
+config cluster
 K_DOWN=1 aidc upgrade mcp --yes; assert_eq "the cluster not answering: not rolled" "1 " "$rc $ran"
 assert_has "...and not called off" "cannot tell whether your MCP server runs" "$out"
 
 echo "=== asked first, and a failure is one ==="
-config docker
+config local
 : > "$LOG"; out=$(echo n | D_UP=aidc-mcp bash "$R/scripts/aidc" upgrade mcp 2>&1); rc=$?
 assert_eq "no: nothing done" "0 " "$rc $(grep '^RAN' "$LOG")"
 assert_has "...having said what it interrupts" "your orchestrator is disconnected" "$out"
@@ -124,15 +125,15 @@ D_UP=aidc-mcp START_RC=1 aidc upgrade mcp --yes; assert_eq "its start failing fa
 assert_has "...said" "was not upgraded" "$out"
 
 echo "=== a session that has a part's name ==="
-D_UP=aidc-mcp D_SESSIONS=mcp aidc upgrade mcp --yes; assert_eq "on Docker: the session is meant, the part left" "RAN cmd-upgrade.sh mcp --yes flag= recreate=" "$ran"
+D_UP=aidc-mcp D_SESSIONS=mcp aidc upgrade mcp --yes; assert_eq "on Docker: the session is meant, the part left" "RAN cmd-upgrade.sh mcp --yes flag=docker recreate=" "$ran"
 assert_has "...said" "is a session of yours" "$out"
 D_UP=aidc-git-dev D_SESSIONS=git aidc upgrade git --yes; assert_has "git is always the git container" "RAN docker/git-setup.sh" "$ran"
-config kubernetes
-K_UP=syncthing K_SESSIONS=sync aidc upgrade sync --yes; assert_eq "in the cluster: the same" "RAN k8s/session-upgrade.sh sync --yes flag= recreate=" "$ran"
+config cluster
+K_UP=syncthing K_SESSIONS=sync aidc upgrade sync --yes; assert_eq "in the cluster: the same" "RAN k8s/session-upgrade.sh sync --yes flag=kubernetes recreate=" "$ran"
 aidc upgrade mcp --help; assert_eq "--help asks nobody and does nothing" "0 " "$rc $(cat "$LOG")"
 assert_has "...and is the parts' own" "aidc upgrade git|mcp|broker|sync" "$out"
-for b in docker kubernetes; do for n in git mcp broker sync; do
-    aidc create "$n" --backend "$b"; [ "$rc" != 0 ] && case "$out" in *reserved*|*"your git agent"*) pass "$b: no new session is named $n"; continue ;; esac; fail "$b: a session named $n was not refused ($out)"
+for b in local cluster; do for n in git mcp broker sync; do
+    aidc create "$n" --on "$b"; [ "$rc" != 0 ] && case "$out" in *reserved*|*"your git agent"*) pass "$b: no new session is named $n"; continue ;; esac; fail "$b: a session named $n was not refused ($out)"
 done; done
 
 # aidc update keeps the version folder the MCP server runs from; its upgrade removes it.
@@ -167,7 +168,7 @@ wl() { # <kind> <name> <app> <session> <image>
 printf '{"items":[%s,%s,%s,%s,%s,%s]}' "$(wl Deployment git git git "r:5000/aidc/gitctl:$V")" "$(wl Deployment aidc-mcp aidc-mcp '' r:5000/aidc/mcp:v1)" \
     "$(wl Deployment syncthing syncthing '' docker.io/syncthing/syncthing:1.0)" "$(wl StatefulSet k1-dev dev k1 "r:5000/aidc/dev-base:$V")" \
     "$(wl Deployment k1-proxy proxy k1 r:5000/aidc/squid:v1)" "$(wl StatefulSet k2-dev dev k2 r:5000/aidc/dev-base:v1)" > "$K_JSON"
-config kubernetes; versions kubernetes
+config cluster; versions kubernetes
 assert_eq "cluster: behind" "cluster v1 behind" "$(row mcp)"
 assert_eq "...current" "cluster $V" "$(row git)"
 assert_eq "...Syncthing against aidc's own pin" "cluster 1.0 behind" "$(row sync)"
@@ -191,18 +192,18 @@ K_DOWN=1 versions kubernetes; assert_has "a cluster that does not answer is unkn
 D_DOWN=1 versions docker; assert_has "...docker too" "unknown (docker did not answer" "$out"
 
 echo "=== upgrade --all ==="
-config kubernetes
+config cluster
 aidc upgrade --all --yes
 assert_eq "only what is behind, on both, parts first" "cmd-claude.sh broker start|cmd-mcp.sh start|cmd-mcp.sh start|cmd-sync.sh start|cmd-upgrade.sh s1 --yes|k8s/session-upgrade.sh k1 --yes|k8s/session-upgrade.sh k2 --yes|" \
     "$(printf '%s\n' "$ran" | sed 's/^RAN //; s/ flag=.*//' | sort | tr '\n' '|')"
 assert_eq "...the sessions after every part" "" "$(printf '%s\n' "$ran" | sed '1,/upgrade.sh/d' | grep -v 'upgrade.sh')"
 assert_eq "...exit 0" 0 "$rc"
 assert_eq "the cluster's images are asked for once, before anything restarts" "CHECK mcp forwarder squid refresher policy audit dev-base" "$(grep -E '^(CHECK|RAN)' "$LOG" | head -1)"
-aidc upgrade --all --yes --backend docker; assert_eq "--backend docker: that one only" "" "$(printf '%s\n' "$ran" | grep k8s)"
-D_MISSING=policy aidc upgrade --all --yes --backend docker
+aidc upgrade --all --yes --on local; assert_eq "--on local: that one only" "" "$(printf '%s\n' "$ran" | grep k8s)"
+D_MISSING=policy aidc upgrade --all --yes --on local
 assert_eq "Docker: an image a session needs is missing: nothing restarted" "1 " "$rc $ran"
-assert_has "...which, and what builds it" "aidc/policy:$V" "$out"; assert_has "...(the command)" "aidc rebuild --backend docker" "$out"
-config kubernetes; K_ZERO=git aidc upgrade git --yes; assert_eq "a git container scaled to nothing is off: not turned on" "1 " "$rc $ran"
+assert_has "...which, and what builds it" "aidc/policy:$V" "$out"; assert_has "...(the command)" "aidc rebuild --on local" "$out"
+config cluster; K_ZERO=git aidc upgrade git --yes; assert_eq "a git container scaled to nothing is off: not turned on" "1 " "$rc $ran"
 IMG_RC=1 aidc upgrade --all --yes; assert_eq "images missing: nothing restarted" "1 " "$rc $ran"
 : > "$LOG"; out=$(echo n | bash "$R/scripts/aidc" upgrade --all 2>&1); assert_eq "no: nothing restarted" "" "$(grep '^RAN' "$LOG")"
 assert_has "...having listed them" "k2                   cluster       v1" "$out"
@@ -214,7 +215,7 @@ assert_has "one that fails does not stop the next" "session-upgrade.sh k2" "$ran
 assert_has "...is named" "not upgraded: k1 (cluster)" "$out"; assert_eq "...and fails it" 1 "$rc"
 K_DOWN=1 aidc upgrade --all --yes; assert_has "the cluster down: this machine's are done" "cmd-upgrade.sh s1" "$ran"
 assert_eq "...and it is not success" 1 "$rc"
-D_RUN="" aidc upgrade --all --yes --backend docker; assert_eq "nothing behind: nothing done" "0 " "$rc $ran"
+D_RUN="" aidc upgrade --all --yes --on local; assert_eq "nothing behind: nothing done" "0 " "$rc $ran"
 aidc upgrade --all --help; assert_eq "--help does nothing" "0 " "$rc $(cat "$LOG")"
 aidc upgrade --all s1; assert_eq "names and --all do not mix" "1 " "$rc $ran"
 unset D_RUN
@@ -222,22 +223,22 @@ unset D_RUN
 echo "=== another user with no settings on the cluster: refused before it asks ==="
 K_USER=1 K_UP=aidc-mcp aidc upgrade mcp --user bob --yes; assert_eq "one part: not rolled" "1 " "$rc $ran"
 assert_has "...saying what to make first" "aidc config global edit --user bob" "$out"
-: > "$LOG"; out=$(echo y | K_USER=1 bash "$R/scripts/aidc" upgrade --all --backend kubernetes --user bob 2>&1); rc=$?
+: > "$LOG"; out=$(echo y | K_USER=1 bash "$R/scripts/aidc" upgrade --all --on cluster --user bob 2>&1); rc=$?
 assert_eq "--all: nothing rolled" "1 " "$rc $(grep '^RAN' "$LOG")"
 assert_has "...the same" "aidc config global edit --user bob" "$out"
 case "$out" in *"Proceed?"*|*"Onto aidc"*) fail "...before it lists or asks" ;; *) pass "...before it lists or asks" ;; esac
 
 echo "=== aidc git start and stop ==="
-for b in docker kubernetes; do
-    config "$b"; dir=docker; [ "$b" = docker ] || dir=k8s
+for b in local cluster; do
+    config "$b"; dir=docker; [ "$b" = local ] || dir=k8s
     aidc git start; assert_has "$b: start is setup" "RAN $dir/git-setup.sh" "$ran"
     aidc git setup; assert_has "$b: setup still works" "RAN $dir/git-setup.sh" "$ran"
 done
-config docker
+config local
 D_UP="aidc-git-dev aidc-git-squid" aidc git stop; assert_eq "Docker: both containers stopped, none removed" "0 aidc-git-dev aidc-git-squid " "$rc $(sed -n 's/^docker stop //p' "$LOG" | tr '\n' ' ')$(grep -E 'docker (rm|volume rm)' "$LOG")"
 aidc git stop; assert_eq "...none there: still off" 0 "$rc"
 D_DOWN=1 aidc git stop; [ "$rc" != 0 ] && pass "...docker not answering: not called stopped" || fail "docker down, called stopped"
-config kubernetes
+config cluster
 aidc git stop; assert_eq "cluster: its Deployment goes" 0 "$rc"
 assert_has "...with its policies" "delete deployment,networkpolicy -l app=git" "$(cat "$LOG")"
 assert_eq "...and no claim or secret" "" "$(grep 'delete' "$LOG" | grep -E 'pvc|persistentvolume|secret')"

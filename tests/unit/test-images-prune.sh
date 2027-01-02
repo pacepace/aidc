@@ -176,7 +176,7 @@ write_record() {
 write_record
 
 make_registry
-out=$(run images prune --backend kubernetes --dry-run)
+out=$(run images prune --on cluster --dry-run)
 check "dry run: the old version's tag would go" has "aidc/mcp:v1.9.10" "$out"
 check "...one a pod uses is kept, saying why" has "keep    aidc/mcp:v1.9.9 (a workload in the cluster uses it)" "$out"
 check "...and the other images of that version: a control server starts sessions of its own" has "keep    aidc/dev:v1.9.9 (the cluster runs parts of v1.9.9, which start others of it)" "$out"
@@ -185,7 +185,7 @@ check "...two untagged builds counted (not the kept images' parts, nor one the r
 check "...nothing removed" test -d "$R/tags/v1.9.10"
 check "...nothing collected" hasnt gc "$(cat "$K_LOG")"
 
-out=$(run images prune --backend kubernetes)
+out=$(run images prune --on cluster)
 check "the old version's tag is removed" test ! -e "$R/tags/v1.9.10"
 check "...and its build" test ! -e "$R/revisions/sha256/$O1"
 check "an untagged build nothing lists is removed" test ! -e "$R/revisions/sha256/$X1"
@@ -203,7 +203,7 @@ check "this machine's record drops the removed image on this cluster" hasnt "htt
 check "...keeps this version's" has "https://lab:6443 aidc/mcp:${V} sha256:b" "$(cat "$REC")"
 check "...and another cluster's lines" has "https://other:6443 aidc/mcp:v1.9.10 sha256:c" "$(cat "$REC")"
 
-out=$(run images prune --backend kubernetes)
+out=$(run images prune --on cluster)
 check "with nothing left to remove it says so" has "nothing to remove" "$out"
 check "...and still collects" has gc "$(cat "$K_LOG")"
 check "...and restarts the registry (a re-run finishes a failed prune)" has "rollout restart deployment registry" "$(cat "$K_LOG")"
@@ -216,7 +216,7 @@ check "...leaving the record alone" has "https://lab:6443 aidc/mcp:${V} sha256:b
 make_registry; write_record
 B="$K_REG/docker/registry/v2/blobs/sha256"
 rm -rf -- "${B:?}/${C2:0:2}/${C2}"
-out=$(run images prune --backend kubernetes)
+out=$(run images prune --on cluster)
 check "a kept image missing a part afterwards: it says which, and that the cluster cannot pull it" \
     has "after the prune, these kept images are missing parts in the registry: mcp; the cluster cannot pull them" "$out"
 check "...with the build that mends it" has "mend: aidc k8s build --force --only mcp" "$out"
@@ -227,7 +227,7 @@ check "...after it trimmed this machine's record and said what it removed (a re-
 check "..." has "removed 1 tag(s)" "$out"
 make_registry; write_record
 rm -f -- "$K_REG/docker/registry/v2/repositories/aidc/mcp/_manifests/revisions/sha256/${C1}/link"
-out=$(run images prune --backend kubernetes)
+out=$(run images prune --on cluster)
 check "a part whose link in the repository is gone counts as missing too (the registry will not serve it)" \
     has "missing parts in the registry: mcp" "$out"
 # An image manifest (not an index) is checked by its config and layers' files.
@@ -236,49 +236,49 @@ B="$K_REG/docker/registry/v2/blobs/sha256"
 L1=$(h 11) L2=$(h 12) CF=$(h 13)
 mkdir -p "$B/${L1:0:2}/$L1" "$B/${CF:0:2}/$CF"; printf 'layer' > "$B/${L1:0:2}/$L1/data"; printf '{}' > "$B/${CF:0:2}/$CF/data"
 printf '{"config":{"digest":"sha256:%s"},"layers":[{"digest":"sha256:%s"},{"digest":"sha256:%s"}]}' "$CF" "$L1" "$L2" > "$B/${S1:0:2}/$S1/data"
-out=$(run images prune --backend kubernetes)
+out=$(run images prune --on cluster)
 check "an image manifest whose layer is gone: the image is missing a part" has "aidc/squid at sha256:${S1}: missing in the registry: ${L2:0:12}" "$out"
 check "...and only that one" hasnt "aidc/mcp at" "$out"
 mkdir -p "$B/${L2:0:2}/$L2"; printf 'layer' > "$B/${L2:0:2}/$L2/data"
-out=$(run images prune --backend kubernetes)
+out=$(run images prune --on cluster)
 check "...with every layer and its config there: whole" hasnt "missing" "$out"
 check "...exit 0" has "exit=0" "$out"
 # A check that cannot run (the registry pod does not answer) is said as such, never as a broken image.
 make_registry; write_record
-out=$(K_EXEC_CHECK_FAIL=1 run images prune --backend kubernetes)
+out=$(K_EXEC_CHECK_FAIL=1 run images prune --on cluster)
 check "a check that could not run: said so, and how to look" has "could not check that these kept images are whole: dev mcp squid" "$out"
 check "...never as missing parts, with no rebuild advised" hasnt "mend:" "$out"
 check "...and the prune fails" has "exit=1" "$out"
 
 make_registry; write_record
-out=$(K_GC_FAIL=1 run images prune --backend kubernetes)
+out=$(K_GC_FAIL=1 run images prune --on cluster)
 check "a failed collection fails the prune" has "exit=1" "$out"
-check "...saying to run it again before the next build" has "run \`aidc images prune --backend kubernetes\` again before the next build" "$out"
+check "...saying to run it again before the next build" has "run \`aidc images prune --on cluster\` again before the next build" "$out"
 check "...and the registry is not restarted half way" hasnt "rollout restart" "$(cat "$K_LOG")"
-out=$(run images prune --backend kubernetes)
+out=$(run images prune --on cluster)
 check "running it again finishes: it collects" has gc "$(cat "$K_LOG")"
 check "...and restarts the registry" has "rollout restart deployment registry" "$(cat "$K_LOG")"
 
 make_registry
-out=$(K_PODS_FAIL=1 run images prune --backend kubernetes)
+out=$(K_PODS_FAIL=1 run images prune --on cluster)
 check "when it cannot tell whether a build runs, it refuses" has "could not ask aidc-system whether an image build is running" "$out"
 check "...nothing removed" test -d "$R/tags/v1.9.10"
 
 make_registry
-out=$(K_INUSE_FAIL=1 run images prune --backend kubernetes)
+out=$(K_INUSE_FAIL=1 run images prune --on cluster)
 check "when it cannot read what the cluster uses, it refuses" has "could not read which images the cluster's workloads use" "$out"
 check "...nothing removed" test -d "$R/tags/v1.9.10"
 
-out=$(K_ROLLOUT_FAIL=1 run images prune --backend kubernetes)
+out=$(K_ROLLOUT_FAIL=1 run images prune --on cluster)
 check "a registry that will not restart fails the prune" has "exit=1" "$out"
 check "...saying how to restart it before the next build" has "could not restart the registry in aidc-system after collecting; restart it before the next build" "$out"
 
-{ printf 'backend: kubernetes\n'; cat "$HOME/.config/aidc/config.yaml"; } > "$SCRATCH/cfg" && mv "$SCRATCH/cfg" "$HOME/.config/aidc/config.yaml"
+{ printf 'connection: cluster\n'; cat "$HOME/.config/aidc/config.yaml"; } > "$SCRATCH/cfg" && mv "$SCRATCH/cfg" "$HOME/.config/aidc/config.yaml"
 out=$(run images prune --dry-run)
-check "the config's backend: kubernetes picks the cluster with no flag" has "from the registry in aidc-system" "$out"
+check "the config's connection: cluster picks the cluster with no flag" has "from the registry in aidc-system" "$out"
 
 make_registry
-out=$(K_BUILDER=1 run images prune --backend kubernetes)
+out=$(K_BUILDER=1 run images prune --on cluster)
 check "refused while a build runs" has "an image build is running" "$out"
 check "...nothing removed" test -d "$R/tags/v1.9.10"
 check "...exit 1" has "exit=1" "$out"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Unit tests for Kubernetes sessions: k8s_render_session, `aidc create/kill --backend kubernetes`
-# (scripts/k8s/session-*.sh) and the dispatcher's --backend switch.
+# Unit tests for Kubernetes sessions: k8s_render_session, `aidc create/kill --on cluster`
+# (scripts/k8s/session-*.sh) and the dispatcher's --on switch.
 #
 # The rendered lockdown is the sandbox: a dev pod that could open anything but its own proxy,
 # resolve names, reach the API or another session, or run privileged would escape it. kubectl
@@ -256,8 +256,8 @@ mkdir -p "$HOME/code/proj"
 run() { : > "$K_APPLIED"; : > "$K_LOG"; (cd "$HOME/code/proj" && "${CLI_ROOT:-$AIDC_ROOT}/scripts/aidc" "$@" 2>&1 </dev/null); echo "exit=$?"; }
 q() { yq -N ea "$1" -o=json -I=0 "$K_APPLIED"; }
 
-echo "=== aidc create --backend kubernetes ==="
-out=$(run create demo --backend kubernetes)
+echo "=== aidc create --on cluster ==="
+out=$(run create demo --on cluster)
 assert_has "a session is created and reported ready" "session demo is ready" "$out"
 # A mount naming a volume the pod does not declare makes the API server reject the whole pod,
 # so every session create would fail.
@@ -328,7 +328,7 @@ assert_eq "with no ~/.claude.json on this machine the seed marks onboarding done
 jq -n -c --arg p "$HOME/code/proj" '{"theme":"light","numStartups":40,"oauthAccount":{"emailAddress":"a@example.com"},"primaryApiKey":"k","mcpServers":{"x":{}},
     "projects":{($p):{"allowedTools":["Bash"],"history":["secret"]},($p + "/sub"):{"ignorePatterns":["x"]},
                 ($p + "2"):{"allowedTools":["Edit"]},"/home/alice/code/proj":{"allowedTools":["Write"]},"/elsewhere":{"hasTrustDialogAccepted":true}}}' > "$HOME/.claude.json"
-out=$(run create demo --backend kubernetes)
+out=$(run create demo --on cluster)
 assert_has "...with one, the seed is Docker's filtered copy (no account, key, servers, other projects, history), this project's entry moved from this machine's path to the cluster's" \
     '{"theme":"light","numStartups":40,"projects":{"/home/alice/code/proj":{"allowedTools":["Bash"],"hasTrustDialogAccepted":true},"/home/alice/code/proj/sub":{"ignorePatterns":["x"]}},"hasCompletedOnboarding":true}' \
     "$(jq -c . "$K_STATE_SEED")"
@@ -340,7 +340,7 @@ jq -n -c --arg r "$HOME/code/proj" --arg l "$HOME/code/via-link" '{"projects":{
     ($r):{"allowedTools":["Bash"]},($l):{"allowedTools":["Edit"]},($l + "/sub"):{"ignorePatterns":["x"]}}}' > "$HOME/.claude.json"
 # (its own applied manifests, kubectl log and seed file: the checks below read the first create's)
 out=$(export K_APPLIED="$SCRATCH/applied-link.yaml" K_LOG="$SCRATCH/kubectl-link.log" K_STATE_SEED="$SCRATCH/state-seed-link.json"
-    : > "$K_APPLIED"; : > "$K_LOG"; cd "$HOME/code/via-link" && "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
+    : > "$K_APPLIED"; : > "$K_LOG"; cd "$HOME/code/via-link" && "$AIDC_ROOT/scripts/aidc" create demo --on cluster 2>&1 </dev/null; echo "exit=$?")
 assert_eq "a repo reached through a symlink: its entry is found by the resolved path, and the logical one's too (the resolved wins)" \
     '{"/home/alice/code/via-link":{"allowedTools":["Bash"],"hasTrustDialogAccepted":true},"/home/alice/code/via-link/sub":{"ignorePatterns":["x"]}}' \
     "$(jq -c .projects "$SCRATCH/state-seed-link.json")"
@@ -456,23 +456,23 @@ assert_has "images come from the cluster's registry at this version" "localhost:
 
 echo "=== session size at create (K8S-19) ==="
 res() { dev '.spec.template.spec.containers[] | select(.name == "dev") | .resources'; }
-out=$(run create demo --backend kubernetes --cpu 4 --memory 12Gi)
+out=$(run create demo --on cluster --cpu 4 --memory 12Gi)
 assert_eq "--cpu and --memory set what the session is guaranteed; the limits stay the configured ones" \
     '{"requests":{"cpu":"4","memory":"12Gi"},"limits":{"cpu":"16","memory":"64Gi"}}' "$(res)"
 assert_has "create says the size" "size: 4 CPU / 12Gi guaranteed, up to 16 / 64Gi" "$out"
-run create demo --backend kubernetes --cpu=500m --memory=512Mi --cpu-limit=2 --memory-limit=1Gi >/dev/null
+run create demo --on cluster --cpu=500m --memory=512Mi --cpu-limit=2 --memory-limit=1Gi >/dev/null
 assert_eq "every flag, in its --flag=value form too" \
     '{"requests":{"cpu":"500m","memory":"512Mi"},"limits":{"cpu":"2","memory":"1Gi"}}' "$(res)"
-out=$(run create demo --backend kubernetes --cpu 24)
+out=$(run create demo --on cluster --cpu 24)
 assert_eq "a request above the configured limit raises the limit to it" \
     '{"requests":{"cpu":"24","memory":"8Gi"},"limits":{"cpu":"24","memory":"64Gi"}}' "$(res)"
 assert_has "and says so" "--cpu 24 is above the configured limit 16: the limit is 24 too" "$out"
-out=$(run create demo --backend kubernetes --memory 2Gi --memory-limit 1Gi)
+out=$(run create demo --on cluster --memory 2Gi --memory-limit 1Gi)
 assert_has "a request above a limit given with it is refused" "the memory request (2Gi) is above its limit (1Gi)" "$out"
 assert_eq "and nothing is applied" "" "$(cat "$K_APPLIED")"
 for bad in "--cpu two" "--cpu 0" "--memory 8gb" "--memory -1" "--cpu-limit 1.23456" "--memory"; do
     # shellcheck disable=SC2086  # the flag and its value, split on purpose
-    out=$(run create demo --backend kubernetes $bad)
+    out=$(run create demo --on cluster $bad)
     assert_has "'$bad' is refused before anything is made" "exit=1" "$out"
     assert_eq "  (nothing applied for '$bad')" "" "$(cat "$K_APPLIED")"
 done
@@ -484,20 +484,20 @@ assert_eq "512K is refused (the API server would refuse it partway through a cre
 assert_eq "binary and decimal suffixes up to E and Ei" "1073741824 8000000000 1125899906842624 1000000000000000000" \
     "$(mem 1Gi) $(mem 8G) $(mem 1Pi) $(mem 1E)"
 assert_eq "the milli suffix is refused for memory (512m is half a byte, a typo for 512Mi)" refused "$(mem 512m)"
-out=$(run create demo --backend kubernetes --memory 512K)
+out=$(run create demo --on cluster --memory 512K)
 assert_has "--memory 512K is refused before anything is made" "exit=1" "$out"
 assert_eq "  (nothing applied)" "" "$(cat "$K_APPLIED")"
-out=$(run create demo --backend kubernetes --cpu 2.5)
+out=$(run create demo --on cluster --cpu 2.5)
 assert_eq "a fractional CPU count is taken as Kubernetes writes it" '"2.5"' "$(dev '.spec.template.spec.containers[] | select(.name == "dev") | .resources.requests.cpu')"
 printf '  cpu: lots\n' >> "$HOME/.config/aidc/config.yaml"
-out=$(run create demo --backend kubernetes)
+out=$(run create demo --on cluster)
 assert_has "a bad size in the config is refused by name too" "cpu request lots is not a quantity" "$out"
 sed -i '/^  cpu: lots$/d' "$HOME/.config/aidc/config.yaml"
 out=$(K_EXISTS=1 K_SIZED=1 run status demo)
 assert_has "status shows the session's size" "size:     4 CPU / 12Gi guaranteed, up to 16 / 32Gi" "$out"
 
 printf 'claude_mode: safe\ntaint_response: notify\n' >> "$HOME/.config/aidc/config.yaml"
-run create demo --backend kubernetes >/dev/null
+run create demo --on cluster >/dev/null
 assert_has "the user's config reaches the session (claude_mode)" '{"name":"AIDC_CLAUDE_MODE","value":"safe"}' \
     "$(dev '.spec.template.spec.containers[0].env')"
 assert_has "and the policy sidecar (taint_response)" '{"name":"AIDC_TAINT_RESPONSE","value":"notify"}' \
@@ -513,14 +513,14 @@ STUB
 chmod +x "$SCRATCH/bin/curl"
 cp "$HOME/.config/aidc/config.yaml" "$SCRATCH/config.plain"
 printf '  ingress: {domain: pages.example.org, class: web}\n' >> "$HOME/.config/aidc/config.yaml"
-out=$(K_CURL=401 run create demo --backend kubernetes --expose 8080 --login)
+out=$(K_CURL=401 run create demo --on cluster --expose 8080 --login)
 assert_has "a page that answers 401 without the login is kept, and its login printed" "login for these pages (shown once" "$out"
 assert_has "  (the controller read from IngressClass web: Traefik's Middleware)" "kind: Middleware" "$(cat "$K_APPLIED")"
 assert_has "  the login is made with create, before the pages are applied" "create -f -|apply -f -" \
     "$(grep -oE '(create|apply) -f -' "$K_LOG" | tail -2 | paste -sd'|' -)"
 assert_not_has "  nothing removed" "delete ingress" "$(cat "$K_LOG")"
 assert_has "  create succeeds" "exit=0" "$out"
-out=$(K_CURL=200 AIDC_K8S_LOGIN_PROBE_WAIT=1 run create demo --backend kubernetes --expose 8080 --login)
+out=$(K_CURL=200 AIDC_K8S_LOGIN_PROBE_WAIT=1 run create demo --on cluster --expose 8080 --login)
 assert_has "a page that answers 200 without the login is said, by name and status" \
     "https://demo-alice.pages.example.org/ answered 200 without the login, not 401" "$out"
 assert_has "  removed again" "delete ingress -l aidc/session=demo,app=expose" "$(cat "$K_LOG")"
@@ -533,7 +533,7 @@ assert_has "  though the session itself runs" "session demo runs, but WITHOUT it
 cp "$SCRATCH/config.plain" "$HOME/.config/aidc/config.yaml"
 
 echo "=== the taint webhook (W-M4): the policy sidecar may poke the user's MCP server ==="
-out=$(run create demo --backend kubernetes)
+out=$(run create demo --on cluster)
 pp() { q 'select(.kind == "NetworkPolicy" and .metadata.name == "demo-proxy-public-only") | .spec.egress' | tail -1; }
 assert_eq "the proxy pod may reach the MCP server's taint port, by its pods or its Service address, and no other port of it" \
     '{"to":[{"podSelector":{"matchLabels":{"app":"aidc-mcp"}}},{"ipBlock":{"cidr":"10.43.7.7/32"}}],"ports":[{"protocol":"TCP","port":7879}]}' \
@@ -544,18 +544,18 @@ assert_eq "the policy sidecar is told the webhook, by address (the proxy pod has
     "$(q 'select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.name == "policy") | .env[] | select(.name == "AIDC_TAINT_WEBHOOK") | .value' | tail -1)"
 assert_eq "no other container of the proxy pod is" "" \
     "$(q 'select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.name != "policy") | .env[]? | select(.name == "AIDC_TAINT_WEBHOOK") | .name')"
-out=$(K_NO_MCP_SVC=1 run create demo --backend kubernetes)
+out=$(K_NO_MCP_SVC=1 run create demo --on cluster)
 assert_has "exit 0" "exit=0" "$out"
 assert_eq "with no MCP server yet, its Service is made first, so the address is stable from now on" \
     '{"name":"aidc-mcp","ports":[7878,7879]}' \
     "$(q 'select(.kind == "Service" and .metadata.name == "aidc-mcp") | {"name": .metadata.name, "ports": [.spec.ports[].port]}' | head -1)"
-out=$(K_MCP_SVC_FAIL=1 run create demo --backend kubernetes)
+out=$(K_MCP_SVC_FAIL=1 run create demo --on cluster)
 assert_has "a cluster that does not say where the server is stops create" "cannot read your MCP server's Service" "$out"
 assert_eq "...before anything of the session is made" "" \
     "$(q 'select((.kind == "StatefulSet" or .kind == "Deployment") and .metadata.labels.app != "image-check") | .metadata.name')"
 
 echo "=== the transcript mirror claim, made by the first create that needs it ==="
-out=$(K_NO_TRANSCRIPTS=1 run create demo --backend kubernetes)
+out=$(K_NO_TRANSCRIPTS=1 run create demo --on cluster)
 assert_has "exit 0" "exit=0" "$out"
 assert_eq "the user's mirror claim is made, on the session class" '"scratch"' "$(pvc transcripts)"
 assert_eq "it is the user's, not the session's: aidc kill, which deletes by the session label, keeps it" \
@@ -563,26 +563,26 @@ assert_eq "it is the user's, not the session's: aidc kill, which deletes by the 
     "$(q 'select(.kind == "PersistentVolumeClaim" and .metadata.name == "transcripts") | .metadata.labels')"
 assert_eq "it is made before the session's pods that mount it" "transcripts" \
     "$(q 'select((.kind == "PersistentVolumeClaim" or .kind == "StatefulSet" or .kind == "Deployment") and .metadata.labels.app != "image-check") | .metadata.name' | head -1 | tr -d '"')"
-out=$(K_NO_TRANSCRIPTS=1 K_TRANSCRIPTS_READ_FAIL=1 run create demo --backend kubernetes)
+out=$(K_NO_TRANSCRIPTS=1 K_TRANSCRIPTS_READ_FAIL=1 run create demo --on cluster)
 assert_has "a cluster that does not say whether the claim is there stops create" \
     "cannot read the transcript mirror claim in aidc-u-alice: the cluster did not answer" "$out"
 assert_eq "and nothing of the session is made" "" \
     "$(q 'select((.kind == "StatefulSet" or .kind == "Deployment") and .metadata.labels.app != "image-check") | .metadata.name')"
 
-out=$(K_NO_TRANSCRIPTS=1 K_TRANSCRIPTS_APPLY_FAIL=1 run create demo --backend kubernetes)
+out=$(K_NO_TRANSCRIPTS=1 K_TRANSCRIPTS_APPLY_FAIL=1 run create demo --on cluster)
 assert_has "a mirror claim the cluster does not take stops create" \
     "could not make the transcript mirror claim in aidc-u-alice" "$out"
 assert_eq "...before anything of the session is made" "" \
     "$(q 'select((.kind == "StatefulSet" or .kind == "Deployment") and .metadata.labels.app != "image-check") | .metadata.name')"
 
 echo "=== Claude: the user's claude-config claim, and the account broker at create ==="
-out=$(K_NO_CLAUDE_CONFIG=1 run create demo --backend kubernetes)
+out=$(K_NO_CLAUDE_CONFIG=1 run create demo --on cluster)
 assert_has "exit 0" "exit=0" "$out"
 assert_eq "the user's claude-config claim is made when missing, on the session class" '"scratch"' "$(pvc claude-config)"
 assert_eq "it is the user's, not the session's (kill's label delete keeps it)" \
     '{"app.kubernetes.io/managed-by":"aidc","aidc/user":"alice"}' \
     "$(q 'select(.kind == "PersistentVolumeClaim" and .metadata.name == "claude-config") | .metadata.labels' | head -1)"
-out=$(K_BROKER=1 run create demo --backend kubernetes)
+out=$(K_BROKER=1 run create demo --on cluster)
 log=$(cat "$K_LOG")
 assert_has "with a broker running, create has it write the session's credentials" \
     "exec deployment/claude-broker -c broker -- claude-broker session demo" "$log"
@@ -590,13 +590,13 @@ ready_line=$(grep -n 'claude-broker session demo' "$K_LOG" | head -n1 | cut -d: 
 sts_line=$(grep -n 'apply -f -' "$K_LOG" | tail -n1 | cut -d: -f1)
 assert_eq "...before the dev pod (its Claude starts logged in)" "yes" "$([ "${ready_line:-99}" -lt "${sts_line:-0}" ] && echo yes)"
 assert_has "...and says so" "demo uses your account broker's active account" "$out"
-out=$(K_BROKER=1 K_BROKER_EXEC_FAIL=1 run create demo --backend kubernetes)
+out=$(K_BROKER=1 K_BROKER_EXEC_FAIL=1 run create demo --on cluster)
 assert_has "a broker that does not answer does not stop create" "session demo is ready" "$out"
 assert_has "...it is said" "did not answer for demo" "$out"
 
 echo "=== the long-lived token, the stopgap with no broker (aidc claude-token) ==="
 printf 'sk-ant-oat01-testtoken\n' > "$HOME/.config/aidc/claude-oauth-token"
-out=$(run create demo --backend kubernetes)
+out=$(run create demo --on cluster)
 assert_has "with no broker, the token this machine holds is the session's" "demo uses your long-lived token" "$out"
 assert_eq "it is the session's own Secret, made from stdin (never on a command line)" \
     '["demo-claude-token","demo","sk-ant-oat01-testtoken"]' \
@@ -605,15 +605,15 @@ assert_not_has "...the token is on no command line" "sk-ant-oat01" "$(cat "$K_LO
 assert_has "the dev container takes it as CLAUDE_CODE_OAUTH_TOKEN from that Secret" \
     '{"name":"CLAUDE_CODE_OAUTH_TOKEN","valueFrom":{"secretKeyRef":{"name":"demo-claude-token","key":"token"}}}' \
     "$(dev '.spec.template.spec.containers[0].env')"
-out=$(K_BROKER=1 run create demo --backend kubernetes)
+out=$(K_BROKER=1 run create demo --on cluster)
 assert_eq "with a broker running, no token is handed on (it would override the broker's credentials)" "" \
     "$(q 'select(.kind == "Secret") | .metadata.name')"
 assert_not_has "...nor in the dev pod" "CLAUDE_CODE_OAUTH_TOKEN" "$(dev '.spec.template.spec.containers[0].env')"
-out=$(AIDC_MCP_BACKEND=kubernetes run create demo --backend kubernetes)
+out=$(AIDC_MCP_BACKEND=kubernetes run create demo --on cluster)
 assert_eq "the user's MCP server's create never hands one on" "" "$(q 'select(.kind == "Secret") | .metadata.name')"
 # Another aidc user's session (CLI-32) is worked in by others: nothing of this person's own Claude.
 printf '{"oauthAccount":{"emailAddress":"me"},"theme":"mine-only","projects":{}}\n' > "$HOME/.claude.json"
-out=$(run create demo --backend kubernetes)
+out=$(run create demo --on cluster)
 assert_has "this machine's Claude state reaches this user's own session" "mine-only" "$(cat "$K_STATE_SEED")"
 rm -f "$K_STATE_SEED"
 out=$(K_SETTINGS='claude_mode: plan' run create demo --user team)
@@ -628,25 +628,25 @@ assert_has "...and it takes up no conversation of this person's" "one of your ow
 assert_eq "...nothing is made" "" "$(cat "$K_APPLIED")"
 rm -f "$HOME/.claude.json"
 printf 'not-a-token\n' > "$HOME/.config/aidc/claude-oauth-token"
-out=$(run create demo --backend kubernetes)
+out=$(run create demo --on cluster)
 assert_has "a file that holds no token is said, and the session logs in itself" "does not hold a token" "$out"
 rm -f "$HOME/.config/aidc/claude-oauth-token"
-out=$(run create demo --backend kubernetes)
+out=$(run create demo --on cluster)
 assert_not_has "with no token, no Secret" "Secret" "$(cat "$K_APPLIED")"
-out=$(K_EXISTS=1 run kill demo --backend kubernetes)
+out=$(K_EXISTS=1 run kill demo --on cluster)
 assert_has "kill removes the session's token Secret by name" "delete secret demo-claude-token --ignore-not-found" "$(cat "$K_LOG")"
 
 echo "=== create refusals ==="
-out=$(K_NO_DENY=1 run create demo --backend kubernetes)
+out=$(K_NO_DENY=1 run create demo --on cluster)
 assert_has "a namespace without its default-deny is refused, with the fix" "run \`aidc user add alice\` again" "$out"
-out=$(run create 9lives --backend kubernetes)
+out=$(run create 9lives --on cluster)
 assert_has "a name a Kubernetes Service cannot take is refused" "starts with a letter" "$out"
 assert_eq "and nothing was applied for it" "" "$(cat "$K_APPLIED")"
-out=$(K_NO_DISK=1 run create demo --backend kubernetes)
+out=$(K_NO_DISK=1 run create demo --on cluster)
 assert_has "no user disk: says to run aidc user add" "run \`aidc user add alice\` first" "$out"
-out=$(K_DISK_PHASE=Pending run create demo --backend kubernetes)
+out=$(K_DISK_PHASE=Pending run create demo --on cluster)
 assert_has "a disk that is not bound yet is said as such, not as missing" "your disk in aidc-u-alice is Pending" "$out"
-out=$(K_READ_FAIL=1 run create demo --backend kubernetes)
+out=$(K_READ_FAIL=1 run create demo --on cluster)
 assert_has "a cluster that does not answer the disk read is said so, never 'no disk'" "cannot read your disk in aidc-u-alice: the cluster did not answer" "$out"
 assert_not_has "and not taken for a missing disk" "aidc user add" "$out"
 assert_has "and create stops" "exit=1" "$out"
@@ -659,56 +659,56 @@ case "$*" in *"get ${K_FAIL_WHAT:-none} "*) echo 'Unable to connect to the serve
 exec "$(dirname "$0")/kubectl.real" "$@"
 WRAP
 mv "$SCRATCH/bin/kubectl" "$SCRATCH/bin/kubectl.real"; mv "$SCRATCH/bin/kubectl-wrap" "$SCRATCH/bin/kubectl"; chmod +x "$SCRATCH/bin/kubectl"
-out=$(K_FAIL_WHAT="networkpolicy default-deny" run create demo --backend kubernetes)
+out=$(K_FAIL_WHAT="networkpolicy default-deny" run create demo --on cluster)
 assert_has "a failed default-deny read is 'did not answer', never 'has no default-deny'" "cannot read the default-deny NetworkPolicy in aidc-u-alice: the cluster did not answer" "$out"
 assert_not_has "(not the missing-policy advice)" "has no default-deny" "$out"
-out=$(K_FAIL_WHAT="service demo-proxy" run create demo --backend kubernetes)
+out=$(K_FAIL_WHAT="service demo-proxy" run create demo --on cluster)
 assert_has "a failed read of the proxy's address is 'did not answer', never 'has no address'" \
     "cannot read the proxy Service's address in aidc-u-alice: the cluster did not answer (Unable to connect to the server)" "$out"
 assert_not_has "(not the no-address message)" "has no address" "$out"
-out=$(K_FAIL_WHAT="deployment demo-proxy" run create demo --backend kubernetes)
+out=$(K_FAIL_WHAT="deployment demo-proxy" run create demo --on cluster)
 assert_has "a failed read of the session is 'did not answer', and creates nothing" "cannot read session 'demo' in aidc-u-alice: the cluster did not answer" "$out"
 assert_eq "nothing applied" "" "$(cat "$K_APPLIED")"
 mv "$SCRATCH/bin/kubectl.real" "$SCRATCH/bin/kubectl"
-out=$(K_EXISTS=1 run create demo --backend kubernetes)
+out=$(K_EXISTS=1 run create demo --on cluster)
 assert_has "an existing session is refused" "session 'demo' already exists" "$out"
 # Claims of a session of the same name, still being deleted after a kill: the new session's
 # claims would bind to nothing new and its pods would wait for claims that go away (seen live).
-out=$(K_LEFTOVER=1 run create demo --backend kubernetes)
+out=$(K_LEFTOVER=1 run create demo --on cluster)
 assert_has "a create while an earlier session's claims are still there is refused, saying why" \
     "the claims of an earlier session 'demo' are still there" "$out"
 assert_eq "  and applies nothing" "" "$(cat "$K_APPLIED")"
 assert_not_has "  without waiting for claims nobody is deleting" "waiting for the storage" "$out"
-out=$(K_LEFTOVER=going AIDC_K8S_CLAIMS_WAIT=2 run create demo --backend kubernetes)
+out=$(K_LEFTOVER=going AIDC_K8S_CLAIMS_WAIT=2 run create demo --on cluster)
 assert_has "claims being deleted are waited for, and refused when they stay" "the claims of an earlier session 'demo' are still there" "$out"
 assert_has "  saying it waits" "waiting for the storage of the earlier session 'demo' to be deleted" "$out"
 assert_eq "  and nothing is applied" "" "$(cat "$K_APPLIED")"
 printf '1\n1\n' > "$SCRATCH/leftover-reads"
-out=$(K_LEFTOVER=file K_LEFTOVER_READS="$SCRATCH/leftover-reads" run create demo --backend kubernetes)
+out=$(K_LEFTOVER=file K_LEFTOVER_READS="$SCRATCH/leftover-reads" run create demo --on cluster)
 assert_has "...and once they are gone the session is made" "session demo is ready" "$out"
-out=$(: > "$K_APPLIED"; cd / && "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
+out=$(: > "$K_APPLIED"; cd / && "$AIDC_ROOT/scripts/aidc" create demo --on cluster 2>&1 </dev/null; echo "exit=$?")
 assert_has "a create run outside the home directory is refused (the session starts at the same place on the disk)" \
     "run aidc create from under your home directory" "$out"
 assert_eq "and applies nothing" "" "$(cat "$K_APPLIED")"
-out=$(run create demo --backend kubernetes --workspace /tmp)
+out=$(run create demo --on cluster --workspace /tmp)
 assert_has "--workspace is refused with the reason (the session sees the whole disk)" \
-    "--workspace is not used on the kubernetes backend: the session sees your whole disk" "$out"
+    "--workspace is not used on a cluster: the session sees your whole disk" "$out"
 assert_has "...pointing at --repo, the way to name the repo to work in" "with --repo <owner/name or your local copy>" "$out"
 assert_has "...and create stops" "exit=1" "$out"
 assert_eq "...applying nothing" "" "$(cat "$K_APPLIED")"
 for args in "--egress direct" "--egress=proxied"; do
     # shellcheck disable=SC2086  # the flag and its value
-    out=$(run create demo --backend kubernetes $args)
+    out=$(run create demo --on cluster $args)
     assert_has "${args} is refused with the reason (the NetworkPolicy lockdown is always on)" \
         "--egress is Docker's: a cluster session's NetworkPolicy lockdown is always on" "$out"
     assert_has "...and create stops" "exit=1" "$out"
     assert_eq "...applying nothing" "" "$(cat "$K_APPLIED")"
 done
-out=$(run create demo --backend kubernetes --no-such-flag)
+out=$(run create demo --on cluster --no-such-flag)
 assert_has "a genuinely unknown flag is refused as unknown, by name" "unknown flag: --no-such-flag" "$out"
 assert_not_has "...not as something to come" "yet" "$out"
 assert_eq "...applying nothing" "" "$(cat "$K_APPLIED")"
-out=$(run create demo --backend kubernetes --egress-tcp db.example:5432)
+out=$(run create demo --on cluster --egress-tcp db.example:5432)
 assert_not_has "--egress-tcp is not taken for --egress" "--egress is Docker's" "$out"
 # For one create: self.example.org is this machine (127.0.1.1 in /etc/hosts), and this machine
 # sends from 10.0.23.7 (getent and ip stubs, ahead of the rest of PATH for that run only).
@@ -717,7 +717,7 @@ printf '#!/bin/sh\n[ "$2" = self.example.org ] && { echo "127.0.1.1 STREAM self.
 printf '#!/bin/sh\ncase "$*" in "-4 route get "*) echo "$4 via 10.0.23.1 dev eth0 src 10.0.23.7 uid 1000" ;; "-4 -o addr show") echo "2: eth0    inet 10.0.23.7/24 brd 10.0.23.255 scope global eth0" ;; esac\n' > "$SCRATCH/lo-bin/ip"
 chmod +x "$SCRATCH/lo-bin/getent" "$SCRATCH/lo-bin/ip"
 stub_uname_linux "$SCRATCH/lo-bin"
-out=$(PATH="$SCRATCH/lo-bin:$PATH" K_API_SERVER=https://192.0.2.20:6443 run create demo --backend kubernetes --egress-tcp self.example.org:443)
+out=$(PATH="$SCRATCH/lo-bin:$PATH" K_API_SERVER=https://192.0.2.20:6443 run create demo --on cluster --egress-tcp self.example.org:443)
 assert_has "a declared relay to a name for this machine (loopback in /etc/hosts): made, not refused" "session demo is ready" "$out"
 assert_has "...to the address the cluster reaches this machine at" "TCP:10.0.23.7:443" "$(cat "$K_APPLIED")"
 assert_not_has "...never loopback" "TCP:127.0.1.1" "$(cat "$K_APPLIED")"
@@ -727,48 +727,48 @@ REPO_CFG="$HOME/code/proj/.aidc/config.yaml"
 mkdir -p "$HOME/code/proj/.aidc"
 printf 'dns_servers:\n  - 10.0.0.53\nclaude_resume: false\n' > "$REPO_CFG"
 resume_env() { q 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "dev") | .env[] | select(.name == "AIDC_CLAUDE_RESUME") | .value' | tail -1 | tr -d '"'; }
-out=$(run create demo --backend kubernetes)
+out=$(run create demo --on cluster)
 assert_has "a repo config's widening setting is listed and not applied without --trust-repo-config" \
     "dns_servers: 10.0.0.53" "$out"
 assert_eq "...so squid keeps Quad9" "0" "$(grep -c '10.0.0.53' "$K_APPLIED")"
 assert_eq "a repo's claude_resume: (a safe key) applies, as on Docker" "false" "$(resume_env)"
-out=$(run create demo --backend kubernetes --trust-repo-config)
-assert_not_has "--trust-repo-config is taken on the cluster" "not supported on the kubernetes backend" "$out"
+out=$(run create demo --on cluster --trust-repo-config)
+assert_not_has "--trust-repo-config is taken on the cluster" "not supported on a cluster" "$out"
 assert_has "...and the create completes" "session demo is ready" "$out"
 assert_not_has "...with nothing set aside" "NOT applied" "$out"
 assert_eq "...and the repo's dns_servers: applied (squid resolves through it)" '["10.0.0.53"]' \
     "$(q 'select(.kind == "Deployment" and .metadata.labels.app == "proxy") | .spec.template.spec.dnsConfig.nameservers' | tail -1)"
-out=$(run create demo --backend kubernetes --resume)
+out=$(run create demo --on cluster --resume)
 assert_has "--resume is taken and said" "claude resume: true (from the command line)" "$out"
 assert_eq "...and overrides claude_resume: false" "true" "$(resume_env)"
 rm -f "$REPO_CFG"
-out=$(run create demo --backend kubernetes --no-resume)
+out=$(run create demo --on cluster --no-resume)
 assert_eq "--no-resume overrides the default (true)" "false" "$(resume_env)"
-out=$(run create demo --backend kubernetes)
+out=$(run create demo --on cluster)
 assert_eq "with neither, the default stays: resume" "true" "$(resume_env)"
 conv_env() { q 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "dev") | .env[] | select(.name == "AIDC_CLAUDE_CONVERSATION") | .value' | tail -1 | tr -d '"'; }
 assert_eq "...and no conversation is named" "" "$(conv_env)"
 : > "$K_APPLIED"
-out=$(run create demo --backend kubernetes --conversation latest)
+out=$(run create demo --on cluster --conversation latest)
 assert_has "--conversation latest with none on this machine: refused" "no conversation of this repo" "$out"
 assert_eq "...before anything is made" "" "$(cat "$K_APPLIED")"
-start_path=$(run create demo --backend kubernetes >/dev/null; q 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "dev") | .env[] | select(.name == "AIDC_REPO_PATH") | .value' | tail -1 | tr -d '"')
+start_path=$(run create demo --on cluster >/dev/null; q 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "dev") | .env[] | select(.name == "AIDC_REPO_PATH") | .value' | tail -1 | tr -d '"')
 CONV_DIR="$HOME/.claude/projects/$(printf '%s' "$start_path" | LC_ALL=C sed 's/[^a-zA-Z0-9]/-/g')"
 mkdir -p "$CONV_DIR"; printf '{"type":"user"}\n' > "$CONV_DIR/c-1.jsonl"
-out=$(run create demo --backend kubernetes --conversation latest)
+out=$(run create demo --on cluster --conversation latest)
 assert_eq "--conversation latest: this machine's newest of the repo, with its size" "c-1:16" "$(conv_env)"
-out=$(run create demo --backend kubernetes --conversation latest --no-resume)
+out=$(run create demo --on cluster --conversation latest --no-resume)
 assert_has "--conversation with --no-resume: refused" "say opposite things" "$out"
 rm -rf "$CONV_DIR"
 
 echo "=== create at parity: --repo, or the working copy it is run in, as on Docker ==="
 started_in() { q 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "dev") | .env[] | select(.name == "AIDC_REPO_PATH") | .value' | tr -d '"'; }
 : > "$REPO_ADD_LOG"
-out=$(run create demo --backend kubernetes)
+out=$(run create demo --on cluster)
 assert_eq "run in a plain folder: no repo is cloned" "" "$(cat "$REPO_ADD_LOG")"
 assert_eq "...and the session starts at that folder's place on the disk, as before" /home/alice/code/proj "$(started_in)"
 : > "$REPO_ADD_LOG"
-out=$(run create demo --backend kubernetes --repo owner/app)
+out=$(run create demo --on cluster --repo owner/app)
 assert_eq "--repo owner/name: the git container clones it to /home/<user>/<name> first" \
     "owner/app --path /home/alice/app" "$(cat "$REPO_ADD_LOG")"
 assert_eq "...and the session starts in it" /home/alice/app "$(started_in)"
@@ -776,84 +776,84 @@ assert_eq "...with no folder made on this machine for it" "" "$(ls -d "$HOME/app
 assert_has "...ending with the one command to get in" "attach: aidc attach demo" "$out"
 assert_has "...saying where" "repo: owner/app at /home/alice/app on your disk" "$out"
 : > "$REPO_ADD_LOG"
-out=$(run create demo --backend kubernetes --repo https://github.com/owner/app.git)
+out=$(run create demo --on cluster --repo https://github.com/owner/app.git)
 assert_eq "--repo as a GitHub URL: the same" "owner/app --path /home/alice/app" "$(cat "$REPO_ADD_LOG")"
 WC="$HOME/src/tool"
 mkdir -p "$WC/sub" && git -C "$WC" init -q && git -C "$WC" remote add origin git@github.com:o/tool.git
 : > "$REPO_ADD_LOG"
-out=$(run create demo --backend kubernetes --repo "$WC")
+out=$(run create demo --on cluster --repo "$WC")
 assert_eq "--repo a local working copy: its GitHub repo, at the same path under home" \
     "o/tool --path /home/alice/src/tool" "$(cat "$REPO_ADD_LOG")"
 assert_eq "...and the session starts there" /home/alice/src/tool "$(started_in)"
 : > "$REPO_ADD_LOG"
-out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
+out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && "$AIDC_ROOT/scripts/aidc" create demo --on cluster 2>&1 </dev/null; echo "exit=$?")
 assert_eq "run inside a local working copy, no --repo: that repo is taken" \
     "o/tool --path /home/alice/src/tool" "$(cat "$REPO_ADD_LOG")"
 assert_eq "...the session starting in the same folder of the clone" /home/alice/src/tool/sub "$(started_in)"
 assert_eq "...with nothing made on this machine for it" "sub" "$(ls "$WC")"
-out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && K_REPO_ADD_FAIL=1 "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
+out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && K_REPO_ADD_FAIL=1 "$AIDC_ROOT/scripts/aidc" create demo --on cluster 2>&1 </dev/null; echo "exit=$?")
 assert_has "run inside a working copy whose clone cannot be made (no git container, say): the create goes on" "exit=0" "$out"
 assert_has "...warning why, and how to get the repo later" "WARNING: could not put o/tool on your disk (above); the session starts at this folder's place on the disk instead" "$out"
 assert_eq "...the session at that folder's place on the disk, as before --repo existed" /home/alice/src/tool/sub "$(started_in)"
 CONV_DIR="$HOME/.claude/projects/-home-alice-src-tool-sub"
 mkdir -p "$CONV_DIR"; printf '{"type":"user"}\n' > "$CONV_DIR/c-1.jsonl"
-out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && K_REPO_ADD_FAIL=1 "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes --conversation c-1 2>&1 </dev/null; echo "exit=$?")
+out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && K_REPO_ADD_FAIL=1 "$AIDC_ROOT/scripts/aidc" create demo --on cluster --conversation c-1 2>&1 </dev/null; echo "exit=$?")
 assert_has "...but not with --conversation: a conversation about files that are not there is refused" "--conversation is that repo's; nothing of the session was made" "$out"
 assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
 rm -rf "$CONV_DIR"
 mkdir -p "$WC/we\"ird"
-out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/we\"ird" && K_REPO_ADD_FAIL=1 "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
+out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/we\"ird" && K_REPO_ADD_FAIL=1 "$AIDC_ROOT/scripts/aidc" create demo --on cluster 2>&1 </dev/null; echo "exit=$?")
 assert_has "a fallback start folder with a quote in its name is refused like any other" "may not contain quotes, backslashes or newlines" "$out"
 assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
 rmdir "$WC/we\"ird"
 ln -s "$WC/sub" "$HOME/sub-link"
 : > "$REPO_ADD_LOG"
-out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$HOME/sub-link" && "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
+out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$HOME/sub-link" && "$AIDC_ROOT/scripts/aidc" create demo --on cluster 2>&1 </dev/null; echo "exit=$?")
 assert_eq "run from a folder of the working copy reached through a symlink: still that folder of the clone" \
     /home/alice/src/tool/sub "$(started_in)"
 rm -f "$HOME/sub-link"
 git -C "$WC" remote set-url origin https://gitlab.example.com/o/tool.git
 : > "$REPO_ADD_LOG"
-out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
+out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && "$AIDC_ROOT/scripts/aidc" create demo --on cluster 2>&1 </dev/null; echo "exit=$?")
 assert_has "run inside a working copy that is not from GitHub, no --repo: said why its repo is not used" \
     "this folder's repo is not used:" "$out"
 assert_eq "...nothing cloned, the session at the folder's place as before" "|/home/alice/src/tool/sub" "$(cat "$REPO_ADD_LOG")|$(started_in)"
 : > "$REPO_ADD_LOG"
-out=$(run create demo --backend kubernetes --repo "$WC")
+out=$(run create demo --on cluster --repo "$WC")
 assert_has "a working copy from somewhere other than GitHub is refused, saying why" "not GitHub: the cluster gets a repo from GitHub" "$out"
 assert_eq "...nothing cloned" "" "$(cat "$REPO_ADD_LOG")"
 assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
-out=$(run create demo --backend kubernetes --repo not/a/repo/at/all)
+out=$(run create demo --on cluster --repo not/a/repo/at/all)
 assert_has "--repo that is neither a working copy nor a GitHub repo is refused" "neither a local working copy nor a GitHub repo" "$out"
 : > "$REPO_ADD_LOG"
-out=$(K_IMAGES=missing run create demo --backend kubernetes --repo owner/app)
+out=$(K_IMAGES=missing run create demo --on cluster --repo owner/app)
 assert_has "a --repo create that is refused for its images..." "images are not in the cluster's registry" "$out"
 assert_eq "...never clones first" "" "$(cat "$REPO_ADD_LOG")"
 : > "$REPO_ADD_LOG"
-out=$(AIDC_MCP_BACKEND=kubernetes K_REPOS="owner/app" K_REPO_STATE="repo https://github.com/owner/app" run create demo --backend kubernetes --repo owner/app)
+out=$(AIDC_MCP_BACKEND=kubernetes K_REPOS="owner/app" K_REPO_STATE="repo https://github.com/owner/app" run create demo --on cluster --repo owner/app)
 assert_eq "made by the MCP server (no rights to clone): a repo on the disk is used as it is" "" "$(cat "$REPO_ADD_LOG")"
 assert_eq "...the session starting in it" /home/alice/app "$(started_in)"
-out=$(AIDC_MCP_BACKEND=kubernetes K_ENC=yes K_REPOS="owner/app" K_REPO_STATE="repo https://github.com/owner/app" run create demo --backend kubernetes --repo owner/app)
+out=$(AIDC_MCP_BACKEND=kubernetes K_ENC=yes K_REPOS="owner/app" K_REPO_STATE="repo https://github.com/owner/app" run create demo --on cluster --repo owner/app)
 assert_has "...one that requires encryption is refused where the cluster does not show it" "owner/app requires encrypted storage" "$out"
 assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
-out=$(AIDC_MCP_BACKEND=kubernetes K_ENC=yes K_DECLARED=1 K_REPOS="owner/app" K_REPO_STATE="repo https://github.com/owner/app" run create demo --backend kubernetes --repo owner/app)
+out=$(AIDC_MCP_BACKEND=kubernetes K_ENC=yes K_DECLARED=1 K_REPOS="owner/app" K_REPO_STATE="repo https://github.com/owner/app" run create demo --on cluster --repo owner/app)
 assert_eq "...and made where an admin declared the storage encrypted" /home/alice/app "$(started_in)"
 git -C "$WC" remote set-url origin https://github.com/o/tool.git
-out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && K_REPO_ADD_FAIL=3 "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
+out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$WC/sub" && K_REPO_ADD_FAIL=3 "$AIDC_ROOT/scripts/aidc" create demo --on cluster 2>&1 </dev/null; echo "exit=$?")
 assert_has "a folder's own repo refused for its encryption: no session at the folder's place instead" "nothing of the session was made" "$out"
 assert_eq "...none made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
 cp "$HOME/.config/aidc/config.yaml" "$SCRATCH/cfg.enc"; echo 'require_encryption: true' >> "$HOME/.config/aidc/config.yaml"
-out=$(run create demo --backend kubernetes)
+out=$(run create demo --on cluster)
 assert_has "the user's config asks for every session" "requires encrypted storage" "$out"
 assert_eq "...none made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
 mv "$SCRATCH/cfg.enc" "$HOME/.config/aidc/config.yaml"
-out=$(AIDC_MCP_BACKEND=kubernetes K_REPOS="other/repo" run create demo --backend kubernetes --repo owner/app)
+out=$(AIDC_MCP_BACKEND=kubernetes K_REPOS="other/repo" run create demo --on cluster --repo owner/app)
 assert_has "...one not on the disk is refused, saying how to add it" "owner/app is not at /home/alice/app on your disk: add it once from your machine" "$out"
-out=$(AIDC_MCP_BACKEND=kubernetes K_REPOS="owner/app" K_REPO_STATE="empty" run create demo --backend kubernetes --repo owner/app)
+out=$(AIDC_MCP_BACKEND=kubernetes K_REPOS="owner/app" K_REPO_STATE="empty" run create demo --on cluster --repo owner/app)
 assert_has "...one on the list but cloned somewhere else (repo add --path) is refused, not started in an empty folder" \
     "owner/app is not at /home/alice/app on your disk" "$out"
 assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
-out=$(AIDC_MCP_BACKEND=kubernetes K_REPOS="owner/app" K_REPO_STATE="unknown (the git container did not answer: x)" run create demo --backend kubernetes --repo owner/app)
+out=$(AIDC_MCP_BACKEND=kubernetes K_REPOS="owner/app" K_REPO_STATE="unknown (the git container did not answer: x)" run create demo --on cluster --repo owner/app)
 assert_has "...the git container not answering is said as that" "could not ask the git container what is at /home/alice/app" "$out"
 assert_not_has "...not as a repo to add (it may well be there)" "add it once" "$out"
 assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
@@ -862,15 +862,15 @@ assert_eq "...nothing of the session made" "" "$(q 'select(.kind == "StatefulSet
 # runs, from that copy (issue 136: create died on a file the image did not have).
 staged=$(bash -c '. "$1/scripts/lib/common.sh" && aidc_build_context aidc/mcp:t "$1/mcp" && printf "%s|%s" "$AIDC_BUILD_CONTEXT" "$AIDC_BUILD_STAGE"' _ "$AIDC_ROOT")
 mv "${staged%|*}/aidc" "$SCRATCH/image-aidc"; rm -rf "${staged#*|}"
-out=$(CLI_ROOT="$SCRATCH/image-aidc" AIDC_MCP_BACKEND=kubernetes K_REPOS="owner/app" K_REPO_STATE="repo https://github.com/owner/app" run create demo --profile multi --repo owner/app --backend kubernetes)
+out=$(CLI_ROOT="$SCRATCH/image-aidc" AIDC_MCP_BACKEND=kubernetes K_REPOS="owner/app" K_REPO_STATE="repo https://github.com/owner/app" run create demo --profile multi --repo owner/app --on cluster)
 assert_has "the CLI in the mcp image creates a session" "session demo is ready" "$out"
 assert_eq "...in its repo" /home/alice/app "$(started_in)"
 for v in "status demo" list "kill demo"; do
     # shellcheck disable=SC2086  # a verb and its session
-    out=$(CLI_ROOT="$SCRATCH/image-aidc" AIDC_MCP_BACKEND=kubernetes K_EXISTS=1 run $v --backend kubernetes)
+    out=$(CLI_ROOT="$SCRATCH/image-aidc" AIDC_MCP_BACKEND=kubernetes K_EXISTS=1 run $v --on cluster)
     assert_has "...and runs aidc ${v}" "exit=0" "$out"
 done
-out=$(K_REPO_ADD_FAIL=1 run create demo --backend kubernetes --repo owner/app)
+out=$(K_REPO_ADD_FAIL=1 run create demo --on cluster --repo owner/app)
 assert_has "a clone that fails stops the create" "could not put owner/app on your disk" "$out"
 assert_eq "...before anything of the session is made" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
 rm -rf "$HOME/src"
@@ -879,7 +879,7 @@ echo "=== create at parity: this version's images, checked before anything is ap
 # Stopped while the check waits, its Deployment goes with it (lib.sh, k8s_images_check's own trap).
 : > "$K_APPLIED"; : > "$K_LOG"
 # In its own process group, signalled as a whole, as a terminal's Ctrl-C or hang-up does.
-(cd "$HOME/code/proj" && K_IMAGES=pending AIDC_K8S_IMAGE_CHECK_WAIT=300 exec setsid "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes > "$SCRATCH/stop.out" 2>&1 </dev/null) &
+(cd "$HOME/code/proj" && K_IMAGES=pending AIDC_K8S_IMAGE_CHECK_WAIT=300 exec setsid "$AIDC_ROOT/scripts/aidc" create demo --on cluster > "$SCRATCH/stop.out" 2>&1 </dev/null) &
 stop_pid=$!
 for _ in $(seq 1 100); do grep -q 'name: demo-image-check' "$K_APPLIED" 2>/dev/null && break; sleep 0.2; done
 sleep 0.5
@@ -892,7 +892,7 @@ assert_has "a create stopped while the image check waits removes the check" \
     "delete deployment demo-image-check --ignore-not-found --wait=false" "$(cat "$K_LOG")"
 assert_eq "...and makes nothing of the session" "" "$(q 'select(.kind == "StatefulSet") | .metadata.name')"
 VER=$(head -n1 "$AIDC_ROOT/VERSION")
-out=$(run create demo --backend kubernetes)
+out=$(run create demo --on cluster)
 assert_eq "the first thing applied is the image check" "demo-image-check" \
     "$(q '.metadata.name' | head -1 | tr -d '"')"
 assert_eq "...one container per image a session runs, each at this version, pulled as the session's are" \
@@ -907,79 +907,79 @@ assert_eq "...a check an interrupted create left goes first, so it cannot answer
     "delete deployment demo-image-check --ignore-not-found" \
     "$(grep -m1 -oE 'delete deployment demo-image-check --ignore-not-found|apply -f -' "$K_LOG")"
 assert_has "...saying the images are there" "images: aidc ${VER}'s are in the cluster's registry" "$out"
-out=$(K_IMAGES=missing run create demo --backend kubernetes)
+out=$(K_IMAGES=missing run create demo --on cluster)
 assert_has "an image the cluster cannot pull stops create" "exit=1" "$out"
 assert_has "...naming it and why" "cannot pull localhost:5000/aidc/squid:${VER}: rpc error" "$out"
 assert_has "...and the fix" "run aidc k8s build" "$out"
 assert_eq "...having applied nothing but the check" "demo-image-check" "$(q '.metadata.name' | tr -d '"' | paste -sd, -)"
 assert_has "...which is removed" "delete deployment demo-image-check" "$(cat "$K_LOG")"
-out=$(K_IMAGES=pending AIDC_K8S_IMAGE_CHECK_WAIT=2 run create demo --backend kubernetes)
+out=$(K_IMAGES=pending AIDC_K8S_IMAGE_CHECK_WAIT=2 run create demo --on cluster)
 assert_has "no answer in time is said, not taken for missing" "images: no answer within 2s for forwarder squid refresher policy audit dev-base" "$out"
 assert_has "...and the create goes on" "session demo is ready" "$out"
 
 echo "=== create at parity: freeze needs the user's MCP server; Docker-only settings ==="
-out=$(run create demo --backend kubernetes)
+out=$(run create demo --on cluster)
 assert_has "freeze (the default) with no MCP server running: one warning, naming the start" \
-    "WARNING: taint_response is freeze, but your MCP server is not running: a tainted session is not frozen until it is (aidc mcp start --backend kubernetes)" "$out"
+    "WARNING: taint_response is freeze, but your MCP server is not running: a tainted session is not frozen until it is (aidc mcp start --on cluster)" "$out"
 assert_has "...and the create goes on" "session demo is ready" "$out"
-out=$(K_MCP_RUNNING=1 run create demo --backend kubernetes)
+out=$(K_MCP_RUNNING=1 run create demo --on cluster)
 assert_not_has "a running MCP server: no warning" "WARNING: taint_response is freeze" "$out"
-out=$(K_MCP_READ_FAIL=1 run create demo --backend kubernetes)
+out=$(K_MCP_READ_FAIL=1 run create demo --on cluster)
 assert_has "a cluster that does not say: the warning says so, never 'not running'" \
     "whether your MCP server runs is unknown (the cluster did not answer" "$out"
 # SEC-11: a config value cannot add an object to what is applied.
 printf 'claude_mode: "plan\\"}\\n---\\nkind: ClusterRoleBinding\\n#"\n' > "$REPO_CFG"
-: > "$K_APPLIED"; out=$(run create demo --backend kubernetes)
+: > "$K_APPLIED"; out=$(run create demo --on cluster)
 assert_has "a repo's claude_mode with lines of its own: refused" "claude_mode holds a value it cannot have" "$out"
 assert_eq "...and nothing is applied" "" "$(cat "$K_APPLIED")"
 rm -f "$REPO_CFG"
-out=$(run create demo --backend kubernetes --profile $'go"}\n---\nkind: X')
+out=$(run create demo --on cluster --profile $'go"}\n---\nkind: X')
 assert_has "a --profile that is none is refused, as on Docker" "invalid profile" "$out"
 out=$(K_SETTINGS=$'claude_mode: plan\nnotify_webhook: "https://x\\"}\\n---\\nkind: ClusterRoleBinding"\nprofile: "go\\nkind: X"' run create demo --user team)
 assert_has "settings kept on the cluster: the create goes on" "session demo is ready" "$out"
 assert_not_has "...without the object their webhook carries" "ClusterRoleBinding" "$(cat "$K_APPLIED")"
 assert_not_has "...or their profile" "kind: X" "$(cat "$K_APPLIED")"
 printf 'taint_response: freez\n' > "$REPO_CFG"
-: > "$K_APPLIED"; out=$(run create demo --backend kubernetes --trust-repo-config)
+: > "$K_APPLIED"; out=$(run create demo --on cluster --trust-repo-config)
 assert_has "a misspelt taint_response is refused, as on Docker" "invalid taint_response 'freez'" "$out"
 assert_eq "...and nothing is applied" "" "$(cat "$K_APPLIED")"
 printf 'taint_response: log\n' > "$REPO_CFG"
-out=$(run create demo --backend kubernetes --trust-repo-config)
+out=$(run create demo --on cluster --trust-repo-config)
 assert_not_has "taint_response log: no warning" "WARNING: taint_response" "$out"
 rm -f "$REPO_CFG"
-out=$(AIDC_MCP_BACKEND=kubernetes run create demo --backend kubernetes)
+out=$(AIDC_MCP_BACKEND=kubernetes run create demo --on cluster)
 assert_not_has "the MCP server creating the session is not warned it is not running" "WARNING: taint_response" "$out"
-assert_not_has "no share_* in any config: nothing said of them" "not used on the kubernetes backend" "$out"
+assert_not_has "no share_* in any config: nothing said of them" "not used on a cluster" "$out"
 cp "$HOME/.config/aidc/config.yaml" "$SCRATCH/config.keep"
 printf 'share_plugins: true\n' >> "$HOME/.config/aidc/config.yaml"
 printf 'share_scratchpad: true\n' > "$REPO_CFG"
-out=$(run create demo --backend kubernetes --trust-repo-config)
+out=$(run create demo --on cluster --trust-repo-config)
 assert_has "share_plugins and share_scratchpad turned on in a config: said once, with why" \
-    "share_plugins and share_scratchpad (in your config) not used on the kubernetes backend: they bind folders of this machine into a Docker session, and a cluster session runs on another machine" "$out"
-out=$(run create demo --backend kubernetes)
+    "share_plugins and share_scratchpad (in your config) not used on a cluster: they bind folders of this machine into a Docker session, and a cluster session runs on another machine" "$out"
+out=$(run create demo --on cluster)
 assert_has "a repo's share_scratchpad: true without --trust-repo-config is not named (it is set aside)" \
     "share_plugins (in your config) not used" "$out"
 printf 'share_scratchpad: false\n' > "$REPO_CFG"
-out=$(run create demo --backend kubernetes)
+out=$(run create demo --on cluster)
 assert_has "...one turned off is not named" "share_plugins (in your config) not used" "$out"
 assert_has "...and the create goes on" "session demo is ready" "$out"
 printf 'share_plugins: false\n' > "$REPO_CFG"
-out=$(run create demo --backend kubernetes)
+out=$(run create demo --on cluster)
 assert_not_has "a global true turned off by the project's false: not named (the merged value is off)" \
-    "not used on the kubernetes backend" "$out"
+    "not used on a cluster" "$out"
 cp "$SCRATCH/config.keep" "$HOME/.config/aidc/config.yaml"
 printf 'share_plugins: true\n' > "$REPO_CFG"
-out=$(run create demo --backend kubernetes)
+out=$(run create demo --on cluster)
 assert_not_has "a repo's true without --trust-repo-config: not named (set aside, not on)" \
-    "not used on the kubernetes backend" "$out"
-out=$(run create demo --backend kubernetes --trust-repo-config)
-assert_has "...with --trust-repo-config: named" "share_plugins (in your config) not used on the kubernetes backend" "$out"
+    "not used on a cluster" "$out"
+out=$(run create demo --on cluster --trust-repo-config)
+assert_has "...with --trust-repo-config: named" "share_plugins (in your config) not used on a cluster" "$out"
 rm -f "$REPO_CFG"
-out=$(run create demo --backend kubernetes)
-assert_not_has "set in no config (the defaults are true): not named" "not used on the kubernetes backend" "$out"
+out=$(run create demo --on cluster)
+assert_not_has "set in no config (the defaults are true): not named" "not used on a cluster" "$out"
 
-echo "=== aidc kill --backend kubernetes ==="
-out=$(K_EXISTS=1 run kill demo --backend kubernetes)
+echo "=== aidc kill --on cluster ==="
+out=$(K_EXISTS=1 run kill demo --on cluster)
 log=$(cat "$K_LOG")
 assert_has "kill finalizes the audit first (last sweep, killed_at)" "exec pod/demo-proxy-abc -c audit -- /usr/local/bin/finalize.sh" "$log"
 assert_has "kill removes the session's objects by its label" \
@@ -997,32 +997,32 @@ annotate_line=$(grep -n 'annotate persistentvolumeclaim' "$K_LOG" | head -n1 | c
 assert_eq "the size is measured after the final sweep" "yes" "$([ "${finalize_line:-99}" -lt "${annotate_line:-0}" ] && echo yes)"
 # An earlier session of the same name kept its claim too: kill records size and time on this
 # session's own claim (the one its StatefulSet names), never on the older one.
-out=$(K_EXISTS=1 K_TWO_AUDITS=1 K_OWN_AUDIT=demo-audit-20261124050000 run kill demo --backend kubernetes)
+out=$(K_EXISTS=1 K_TWO_AUDITS=1 K_OWN_AUDIT=demo-audit-20261124050000 run kill demo --on cluster)
 assert_has "kill annotates the session's own audit claim when an older one shares its name" \
     "annotate persistentvolumeclaim/demo-audit-20261124050000" "$(cat "$K_LOG")"
 assert_not_has "  and leaves the older claim's record alone" "annotate persistentvolumeclaim/demo-audit-20261123040000" "$(cat "$K_LOG")"
-out=$(K_EXISTS=1 K_TWO_AUDITS=1 run kill demo --backend kubernetes)
+out=$(K_EXISTS=1 K_TWO_AUDITS=1 run kill demo --on cluster)
 assert_has "with no StatefulSet to name it, the newest claim is the session's" \
     "annotate persistentvolumeclaim/demo-audit-20261124050000" "$(cat "$K_LOG")"
-out=$(K_EXISTS=1 run kill demo --backend kubernetes)
+out=$(K_EXISTS=1 run kill demo --on cluster)
 assert_has "with no broker, kill removes the session's Claude config dir with a one-shot pod" \
     'rm -rf -- \"/claude-config/$1\" sh demo' "$(q 'select(.kind == "Pod" and .metadata.name == "demo-claude-forget") | .spec.containers[0].command | join(" ")')"
 assert_eq "...which mounts only claude-config" '[{"name":"claude-config","persistentVolumeClaim":{"claimName":"claude-config"}}]' \
     "$(q 'select(.kind == "Pod" and .metadata.name == "demo-claude-forget") | .spec.volumes')"
 assert_eq "...and carries no session label (it is not the session)" "null" \
     "$(q 'select(.kind == "Pod" and .metadata.name == "demo-claude-forget") | .metadata.labels["aidc/session"]')"
-out=$(K_EXISTS=1 K_BROKER=1 run kill demo --backend kubernetes)
+out=$(K_EXISTS=1 K_BROKER=1 run kill demo --on cluster)
 assert_has "with a broker running, the broker forgets it" "claude-broker forget demo" "$(cat "$K_LOG")"
 assert_eq "...and no pod is needed" "" "$(q 'select(.kind == "Pod") | .metadata.name')"
-out=$(K_EXISTS=1 K_BROKER=1 K_BROKER_EXEC_FAIL=3 run kill demo --backend kubernetes)
+out=$(K_EXISTS=1 K_BROKER=1 K_BROKER_EXEC_FAIL=3 run kill demo --on cluster)
 assert_eq "one the broker emptied and could not remove goes with a pod" '"demo-claude-forget"' "$(q 'select(.kind == "Pod") | .metadata.name')"
-out=$(K_EXISTS=1 K_BROKER=1 K_BROKER_EXEC_FAIL=3 K_NO_PODS=1 run kill demo --backend kubernetes)
+out=$(K_EXISTS=1 K_BROKER=1 K_BROKER_EXEC_FAIL=3 K_NO_PODS=1 run kill demo --on cluster)
 assert_not_has "...and where this user may make none (the MCP server), an empty folder is no failure" "Forbidden" "$out"
 assert_not_has "...nothing is said of it" "could not remove demo's Claude config dir" "$out"
-out=$(K_EXISTS=1 K_BROKER=1 K_BROKER_EXEC_FAIL=1 K_NO_PODS=1 run kill demo --backend kubernetes)
+out=$(K_EXISTS=1 K_BROKER=1 K_BROKER_EXEC_FAIL=1 K_NO_PODS=1 run kill demo --on cluster)
 assert_has "...while login files left behind are" "could not remove demo's Claude config dir" "$out"
 assert_has "...with the cluster's reason" "Forbidden" "$out"
-out=$(run kill demo --backend kubernetes)
+out=$(run kill demo --on cluster)
 assert_has "killing a session that does not exist says so" "no session 'demo'" "$out"
 
 echo "=== a relay left behind is not the session ==="
@@ -1043,7 +1043,7 @@ assert_eq "where: only a relay left is no session in the cluster" 1 "$rc"
 assert_has "  (asked for the session's own workloads only)" "-l aidc/session=demo,app in (dev,proxy,git)" "$(tail -n1 "$K_LOG")"
 K_EXISTS=1 K_RELAY_LEFT=1 bash "$AIDC_SCRIPTS/k8s/session-where.sh" demo; rc=$?
 assert_eq "  with its proxy still there it is" 0 "$rc"
-out=$(K_RELAY_LEFT=1 run kill demo --backend kubernetes)
+out=$(K_RELAY_LEFT=1 run kill demo --on cluster)
 assert_has "kill of a session whose relay alone is left says there is no session" "no session 'demo'" "$out"
 assert_not_has "  and deletes nothing" " delete " "$(cat "$K_LOG")"
 echo "=== restart, upgrade and refresh on Kubernetes ==="
@@ -1069,9 +1069,9 @@ out=$(K_EXISTS=1 K_NEW_DELETING=1 run restart demo)
 assert_has "a pod that is being deleted is never taken as back, even with a new uid and the ready line" \
     "did not come back ready in 4s" "$out"
 assert_not_has "so restart does not say it is back" "session demo is back" "$out"
-out=$(run restart demo --backend kubernetes)
+out=$(run restart demo --on cluster)
 assert_has "restart of a session that is not there says so" "no session 'demo'" "$out"
-out=$(K_GIT=1 run restart git --backend kubernetes)
+out=$(K_GIT=1 run restart git --on cluster)
 assert_has "the git agent is not restarted as a session" "not a session aidc restart manages" "$out"
 
 rm -f "$K_UID_FILE"
@@ -1116,7 +1116,7 @@ assert_eq "...its squid seed gets the render's command, which keeps the refreshe
 # session (beta.16's seed fix did). Every proxy container the render gives a command must get
 # the same one from the upgrade.
 upgrade_log=$(cat "$K_LOG")
-run create demo --backend kubernetes >/dev/null
+run create demo --on cluster >/dev/null
 rendered_cmds=$(q 'select(.kind == "Deployment" and .metadata.name == "demo-proxy") | [(.spec.template.spec.containers[], .spec.template.spec.initContainers[]) | select(.command) | {"name": .name, "command": .command}] | unique_by(.name) | sort_by(.name)' | tail -1)
 assert_eq "every proxy container the render gives a command gets that command from the upgrade too" \
     "$rendered_cmds" \
@@ -1201,19 +1201,19 @@ rm -f "$K_UID_FILE"
 out=$(: > "$K_APPLIED"; : > "$K_LOG"; cd "$HOME/code/proj" && printf 'n\n' | K_EXISTS=1 "$AIDC_ROOT/scripts/aidc" upgrade demo 2>&1; echo "exit=$?")
 assert_has "without --yes it asks, and n aborts" "aborted" "$out"
 assert_not_has "changing nothing" "patch statefulset" "$(cat "$K_LOG")"
-out=$(K_GIT=1 run upgrade git --yes --backend kubernetes)
+out=$(K_GIT=1 run upgrade git --yes --on cluster)
 assert_not_has "the git agent is upgraded as aidc's own part, never as a session" "patch statefulset" "$(cat "$K_LOG")"
 
 out=$(K_EXISTS=1 run refresh demo)
 assert_has "refresh runs the refresher's one-shot refresh in the proxy pod" "exec pod/demo-proxy-abc -c refresher -- /usr/local/bin/refresh.sh" "$(cat "$K_LOG")"
 assert_has "and shows what it loaded" "refreshed: 9 entries" "$out"
-out=$(K_GIT=1 run refresh git --backend kubernetes)
+out=$(K_GIT=1 run refresh git --on cluster)
 assert_has "the git agent has no blocklist to refresh" "no proxy and no blocklist" "$out"
 
-echo "=== the dispatcher's --backend switch ==="
-out=$(run nonesuch demo --backend kubernetes)
+echo "=== the dispatcher's --on switch ==="
+out=$(run nonesuch demo --on cluster)
 assert_has "a verb aidc does not have is unknown on the kubernetes backend too" "Unknown subcommand: nonesuch" "$out"
-out=$(run where demo --backend kubernetes)
+out=$(run where demo --on cluster)
 assert_has "...and never runs one of the backend's own helpers (k8s/session-where.sh)" "Unknown subcommand: where" "$out"
 # A Docker verb must get exactly the arguments it would get without the flag.
 cat > "$SCRATCH/bin/docker" <<'DSTUB'
@@ -1224,18 +1224,18 @@ DSTUB
 chmod +x "$SCRATCH/bin/docker"
 export D_LOG="$SCRATCH/docker.log"
 : > "$D_LOG"; run logs demo --component squid >/dev/null; plain=$(cat "$D_LOG")
-: > "$D_LOG"; run logs demo --backend docker --component squid >/dev/null; flagged=$(cat "$D_LOG")
-: > "$D_LOG"; run logs --backend=docker demo --component squid >/dev/null; flagged2=$(cat "$D_LOG")
-assert_eq "--backend docker leaves a Docker verb's arguments as they were" "$plain" "$flagged"
-assert_eq "--backend=docker, anywhere on the line, too" "$plain" "$flagged2"
+: > "$D_LOG"; run logs demo --on local --component squid >/dev/null; flagged=$(cat "$D_LOG")
+: > "$D_LOG"; run logs --on=local demo --component squid >/dev/null; flagged2=$(cat "$D_LOG")
+assert_eq "--on local leaves a Docker verb's arguments as they were" "$plain" "$flagged"
+assert_eq "--on=local, anywhere on the line, too" "$plain" "$flagged2"
 assert_has "and the Docker verb really ran" "docker " "$plain"
-out=$(run list --backend nonesuch)
-assert_has "an unknown backend is refused" "unknown backend: nonesuch" "$out"
+out=$(run list --on nonesuch)
+assert_has "a connection there is not is refused" "there is no connection named 'nonesuch'" "$out"
 
-echo "=== routing by where the session lives (no --backend) ==="
+echo "=== routing by where the session lives (no --on) ==="
 : > "$D_LOG"; out=$(K_EXISTS=1 run logs demo --component squid)
 assert_has "a session in the cluster gets the Kubernetes verb" "logs deployment/demo-proxy -c squid" "$(cat "$K_LOG")"
-# Docker is asked only whether this machine has a session of that name too (aidc_session_backend).
+# Docker is asked only whether this machine has a session of that name too (aidc_find_session).
 assert_eq "and nothing runs on Docker (asked only whether it has a demo too)" "LOOKUP" "$(sed 's/^.*docker ps -a --filter name=^aidc-demo-dev\$ -q$/LOOKUP/' "$D_LOG")"
 : > "$D_LOG"; out=$(run logs demo --component squid)
 assert_has "a session not in the cluster goes to Docker" "docker " "$(cat "$D_LOG")"
@@ -1248,14 +1248,14 @@ assert_has "kill finds a cluster session without the flag" "session demo removed
 assert_has "a session whose relay alone is left in the cluster is not taken for a cluster session" "docker " "$(cat "$D_LOG")"
 
 : > "$D_LOG"; out=$(K_DOWN=1 run logs demo --component squid)
-assert_has "an unreachable cluster is said, not taken for 'no such session'" "the configured cluster did not answer" "$out"
+assert_has "an unreachable cluster is said, not taken for 'no such session'" "the cluster did not answer: looking for 'demo' elsewhere" "$out"
 assert_has "and the verb falls back to Docker" "docker " "$(cat "$D_LOG")"
-out=$(K_DOWN=1 run list --backend kubernetes)
+out=$(K_DOWN=1 run list --on cluster)
 assert_has "list says the cluster did not answer instead of 'no sessions'" "the cluster did not answer" "$out"
 
 out=$(K_FORBIDDEN=1 run logs demo --component squid)
 assert_has "a cluster that answers with an error is said so" \
-    "the configured cluster answered with an error, not whether 'demo' is there (Error from server (Forbidden)" "$out"
+    "the cluster answered with an error, not whether 'demo' is there (Error from server (Forbidden)" "$out"
 assert_not_has "  never 'did not answer'" "did not answer" "$out"
 
 echo "=== -h and --help on a verb that names a session ==="
@@ -1274,10 +1274,10 @@ for verb in $SESSION_VERBS; do
     for h in --help -h; do
         : > "$D_LOG"; out=$(run "$verb" "$h")
         assert_has "aidc $verb $h prints the verb's help" "aidc $verb" "$out"
-        assert_has "  Docker's (the default backend) first" "On docker (your default backend):" "$out"
-        assert_has "  then the cluster's" "On kubernetes (--backend kubernetes):" "$out"
+        assert_has "  Docker's (the default) first" "On Docker (your default):" "$out"
+        assert_has "  then the cluster's" "On a cluster (--on cluster):" "$out"
         assert_has "  and exits 0" "exit=0" "$out"
-        assert_not_has "  without a word about the cluster" "configured cluster" "$out"
+        assert_not_has "  without a word about the cluster" "elsewhere" "$out"
         assert_eq "  kubectl is not asked" "" "$(cat "$K_LOG")"
         assert_eq "  docker is not asked" "" "$(cat "$D_LOG")"
     done
@@ -1287,19 +1287,19 @@ assert_has "aidc kill demo --help is the help" "aidc kill <name>" "$out"
 assert_not_has "  and kills nothing" "removed" "$out"
 assert_eq "  (kubectl is not asked)" "" "$(cat "$K_LOG")"
 assert_eq "  (docker is not asked)" "" "$(cat "$D_LOG")"
-out=$(K_EXISTS=1 run kill demo --help --backend kubernetes)
-assert_has "--backend kubernetes --help is the cluster's help" "Removes the session from the cluster" "$out"
-assert_not_has "  and not Docker's" "On docker" "$out"
+out=$(K_EXISTS=1 run kill demo --help --on cluster)
+assert_has "--on cluster --help is the cluster's help" "Removes the session from the cluster" "$out"
+assert_not_has "  and not Docker's" "On Docker" "$out"
 assert_eq "  and kubectl is not asked" "" "$(cat "$K_LOG")"
 : > "$D_LOG"; out=$(run proxy demo allow example.org --help)
 assert_has "a subcommand's --help is the verb's help" "aidc proxy" "$out"
 assert_eq "  and docker is not asked" "" "$(cat "$D_LOG")"
-printf 'backend: kubernetes\n' >> "$HOME/.config/aidc/config.yaml"
+printf 'connection: cluster\n' >> "$HOME/.config/aidc/config.yaml"
 out=$(run kill --help)
-assert_has "with backend: kubernetes the cluster's help comes first" "On kubernetes (your default backend):"$'\n\n'"aidc kill <name>"$'\n\n'"Removes the session from the cluster" "$out"
-assert_has "  then Docker's" "On docker (--backend docker):" "$out"
+assert_has "with connection: cluster the cluster's help comes first" "On a cluster (your default):"$'\n\n'"aidc kill <name>"$'\n\n'"Removes the session from the cluster" "$out"
+assert_has "  then Docker's" "On Docker (--on local):" "$out"
 assert_eq "  kubectl is not asked" "" "$(cat "$K_LOG")"
-sed -i '/^backend: /d' "$HOME/.config/aidc/config.yaml"
+sed -i '/^connection: /d' "$HOME/.config/aidc/config.yaml"
 K_DOWN=1 bash "$AIDC_SCRIPTS/k8s/session-where.sh" --help; rc=$?
 assert_eq "where: a name no session can have is no session, not an unanswering cluster" 1 "$rc"
 # One rule for a session name (lib/common.sh AIDC_SESSION_NAME_RE): session-where asks the
@@ -1315,30 +1315,30 @@ for n in demo a "$long31" "$long32" -x Demo 'a_b' ''; do
 done
 
 for verb in kill status attach; do
-    out=$(K_DOWN=1 run "$verb" demo --backend kubernetes)
+    out=$(K_DOWN=1 run "$verb" demo --on cluster)
     assert_has "$verb: an unreachable cluster is said as such, never 'no such session'" \
         "the cluster did not answer" "$out"
 done
 
 echo "=== the git agent: a session under a reserved name ==="
-out=$(run create git --backend kubernetes)
+out=$(run create git --on cluster)
 assert_has "no session may be named git (the git agent's name; its claims would collide)" "'git' is reserved for your git agent" "$out"
 assert_eq "and nothing is applied" "" "$(cat "$K_APPLIED")"
-out=$(run create mcp --backend kubernetes)
-assert_has "no session may be named mcp (its page name is the user's MCP server's, mcp-<user>.<domain>)" "'mcp' is reserved on the kubernetes backend" "$out"
+out=$(run create mcp --on cluster)
+assert_has "no session may be named mcp (its page name is the user's MCP server's, mcp-<user>.<domain>)" "'mcp' is reserved on a cluster" "$out"
 assert_eq "and nothing is applied" "" "$(cat "$K_APPLIED")"
-out=$(run create demo --backend kubernetes)
+out=$(run create demo --on cluster)
 tok=$(yq -N ea 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "dev") | .env[] | select(.name == "AIDC_GIT_TOKEN") | .value' "$K_APPLIED" | sort -u)
 assert_eq "each session gets one token of its own (64 hex), the same in both renders" yes \
     "$(printf '%s' "$tok" | grep -Ex '[0-9a-f]{64}' >/dev/null && echo yes || echo no)"
-out=$(run create demo --backend kubernetes)
+out=$(run create demo --on cluster)
 tok2=$(yq -N ea 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "dev") | .env[] | select(.name == "AIDC_GIT_TOKEN") | .value' "$K_APPLIED" | sort -u)
 assert_eq "and a new session a new one" yes "$([ -n "$tok2" ] && [ "$tok" != "$tok2" ] && echo yes || echo no)"
 assert_has "create registers the session's token with the git container, on stdin" \
     "exec -i git-7d9f-abc -c gitreq -- git-requests register demo" "$(cat "$K_LOG")"
 assert_not_has "never on a command line" "$tok2" "$(cat "$K_LOG")"
 assert_has "and says so" "session demo registered" "$out"
-out=$(K_EXISTS=1 run kill demo --backend kubernetes)
+out=$(K_EXISTS=1 run kill demo --on cluster)
 assert_has "kill has the git container forget the session (its token and mode)" \
     "exec git-7d9f-abc -c gitreq -- git-requests forget demo" "$(cat "$K_LOG")"
 
@@ -1350,14 +1350,14 @@ git config --global user.name "Alice \"Al\" O'Neil \\ Example"
 git config --global user.email alice@example.com
 # With macOS's wc, which pads its count: a check comparing it as text dropped every name there.
 printf '#!/bin/sh\nprintf "%%8s\\n" "$(%s "$@")"\n' "$(command -v wc)" > "$SCRATCH/bin/wc"; chmod +x "$SCRATCH/bin/wc"
-out=$(run create demo --backend kubernetes)
+out=$(run create demo --on cluster)
 rm -f "$SCRATCH/bin/wc"
 assert_eq "the session pod gets the user's name, quoting and all" "Alice \"Al\" O'Neil \\ Example" "$(idenv AIDC_GIT_USER_NAME)"
 assert_eq "and email" "alice@example.com" "$(idenv AIDC_GIT_USER_EMAIL)"
 assert_has "and create says which identity" "git identity: Alice" "$out"
-out=$(run create demo --backend kubernetes --git-name "Bo B" --git-email bo@example.com)
+out=$(run create demo --on cluster --git-name "Bo B" --git-email bo@example.com)
 assert_eq "--git-name and --git-email go before the machine's own" "Bo B|bo@example.com" "$(idenv AIDC_GIT_USER_NAME)|$(idenv AIDC_GIT_USER_EMAIL)"
-out=$(run create demo --backend kubernetes --git-name "Bo B")
+out=$(run create demo --on cluster --git-name "Bo B")
 assert_has "one without the other is refused" "--git-name and --git-email go together" "$out"
 assert_eq "...before anything is made" "" "$(idenv AIDC_GIT_USER_NAME)"
 # The session's entrypoint (the same image on both backends) writes them with git config, so
@@ -1390,22 +1390,22 @@ assert_has "the entrypoint does this on Kubernetes only (the Docker repo is the 
     'if [ "${AIDC_BACKEND:-}" = kubernetes ]; then' "$(grep -A1 'group_write_shells / ' "$AIDC_ROOT/.devcontainer/entrypoint.sh" | head -1; grep -B1 'group_write_shells / ' "$AIDC_ROOT/.devcontainer/entrypoint.sh" | head -1)"
 assert_eq "the entrypoint no longer writes the values into the file unquoted" 0 "$(grep -c 'name = ${AIDC_GIT_USER_NAME}' "$AIDC_ROOT/.devcontainer/entrypoint.sh")"
 git config --global user.name $'Two\nlines'
-out=$(run create demo --backend kubernetes)
+out=$(run create demo --on cluster)
 assert_eq "an identity with a control character is not bridged (it would reach the .gitconfig)" "|" "$(idenv AIDC_GIT_USER_NAME)|$(idenv AIDC_GIT_USER_EMAIL)"
 assert_has "and create says so" "git identity: NOT bridged" "$out"
 git config --global --unset user.name; git config --global --unset user.email
-out=$(run create demo --backend kubernetes)
+out=$(run create demo --on cluster)
 assert_has "no identity on this machine: create says it is not bridged" "git identity: NOT bridged" "$out"
 out=$(K_GIT=1 run kill git)
 assert_has "aidc kill git (found in the cluster) refuses the git agent" "aidc kill does not remove it" "$out"
 assert_has "and exits 1" "exit=1" "$out"
 assert_not_has "removing nothing" "delete" "$(cat "$K_LOG")"
-out=$(K_GIT=1 run list --backend kubernetes)
+out=$(K_GIT=1 run list --on cluster)
 assert_has "aidc list shows the git agent" "git                  running         git-agent" "$out"
-out=$(run list --backend kubernetes)
+out=$(run list --on cluster)
 assert_not_has "only when it is there" "git-agent" "$out"
 # The cluster leaves readyReplicas out when none is ready.
-out=$(K_EXISTS=1 K_GIT=1 K_READY="" run list --backend kubernetes)
+out=$(K_EXISTS=1 K_GIT=1 K_READY="" run list --on cluster)
 assert_has "a session that is not ready is starting, its profile and start in their columns" \
     "demo                 starting        multi      2026-11-24T04:00:00Z" "$out"
 assert_has "...and so is the git agent" "git                  starting        git-agent  2026-11-24T03:00:00Z" "$out"
@@ -1420,15 +1420,15 @@ out=$(K_GIT=1 run status git)
 assert_has "aidc status git names it as the git agent" "session:  git (your git agent" "$out"
 
 echo "=== the config's default backend for create ==="
-printf 'backend: kubernetes\n' >> "$HOME/.config/aidc/config.yaml"
+printf 'connection: cluster\n' >> "$HOME/.config/aidc/config.yaml"
 out=$(run create demo)
-assert_has "backend: kubernetes in the config makes create use the cluster" "session demo is ready" "$out"
-sed -i 's/^backend: kubernetes$/backend: "kubernetes"/' "$HOME/.config/aidc/config.yaml"
+assert_has "connection: cluster in the config makes create use the cluster" "session demo is ready" "$out"
+sed -i 's/^connection: cluster$/connection: "cluster"/' "$HOME/.config/aidc/config.yaml"
 out=$(run create demo)
 assert_has "a quoted backend value counts too" "session demo is ready" "$out"
-out=$(run create demo --backend docker --help)
-assert_has "--backend docker still wins over the config" "aidc create" "$out"
-sed -i '/^backend: /d' "$HOME/.config/aidc/config.yaml"
+out=$(run create demo --on local --help)
+assert_has "--on local still wins over the config" "aidc create" "$out"
+sed -i '/^connection: /d' "$HOME/.config/aidc/config.yaml"
 
 echo "=== create as the user's MCP server runs it (session_create in the cluster) ==="
 # The server's pod: HOME is an empty /home/<user> and its working dir, the config is the
@@ -1436,12 +1436,12 @@ echo "=== create as the user's MCP server runs it (session_create in the cluster
 # and no git on PATH (the image has none).
 POD_HOME="$SCRATCH/pod-home"; POD_CFG="$SCRATCH/pod-config"
 mkdir -p "$POD_HOME" "$POD_CFG" "$SCRATCH/nogit"
-yq '.backend = "kubernetes" | del(.kubernetes.context) | del(.kubernetes.kubeconfig) | del(.ports)' \
+yq '.connection = "cluster" | del(.kubernetes.context) | del(.kubernetes.kubeconfig) | del(.ports)' \
     "$HOME/.config/aidc/config.yaml" > "$POD_CFG/config.yaml"
 printf '#!/bin/sh\nexit 127\n' > "$SCRATCH/nogit/git"; chmod +x "$SCRATCH/nogit/git"
 : > "$K_APPLIED"; : > "$K_LOG"
 out=$(cd "$POD_HOME" && HOME="$POD_HOME" AIDC_MCP_CONFIG_MOUNT="$POD_CFG" PATH="$SCRATCH/nogit:$PATH" \
-    "$AIDC_ROOT/scripts/aidc" create demo --profile multi --backend kubernetes 2>&1 </dev/null; echo "exit=$?")
+    "$AIDC_ROOT/scripts/aidc" create demo --profile multi --on cluster 2>&1 </dev/null; echo "exit=$?")
 assert_has "it creates the session" "session demo is ready" "$out"
 assert_has "...and exits 0" "exit=0" "$out"
 assert_has "...starting at /home/<user>, the disk's top, from the pod's home" "repo /home/alice" "$out"
@@ -1454,11 +1454,11 @@ echo "=== list, attach, status, logs ==="
 out=$(K_EXISTS=1 run list)
 assert_eq "list shows each cluster session saying where it runs" 1 "$(printf '%s\n' "$out" | grep '^demo ' | grep -c ' cluster$')"
 assert_has "the cluster row names the session" "demo" "$out"
-: > "$K_LOG"; K_EXISTS=1 run attach demo --backend kubernetes >/dev/null
+: > "$K_LOG"; K_EXISTS=1 run attach demo --on cluster >/dev/null
 assert_has "attach runs tmux as the session user in the dev container" \
     "exec -it demo-dev-0 -c dev -- sudo -u vscode -H env" "$(cat "$K_LOG")"
 assert_has "...asking first who is there (tests/unit/test-attach.sh), offering commands that name the backend given" \
-    "aidc-attach ask aidc attach demo --backend kubernetes" "$(cat "$K_LOG")"
+    "aidc-attach ask aidc attach demo --on cluster" "$(cat "$K_LOG")"
 : > "$K_LOG"; K_EXISTS=1 run attach --share demo >/dev/null
 assert_has "a switch may come before the name, and reaches the container" "aidc-attach share aidc attach demo" "$(cat "$K_LOG")"
 : > "$K_LOG"; out=$(K_EXISTS=1 run attach demo --share --take-over)

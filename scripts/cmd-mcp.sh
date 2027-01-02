@@ -23,8 +23,8 @@ set -euo pipefail
 # shellcheck source=lib/mcp-token.sh
 . "$AIDC_SCRIPTS/lib/mcp-token.sh"
 
-# The server of the backend the config selects (MCP-02 as amended): on Kubernetes the user's own
-# server in their namespace (scripts/k8s/mcp.sh); `--backend docker|kubernetes` chooses.
+# The server of the connection it is on (MCP-02 as amended): on Kubernetes the user's own
+# server in their namespace (scripts/k8s/mcp.sh).
 _backend=$(aidc_default_backend) || exit 2
 [ "$_backend" != kubernetes ] || exec bash "$AIDC_SCRIPTS/k8s/mcp.sh" "$@"
 
@@ -164,7 +164,7 @@ mcp_start() {
         local i=0
         until docker exec "$CONTAINER" sh -c "$MCP_STATUS_SCRIPT" sh "$(mcp_status_jq)" >/dev/null 2>&1; do
             i=$((i + 1))
-            [ "$i" -lt "${AIDC_MCP_READY_TRIES:-30}" ] || die "the new aidc-mcp does not answer; see: aidc mcp logs --backend docker"
+            [ "$i" -lt "${AIDC_MCP_READY_TRIES:-30}" ] || die "the new aidc-mcp does not answer; see: aidc mcp logs --on local"
             sleep 1
         done
     fi
@@ -271,8 +271,8 @@ case "$VERB" in
         cat <<'EOF'
 aidc mcp <verb> [args]
 
-The server of the backend your config selects (backend:), or --backend docker|kubernetes:
-on Kubernetes your own server in your namespace (aidc mcp help --backend kubernetes).
+The server of your default connection, or of the one --on names. On a cluster it is your own
+server in your namespace (aidc mcp help --on <cluster>).
 
 Verbs:
   start              Launch the aidc-mcp server container

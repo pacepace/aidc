@@ -165,7 +165,7 @@ async def test_on_a_cluster_the_same_verb_is_told_the_backend(world, monkeypatch
     monkeypatch.setenv(backend.KIND_ENV, "kubernetes")
     monkeypatch.setenv(backend.NAMESPACE_ENV, "aidc-alice")
     assert (await _end())["ok"]
-    assert world.cli == [["kill", "task", "--backend", "kubernetes"]]
+    assert world.cli == [["kill", "task", "--on", "cluster"]]
 
 
 async def test_a_create_that_failed_over_a_persons_session_does_not_claim_it(world):

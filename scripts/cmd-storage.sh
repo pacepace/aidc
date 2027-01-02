@@ -39,7 +39,7 @@ it names what is. --yes answers the first question only.
 check: says, for each place on this machine and, when you have one, your cluster that holds a repo's content, whether its disk is encrypted:
 the repo (the one you are in, unless you name another), Claude's folder, the audit records,
 Docker's storage, /tmp, and the sync database when there is one; on the cluster your disks and
-the nodes' own. --backend docker leaves the cluster out. Changes nothing.
+the nodes' own. --on local leaves the cluster out. Changes nothing.
 
 "cannot tell" means just that: aidc found nothing that says either way. Swap is shown for you to
 judge and does not count.
@@ -76,7 +76,7 @@ case "${1:-}" in
 esac
 case " $* " in " move "*" --cluster "*) die "a user's storage on the cluster is moved by its admin: aidc user move <user>" ;; esac
 if [ "${CLUSTER:-0}" = 1 ]; then
-    [ "${AIDC_BACKEND_FLAG:-}" != docker ] || die "aidc storage $1 is about your storage on the cluster: drop --backend docker"
+    [ "${AIDC_BACKEND_FLAG:-}" != docker ] || die "aidc storage $1 is about your storage on the cluster: drop --on local"
     exec bash "$AIDC_SCRIPTS/k8s/storage.sh" "$@"
 fi
 case "${1:-}" in

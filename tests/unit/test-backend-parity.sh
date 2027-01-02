@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Unit tests for the commands that serve both backends alike (beta 3, "Commands and dispatch at
 # parity"): `aidc status` with no name lists both backends as `aidc list` does; the dispatcher
-# takes --backend for user, k8s, claude-token, config, update and help instead of refusing it;
-# `aidc config <session>` finds a cluster session's snapshot; `aidc sync` refuses --backend
-# docker with the reason; `aidc k8s teardown` undoes `aidc k8s setup`, refusing while users
+# takes --on for user, k8s, claude-token, config, update and help instead of refusing it;
+# `aidc config <session>` finds a cluster session's snapshot; `aidc sync` refuses --on
+# local with the reason; `aidc k8s teardown` undoes `aidc k8s setup`, refusing while users
 # remain. (aidc rebuild on the cluster: test-k8s-images.sh; the update advice: test-update.sh;
 # the git keys: test-k8s-git.sh.)
 #
@@ -152,48 +152,49 @@ assert_has "a machine without Docker: none on it" "Total sessions: 1 (0 on this 
 out=$(K_DOWN=1 run status)
 assert_has "a cluster that does not answer is said, never shown as no sessions" "the cluster did not answer" "$out"
 assert_not_has "...never a count" "Total sessions" "$out"
-out=$(run status --backend kubernetes)
-assert_has "--backend kubernetes: the cluster's alone" "Total sessions: 1 (in the cluster)" "$out"
+out=$(run status --on cluster)
+assert_has "--on cluster: the cluster's alone" "Total sessions: 1 (in the cluster)" "$out"
 assert_not_has "...not Docker's" "alpha" "$out"
-out=$(run status --backend docker)
-assert_has "--backend docker: Docker's alone" "Total sessions: 1 (on this machine)" "$out"
+out=$(run status --on local)
+assert_has "--on local: Docker's alone" "Total sessions: 1 (on this machine)" "$out"
 assert_not_has "...not the cluster's" "in the cluster" "$out"
 assert_eq "...and the cluster is not asked" "" "$(cat "$K_LOG")"
 rm -f "$CFG"
 out=$(run status)
 assert_has "no cluster configured: Docker's, as before" "Total sessions: 1 (on this machine)" "$out"
 assert_eq "...and kubectl is never run" "" "$(cat "$K_LOG")"
-out=$(run status demo --backend kubernetes)
-assert_has "a named session on the cluster still gets its report (no cluster configured: said)" "no kubernetes block" "$out"
+out=$(run status demo --on cluster)
+assert_has "a named session on the cluster still gets its report (no cluster configured: said)" "there is no connection named 'cluster'; yours are: local" "$out"
 
-echo "=== --backend on user, k8s, claude-token, config, update, help ==="
+echo "=== --on on user, k8s, claude-token, config, update, help ==="
 cluster_config
-out=$(run user --backend kubernetes)
-assert_has "aidc user --backend kubernetes: its usage, not a refusal" "aidc user <use|add|creds|allow-network|move|remove>" "$out"
+out=$(run user --on cluster)
+assert_has "aidc user --on cluster: its usage, not a refusal" "aidc user <use|add|creds|allow-network|move|remove>" "$out"
 assert_not_has "...never 'not available on the kubernetes backend'" "not available" "$out"
-out=$(run user nonesuch alice --backend k8s)
-assert_has "--backend k8s reaches aidc user too" "unknown user subcommand: nonesuch" "$out"
-out=$(run user add alice --backend docker)
-assert_has "aidc user --backend docker: refused, saying why" "Docker has no users: drop --backend docker" "$out"
+out=$(run user nonesuch alice --on cluster)
+assert_has "--on cluster reaches aidc user too" "unknown user subcommand: nonesuch" "$out"
+out=$(run user add alice --on local)
+assert_has "aidc user --on local: refused, saying why" "Docker has no users: drop --on local" "$out"
 assert_has "...exit 2" "exit=2" "$out"
 assert_eq "...and nothing reaches the cluster" "" "$(cat "$K_LOG")"
-out=$(run k8s --backend kubernetes)
-assert_has "aidc k8s --backend kubernetes: its usage" "aidc k8s <subcommand>" "$out"
-out=$(run k8s check --backend docker)
-assert_has "aidc k8s --backend docker: refused, saying why" "it has nothing to do on Docker: drop --backend docker" "$out"
-out=$(run claude-token show --backend kubernetes)
-assert_has "aidc claude-token --backend kubernetes: the one token both backends' sessions get" "no token stored" "$out"
-out=$(run claude-token show --backend docker)
-assert_has "...--backend docker alike" "no token stored" "$out"
-out=$(run config --backend kubernetes)
-assert_has "aidc config --backend kubernetes with no session: the merged config" "blocklist_additions:" "$out"
+out=$(run k8s --on cluster)
+assert_has "aidc k8s --on cluster: its usage" "aidc k8s <subcommand>" "$out"
+out=$(run k8s check --on local)
+assert_has "aidc k8s --on local: refused, saying why" "it has nothing to do on Docker: drop --on local" "$out"
+out=$(run claude-token show --on cluster)
+assert_has "aidc claude-token --on cluster: the one token both backends' sessions get" "no token stored" "$out"
+out=$(run claude-token show --on local)
+assert_has "...--on local alike" "no token stored" "$out"
+out=$(run config --on cluster)
+assert_has "aidc config --on cluster with no session: the merged config" "blocklist_additions:" "$out"
 assert_has "...exits 0" "exit=0" "$out"
-out=$(run update --help --backend kubernetes)
-assert_has "aidc update --backend kubernetes: accepted (the CLI is one for both)" "aidc update [--check]" "$out"
-out=$(run help --backend kubernetes)
-assert_has "aidc help --backend kubernetes: the help" "Subcommands:" "$out"
-out=$(run claude-token show --backend podman)
-assert_has "a backend aidc does not know is refused, for any command" "unknown backend: podman; the backends are docker and kubernetes" "$out"
+out=$(run update --help --on cluster)
+assert_has "aidc update --on cluster: accepted (the CLI is one for both)" "aidc update [--check]" "$out"
+out=$(run help --on cluster)
+assert_has "aidc help --on cluster: the help" "Subcommands:" "$out"
+out=$(run claude-token show --on podman)
+assert_has "a connection there is not is refused, for any command" "there is no connection named 'podman'; yours are: local, cluster" "$out"
+assert_has "...exit 2" "exit=2" "$out"
 assert_has "...exit 2" "exit=2" "$out"
 
 echo "=== aidc config <session>: wherever the session lives ==="
@@ -202,50 +203,50 @@ assert_has "a cluster session's snapshot, from its audit seed" "taint_response: 
 assert_has "...read from demo's audit-seed ConfigMap in the user's namespace" \
     "-n aidc-u-alice get configmap demo-audit-seed" "$(cat "$K_LOG")"
 assert_has "...exits 0" "exit=0" "$out"
-out=$(run config demo --backend kubernetes)
-assert_has "--backend kubernetes: the same" "taint_response: freeze" "$out"
+out=$(run config demo --on cluster)
+assert_has "--on cluster: the same" "taint_response: freeze" "$out"
 out=$(K_NO_SNAP=1 run config demo)
 assert_has "a seed with no snapshot is said, not printed empty" "could not locate config-snapshot.yaml for session demo" "$out"
 assert_has "...exit 1" "exit=1" "$out"
 out=$(run config alpha)
 assert_has "a Docker session (the cluster has none of that name): its snapshot from its audit dir" "profile: python" "$out"
-out=$(run config alpha --backend kubernetes)
-assert_has "--backend kubernetes for a session the cluster lacks: no such session there" "no session 'alpha' in aidc-u-alice" "$out"
-out=$(run config demo --backend docker)
-assert_has "--backend docker: Docker's lookup alone" "no such session: demo" "$out"
+out=$(run config alpha --on cluster)
+assert_has "--on cluster for a session the cluster lacks: no such session there" "no session 'alpha' in aidc-u-alice" "$out"
+out=$(run config demo --on local)
+assert_has "--on local: Docker's lookup alone" "no such session: demo" "$out"
 assert_eq "...the cluster not asked" "" "$(cat "$K_LOG")"
 out=$(K_DOWN=1 run config alpha)
-assert_has "a cluster that does not answer: said, then Docker tried" "the configured cluster did not answer; trying Docker for 'alpha'" "$out"
+assert_has "a cluster that does not answer: said, then Docker tried" "the cluster did not answer: looking for 'alpha' elsewhere (--on cluster to insist)" "$out"
 assert_has "...and Docker's snapshot shown" "profile: python" "$out"
 out=$(K_FORBID=1 run config alpha)
 assert_has "a cluster that answers with an error: said, with the error, then Docker tried" \
-    "the configured cluster answered with an error, not whether 'alpha' is there (Error from server (Forbidden): not allowed); trying Docker" "$out"
+    "the cluster answered with an error, not whether 'alpha' is there (Error from server (Forbidden): not allowed): looking elsewhere (--on cluster to insist)" "$out"
 assert_has "...and Docker's snapshot shown" "profile: python" "$out"
 out=$(K_FORBID=1 run status alpha 2>&1)
-assert_has "the dispatcher says the same, from the same rule (lib/git-common.sh, aidc_session_backend)" \
-    "the configured cluster answered with an error, not whether 'alpha' is there (Error from server (Forbidden): not allowed); trying Docker" "$out"
+assert_has "the dispatcher says the same, from the same rule (lib/connections.sh, aidc_find_session)" \
+    "the cluster answered with an error, not whether 'alpha' is there (Error from server (Forbidden): not allowed): looking elsewhere (--on cluster to insist)" "$out"
 out=$(D_BOTH=1 run status demo)
 assert_has "a name that is a session on this machine and in the cluster is never picked for you" \
-    "'demo' is a session both on this machine and in the cluster: say which with --backend docker (this machine) or --backend kubernetes (the cluster)" "$out"
+    "'demo' is a session on more than one connection: say which with one of --on local --on cluster" "$out"
 assert_has "...and nothing is run" "exit=2" "$out"
 out=$(D_BOTH=1 run config demo)
-assert_has "...aidc config says the same" "'demo' is a session both on this machine and in the cluster" "$out"
-out=$(D_BOTH=1 run status demo --backend kubernetes)
-assert_not_has "...--backend says which" "both on this machine and in the cluster" "$out"
+assert_has "...aidc config says the same" "'demo' is a session on more than one connection" "$out"
+out=$(D_BOTH=1 run status demo --on cluster)
+assert_not_has "...--on says which" "more than one connection" "$out"
 out=$(run status demo)
-assert_not_has "a name only in the cluster: no question" "both on this machine" "$out"
+assert_not_has "a name only in the cluster: no question" "more than one connection" "$out"
 out=$(D_BOTH=1 K_GIT=1 run status git)
-assert_not_has "the git agent on both backends: no question, the cluster's as before" "both on this machine" "$out"
+assert_not_has "the git agent on both backends: no question, the cluster's as before" "more than one connection" "$out"
 assert_has "...the cluster's git agent" "your git agent: the git container, kubernetes" "$out"
-out=$(run config alpha --backend bogus)
-assert_has "an unknown --backend is refused" "unknown backend: bogus" "$out"
-out=$(run config git --backend kubernetes)
+out=$(run config alpha --on bogus)
+assert_has "a connection there is not is refused" "there is no connection named 'bogus'" "$out"
+out=$(run config git --on cluster)
 assert_has "the git agent has no snapshot, and is named" "is your git agent" "$out"
 
 echo "=== aidc sync: the cluster's pod, never Docker ==="
 for verb in start stop status logs push-settings; do
-    out=$(run sync "$verb" --backend docker)
-    assert_has "aidc sync ${verb} --backend docker: refused with the reason" \
+    out=$(run sync "$verb" --on local)
+    assert_has "aidc sync ${verb} --on local: refused with the reason" \
         "a Docker session already uses this machine's own Claude history (share_memory bind-mounts it), so Docker needs no sync" "$out"
     assert_has "...exit 2" "exit=2" "$out"
 done
@@ -298,8 +299,8 @@ out=$(run k8s teardown --force)
 assert_has "an unknown argument is refused" "unknown argument: --force" "$out"
 out=$(run k8s --help)
 assert_has "aidc k8s lists teardown" "teardown --yes [--dry-run]" "$out"
-out=$(run k8s teardown --backend docker)
-assert_has "aidc k8s teardown --backend docker: refused" "drop --backend docker" "$out"
+out=$(run k8s teardown --on local)
+assert_has "aidc k8s teardown --on local: refused" "drop --on local" "$out"
 
 echo
 echo "passed: $PASS  failed: $FAIL"

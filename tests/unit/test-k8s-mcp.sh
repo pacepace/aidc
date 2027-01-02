@@ -163,8 +163,8 @@ esac
 exit 0
 STUB_K8S_MCP_x41
 # docker stub: logs each call to $K_LOG and fails; with K_DOCKER_OK=1 it answers as a daemon
-# with no aidc-mcp container yet and the server's image built, so `aidc mcp start --backend
-# docker` starts one (its `run` arguments one a line in $K_DOCKER_RUN).
+# with no aidc-mcp container yet and the server's image built, so `aidc mcp start --on
+# local` starts one (its `run` arguments one a line in $K_DOCKER_RUN).
 cat > "$SCRATCH/bin/docker" <<'STUB_K8S_MCP_DOCKER_x41'
 #!/bin/sh
 printf 'docker %s\n' "$*" >> "$K_LOG"
@@ -249,7 +249,7 @@ stub_tools "$SCRATCH/bin"
 CFG="$HOME/.config/aidc/config.yaml"
 write_config() {
     cat > "$CFG" <<'CFG_K8S_MCP_x41'
-backend: kubernetes
+connection: cluster
 profile: multi
 ports: ["8080:8080"]
 kubernetes:
@@ -296,8 +296,8 @@ assert_eq "this machine has it at ~/.config/aidc/mcp-token-kubernetes, the Secre
 assert_eq "...mode 0600" 600 "$(stat -c %a "$TOKEN_FILE" 2>/dev/null || stat -f %Lp "$TOKEN_FILE")"
 assert_eq "the token is in no ConfigMap" "" "$(q 'select(.kind == "ConfigMap") | .data[]' | grep -F "$secret_tok")"
 cfg=$(q 'select(.kind == "ConfigMap" and .metadata.name == "aidc-mcp-config") | .data["config.yaml"]' | jq -r .)
-assert_eq "the server's config is the user's, on the cluster backend, for this user" '["kubernetes","alice","shared-disk","https://orchestrator.example.org:8443"]' \
-    "$(printf '%s' "$cfg" | yq -o=json -I=0 '[.backend, .kubernetes.user, .kubernetes.storage_class, .orchestrator.callback_url]')"
+assert_eq "the server's config is the user's, on the cluster backend, for this user" '["cluster","alice","shared-disk","https://orchestrator.example.org:8443"]' \
+    "$(printf '%s' "$cfg" | yq -o=json -I=0 '[.connection, .kubernetes.user, .kubernetes.storage_class, .orchestrator.callback_url]')"
 assert_eq "without this machine's kubeconfig and context (the pod uses its ServiceAccount) or tunnels" '[null,null,null]' \
     "$(printf '%s' "$cfg" | yq -o=json -I=0 '[.kubernetes.kubeconfig, .kubernetes.context, .ports]')"
 kc=$(q 'select(.kind == "ConfigMap" and .metadata.name == "aidc-mcp-config") | .data.kubeconfig' | jq -r .)
@@ -1018,19 +1018,19 @@ mv "$SCRATCH/token.keep" "$TOKEN_FILE"
 cp "$TOKEN_FILE" "$SCRATCH/token.keep"
 printf '  Spaced-Token-0123456789abcdefghijklmnopqrstu  \n\n' > "$TOKEN_FILE"
 printf 'Docker-Token-0123456789abcdefghijklmnopqrstuv\n' > "$DOCKER_TOKEN_FILE"; chmod 600 "$DOCKER_TOKEN_FILE"
-k_show=$(run token show) d_show=$(run token show --backend docker)
+k_show=$(run token show) d_show=$(run token show --on local)
 assert_eq "token show on the cluster: its file's token, without the white space around it" \
     "Spaced-Token-0123456789abcdefghijklmnopqrstu
 exit=0" "$k_show"
 assert_eq "...and on Docker the Docker server's own" "Docker-Token-0123456789abcdefghijklmnopqrstuv
 exit=0" "$d_show"
 printf 'not a token; rm -rf /\n' > "$DOCKER_TOKEN_FILE"
-out=$(run token show --backend docker)
+out=$(run token show --on local)
 assert_has "Docker's token show refuses a file that holds no token, as the cluster's start does" \
     "holds something that is not a token" "$out"
 assert_has "...exit 1" "exit=1" "$out"
 : > "$DOCKER_TOKEN_FILE"
-out=$(run token show --backend docker)
+out=$(run token show --on local)
 assert_has "Docker's token show with an empty file says to start first" "run 'aidc mcp start' first" "$out"
 rm -f "$DOCKER_TOKEN_FILE"
 cp "$SCRATCH/token.keep" "$TOKEN_FILE"
@@ -1054,11 +1054,11 @@ assert_eq "...nothing is made or removed in the cluster" "" \
     "$(grep -oE 'delete secret aidc-mcp-token|create -f -' "$K_LOG")"
 assert_has "...and it says the two servers share one token, and what to do" \
     "your Docker and cluster MCP servers have one token" "$out"
-assert_has "..." "aidc mcp token rotate --backend docker gives the Docker server its own" "$out"
+assert_has "..." "aidc mcp token rotate --on local gives the Docker server its own" "$out"
 out=$(K_RUNNING=1 K_TOKEN="$shared" run status)
 assert_has "status says so too" "your Docker and cluster MCP servers have one token" "$out"
 before=$(cksum < "$TOKEN_FILE")
-out=$(K_DOCKER_OK=1 run token rotate --backend docker)
+out=$(K_DOCKER_OK=1 run token rotate --on local)
 d_new=$(cat "$DOCKER_TOKEN_FILE")
 assert_has "Docker's rotate: exit 0" "exit=0" "$out"
 assert_eq "...the Docker server's file has a new token" yes \
@@ -1070,7 +1070,7 @@ out=$(K_TOKEN="$shared" run start)
 assert_not_has "two tokens: nothing said of sharing" "have one token" "$out"
 assert_eq "...and the cluster's Secret keeps its own token" "" \
     "$(grep -oE 'delete secret aidc-mcp-token|create -f -' "$K_LOG")"
-out=$(K_DOCKER_OK=1 run start --backend docker)
+out=$(K_DOCKER_OK=1 run start --on local)
 assert_not_has "a Docker start with its own token says nothing of sharing" "have one token" "$out"
 assert_eq "...nor changes the cluster server's file" "$before" "$(cksum < "$TOKEN_FILE")"
 rm -f "$DOCKER_TOKEN_FILE"
@@ -1193,7 +1193,7 @@ echo "=== each server its own token, either order (through the CLI) ==="
 export K_DOCKER_RUN="$SCRATCH/docker-run"
 # Docker first: its start makes its own file; the cluster's start makes another for its server.
 rm -f "$TOKEN_FILE" "$DOCKER_TOKEN_FILE"
-out=$(K_DOCKER_OK=1 run start --backend docker)
+out=$(K_DOCKER_OK=1 run start --on local)
 assert_has "Docker first: its start makes its token file" "generated new MCP bearer token" "$out"
 assert_eq "...mode 0600" 600 "$(stat -c %a "$DOCKER_TOKEN_FILE" 2>/dev/null || stat -f %Lp "$DOCKER_TOKEN_FILE")"
 assert_eq "...holding 32 random bytes, base64url without padding (the cluster's form)" yes \
@@ -1211,7 +1211,7 @@ assert_eq "...its Secret holds a token of its own, in its own file" yes \
 assert_eq "...the Docker server's file is unchanged" "$before" "$(cksum < "$DOCKER_TOKEN_FILE")"
 assert_not_has "...nothing said of sharing" "have one token" "$out"
 assert_not_has "...the token on no command line" "$cluster_tok" "$(cat "$K_LOG")"
-out=$(K_DOCKER_OK=1 run start --backend docker)
+out=$(K_DOCKER_OK=1 run start --on local)
 assert_not_has "...a Docker start after it makes no new token" "generated new MCP bearer token" "$out"
 assert_eq "...and leaves both files as they were" "$before $cluster_tok" "$(cksum < "$DOCKER_TOKEN_FILE") $(cat "$TOKEN_FILE")"
 
@@ -1222,7 +1222,7 @@ cluster_tok=$(q 'select(.kind == "Secret") | .stringData.token' | tr -d '"')
 assert_eq "the cluster first: its start makes its file, holding the Secret's token" "$cluster_tok" "$(cat "$TOKEN_FILE")"
 assert_eq "...and no Docker token" no "$([ -e "$DOCKER_TOKEN_FILE" ] && echo yes || echo no)"
 before=$(cksum < "$TOKEN_FILE")
-out=$(K_DOCKER_OK=1 run start --backend docker)
+out=$(K_DOCKER_OK=1 run start --on local)
 assert_has "...then Docker's start: it starts the server" "starting aidc-mcp" "$out"
 assert_has "...with a token of its own" "generated new MCP bearer token" "$out"
 assert_eq "...not the cluster's" yes "$([ "$(cat "$DOCKER_TOKEN_FILE")" != "$cluster_tok" ] && echo yes || echo no)"
@@ -1232,27 +1232,27 @@ assert_eq "...and the cluster's start again changes nothing of its token" "" \
     "$(grep -oE 'delete secret aidc-mcp-token|create -f -' "$K_LOG")"
 assert_eq "...nor of its file" "$before" "$(cksum < "$TOKEN_FILE")"
 docker_tok=$(cat "$DOCKER_TOKEN_FILE")
-out=$(K_DOCKER_OK=1 run token rotate --backend docker)
+out=$(K_DOCKER_OK=1 run token rotate --on local)
 assert_has "a Docker rotate prints the new token, its file's" "$(cat "$DOCKER_TOKEN_FILE")" "$out"
 assert_eq "...a new one" yes "$([ "$(cat "$DOCKER_TOKEN_FILE")" != "$docker_tok" ] && echo yes || echo no)"
 assert_eq "...mode 0600" 600 "$(stat -c %a "$DOCKER_TOKEN_FILE" 2>/dev/null || stat -f %Lp "$DOCKER_TOKEN_FILE")"
 assert_eq "...the cluster's file unchanged" "$before" "$(cksum < "$TOKEN_FILE")"
 assert_eq "...and each backend's token show prints its own" \
     "$(cat "$TOKEN_FILE") $(cat "$DOCKER_TOKEN_FILE")" \
-    "$(run token show | head -1) $(run token show --backend docker | head -1)"
+    "$(run token show | head -1) $(run token show --on local | head -1)"
 rm -f "$DOCKER_TOKEN_FILE"
 printf 'kept-token\n' > "$TOKEN_FILE"
 
 echo "=== routing: aidc mcp goes to the configured backend ==="
-out=$(run status --backend docker)
-assert_not_has "--backend docker keeps it on Docker" "aidc-mcp (kubernetes" "$out"
+out=$(run status --on local)
+assert_not_has "--on local keeps it on Docker" "aidc-mcp (kubernetes" "$out"
 assert_has "...where the Docker server is asked" "docker " "$(cat "$K_LOG")"
-yq -i 'del(.backend)' "$CFG"
+yq -i 'del(.connection)' "$CFG"
 out=$(run status)
-assert_not_has "a config with no backend: line is Docker's" "aidc-mcp (kubernetes" "$out"
-out=$(run status --backend kubernetes)
-assert_has "--backend kubernetes goes to the cluster" "aidc-mcp (kubernetes, aidc-u-alice)" "$out"
-out=$(run help --backend kubernetes)
+assert_not_has "a config with no connection: line is Docker's" "aidc-mcp (kubernetes" "$out"
+out=$(run status --on cluster)
+assert_has "--on cluster goes to the cluster" "aidc-mcp (kubernetes, aidc-u-alice)" "$out"
+out=$(run help --on cluster)
 assert_has "help names the cluster form" "Your MCP server in the cluster" "$out"
 write_config
 

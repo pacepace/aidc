@@ -109,7 +109,7 @@ stub_tools "$SCRATCH/bin"
 CFG="$HOME/.config/aidc/config.yaml"
 write_config() {
     cat > "$CFG" <<CFG_K8S_SYNC_t2
-backend: kubernetes
+connection: cluster
 kubernetes:
   context: lab
   user: alice

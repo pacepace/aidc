@@ -26,7 +26,7 @@ parts_of() {
     )
 }
 
-# parts_backends: the backends to read, one a line: the one --backend names, else this machine's
+# parts_backends: the backends to read, one a line: the one of the connection --on names, else this machine's
 # Docker when it has it, and the cluster when one is configured.
 parts_backends() {
     case "${AIDC_BACKEND_FLAG:-}" in
@@ -48,4 +48,6 @@ parts_note() {
     )
 }
 
-parts_where() { case "$1" in docker) printf 'this machine' ;; *) printf 'cluster' ;; esac; }
+# parts_where <backend>: its name in a table; parts_on: the switch that says it.
+parts_on() { case "$1" in docker) printf -- '--on local' ;; *) printf -- '--on %s' "${AIDC_CONNECTION:-cluster}" ;; esac; }
+parts_where() { case "$1" in docker) printf 'this machine' ;; *) printf '%s' "${AIDC_CONNECTION:-cluster}" ;; esac; }

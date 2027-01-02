@@ -348,7 +348,7 @@ case "$VERB" in
         # The cluster's side only: a Docker session bind-mounts this machine's own ~/.claude
         # history (share_memory), so there is nothing to sync for it.
         if [ "${AIDC_BACKEND_FLAG:-}" = docker ]; then
-            err "aidc sync ${VERB} is for the cluster's Syncthing pod (the kubernetes backend): a Docker session already uses this machine's own Claude history (share_memory bind-mounts it), so Docker needs no sync; drop --backend docker"
+            err "aidc sync ${VERB} is for the cluster's Syncthing pod: a Docker session already uses this machine's own Claude history (share_memory bind-mounts it), so Docker needs no sync; drop --on local"
             exit 2
         fi
         [ "$VERB" = status ] || exec bash "$AIDC_SCRIPTS/k8s/sync.sh" "$VERB" "$@"

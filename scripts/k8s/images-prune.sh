@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# aidc images prune --backend kubernetes: remove the aidc images of other versions from the
+# aidc images prune on a cluster: remove the aidc images of other versions from the
 # registry `aidc k8s setup` made (cmd-images.sh is the front end, and its --help the contract).
 #
 # Kept: every tag of this aidc version (the CLI running prune), every tag of a newer version (an
@@ -138,10 +138,10 @@ before=$(rexec du -sh "$ROOT" 2>/dev/null | cut -f1 || true)
 if [ -n "$remove_paths" ]; then
     # shellcheck disable=SC2016,SC2086  # the pod's shell; one path per word
     rexec sh -c 'cd "$1" || exit 1; shift; for p; do rm -rf -- "$p" || exit 1; done' sh "$REPOS" $remove_paths \
-        || die "could not remove the old images' links in ${pod}; run \`aidc images prune --backend kubernetes\` again before the next build"
+        || die "could not remove the old images' links in ${pod}; run \`aidc images prune --on ${AIDC_CONNECTION:-cluster}\` again before the next build"
 fi
 rexec registry garbage-collect /etc/distribution/config.yml >/dev/null 2>&1 \
-    || die "the registry's garbage collection failed; run \`aidc images prune --backend kubernetes\` again before the next build (it collects and restarts the registry even when nothing is left to remove)"
+    || die "the registry's garbage collection failed; run \`aidc images prune --on ${AIDC_CONNECTION:-cluster}\` again before the next build (it collects and restarts the registry even when nothing is left to remove)"
 if ! { k8s_kubectl -n "$ns" rollout restart deployment registry >/dev/null \
         && k8s_kubectl -n "$ns" rollout status deployment registry --timeout=180s >/dev/null; }; then
     die "could not restart the registry in ${ns} after collecting; restart it before the next build (kubectl -n ${ns} rollout restart deployment registry)"

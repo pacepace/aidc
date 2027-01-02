@@ -26,7 +26,7 @@ aidc audit <subcommand>
          list shows it). Lists exactly what will go and asks first, unless --yes. Never
          removes a running session's trail. --dry-run lists and removes nothing.
 
-  --backend docker|kubernetes   only that backend's trails (default: both, where present)
+  --on <connection>   only that connection's trails (default: Docker's and the cluster's, where present)
 
 States: running (the session still exists: never trimmed), kept (killed with aidc kill),
 ended (Docker: the session went without aidc kill), released (Kubernetes: the claim is gone but its
@@ -68,7 +68,7 @@ case "${AIDC_BACKEND_FLAG:-}" in
     "") bash "$AIDC_SCRIPTS/k8s/session-where.sh" --configured && WANT_K8S=1 ;;
     docker) ;;
     kubernetes|k8s) WANT_DOCKER=0 WANT_K8S=1 ;;
-    *) die "unknown backend: ${AIDC_BACKEND_FLAG}; the backends are docker and kubernetes" ;;
+    *) die "unknown backend: ${AIDC_BACKEND_FLAG}; this is a fault in aidc" ;;
 esac
 
 # Gather every row. A backend that cannot be read is said, and for trim stops everything: a
@@ -137,7 +137,7 @@ AGE=""
 if [ -n "$OLDER" ]; then
     AGE=$(aidc_audit_parse_age "$OLDER") || die "--older-than ${OLDER}: an age is a number of days (30 or 30d), hours (12h) or weeks (2w)"
 fi
-[ -z "$FAILED" ] || die "the ${FAILED} trails could not be read, so what a trim would remove is unknown; nothing removed (--backend docker trims only the Docker trails)"
+[ -z "$FAILED" ] || die "the ${FAILED} trails could not be read, so what a trim would remove is unknown; nothing removed (--on local trims only the Docker trails)"
 
 # Every named trail or session must exist: a typo never turns into "nothing to do".
 for n in ${NAMES[@]+"${NAMES[@]}"}; do

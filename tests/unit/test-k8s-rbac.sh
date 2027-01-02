@@ -223,7 +223,7 @@ needs, other_needs, problems, calls = {}, {}, [], 0
 other = False
 # The user's MCP server runs the CLI under its own ServiceAccount (K8S_MCP_RULES) for
 # session_create, session_end, repo_add, session_list and session_status (and their resources): `aidc
-# create|kill|list|status --backend kubernetes`, with no --port or --expose (its config has no ports:). Every
+# create|kill|list|status --on cluster`, with no --port or --expose (its config has no ports:). Every
 # call those reach must be within the MCP's rules: the scripts of those verbs, minus their
 # page and tunnel lines, and the helpers they call in the libraries.
 MCP_SCRIPTS = {"k8s/session-create.sh", "k8s/session-kill.sh", "k8s/session-list.sh", "k8s/session-status.sh",

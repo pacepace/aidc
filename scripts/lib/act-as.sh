@@ -2,13 +2,13 @@
 # Which aidc user of the cluster a command acts as (CLI-32): `--user <name>` for one command, else
 # the one kept by `aidc user use <name>`, else the config's kubernetes.user, else the login name.
 #
-# The dispatcher settles it once and exports AIDC_ACT_AS, set only when it is not this machine's
+# A connection's command settles it once (lib/connections.sh) and exports AIDC_ACT_AS, set only when it is not this machine's
 # own user; scripts/k8s/lib.sh (k8s_act_as) then uses that user's credentials and settings. Docker
 # has no users, so nothing on Docker reads it.
 # shellcheck source=config.sh
 declare -F _aidc_global_config_file >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/config.sh"
 
-aidc_act_as_file() { printf '%s/.config/aidc/user' "$HOME"; }
+aidc_act_as_file() { printf '%s/user' "${AIDC_CONNECTION_DIR:-${HOME}/.config/aidc}"; }   # one a connection
 
 # aidc_own_user: this machine's own user, as k8s_load_settings reads it.
 aidc_own_user() {

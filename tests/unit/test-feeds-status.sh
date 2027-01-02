@@ -98,7 +98,7 @@ export PATH="$S/bin:$PATH" HOME="$S/home" AIDC_SCRIPTS="$AIDC_ROOT/scripts"
 stub_tools_check
 
 echo "=== aidc status, Docker ==="
-dstatus() { "$AIDC_ROOT/scripts/aidc" status s --backend docker 2>&1 </dev/null | sed -n '/-- malware feeds --/,/^$/p'; }
+dstatus() { "$AIDC_ROOT/scripts/aidc" status s --on local 2>&1 </dev/null | sed -n '/-- malware feeds --/,/^$/p'; }
 out=$(FEEDS_STATE="$(state ok 600 0 1103819)" dstatus)
 assert_has "a lost feed shows in aidc status" "LOST: urlhaus gave 0 entries" "$out"
 out=$(FEEDS_STATE="$(state ok "$(( $(date +%s) - NOW + 600 ))" 2156 1103819)" dstatus)
@@ -115,7 +115,7 @@ kubernetes:
   user: alice
   storage_class: shared-disk
 EOF2
-kstatus() { "$AIDC_ROOT/scripts/aidc" status s --backend kubernetes 2>&1 </dev/null; }
+kstatus() { "$AIDC_ROOT/scripts/aidc" status s --on cluster 2>&1 </dev/null; }
 out=$(FEEDS_STATE="$(state ok 600 0 1103819)" kstatus)
 assert_has "a lost feed shows in aidc status" "feeds:    urlhaus 0, hagezi 1103819 entries" "$out"
 assert_has "with the LOST line under it" "          LOST: urlhaus gave 0 entries" "$out"

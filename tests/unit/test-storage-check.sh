@@ -137,14 +137,14 @@ mkdir -p "$SCRATCH/evil/.aidc"; printf 'storage:\n  encrypted_dir: /tmp/x\n' > "
 r=$(cd "$SCRATCH/evil" && HOME="$CH" load_config "$PWD" "$PWD" && state)
 assert_eq "a repo's config does not set it" off "$r"
 cfg 'storage:\n  encrypted_dir: ~/crypt/aidc\n'; rm "$E/.aidc-storage"
-for c in "create x --repo $SCRATCH/repo --backend docker" "restart x --backend docker" "upgrade x --yes --backend docker" "kill x --backend docker" \
-         "mcp start --backend docker" "sync setup" "sync prune --older-than 30d" "sync push-settings"; do
+for c in "create x --repo $SCRATCH/repo --on local" "restart x --on local" "upgrade x --yes --on local" "kill x --on local" \
+         "mcp start --on local" "sync setup" "sync prune --older-than 30d" "sync push-settings"; do
     # shellcheck disable=SC2086  # words
     out=$(cd "$SCRATCH/repo" && HOME="$CH" MNT='/dev/xdm0 xfs' bash "$AIDC_ROOT/scripts/aidc" $c </dev/null 2>&1); rc=$?
     assert_eq "locked: aidc ${c%% --*} refuses" "1 1" "$([ "$rc" != 0 ] && echo 1) $(printf '%s\n' "$out" | grep -c 'your encrypted folder is not there')"
 done
 assert_eq "...and nothing was made under the mount point or for Claude" "" "$(find "$E" "$CH/.claude" "$CH/aidc-audit" -mindepth 1 2>/dev/null)"
-out=$(HOME="$CH" MNT='/dev/xdm0 xfs' bash "$AIDC_ROOT/scripts/aidc" storage check --backend docker 2>&1)
+out=$(HOME="$CH" MNT='/dev/xdm0 xfs' bash "$AIDC_ROOT/scripts/aidc" storage check --on local 2>&1)
 assert_eq "check works while locked, and says so" 1 "$(printf '%s\n' "$out" | grep -c "^your folder: .*locked, or not made yet")"
 
 echo "=== a Mac ==="
@@ -230,7 +230,7 @@ case "$*" in
 esac
 STUB_STORAGE_KUBECTL
 chmod +x "$BIN/kubectl"
-printf 'backend: kubernetes\nkubernetes: {context: lab, user: alice, storage_class: user-disk, session_storage_class: session-disk}\n' > "$H/.config/aidc/config.yaml"
+printf 'connection: cluster\nkubernetes: {context: lab, user: alice, storage_class: user-disk, session_storage_class: session-disk}\n' > "$H/.config/aidc/config.yaml"
 out=$(MNT='/dev/xdm0 ext4' run); rc=$?
 assert_eq "machine and cluster encrypted: exit 0" "0 yes" "$rc $(case "$out" in *"The cluster:"*"seen from here are encrypted."*) echo yes ;; *) echo "$out" ;; esac)"
 out=$(MNT='/dev/xdm0 ext4' K_BARE=session-disk run); rc=$?
@@ -239,8 +239,8 @@ out=$(MNT='/dev/xdm0 ext4' K_FORBID=1 run)
 assert_eq "a missing right is said as that" yes "$(case "$out" in *"no right to read storage class user-disk: an admin runs aidc user add alice again"*) echo yes ;; *) echo "$out" ;; esac)"
 out=$(MNT='/dev/xdm0 ext4' K_NODES=junk run); rc=$?
 assert_eq "nodes' answer that cannot be read: not a pass" "1 yes" "$rc $(case "$out" in *"cannot read the nodes"*) echo yes ;; *) echo "$out" ;; esac)"
-out=$(MNT='/dev/xdm0 ext4' K_BARE=session-disk bash "$AIDC_ROOT/scripts/aidc" storage check "$SCRATCH/repo" --backend docker 2>&1); rc=$?
-assert_eq "--backend docker leaves the cluster out" "0 no" "$rc $(case "$out" in *"The cluster:"*) echo yes ;; *) echo no ;; esac)"
+out=$(MNT='/dev/xdm0 ext4' K_BARE=session-disk bash "$AIDC_ROOT/scripts/aidc" storage check "$SCRATCH/repo" --on local 2>&1); rc=$?
+assert_eq "--on local leaves the cluster out" "0 no" "$rc $(case "$out" in *"The cluster:"*) echo yes ;; *) echo no ;; esac)"
 assert_eq "no such command: exit 2" 2 "$(bash "$AIDC_ROOT/scripts/aidc" storage shred >/dev/null 2>&1; echo $?)"
 
 echo

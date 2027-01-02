@@ -17,7 +17,7 @@ aidc storage check
 
 - **on your machine:** the repo, Claude's folder (your conversations), the audit records, Docker's storage, `/tmp`, the sync database and
   the MCP server's copies of conversations
-- **on your cluster:** your disks and the machines' own. `--backend docker` leaves the cluster out
+- **on your cluster:** your disks and the machines' own. `--on local` leaves the cluster out
 
 It changes nothing. It knows LUKS, ZFS, gocryptfs, FileVault and an M-series Mac's own disk, among others. What it cannot tell, it says it
 cannot tell. It checks the repo you are in; to check another, name its folder.

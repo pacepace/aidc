@@ -643,7 +643,7 @@ rm -f "$K_STATE/nets.json"
 
 echo "=== aidc create: the new flags ==="
 mkdir -p "$HOME/code/p"
-crun() { : > "$K_APPLIED"; : > "$K_LOG"; (cd "$HOME/code/p" && "$AIDC_ROOT/scripts/aidc" create demo --backend kubernetes "$@" 2>&1 </dev/null); echo "exit=$?"; }
+crun() { : > "$K_APPLIED"; : > "$K_LOG"; (cd "$HOME/code/p" && "$AIDC_ROOT/scripts/aidc" create demo --on cluster "$@" 2>&1 </dev/null); echo "exit=$?"; }
 out=$(crun --port 70000)
 assert_has "a bad --port is refused before anything is made" "invalid --port/ports: entry: 70000" "$out"
 assert_eq "  (nothing applied)" "" "$(cat "$K_APPLIED")"
@@ -652,7 +652,7 @@ assert_has "--login with nothing exposed is refused" "give --expose <port> too" 
 out=$(crun --dns 1.1.1.1 --dns 1.0.0.1 --dns 9.9.9.9 --dns 8.8.8.8)
 assert_has "more than three DNS servers is refused (a pod takes three)" "at most 3 DNS servers" "$out"
 out=$(crun --dns fd00::53)
-assert_has "an IPv6 DNS server is refused on this backend" "an IPv4 address on the kubernetes backend" "$out"
+assert_has "an IPv6 DNS server is refused on this backend" "an IPv4 address on a cluster" "$out"
 out=$(crun --network kube-system)
 assert_has "a refused --network is refused before anything is made" "refusing --network kube-system" "$out"
 assert_eq "  (nothing applied)" "" "$(cat "$K_APPLIED")"
@@ -681,10 +681,10 @@ out=$(crun --expose 8080)
 assert_has "--expose with no ingress in the config is refused" "kubernetes.ingress.domain" "$out"
 
 echo "=== clean-env on Kubernetes ==="
-out=$(K_EXISTS=1 run clean-env demo --yes --backend kubernetes)
+out=$(K_EXISTS=1 run clean-env demo --yes --on cluster)
 assert_has "a running session is refused (aidc kill is for that)" "is running: aidc kill demo" "$out"
-out=$(run clean-env demo --project /x --backend kubernetes)
-assert_has "--project is the Docker backend's" "--project is the Docker backend's" "$out"
+out=$(run clean-env demo --project /x --on cluster)
+assert_has "--project is Docker's" "--project is about Docker" "$out"
 
 # What a session left behind: a relay (app=egress, so not the session), a page with a
 # cert-manager certificate, a claim; and a tunnel on this machine.
@@ -698,7 +698,7 @@ k8s_tunnel_start aidc-u-alice demo 18080 8080 2>&1
 pid=$(k8s_tunnel_pid aidc-u-alice demo 18080) || pid=""
 for answer in n "" yes; do
     : > "$K_LOG"
-    out=$( (cd "$HOME" && printf '%s\n' "$answer" | K_RELAY_LEFT=1 "$AIDC_ROOT/scripts/aidc" clean-env demo --backend kubernetes 2>&1); echo "exit=$?")
+    out=$( (cd "$HOME" && printf '%s\n' "$answer" | K_RELAY_LEFT=1 "$AIDC_ROOT/scripts/aidc" clean-env demo --on cluster 2>&1); echo "exit=$?")
     assert_has "clean-env lists what is left before asking (answer '${answer}')" "Ingress/demo-expose-8080" "$out"
     assert_has "  this machine's tunnel too" "tunnel localhost:18080 (this machine)" "$out"
     assert_has "  any answer but y removes nothing" "aborted" "$out"
@@ -706,7 +706,7 @@ for answer in n "" yes; do
     assert_eq "  (the tunnel still runs)" "running" "$(kill -0 "$pid" 2>/dev/null && echo running || echo gone)"
 done
 : > "$K_LOG"
-out=$( (cd "$HOME" && printf 'y\n' | K_RELAY_LEFT=1 "$AIDC_ROOT/scripts/aidc" clean-env demo --backend kubernetes 2>&1); echo "exit=$?")
+out=$( (cd "$HOME" && printf 'y\n' | K_RELAY_LEFT=1 "$AIDC_ROOT/scripts/aidc" clean-env demo --on cluster 2>&1); echo "exit=$?")
 assert_has "a session whose relay alone is left is not 'running': y removes what is left" "removed what demo left behind" "$out"
 assert_eq "  exactly these deletes: the pages, login, certificate, then the session's objects, then its claims but the kept audit one" \
 "-n aidc-u-alice delete ingress -l aidc/session=demo,app=expose --ignore-not-found
@@ -726,7 +726,7 @@ pid=$(k8s_tunnel_pid aidc-u-alice demo 18080) || pid=""
 # A log left by a supervisor that ended without a stop (a reboot), and another session's
 # (demo-x) whose name starts with this one's.
 printf 'left\n' > "$TD/demo-19090.log"; printf 'theirs\n' > "$TD/demo-x-18080.log"
-out=$(K_EXISTS=1 run kill demo --backend kubernetes)
+out=$(K_EXISTS=1 run kill demo --on cluster)
 assert_has "kill says which tunnels it stopped" "stopped this machine's tunnels on localhost:18080" "$out"
 assert_eq "  the supervisor is gone" "gone" "$(kill -0 "$pid" 2>/dev/null && echo running || echo gone)"
 assert_eq "  and forgotten" "" "$(k8s_tunnels aidc-u-alice demo)"
@@ -756,7 +756,7 @@ assert_eq "a read that keeps failing: returns 1, and removes nothing (the pages 
     "${rc}|$(grep ' delete ' "$K_LOG" || true)"
 assert_has "  saying so" "cannot read demo's pages" "$out"
 echo 3 > "$K_STATE/expose_fail"; : > "$K_LOG"
-out=$(K_EXISTS=1 run kill demo --backend kubernetes)
+out=$(K_EXISTS=1 run kill demo --on cluster)
 assert_has "aidc kill says the pages were not removed" "WARNING: the session's pages could not be removed" "$out"
 assert_has "  and why" "left them all in place" "$out"
 assert_not_has "  their Ingresses kept for a later kill or clean-env" "delete ingress" "$(cat "$K_LOG")"

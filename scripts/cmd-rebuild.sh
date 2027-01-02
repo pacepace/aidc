@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # desc: Rebuild all aidc/* images at the current VERSION (Docker's, or the cluster's). Does not touch any session.
 #
-# Usage: aidc rebuild [--backend docker|kubernetes]
+# Usage: aidc rebuild [--on <connection>]
 #
-# Iterates the canonical image inventory and runs `docker build` for each. On the kubernetes
-# backend (--backend kubernetes, or `backend: kubernetes` in the config) it is `aidc k8s build
+# Iterates the canonical image inventory and runs `docker build` for each. On a
+# cluster (--on <cluster>, or when it is the default connection) it is `aidc k8s build
 # --force`: the same images built again in the cluster, fetching the current Claude Code.
 # Running containers reference images by content digest, not tag, so this is
 # non-disruptive to anything currently running. To swap a session onto a
@@ -25,7 +25,7 @@ if [ $# -gt 0 ]; then
     case "$1" in
         -h|--help)
             cat <<'EOF'
-aidc rebuild [--backend docker|kubernetes]
+aidc rebuild [--on <connection>]
 
 Rebuilds every aidc/* image at the current VERSION (squid, refresher,
 policy, audit, forwarder, mcp, dev-base; gitctl where `aidc git start`
@@ -34,8 +34,8 @@ Claude account broker here), fetching the current Claude Code into dev-base.
 Does not touch anything that runs. Afterwards `aidc upgrade --all` moves what
 runs onto the new images, or `aidc upgrade <name>` one session or part.
 
-On the kubernetes backend (--backend kubernetes, or `backend: kubernetes` in
-the config) it runs `aidc k8s build --force`: every image built again in the
+On a cluster (--on <cluster>, or when that is your default connection)
+it runs `aidc k8s build --force`: every image built again in the
 cluster and pushed to its registry, with the current Claude Code. From a cluster
 user's kubeconfig, which cannot build (that is the admin's), it says whether
 this version's images are in the cluster instead.
@@ -45,7 +45,7 @@ EOF
     esac
 fi
 
-# The backend: --backend (AIDC_BACKEND_FLAG), else the config's `backend:`, else docker.
+# What the connection it is on is.
 backend=$(aidc_default_backend) || exit 2
 if [ "$backend" = kubernetes ]; then
     # k8s-build.sh says what it does: rebuild for the admin, or the images' check for a cluster user.

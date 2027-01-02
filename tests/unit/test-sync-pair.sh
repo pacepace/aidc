@@ -116,7 +116,7 @@ cat > "$SCRATCH/st/config.xml" <<'XML'
 XML
 config() {
     cat > "$H/.config/aidc/config.yaml" <<YAML
-backend: kubernetes
+connection: cluster
 kubernetes:
   user: alice
   storage_class: shared

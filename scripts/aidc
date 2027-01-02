@@ -97,56 +97,53 @@ if [ "$SUBCOMMAND" = "help" ] || [ "$SUBCOMMAND" = "-h" ] || [ "$SUBCOMMAND" = "
     exec bash "$AIDC_SCRIPTS/cmd-help.sh" "$@"
 fi
 
-# The backend switch point (docs/design-12-kubernetes.md, "Backend seam"): `--backend
-# kubernetes` runs the verb's Kubernetes implementation, scripts/k8s/session-<verb>.sh, instead
-# of the Docker one. `--backend docker` (the default) is the same as no flag.
-# `--user <name>` acts as that aidc user of the cluster (CLI-32; lib/act-as.sh).
-BACKEND="" USER_FLAG=""
+# Where a command runs: `--on <connection>` (lib/connections.sh, aidc_on). `--user <name>` acts as
+# that aidc user of the cluster (CLI-32; lib/act-as.sh).
+ON="" USER_FLAG="" OLD_BACKEND=""
 ARGS=()
 while [ $# -gt 0 ]; do
+    case "$SUBCOMMAND/$1" in connection/--user*) ARGS+=("$1"); shift; continue ;; esac   # whose login it is, not who to act as
     case "$1" in
-        --backend) BACKEND="${2:-}"; shift 2 || { err "--backend needs a value"; exit 2; } ;;
-        --backend=*) BACKEND="${1#--backend=}"; shift ;;
+        --on) ON="${2:-}"; [ -n "$ON" ] || { err "--on needs the name of a connection (aidc connection list)"; exit 2; }; shift 2 ;;
+        --on=*) ON="${1#--on=}"; [ -n "$ON" ] || { err "--on needs the name of a connection (aidc connection list)"; exit 2; }; shift ;;
+        --backend) OLD_BACKEND="${2:-?}"; break ;;
+        --backend=*) OLD_BACKEND="${1#--backend=}"; break ;;
         --user) USER_FLAG="${2:-}"; [ -n "$USER_FLAG" ] || { err "--user needs a name"; exit 2; }; shift 2 ;;
         --user=*) USER_FLAG="${1#--user=}"; [ -n "$USER_FLAG" ] || { err "--user needs a name"; exit 2; }; shift ;;
         *) ARGS+=("$1"); shift ;;
     esac
 done
 set -- ${ARGS[@]+"${ARGS[@]}"}
-case "$BACKEND" in
-    ""|docker|kubernetes) ;;
-    k8s) BACKEND=kubernetes ;;
-    *) err "unknown backend: ${BACKEND}; the backends are docker and kubernetes"; exit 2 ;;
-esac
 
-# Who the command acts as. Never inherited: a value from the caller's environment is not a choice.
-unset AIDC_ACT_AS AIDC_ACT_AS_SWITCH AIDC_CONFIG_FILE AIDC_K8S_SETTINGS AIDC_K8S_AS_ADMIN AIDC_K8S_OWN_LOGIN AIDC_K8S_ADMIN_SAID
-# shellcheck source=lib/act-as.sh
-. "$AIDC_SCRIPTS/lib/act-as.sh"
-act="$USER_FLAG"
-if aidc_act_as_own_only "$SUBCOMMAND" "$@"; then
-    [ -z "$act" ] || { err "aidc ${SUBCOMMAND} is about this machine or the whole cluster, not one aidc user: drop --user ${act}"; exit 2; }
-else
-    [ -n "$act" ] || act=$(aidc_kept_user)
+# What a command is told about these is never inherited: a value from the caller's environment is not a choice.
+unset AIDC_ACT_AS AIDC_ACT_AS_SWITCH AIDC_CONFIG_FILE AIDC_K8S_SETTINGS AIDC_K8S_AS_ADMIN AIDC_K8S_OWN_LOGIN AIDC_K8S_ADMIN_SAID \
+    AIDC_BACKEND_FLAG AIDC_CONNECTION AIDC_CONNECTION_CONFIG AIDC_CONNECTION_DIR AIDC_CONNECTION_STATE AIDC_USER_ASKED
+# shellcheck source=lib/connections.sh
+. "$AIDC_SCRIPTS/lib/connections.sh"
+if [ -n "$OLD_BACKEND" ]; then
+    case "$OLD_BACKEND" in
+        docker) err "--backend is gone. Instead of --backend docker, type: --on local" ;;
+        kubernetes|k8s)
+            c=$(aidc_side_cluster 2>/dev/null) || c=""
+            err "--backend is gone. Instead of --backend ${OLD_BACKEND}, type: --on ${c:-cluster}" ;;
+        *) err "--backend is gone. Say where with --on <connection>: aidc connection list shows yours" ;;
+    esac
+    exit 2
 fi
-if [ -n "$act" ]; then
-    aidc_act_as_valid "$act" || { err "'${act}' is not the name of an aidc user (lowercase letters, digits and dashes)$([ -n "$USER_FLAG" ] || printf ': aidc user use <name> sets another')"; exit 2; }
-    # shellcheck source=lib/config.sh
-    . "$AIDC_SCRIPTS/lib/config.sh"
-    if [ -n "$USER_FLAG" ]; then
-        # Docker has no users, so the switch means the cluster.
-        [ "$BACKEND" != docker ] || { err "--user names an aidc user of the cluster; Docker on this machine has no users: drop one of --user and --backend docker"; exit 2; }
-        bash "$AIDC_SCRIPTS/k8s/session-where.sh" --configured \
-            || { err "--user names an aidc user of a cluster, and none is configured here (docs/guide/kubernetes.md)"; exit 2; }
-        [ "$SUBCOMMAND" = config ] || BACKEND=kubernetes
-        AIDC_ACT_AS_SWITCH=" --user ${USER_FLAG}"; export AIDC_ACT_AS_SWITCH
-    fi
-    if [ "$act" != "$(aidc_own_user)" ]; then AIDC_ACT_AS="$act"; export AIDC_ACT_AS; fi
+[ -z "$ON" ] || aidc_connection_type "$ON" >/dev/null || exit 2
+AIDC_USER_ASKED="$USER_FLAG"
+if [ -n "$USER_FLAG" ]; then
+    ! aidc_act_as_own_only "$SUBCOMMAND" "$@" || { err "aidc ${SUBCOMMAND} is about this machine or the whole cluster, not one aidc user: drop --user ${USER_FLAG}"; exit 2; }
+    aidc_act_as_valid "$USER_FLAG" || { err "'${USER_FLAG}' is not the name of an aidc user (lowercase letters, digits and dashes)"; exit 2; }
+    [ -n "$(aidc_clusters)" ] || { err "--user names an aidc user of a cluster, and none is configured here (docs/guide/kubernetes.md)"; exit 2; }
 fi
+export AIDC_USER_ASKED
+# The switches a command this one suggests has to carry too.
+AIDC_ACT_AS_SWITCH="${ON:+ --on ${ON}}${USER_FLAG:+ --user ${USER_FLAG}}"; export AIDC_ACT_AS_SWITCH
 # say_act_as: whose area this is, when it is not this machine's own user's.
 say_act_as() { [ -z "${AIDC_ACT_AS:-}" ] || printf '[aidc] as %s\n' "$AIDC_ACT_AS" >&2; }
 
-# storage_gate <backend> <command> [args]: with storage.encrypted_dir set, nothing that writes on
+# storage_gate <docker|kubernetes|""> <command> [args]: with storage.encrypted_dir set, nothing that writes on
 # this machine runs while that folder is not open (CLI-30). A command is refused unless it is named
 # here as one that does not write there, so a new one is refused until someone has decided. On the
 # cluster nothing is written here but by create and sync, which ask for themselves.
@@ -154,11 +151,10 @@ storage_gate() {
     local backend="$1" a; shift
     for a in "$@"; do case "$a" in -h|--help) return 0 ;; esac; done
     case "$1" in
-        help|list|status|logs|attach|storage|update|rebuild|images|config|claude-token|user|k8s|sync) return 0 ;;
+        help|list|status|logs|attach|storage|update|rebuild|images|config|claude-token|user|k8s|sync|connection|login) return 0 ;;
         git|repo|mcp|claude|audit|egress|network|proxy)
             case "${2:-}" in ""|status|stop|list|ls|logs|attach|requests|token) return 0 ;; esac
-            case "$1 ${2:-} ${3:-}" in "claude account list"|"claude account "|"claude broker "|"claude broker status"|"claude broker stop") return 0 ;; esac
-            case "$1" in git|repo|mcp|claude) backend=$(AIDC_BACKEND_FLAG="$backend" aidc_default_backend) || return 1 ;; esac ;;
+            case "$1 ${2:-} ${3:-}" in "claude account list"|"claude account "|"claude broker "|"claude broker status"|"claude broker stop") return 0 ;; esac ;;
         *) [ -f "$AIDC_SCRIPTS/cmd-$1.sh" ] || return 0 ;;   # no such command: said below
     esac
     [ "$backend" != kubernetes ] || return 0
@@ -176,109 +172,105 @@ storage_gate() {
 # (tests/unit/test-k8s-session.sh runs --help on each).
 SESSION_VERBS="attach kill logs status restart upgrade proxy network egress refresh"
 names_session() { case " $SESSION_VERBS " in *" $1 "*) return 0 ;; esac; return 1; }
-
-# verb_help <backend>: the session verb's help on that backend.
-verb_help() {
-    if [ "$1" = kubernetes ]; then bash "$AIDC_SCRIPTS/k8s/session-${SUBCOMMAND}.sh" --help
-    else bash "$AIDC_SCRIPTS/cmd-${SUBCOMMAND}.sh" --help; fi
-}
-
-# `aidc upgrade git|mcp|broker|sync` is one of aidc's own running parts (scripts/part-upgrade.sh),
-# unless a session has the name.
-if [ "$SUBCOMMAND" = upgrade ]; then
-    # shellcheck source=lib/git-common.sh
-    . "$AIDC_SCRIPTS/lib/git-common.sh"
-    part="" help=0 all=0
-    for a in "$@"; do
-        case "$a" in -h|--help) help=1 ;; --all) all=1 ;; -*) ;; *) part="${part:-$a}" ;; esac
-    done
-    if [ "$all" = 1 ] || aidc_is_part "$part"; then
-        gate="$BACKEND"
-        [ -n "$gate" ] || [ "$all" = 1 ] || gate=$(AIDC_BACKEND_FLAG="" aidc_default_backend) || exit 2
-        storage_gate "$gate" upgrade "$@" || exit 1
-    fi
-    if [ "$all" = 1 ]; then
-        [ "$BACKEND" = docker ] || say_act_as
-        AIDC_BACKEND_FLAG="$BACKEND"; export AIDC_BACKEND_FLAG
-        exec bash "$AIDC_SCRIPTS/upgrade-all.sh" "$@"
-    fi
-    if aidc_is_part "$part"; then
-        AIDC_BACKEND_FLAG="$BACKEND"; export AIDC_BACKEND_FLAG
-        if [ "$help" = 1 ] || ! aidc_part_name_taken "$part"; then
-            [ "$gate" != kubernetes ] || say_act_as
-            exec bash "$AIDC_SCRIPTS/part-upgrade.sh" "$@"
-        fi
-        printf "[aidc] '%s' is a session of yours, so this upgrades the session, not aidc's own %s (rename it by making it again: the name is kept for aidc now)\n" "$part" "$part" >&2
-        unset AIDC_BACKEND_FLAG
-    fi
-fi
+wants_help() { local a; for a in "$@"; do case "$a" in -h|--help|help) return 0 ;; esac; done; return 1; }
 
 # `aidc attach --share demo` is `aidc attach demo --share`: the name comes first below.
 if [ "$SUBCOMMAND" = attach ]; then
     names=() switches=()
     for a in "$@"; do case "$a" in -*) switches+=("$a") ;; *) names+=("$a") ;; esac; done
     set -- ${names[@]+"${names[@]}"} ${switches[@]+"${switches[@]}"}
-    # The commands it offers when someone is connected name the backend when this one did.
-    AIDC_ATTACH_BACKEND="${AIDC_ACT_AS_SWITCH:-${BACKEND:+ --backend ${BACKEND}}}"; export AIDC_ATTACH_BACKEND
+    # The commands it offers when someone is connected name the connection when this one did.
+    AIDC_ATTACH_BACKEND="$AIDC_ACT_AS_SWITCH"; export AIDC_ATTACH_BACKEND
+fi
+
+# `aidc upgrade git|mcp|broker|sync` is one of aidc's own running parts (scripts/part-upgrade.sh),
+# unless a session has the name; `aidc upgrade --all` is everything that is behind.
+PART="" ALL=0
+if [ "$SUBCOMMAND" = upgrade ]; then
+    for a in "$@"; do case "$a" in --all) ALL=1 ;; -*) ;; *) PART="${PART:-$a}" ;; esac; done
+    aidc_is_part "$PART" || PART=""
+    if [ -n "$PART" ] && [ "$ALL" = 0 ] && ! wants_help "$@" && aidc_part_name_taken "$PART" "$ON"; then
+        printf "[aidc] '%s' is a session of yours, so this upgrades the session, not aidc's own %s (rename it by making it again: the name is kept for aidc now)\n" "$PART" "$PART" >&2
+        PART=""
+    fi
 fi
 
 # A verb that names a session, with -h or --help anywhere on its line, prints its help and
-# nothing else: no session is looked up, no backend asked, and nothing named runs (`aidc kill
-# demo --help` must not kill demo). With --backend it is that backend's help; without, the
-# session could be on either, so it is the default backend's, then the other's.
-if names_session "$SUBCOMMAND"; then
+# nothing else: no session is looked up, no connection asked, and nothing named runs (`aidc kill
+# demo --help` must not kill demo). With --on it is that connection's help; without, the
+# session could be on either type, so it is the default's, then the other's.
+if names_session "$SUBCOMMAND" && [ -z "$PART" ] && [ "$ALL" = 0 ]; then
     for a in "$@"; do
         case "$a" in
             -h|--help)
-                def=$(AIDC_BACKEND_FLAG="$BACKEND" aidc_default_backend) || exit 2
-                if [ -n "$BACKEND" ]; then verb_help "$def"; exit $?; fi
-                other=kubernetes; [ "$def" = kubernetes ] && other=docker
+                [ -z "$ON" ] || aidc_on_exec "$ON" "$SUBCOMMAND" --help
+                help_docker() { printf 'On Docker (%s):\n\n' "${1:---on local}"; bash "$AIDC_SCRIPTS/cmd-${SUBCOMMAND}.sh" --help; }
+                help_cluster() { printf 'On a cluster (%s):\n\n' "${1:---on $(c=$(aidc_side_cluster 2>/dev/null); echo "${c:-<name>}")}"; bash "$AIDC_SCRIPTS/k8s/session-${SUBCOMMAND}.sh" --help; }
                 rc=0
-                printf 'On %s (your default backend):\n\n' "$def"
-                verb_help "$def" || rc=$?
-                printf '\nOn %s (--backend %s):\n\n' "$other" "$other"
-                verb_help "$other" || rc=$?
+                if [ "$(aidc_connection_type "$(aidc_default_connection 2>/dev/null)" 2>/dev/null)" = cluster ]; then
+                    help_cluster "your default" || rc=$?; echo; help_docker || rc=$?
+                else
+                    help_docker "your default" || rc=$?; echo; help_cluster || rc=$?
+                fi
                 exit "$rc" ;;
         esac
     done
 fi
-# No flag: `create` (and `clean-env`) takes the default backend (aidc_default_backend: the config's top-level
-# `backend:`, else docker; `aidc git` and `aidc repo` use the same rule); a verb that names
-# a session goes where that session lives, asking the configured cluster first (a quiet no
-# when there is none) and Docker otherwise. `list` shows both.
-if [ -z "$BACKEND" ]; then
-    if names_session "$SUBCOMMAND"; then
-        if [ $# -gt 0 ]; then
-            # lib/git-common.sh, the one rule `aidc config <session>` uses too.
-            BACKEND=$(AIDC_BACKEND_FLAG="" aidc_session_backend "$1") || exit 2
-        elif [ "$SUBCOMMAND" = status ]; then
-            # No name: every session, on both backends when a cluster is configured, as `aidc
-            # list` shows them.
-            bash "$AIDC_SCRIPTS/k8s/session-where.sh" --configured && STATUS_BOTH=1
-        fi
-    else
-        case "$SUBCOMMAND" in
-            create|clean-env)
-                # clean-env names a session that is no longer running, so it cannot be found where
-                # it lives: it goes where create would have made it.
-                BACKEND=$(AIDC_BACKEND_FLAG="" aidc_default_backend) || exit 2
-                ;;
-            list)
-                bash "$AIDC_SCRIPTS/k8s/session-where.sh" --configured && LIST_BOTH=1
-                ;;
-        esac
-    fi
+
+# Where it goes. CONN: the one connection it is about. SIDE, when it is about every place: the
+# cluster shown beside this machine's Docker.
+CONN="$ON" SIDE=""
+if [ -z "$CONN" ]; then
+    where=default
+    case "$SUBCOMMAND" in
+        create|clean-env|git|repo|mcp|claude|images|rebuild) ;;   # clean-env: a session that is gone is found nowhere, so where create would have made it
+        user|k8s|sync) where=cluster ;;
+        storage)
+            where=every
+            case "${1:-}" in unlock|lock|keys) where=cluster ;; esac
+            case " $* " in *" --cluster "*) where=cluster ;; esac ;;
+        config) where=every; case "${1:-}" in ""|global|edit|-*) ;; *) where=session ;; esac ;;
+        list|audit) where=every ;;
+        connection|login|update|claude-token) where=none ;;
+        *)
+            where=none
+            if names_session "$SUBCOMMAND"; then
+                if [ "$ALL" = 1 ]; then where=every
+                elif [ -n "$PART" ]; then where=default
+                elif [ $# -gt 0 ]; then where=session
+                elif [ "$SUBCOMMAND" = status ]; then where=every
+                fi
+            fi ;;
+    esac
+    # Docker has no users, so --user means the cluster.
+    [ -z "$USER_FLAG" ] || where=cluster
+    case "$where" in
+        default) CONN=$(aidc_default_connection) || { wants_help "${@:-help}" || exit 2; CONN=local; } ;;
+        cluster) CONN=$(aidc_the_cluster) || { wants_help "${@:-help}" || exit 2; CONN=""; } ;;
+        session)
+            # A name no session can have is the command's own to refuse, with nothing asked.
+            if [ "$SUBCOMMAND" = config ]; then validate_session_name "$1"; fi
+            CONN=$(aidc_find_session "$1") || exit 2 ;;
+        every) SIDE=$(aidc_side_cluster) || exit 2 ;;
+    esac
 fi
+if [ -n "$CONN" ]; then
+    aidc_connection_env "$CONN" "$SUBCOMMAND" "$@" || exit 2
+elif [ -n "$SIDE" ]; then
+    aidc_connection_env "$SIDE" "$SUBCOMMAND" "$@" || exit 2
+    unset AIDC_BACKEND_FLAG
+    # One whose tools (kubectl, yq) are not here is not shown.
+    bash "$AIDC_SCRIPTS/k8s/session-where.sh" --configured || [ "$SUBCOMMAND" = config ] || SIDE=""
+fi
+BACKEND="${AIDC_BACKEND_FLAG:-}"
 
 storage_gate "$BACKEND" "$SUBCOMMAND" "$@" || exit 1
 
-# Said for every command that acts as someone else, but one that turns out to be about Docker.
-case "${BACKEND}/${SUBCOMMAND}" in
-    docker/*) ;;
-    /list|/status) [ "${LIST_BOTH:-0}${STATUS_BOTH:-0}" = 00 ] || say_act_as ;;
-    /git|/repo|/mcp|/claude) [ "$(AIDC_BACKEND_FLAG="$BACKEND" aidc_default_backend 2>/dev/null)" != kubernetes ] || say_act_as ;;
-    *) say_act_as ;;
-esac
+# Said for every command that acts as someone else (never one about Docker: AIDC_ACT_AS is a cluster's).
+say_act_as
+
+if [ "$ALL" = 1 ]; then exec bash "$AIDC_SCRIPTS/upgrade-all.sh" "$@"; fi
+if [ -n "$PART" ]; then exec bash "$AIDC_SCRIPTS/part-upgrade.sh" "$@"; fi
 
 # Every command warns when the kept audit trails total more than 100 MB (K8S-26), without
 # slowing it: on Docker one du of the audit dir; on Kubernetes only during a cluster command,
@@ -288,93 +280,50 @@ if [ "$SUBCOMMAND" != audit ] && [ "$KEPT_RUN" = 0 ]; then
     # shellcheck source=lib/audit.sh
     . "$AIDC_SCRIPTS/lib/audit.sh"
     aidc_audit_warn_docker || true
-    CLUSTER_CMD=0
-    case "${BACKEND:-}" in kubernetes|k8s) CLUSTER_CMD=1 ;; esac
-    [ "${LIST_BOTH:-0}" = 1 ] && CLUSTER_CMD=1
-    [ "${STATUS_BOTH:-0}" = 1 ] && CLUSTER_CMD=1
-    case "$SUBCOMMAND" in
-        git|repo|mcp|claude|sync)
-            # shellcheck source=lib/git-common.sh
-            . "$AIDC_SCRIPTS/lib/git-common.sh"
-            [ "$(AIDC_BACKEND_FLAG="$BACKEND" aidc_default_backend 2>/dev/null)" = kubernetes ] && CLUSTER_CMD=1 ;;
-    esac
-    [ "$CLUSTER_CMD" = 1 ] && { aidc_audit_warn_k8s || true; }
+    case "$BACKEND/$SUBCOMMAND" in kubernetes/user|kubernetes/k8s|kubernetes/storage|kubernetes/rebuild|kubernetes/images|kubernetes/config|kubernetes/login) ;; kubernetes/*) aidc_audit_warn_k8s || true ;; /list|/status) [ -z "$SIDE" ] || aidc_audit_warn_k8s || true ;; esac
 fi
 
-if [ "${LIST_BOTH:-0}" = 1 ] || [ "${STATUS_BOTH:-0}" = 1 ]; then
+if [ -n "$SIDE" ] && { [ "$SUBCOMMAND" = list ] || [ "$SUBCOMMAND" = status ]; }; then
     # One table for both: Docker's sessions (none on a machine without Docker) and the
     # cluster's, each row saying where it runs (k8s/session-list.sh).
     AIDC_LIST_DOCKER_ROWS=$(AIDC_LIST_ROWS=docker bash "$AIDC_SCRIPTS/cmd-list.sh" 2>/dev/null) || AIDC_LIST_DOCKER_ROWS=""
     export AIDC_LIST_DOCKER_ROWS
-    [ "${STATUS_BOTH:-0}" = 1 ] || exec bash "$AIDC_SCRIPTS/k8s/session-list.sh"
+    [ "$SUBCOMMAND" = status ] || exec bash "$AIDC_SCRIPTS/k8s/session-list.sh"
     # aidc status with no name: the same table and the count.
     rc=0; out=$(bash "$AIDC_SCRIPTS/k8s/session-list.sh") || rc=$?
     printf '%s\n' "$out"
     [ "$rc" = 0 ] || exit "$rc"
     here=$(printf '%s\n' "$out" | grep -c ' this machine$' || true)
-    # The cluster's count is its dev sessions, as `aidc status --backend kubernetes` counts them:
+    # The cluster's count is its dev sessions, as `aidc status --on cluster` counts them:
     # not the git agent (the reserved name git, shown in the table all the same).
-    there=$(printf '%s\n' "$out" | grep ' cluster$' | grep -vc '^git ' || true)
+    there=$(printf '%s\n' "$out" | grep " ${AIDC_CONNECTION}\$" | grep -vc '^git ' || true)
     printf '\nTotal sessions: %s (%s on this machine, %s in the cluster)\n' "$((here + there))" "$here" "$there"
-    AIDC_BACKEND_FLAG="" bash "$AIDC_SCRIPTS/versions.sh"
+    bash "$AIDC_SCRIPTS/versions.sh"
     exit 0
 fi
-# The commands that serve both backends themselves (lib/git-common.sh, aidc_default_backend;
-# cmd-audit.sh): the flag, if any, goes with them. `aidc claude-token` keeps one token file that
-# both backends' sessions get; `aidc config` shows a session's snapshot wherever it lives;
-# `aidc rebuild` builds the Docker images or the cluster's; `aidc update` names the builder.
-case "$SUBCOMMAND" in
-    git|repo|audit|mcp|claude|sync|images|config|claude-token|rebuild|update|storage)
-        AIDC_BACKEND_FLAG="$BACKEND"; export AIDC_BACKEND_FLAG
-        exec bash "$AIDC_SCRIPTS/cmd-${SUBCOMMAND}.sh" "$@" ;;
-    # Users and the cluster's own pieces exist on the kubernetes backend only: --backend
-    # kubernetes says what they do anyway, and --backend docker cannot be done.
-    user|k8s)
-        if [ "$BACKEND" = docker ]; then
-            case "$SUBCOMMAND" in
-                user) err "aidc user manages users of a cluster (the kubernetes backend); Docker has no users: drop --backend docker" ;;
-                k8s) err "aidc k8s sets up and checks a cluster (the kubernetes backend); it has nothing to do on Docker: drop --backend docker" ;;
-            esac
-            exit 2
-        fi
-        exec bash "$AIDC_SCRIPTS/cmd-${SUBCOMMAND}.sh" "$@" ;;
-esac
-# A verb aidc does not have is unknown on either backend (and never runs one of k8s/'s helpers).
+# A verb aidc does not have is unknown wherever (and never runs one of k8s/'s helpers).
 SUBCOMMAND_SCRIPT="$AIDC_SCRIPTS/cmd-${SUBCOMMAND}.sh"
 if [ ! -f "$SUBCOMMAND_SCRIPT" ]; then
     err "Unknown subcommand: $SUBCOMMAND"
     bash "$AIDC_SCRIPTS/cmd-help.sh" >&2
     exit 2
 fi
+# About no one connection: the script itself, run with `bash` rather than by its exec bit, which a
+# checkout can have lost (core.fileMode false, a tarball).
+[ -n "$CONN" ] || exec bash "$SUBCOMMAND_SCRIPT" "$@"
 
-case "${BACKEND:-docker}" in
-    docker)
-        # The git agent is a session named git on Docker too, managed by `aidc git start`:
-        # attach and status go to its own scripts, and nothing may stop or rebuild it as a
-        # session (logs work as for any session).
-        if aidc_is_git_session "${1:-}"; then
-            case "$SUBCOMMAND" in
-                # What it offers a second person to run is this command again: it finds the agent
-                # where it is, as `aidc git attach` (the default backend's) may not.
-                attach) shift; AIDC_ATTACH_AGAIN="aidc attach git${AIDC_ATTACH_BACKEND}" AIDC_GIT_BACKEND=docker exec bash "$AIDC_SCRIPTS/git/git-attach.sh" "$@" ;;
-                status) shift; AIDC_GIT_BACKEND=docker exec bash "$AIDC_SCRIPTS/git/git-status.sh" "$@" ;;
-                kill|restart|proxy|network|egress|refresh)
-                    err "git is your git agent (the git container), not a session aidc ${SUBCOMMAND} manages: aidc git start and stop turn it on and off, aidc upgrade git moves it to this version"
-                    exit 2 ;;
-            esac
-        fi
-        ;;
-    kubernetes)
-        K8S_SCRIPT="$AIDC_SCRIPTS/k8s/session-${SUBCOMMAND}.sh"
-        if [ ! -f "$K8S_SCRIPT" ]; then
-            err "aidc ${SUBCOMMAND} is not available on the kubernetes backend yet"
-            exit 2
-        fi
-        exec bash "$K8S_SCRIPT" "$@"
-        ;;
-esac
-
-# Invoke via `bash` rather than relying on the exec bit. This makes the CLI
-# portable to checkouts where the exec bit was stripped (e.g. core.fileMode
-# false, or a fresh tarball extract).
-exec bash "$SUBCOMMAND_SCRIPT" "$@"
+# The git agent is a session named git on Docker too, managed by `aidc git start`:
+# attach and status go to its own scripts, and nothing may stop or rebuild it as a
+# session (logs work as for any session).
+if [ "$BACKEND" = docker ] && names_session "$SUBCOMMAND" && aidc_is_git_session "${1:-}"; then
+    case "$SUBCOMMAND" in
+        # What it offers a second person to run is this command again: it finds the agent
+        # where it is, as `aidc git attach` (the default connection's) may not.
+        attach) shift; AIDC_ATTACH_AGAIN="aidc attach git${AIDC_ATTACH_BACKEND}" AIDC_GIT_BACKEND=docker exec bash "$AIDC_SCRIPTS/git/git-attach.sh" "$@" ;;
+        status) shift; AIDC_GIT_BACKEND=docker exec bash "$AIDC_SCRIPTS/git/git-status.sh" "$@" ;;
+        kill|restart|proxy|network|egress|refresh)
+            err "git is your git agent (the git container), not a session aidc ${SUBCOMMAND} manages: aidc git start and stop turn it on and off, aidc upgrade git moves it to this version"
+            exit 2 ;;
+    esac
+fi
+aidc_on_exec "$CONN" "$SUBCOMMAND" "$@"

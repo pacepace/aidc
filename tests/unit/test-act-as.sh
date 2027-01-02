@@ -52,7 +52,7 @@ stub_tools "$T/bin"
 K_SYNC_NAME=$(sed -n 's/^K8S_SYNC_NAME=//p' "$AIDC_ROOT"/scripts/k8s/*.sh | head -n1 | tr -d '"'"'"); export K_SYNC_NAME
 CFG="$HOME/.config/aidc/config.yaml"
 cat > "$CFG" <<'Y'
-backend: kubernetes
+connection: cluster
 claude_mode: safe
 testament: {repo: "git@github.com:mine/testament.git"}
 claude_accounts:
@@ -83,7 +83,7 @@ hasnt "naming your own user changes nothing" "aidc] as" "$out"
 out=$(AIDC_ACT_AS=team aidc status demo); hasnt "an inherited value is not a choice" "aidc-u-team" "$(cat "$K_LOG")"
 has "a bad name is refused" "is not the name of an aidc user" "$(aidc status demo --user 'Team;x')"
 has "--user with no name is refused" "--user needs a name" "$(aidc status demo --user)"
-has "Docker has no users" "Docker on this machine has no users" "$(aidc status demo --user team --backend docker)"
+has "Docker has no users" "Docker on this machine has no users" "$(aidc status demo --user team --on local)"
 has "a command about the machine takes no user" "drop --user team" "$(aidc sync status --user team)"
 
 has "a name that is no user is said" "there is no aidc user ghost" "$(aidc list --user ghost)"
@@ -104,7 +104,7 @@ for c in "lock --yes" unlock keys "setup --cluster"; do
     out=$(aidc storage $c); has "aidc storage ${c} is about the kept user's, and says so" "[aidc] as team" "$out"
 done
 out=$(aidc storage check); hasnt "this machine's own storage is not" "aidc] as" "$out"
-out=$(aidc list --backend docker); hasnt "nothing of it on Docker" "aidc] as" "$out"
+out=$(aidc list --on local); hasnt "nothing of it on Docker" "aidc] as" "$out"
 hasnt "...no cluster call either" "aidc-settings" "$(cat "$K_LOG")"
 aidc user use --own >/dev/null; aidc status demo >/dev/null
 has "--own goes back" "-n aidc-u-alice " "$(cat "$K_LOG")"
@@ -120,7 +120,7 @@ rm "$HOME/.config/aidc/users/team.kubeconfig"
 out=$(K_FORBIDDEN=aidc-u-team aidc attach demo --user team); has "no right to it is said, with the way to a login" "aidc user creds team" "$out"
 
 aidc user use team >/dev/null
-hasnt "aidc config --backend docker is this machine's own" "aidc-settings" "$(aidc config --backend docker >/dev/null; cat "$K_LOG")"
+hasnt "aidc config --on local is this machine's own" "aidc-settings" "$(aidc config --on local >/dev/null; cat "$K_LOG")"
 has "their Syncthing is not upgraded with this machine's peers" "about your own user" "$(aidc upgrade sync --yes)"
 aidc user use --own >/dev/null
 

@@ -179,7 +179,7 @@ assert_not_has "...and no builder pod in the system namespace" "builder-" "$(cat
 out=$(K_CAN_BUILD=no K_IMG_MISSING=1 AIDC_K8S_IMAGE_CHECK_WAIT=6 "$AIDC_ROOT/scripts/aidc" k8s build 2>&1); rc=$?
 assert_eq "a cluster user's build fails when an image is missing" 1 "$rc"
 assert_has "...naming the admin's step" "run aidc k8s build (an admin's step" "$out"
-out=$(K_CAN_BUILD=no "$AIDC_ROOT/scripts/aidc" rebuild --backend kubernetes 2>&1); rc=$?
+out=$(K_CAN_BUILD=no "$AIDC_ROOT/scripts/aidc" rebuild --on cluster 2>&1); rc=$?
 assert_eq "aidc rebuild on the cluster, from a cluster user: the same answer, not an error" 0 "$rc"
 assert_has "...the same answer" "building the cluster's images is its admin's" "$out"
 assert_not_has "...never saying it rebuilds what it cannot" "rebuilding the cluster's images" "$out"
@@ -287,19 +287,19 @@ assert_not_has "...and not refused" "are not recorded" "$out"
 echo "=== aidc rebuild on the kubernetes backend: aidc k8s build --force ==="
 : > "$K_LOG"
 out=$(K_PRESENT="aidc/squid/manifests/${VERSION_TAG} aidc/refresher/manifests/${VERSION_TAG}" \
-    "$AIDC_ROOT/scripts/aidc" rebuild --backend kubernetes 2>&1 </dev/null); rc=$?
-assert_eq "aidc rebuild --backend kubernetes exits 0" 0 "$rc"
+    "$AIDC_ROOT/scripts/aidc" rebuild --on cluster 2>&1 </dev/null); rc=$?
+assert_eq "aidc rebuild --on cluster exits 0" 0 "$rc"
 assert_has "it says it is the cluster build" "rebuilding the cluster's images: aidc k8s build --force" "$out"
 assert_has "every image is built again, those already present too (--force: the current Claude Code)" \
     "built 10, already present 0" "$out"
 assert_has "dev-base fetches the current Claude Code" "--build-arg CLAUDE_CODE_REFRESH=" \
     "$(grep 'docker build' "$K_LOG" | grep 'aidc/dev-base')"
 cp "$HOME/.config/aidc/config.yaml" "$SCRATCH/config.bak"
-printf 'backend: kubernetes\n' >> "$HOME/.config/aidc/config.yaml"
+printf 'connection: cluster\n' >> "$HOME/.config/aidc/config.yaml"
 out=$("$AIDC_ROOT/scripts/aidc" rebuild 2>&1 </dev/null); rc=$?
-assert_has "with backend: kubernetes in the config, plain aidc rebuild is the cluster's" "built 10, already present 0" "$out"
-out=$("$AIDC_ROOT/scripts/aidc" rebuild --backend docker 2>&1 </dev/null); rc=$?
-assert_has "--backend docker still rebuilds the Docker images (this test's docker answers nothing)" "docker daemon not reachable" "$out"
+assert_has "with connection: cluster in the config, plain aidc rebuild is the cluster's" "built 10, already present 0" "$out"
+out=$("$AIDC_ROOT/scripts/aidc" rebuild --on local 2>&1 </dev/null); rc=$?
+assert_has "--on local still rebuilds the Docker images (this test's docker answers nothing)" "docker daemon not reachable" "$out"
 assert_not_has "...not the cluster's" "aidc k8s build" "$out"
 cp "$SCRATCH/config.bak" "$HOME/.config/aidc/config.yaml"
 
@@ -323,7 +323,7 @@ assert_has "a failed build names the image" "build failed for aidc/audit:${VERSI
 assert_has "the builder pod is deleted after a failed build too" "delete pod builder-" "$(cat "$K_LOG")"
 out=$(K_PUSH_FAIL=1 K_USED=100 "$AIDC_ROOT/scripts/aidc" k8s build --force --only audit 2>&1 </dev/null); rc=$?
 assert_eq "a push to a full registry exits 1" "1" "$rc"
-assert_has "...saying it is full, and what clears it" "push failed for aidc/audit:${VERSION_TAG} (images already pushed are kept); the cluster's image registry: 100% used (WARNING: a full one takes no more images. Remove those of old versions: aidc images prune --backend kubernetes; or raise kubernetes.registry.size, then aidc k8s setup)" "$out"
+assert_has "...saying it is full, and what clears it" "push failed for aidc/audit:${VERSION_TAG} (images already pushed are kept); the cluster's image registry: 100% used (WARNING: a full one takes no more images. Remove those of old versions: aidc images prune --on cluster; or raise kubernetes.registry.size, then aidc k8s setup)" "$out"
 assert_has "...and before it builds" "error: the cluster's image registry: 100% used" "${out%%starting builder*}"
 out=$(K_USED=85 "$AIDC_ROOT/scripts/aidc" k8s build --force --only audit 2>&1 </dev/null); rc=$?
 assert_eq "one filling up: warned of, and built all the same" "0 image registry: 85% used" "$rc $(grep -o 'image registry: [0-9]*% used' <<<"$out")"

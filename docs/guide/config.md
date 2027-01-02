@@ -35,7 +35,7 @@ These they may not set: `ports`, `networks`, `egress_tcp`, `dns_servers`, `egres
 `share_…: true`, or a softer `taint_response`. `aidc create` lists any it finds, and leaves them out. To use one, put it in your own file.
 Or, if you wrote the repo's file yourself, create the session with `--trust-repo-config`.
 
-Everything else, such as `backend`, `kubernetes`, `git`, `mcp` and `claude_accounts`, is read from your own file only.
+Everything else, such as `connection`, `kubernetes`, `git`, `mcp` and `claude_accounts`, is read from your own file only.
 
 In a session's settings, a value with a quote, a line break, a backslash, a backtick or a dollar sign in it stops the command, which names
 the file and the setting.
@@ -44,10 +44,13 @@ the file and the setting.
 
 | Setting | Default | |
 |---|---|---|
-| `backend` | `docker` | where new sessions go, and which git container, MCP server and Claude accounts a command means: `docker` or `kubernetes` |
-| `kubernetes` | none | your cluster. Only `storage_class` is required. All of it: [Run on a cluster](kubernetes.md#settings) |
+| `connection` | `local` | where new sessions go, and which git container, MCP server and Claude accounts a command means: the name of a [connection](connections.md). `aidc connection use <name>` writes it |
+| `kubernetes` | none | your cluster, as the connection named `cluster`. Only `storage_class` is required. All of it: [Run on a cluster](kubernetes.md#settings) |
 
-`--backend` on a command wins over `backend`. A `kubernetes:` block alone does not make the cluster the default.
+`--on` on a command wins over `connection`. A `kubernetes:` block alone does not make the cluster the default.
+
+`backend`, from before, is not read any more. A config that has it still works for commands that say where with `--on`; the others tell
+you what to run.
 
 ## The session
 
@@ -205,7 +208,7 @@ Every setting but the cluster's and the mesh's. Copy only what you change.
 
 ```yaml
 # ~/.config/aidc/config.yaml
-backend: docker
+connection: local
 
 profile: multi
 claude_mode: yolo

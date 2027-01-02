@@ -6,11 +6,11 @@ These work with most commands:
 
 | Switch | |
 |---|---|
-| `--backend docker` or `--backend kubernetes` | use this machine's Docker, or your cluster, this once |
+| `--on <connection>` | run it there, this once: `local` is Docker on this machine, `cluster` your cluster, others are the ones [you added](connections.md) |
 | `--user <name>` | work as another aidc user of your cluster, this once |
 
-Without `--backend`, a command that names a session finds it wherever it is. If both places have one of that name, aidc asks you to say
-which. New sessions and everything else go to your [default backend](config.md#where-sessions-run).
+Without `--on`, a command that names a session finds it wherever it is. If two places have one of that name, aidc asks you to say
+which. New sessions and everything else go to your [default connection](connections.md#the-default).
 
 ## Sessions
 
@@ -30,6 +30,17 @@ which. New sessions and everything else go to your [default backend](config.md#w
 | `aidc audit trim [<name>...] [--older-than <age>] [--dry-run] [--yes]` | remove records, never those of a session that still exists |
 
 More: [Work in a session](sessions.md).
+
+## Where sessions run
+
+| Command | What it does |
+|---|---|
+| `aidc connection list` | your connections: name, type, which is the default, and whether each answers |
+| `aidc connection add <name> cluster --kubeconfig <file>` | add a Kubernetes cluster ([switches](connections.md#add-a-cluster)) |
+| `aidc connection use <name>` | make it the default. With no name: say which it is |
+| `aidc connection remove <name>` | forget it. Its sessions are left alone |
+
+More: [Connections](connections.md).
 
 ## Network
 

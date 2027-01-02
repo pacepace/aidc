@@ -13,7 +13,7 @@ parts_require() { require_docker; }
 
 # part_has <part>: whether this backend has it; prints why when not.
 part_has() {
-    [ "$1" != sync ] || { printf 'on this machine Syncthing is your own program, not one aidc runs: update it the way you installed it (--backend kubernetes for the cluster'\''s)'; return 1; }
+    [ "$1" != sync ] || { printf 'on this machine Syncthing is your own program, not one aidc runs: update it the way you installed it (--on <cluster> for the cluster'\''s)'; return 1; }
 }
 
 # part_state <part>: RUNNING or NOT RUNNING; returns 2, saying why on stdout, when docker did not

@@ -88,7 +88,7 @@ version behind, except one a container still runs from.
 - On Homebrew, `--version` swaps `aidc` for `aidc@X.Y`, which holds only the newest version of that line, and you stay on that line. Asking
   for the latest release brings you back to `aidc`.
 
-**On a cluster** the images are an admin's to build. `aidc rebuild --backend kubernetes` builds them, or tells you whether they are there
+**On a cluster** the images are an admin's to build. `aidc rebuild --on cluster` builds them, or tells you whether they are there
 when you are not an admin. See [Run on a cluster](kubernetes.md).
 
 ## Move what is running
@@ -112,7 +112,7 @@ The last version's images stay until you remove them:
 ```bash
 aidc images prune --dry-run                # what would go
 aidc images prune
-aidc images prune --backend kubernetes     # a cluster's, by an admin, after aidc k8s build
+aidc images prune --on cluster     # a cluster's, by an admin, after aidc k8s build
 ```
 
 ## Uninstall

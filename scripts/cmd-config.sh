@@ -4,7 +4,7 @@
 # Usage:
 #   aidc config                  # show merged (global + cwd-project) config
 #   aidc config global           # show ~/.config/aidc/config.yaml
-#   aidc config <session>        # show session's frozen config-snapshot.yaml (either backend)
+#   aidc config <session>        # show session's frozen config-snapshot.yaml (wherever it runs)
 #   aidc config edit             # $EDITOR on cwd-project config (created if missing)
 #   aidc config global edit      # $EDITOR on global config (created if missing)
 
@@ -55,7 +55,7 @@ case "$ARG" in
 aidc config                  Show merged config (global + cwd-project).
 aidc config global           Show global config file (~/.config/aidc/config.yaml).
 aidc config <session>        Show a session's frozen config-snapshot.yaml, on Docker or in
-                             the configured cluster (where the session lives; --backend to say).
+                             the configured cluster (where the session lives; --on to say).
 aidc config edit             Edit per-project config (creates if missing).
 aidc config global edit      Edit global config (creates if missing).
 aidc config global [edit] --user <name>
@@ -83,10 +83,9 @@ EOF
         ;;
     *)
         # Treat as a session name. Validate, then look up its frozen snapshot where the session
-        # lives (lib/git-common.sh, aidc_session_backend: the dispatcher's rule for a verb that
-        # names a session).
+        # lives, which the dispatcher has found.
         validate_session_name "$ARG"
-        backend=$(aidc_session_backend "$ARG") || exit 2
+        backend=$(aidc_default_backend) || exit 2
         [ "$backend" != kubernetes ] || exec bash "$AIDC_SCRIPTS/k8s/config-snapshot.sh" "$ARG"
         require_docker
         if ! session_exists "$ARG"; then

@@ -24,7 +24,7 @@ declare -F die >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 claude_front_usage() {
     cat <<'USAGE'
-aidc claude <verb> [--backend docker|kubernetes]
+aidc claude <verb> [--on <connection>]
 
 Your Claude accounts, set up once and used by every session made while the broker runs: a
 broker (on Docker the container aidc-claude-broker, on Kubernetes a pod in your namespace)

@@ -546,7 +546,7 @@ The same image, gitctl, request watcher, managed CLAUDE.md, modes and tokens on 
 backend (owner rulings 2026-11-24, "The git container works on Docker too" and "On Docker the
 git container works on the user's own working copies"). `aidc git` and `aidc repo` pick the
 backend by the one rule every command uses (`scripts/lib/git-common.sh`,
-`aidc_default_backend`): `--backend`, else the config's top-level `backend:`, else Docker; a
+`aidc_default_backend`): `--on`, else the config's top-level `connection:`, else Docker; a
 `kubernetes:` block alone changes nothing. Each `aidc git` verb is one script for both backends
 (`scripts/git/`), reaching the git container through a small interface each backend's library
 defines (the `gb_*` functions of `scripts/docker/lib.sh` and `scripts/k8s/lib.sh`); only `aidc
@@ -1829,7 +1829,7 @@ namespace (TRS-23, MCP-02/03 as amended):
 - **Identity:** the `aidc-mcp` ServiceAccount (K8S_MCP_RULES: the session lifecycle in this
   namespace only), its token mounted, because the server runs kubectl. Its environment says the
   backend and the namespace (`AIDC_MCP_BACKEND=kubernetes`, `AIDC_K8S_NAMESPACE`), and its CLI
-  calls pass `--backend kubernetes`.
+  calls pass `--on cluster`.
 - **State:** its store, watermarks and access log on its own claim, `aidc-mcp-state` (the
   user's retained class), Recreate and one replica, since one process holds a store.
 - **Transcripts:** the user's mirror claim, mounted whole and read-only. Its files are 0600 and
@@ -1846,7 +1846,7 @@ namespace (TRS-23, MCP-02/03 as amended):
   2026-12-01: copying the Secret over the file locked callers out); `token rotate` replaces it (delete, then create from stdin, never on a command
   line) and restarts the server, so an MCP session opened with the old token is refused on its
   next message (TRS-08). The user's Role may read that one Secret by name, no other.
-- **Config:** a ConfigMap of the user's config for the cluster: `backend: kubernetes`,
+- **Config:** a ConfigMap of the user's config for the cluster: `connection: cluster`,
   `kubernetes.user` set, the kubeconfig and context left out (kubectl uses the ServiceAccount),
   `ports:` left out (a tunnel ends on the machine that runs it).
 - **Reach (MCP-10/11, owner ruling Q-M1):** always in the cluster by its Service,
@@ -1944,7 +1944,7 @@ namespace (TRS-23, MCP-02/03 as amended):
   start puts it on an image rebuilt since. A cluster that does not say which digest the running
   server has stops start before anything is changed. The kubeconfig's server URL is read for
   this only when some cluster has a record of the image.
-- **Adding repos (MCP-52):** `repo_add` runs `aidc repo add <owner/name> --backend kubernetes` in the server's pod, only
+- **Adding repos (MCP-52):** `repo_add` runs `aidc repo add <owner/name> --on cluster` in the server's pod, only
   for a repo `mcp.repo_add` lists (passed as `AIDC_MCP_REPO_ADD`; empty, the tool is not
   registered). Two steps differ from a person's, so that the ServiceAccount needs no new right: the
   root folder step is a one-replica Deployment, `repo-step`, instead of a bare pod (the same script,
@@ -1953,7 +1953,7 @@ namespace (TRS-23, MCP-02/03 as amended):
   server refuses as a conflict like a replace. `repo-add.sh` prints `[aidc] refused: <code>` for
   the server, which returns the code. One add runs at a time.
 - **Creating sessions (MCP-38/39, TRS-23):** with `mcp.session_create: true` the server's
-  `session_create` runs `aidc create --backend kubernetes` in its pod, under its ServiceAccount:
+  `session_create` runs `aidc create --on cluster` in its pod, under its ServiceAccount:
   no repo or workspace (refused), the session starting at `/home/<user>` (the pod's home and
   working dir), the user's config from the ConfigMap, no tunnel (its config has no `ports:`),
   the git identity its caller gives (`git_name`, `git_email`: the image has no git, so there is
@@ -2022,8 +2022,8 @@ Built first, with no behaviour change (branch `refactor/backend-seam`):
     resources (`aidc://sessions/{name}/audit[/{file}]`) read the trail in the session's
     audit sidecar on both backends, where it is mounted.
 - **CLI:** the switch point is the dispatcher: `scripts/aidc` runs `scripts/cmd-<verb>.sh` for
-  Docker and `scripts/k8s/session-<verb>.sh` for Kubernetes. `--backend docker|kubernetes`
-  chooses; without it, `create` takes the config's top-level `backend:`, a verb that names a
+  Docker and `scripts/k8s/session-<verb>.sh` for Kubernetes. `--on <connection>`
+  chooses; without it, `create` takes the config's top-level `connection:`, a verb that names a
   session asks the configured cluster first (`scripts/k8s/session-where.sh`, quiet when no
   cluster is configured) and goes to Docker otherwise, and `list` shows both. Such a verb with
   `-h` or `--help` anywhere prints its help and asks no backend. A verb the

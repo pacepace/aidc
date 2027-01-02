@@ -180,10 +180,10 @@ CREATE_TIMEOUT_S = {backend.DOCKER: 300.0, backend.KUBERNETES: 1080.0}
 
 
 def _create_backend_of(args: list[str]) -> str:
-    """The backend a create's arguments name (session_create always passes --backend): a
-    Docker-hosted server may create on the cluster when the config says so."""
-    named = args[args.index("--backend") + 1] if "--backend" in args[:-1] else ""
-    return backend.KUBERNETES if backend.is_kubernetes(named) else backend.DOCKER
+    """The backend of the connection a create's arguments name (session_create always passes
+    --on): a Docker-hosted server may create on a cluster when the config says so."""
+    named = args[args.index("--on") + 1] if "--on" in args[:-1] else backend.LOCAL
+    return backend.DOCKER if named == backend.LOCAL else backend.KUBERNETES
 
 
 async def create_session(
@@ -269,10 +269,13 @@ async def create(
     if (why := scope.create_refusal()) is not None:
         audit.log_event("tool_call", tool="session_create", session=name, refused="out_of_scope")
         return com.envelope_err(why, code="create_not_allowed")
-    # The backend the CLI will create on, decided here and passed to it explicitly, so
-    # the arguments built below are the ones that backend takes.
-    create_backend = backend.create_backend()
-    if backend.is_kubernetes(create_backend):
+    # Where the CLI will create, decided here and passed to it explicitly, so the arguments
+    # built below are the ones that place takes.
+    try:
+        connection = backend.create_connection()
+    except backend.BackendConfigError as exc:
+        return com.envelope_err(str(exc), code="not_configured")
+    if connection != backend.LOCAL:
         # On the cluster the repo is a GitHub repo on the user's disk, named owner/name (or by
         # its URL): `aidc create --repo` starts the session in it, as the CLI does. A path means
         # nothing to a server in the cluster, and workspace is Docker's.
@@ -280,7 +283,7 @@ async def create(
             audit.log_event("tool_call", tool="session_create", session=name,
                       refused="repo_on_kubernetes", repo=repo or "", workspace=workspace or "")
             return com.envelope_err(
-                "the configured backend is kubernetes: name the repo as owner/name (or "
+                "new sessions go to a cluster: name the repo as owner/name (or "
                 "https://github.com/owner/name); it must be on the user's disk already "
                 "(aidc create --repo or aidc repo add, from the user's machine, or repo_add "
                 "where it is offered). workspace "
@@ -288,9 +291,9 @@ async def create(
         args = ["create", name, "--profile", profile]
         if repo:
             args += ["--repo", repo]
-        args += [*identity, "--backend", create_backend]
+        args += [*identity, "--on", connection]
         audit.log_event("tool_call", tool="session_create", session=name, profile=profile,
-                  backend=create_backend, repo=repo or "", git_name=git_name,
+                  connection=connection, repo=repo or "", git_name=git_name,
                   git_email=git_email)
         return await create_session(name, args, progress, wants_mcp, mcp_server, mcp_path,
                                     mcp_bearer)
@@ -315,7 +318,7 @@ async def create(
     args = ["create", name, "--profile", profile, "--repo", repo]
     if workspace:
         args += ["--workspace", workspace]
-    args += [*identity, "--backend", create_backend]
+    args += [*identity, "--on", connection]
     audit.log_event("tool_call", tool="session_create", session=name, profile=profile, repo=repo,
                     git_name=git_name, git_email=git_email)
     return await create_session(name, args, progress, wants_mcp, mcp_server, mcp_path,

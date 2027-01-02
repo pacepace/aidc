@@ -20,7 +20,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-aidc network <session> <subcommand> [args]     (kubernetes backend)
+aidc network <session> <subcommand> [args]     (on a cluster)
 
   add <namespace>   let the session reach every pod of the namespace, on any port, and
                     its Services by name (<svc>.<namespace>)

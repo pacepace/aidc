@@ -670,7 +670,7 @@ k8s_no_sessions_why() {
 k8s_require() {
     local bad=0
     command -v kubectl >/dev/null 2>&1 || { err "kubectl not found on PATH"; bad=1; }
-    _aidc_has_yq || { err "yq not found on PATH (the kubernetes backend reads its settings with it)"; bad=1; }
+    _aidc_has_yq || { err "yq not found on PATH (the settings of a cluster are read with it)"; bad=1; }
     [ "$bad" = 0 ] || return 1
     k8s_load_settings || return 1
     if [ "$AIDC_K8S_CONFIGURED" != "true" ]; then

@@ -37,7 +37,7 @@ export HOME="$SCRATCH/home" XDG_STATE_HOME="$SCRATCH/home/.local/state"
 stub_tools "$SCRATCH/bin"
 
 cat > "$HOME/.config/aidc/config.yaml" <<'CFG_RENDER_ALL_r7'
-backend: kubernetes
+connection: cluster
 kubernetes:
   context: lab
   user: alice

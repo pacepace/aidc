@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # aidc mcp start|stop|status|logs|token rotate|token show, on Kubernetes: the user's own MCP
 # server in their namespace (K8S-07; MCP-02/03/05/06 as amended). scripts/k8s/manifests.sh,
-# "The user's MCP server", says what runs; cmd-mcp.sh sends `aidc mcp` here when the backend
-# is kubernetes (--backend, or the config's `backend:`).
+# "The user's MCP server", says what runs; cmd-mcp.sh sends `aidc mcp` here on a
+# cluster.
 #
 # Its own token, not the Docker server's (MCP-05, amended 2026-12-04: an orchestrator tells the
 # servers' callbacks apart by their tokens): ~/.config/aidc/mcp-token-kubernetes (0600), which
@@ -38,7 +38,7 @@ TOKEN_FILE=$(aidc_mcp_token_file)
 
 usage() {
     cat <<'USAGE'
-aidc mcp <verb> --backend kubernetes
+aidc mcp <verb> [--on <cluster>]
 
 Your MCP server in the cluster, in your namespace: it keeps your sessions answering while
 your machines are off.

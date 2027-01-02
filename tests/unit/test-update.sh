@@ -345,8 +345,8 @@ eq "...then aidc upgrade --all" 1 "$(said 'aidc upgrade --all')"
 printf 'kubernetes:\n  storage_class: s\n' > "$TMP/home/.config/aidc/config.yaml"
 run_update "$TMP/share/aidc/aidc-1.3.0" v1.3.0 v1.3.1
 eq "Docker the default with a kubernetes: block: aidc rebuild" 1 "$(said 'aidc rebuild                 # bake the Docker images')"
-eq "...and aidc rebuild --backend kubernetes for the cluster (it works for a cluster user too)" 1 "$(said "aidc rebuild --backend kubernetes   # and the cluster's")"
-printf 'backend: kubernetes\nkubernetes:\n  storage_class: s\n' > "$TMP/home/.config/aidc/config.yaml"
+eq "...and aidc rebuild --on cluster for the cluster (it works for a cluster user too)" 1 "$(said "aidc rebuild --on cluster   # and the cluster's")"
+printf 'connection: cluster\nkubernetes:\n  storage_class: s\n' > "$TMP/home/.config/aidc/config.yaml"
 run_update "$TMP/share/aidc/aidc-1.3.0" v1.3.0 v1.3.1
 eq "kubernetes the default: aidc rebuild, for the cluster's images" 1 "$(said "aidc rebuild                 # the cluster's images at the new version")"
 eq "...and not the Docker rebuild" 0 "$(said 'bake the Docker images')"
@@ -354,7 +354,7 @@ eq "...and never an admin-only step a cluster user cannot run" 0 "$(said 'aidc k
 eq "...then aidc upgrade --all" 1 "$(said 'aidc upgrade --all')"
 printf 'backend: podman\n' > "$TMP/home/.config/aidc/config.yaml"
 run_update "$TMP/share/aidc/aidc-1.3.0" v1.3.0 v1.3.1
-eq "a backend aidc does not know: says so" 1 "$(said 'unknown backend: podman')"
+eq "a config with the backend: of before: says what replaces it" 1 "$(said 'Run: aidc connection use')"
 eq "...and still gives both builders" 1 "$(said 'aidc rebuild, or aidc k8s build --force in a cluster')"
 rm -f "$TMP/home/.config/aidc/config.yaml"
 

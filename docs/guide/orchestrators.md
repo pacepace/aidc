@@ -230,12 +230,12 @@ aidc mcp stop
 aidc upgrade mcp            # after aidc update and aidc rebuild
 ```
 
-The commands are about the server of your [default backend](config.md#where-sessions-run). Add `--backend docker` or
-`--backend kubernetes` for the other.
+The commands are about the server of your [default connection](connections.md#the-default). Add `--on local` or
+`--on cluster` for the other.
 
 **If you run both,** each has its own token, in `~/.config/aidc/mcp-token` and `~/.config/aidc/mcp-token-kubernetes`. Keep them different:
 the orchestrator tells their replies apart by the token. If `aidc mcp status` says they are the same, run
-`aidc mcp token rotate --backend docker`.
+`aidc mcp token rotate --on local`.
 
 **Newer versions.** Within a major version, tools and fields are only added. Removing or changing one waits for the next major version and
 is in the CHANGELOG.
@@ -249,8 +249,8 @@ two need the `otel` and `prometheus` extras, which aidc's image leaves out: they
 ## The server on a cluster
 
 ```bash
-aidc mcp start --backend kubernetes
-aidc mcp token show --backend kubernetes
+aidc mcp start --on cluster
+aidc mcp token show --on cluster
 ```
 
 It is your own server, in your part of the [cluster](kubernetes.md). `aidc mcp start` also applies changed settings. `stop` keeps its data

@@ -13,6 +13,19 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+After `aidc update`, run `aidc upgrade mcp`: an MCP server from before cannot create sessions with this version until you do.
+If your config has a `backend:` line, aidc tells you the one command to run.
+
+### Added
+- **Connections: the places your sessions run, each with a name.** `local` is Docker on this machine, `cluster` is the cluster in your
+  config, and `aidc connection add lab cluster --kubeconfig FILE` adds another. `--on <name>` runs any command there, `aidc connection use
+  <name>` makes one the default, and `aidc connection list` says whether each answers. See `docs/guide/connections.md`.
+
+### Removed
+- **`--backend` and the config's `backend:`.** `--backend docker` is `--on local`, `--backend kubernetes` is `--on cluster`, and a
+  `backend:` line becomes `aidc connection use local` or `aidc connection use cluster`. Typing or keeping the old one says so. A
+  `kubernetes:` block works as it is.
+
 ### Changed
 
 - aidc now stands for **AI Dev Command**. The command, the repo and the package are still `aidc`.

@@ -165,10 +165,10 @@ export HOME="$SCRATCH/home" AIDC_SCRIPTS="$AIDC_ROOT/scripts" K_LOG="$SCRATCH/ku
 export AIDC_K8S_IMAGE_CHECK_WAIT=0
 . "$SCRIPT_DIR/lib/stub-tools.sh"
 stub_tools "$SCRATCH/bin"
-# backend: kubernetes: the cluster is this user's default (aidc_default_backend), so aidc git and
+# connection: cluster: the cluster is this user's default (aidc_default_connection), so aidc git and
 # aidc repo talk to its git container; a kubernetes: block alone would leave them on Docker.
 cat > "$HOME/.config/aidc/config.yaml" <<'EOF'
-backend: kubernetes
+connection: cluster
 kubernetes:
   context: lab
   user: alice
@@ -476,7 +476,7 @@ assert_has "and exits 1" "exit=1" "$out"
 out=$(K_DOWN=1 run git attach)
 assert_has "a cluster that does not answer is said so" "the cluster did not answer" "$out"
 
-out=$(run attach git --backend kubernetes)
+out=$(run attach git --on cluster)
 assert_has "aidc attach git is the same as aidc git attach" \
     "exec -it git-7d9f-abc -c git -- env TERM=xterm-test sh -c" "$(cat "$K_LOG")"
 

@@ -4,7 +4,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; RUN="$ROOT/tests/run-unit.sh"
 pass=0 fail=0
 is() { if [ "$2" = "$3" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); printf 'FAIL: %s\n  want: %s\n  got:  %s\n' "$1" "$2" "$3"; fi; }
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; trap 'exit 130' INT TERM
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 
 every=$(cd "$ROOT/tests/unit" && printf '%s\n' *.sh | sort)
 is "with no share, every suite" "$every" "$(bash "$RUN" --list | sort)"

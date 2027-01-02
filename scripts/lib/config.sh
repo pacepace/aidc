@@ -740,9 +740,11 @@ _aidc_yaml_nested() {
 # the aidc-mcp container (which runs `aidc create` for session_create, with HOME
 # /root), the /aidc-config mount. Echoes nothing when neither exists.
 # AIDC_CONFIG_FILE names the one to use instead, while a command acts as another aidc user (their
-# settings, k8s/lib.sh, k8s_act_as).
+# settings, k8s/lib.sh, k8s_act_as); AIDC_CONNECTION_CONFIG the one of an added cluster
+# (lib/connections.sh).
 _aidc_global_config_file() {
     if [ -n "${AIDC_CONFIG_FILE:-}" ]; then printf '%s' "$AIDC_CONFIG_FILE"; return 0; fi
+    if [ -n "${AIDC_CONNECTION_CONFIG:-}" ]; then printf '%s' "$AIDC_CONNECTION_CONFIG"; return 0; fi
     local host_cfg="${HOME}/.config/aidc/config.yaml"
     local mcp_cfg="${AIDC_MCP_CONFIG_MOUNT:-/aidc-config}/config.yaml"
     if [ -f "$host_cfg" ]; then
@@ -783,7 +785,7 @@ aidc_bind() {
 aidc_git_synced_dir() {
     local cfg
     [ -z "${AIDC_CONFIG_FILE:-}" ] || return 0
-    cfg=$(_aidc_global_config_file)
+    cfg=$(AIDC_CONNECTION_CONFIG="" _aidc_global_config_file)
     printf '%s/synced' "$(dirname -- "${cfg:-${HOME}/.config/aidc/config.yaml}")"
 }
 

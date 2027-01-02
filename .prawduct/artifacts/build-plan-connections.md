@@ -142,6 +142,24 @@ Liftable means: a folder of its own, no import from the rest of aidc, no aidc na
 7. Tmux, with no container: create, attach, share, list, kill, logs, and prompts from an orchestrator.
 8. The README's opening and security claims, which today say every session is a container; the GitHub description, at the release. Docs and every message that names a command; a real trial on two clusters and two machines; cumulative review.
 
+## Decided while building
+
+- **A connection that was added is two files.** `synced/connection-<name>.yaml` (name, type, address, user, namespace prefix, storage
+  classes, runtime class) and `connections/<name>/settings.yaml` (this machine's: where the login is, and any key of the `kubernetes:`
+  block). Files aidc writes are kept apart from the `config.yaml` a person writes, so nothing of theirs is ever reformatted. Storage
+  class and user are in the shared one because without them another machine could not make a session; neither is a secret.
+- **The `kubernetes:` block is read where it is.** It is the connection `cluster`, and keeps every file where it was. `aidc connection add
+  cluster cluster` shares it with the user's other machines.
+- **The default is one line, `connection: <name>`,** written by `aidc connection use` in place of an old `backend:` line.
+- **A config that still says `backend:`** stops only the commands that need the default. One with `--on`, or that names a session, goes on.
+- **The cluster's scripts are not told about connections.** Each run gets the user's config with that cluster as its `kubernetes:` block, in
+  a file aidc makes (mode 0600). So every script that works today works for any cluster, unchanged.
+- **`aidc_on` also asks questions of either type:** `+<script>` is `docker/<script>.sh` or `k8s/<script>.sh` (is this session there, does
+  it answer).
+- **Python runs only when a connection was added.** With none, the list is two lines of bash, so nobody needs Python to go on as before.
+- **The same cluster twice is refused** (same address or certificate, same user): each session would be there under two names.
+- **Until chunk 5,** a command about every place shows Docker and one cluster, the default or else the first, and names the others.
+
 ## To settle
 
 - A second cluster to try it on.

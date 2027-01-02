@@ -76,7 +76,7 @@ printf -- '-----BEGIN PRIVATE KEY-----\nKEYx52\n-----END PRIVATE KEY-----\n' > "
 CFG="$HOME/.config/aidc/config.yaml"
 write_config() {
     cat > "$CFG" <<CFG_MCP_FACES_x52
-backend: docker
+connection: local
 mcp:
   bind_address: 127.0.0.1
   port: 7878

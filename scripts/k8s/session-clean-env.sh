@@ -21,7 +21,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-aidc clean-env <session> [--yes]     (kubernetes backend)
+aidc clean-env <session> [--yes]     (on a cluster)
 
 Removes what a session that is no longer running left in the cluster (a create or a
 kill that stopped half way): its objects there, except its kept audit claim, and
@@ -33,7 +33,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         -h|--help) usage; exit 0 ;;
         --yes) YES=1; shift ;;
-        --project|--project=*) die "--project is the Docker backend's (container-only-path volumes; --backend docker); a kubernetes session has none" ;;
+        --project|--project=*) die "--project is about Docker (container-only-path volumes; --on local); a cluster session has none" ;;
         -*) die "unknown flag: $1" ;;
         *) [ -z "$NAME" ] || die "unexpected positional argument: $1"; NAME="$1"; shift ;;
     esac

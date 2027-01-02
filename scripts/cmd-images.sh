@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # desc: Remove aidc images of other versions, on Docker or in the cluster's registry.
 #
-# Usage: aidc images prune [--dry-run] [--backend docker|kubernetes]
+# Usage: aidc images prune [--dry-run] [--on <connection>]
 #
 # Every `aidc update` builds a new set of aidc/* images and leaves the last set behind; this
 # removes them, the same on both backends: every aidc image of an older version (or of no
@@ -9,8 +9,8 @@
 # a container or pod still runs any part of. On
 # Docker the images go with `docker rmi`, aidc's untagged ones (labelled) too; in the
 # cluster the registry's tags and old builds are deleted, its unreferenced layers collected and
-# the registry restarted (scripts/k8s/images-prune.sh). The backend is the one aidc uses by
-# default (the config's top-level `backend:`, else docker), or --backend.
+# the registry restarted (scripts/k8s/images-prune.sh). On the default connection, or the one --on
+# names.
 
 set -euo pipefail
 
@@ -24,7 +24,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-aidc images prune [--dry-run] [--backend docker|kubernetes]
+aidc images prune [--dry-run] [--on <connection>]
 
 Removes aidc's images of every version older than this one (aidc help prints the version) and
 of no version at all, keeping this version's, any newer version's, and those of
@@ -40,8 +40,7 @@ no container uses, by id: they carry aidc's label (org.aidc.image). Images built
 labelled them carry none and are not touched: a one-time `docker image prune` clears those
 (it removes every untagged image no container uses, aidc's or not).
 
-The backend is your default one (the config's top-level `backend:`, else docker); --backend
-picks the other. The cluster's registry is shared by everyone who uses that cluster, so this
+It is about your default connection, or the one --on names. The cluster's registry is shared by everyone who uses that cluster, so this
 needs the cluster credentials `aidc k8s build` uses: it keeps every image of a version
 anything in the cluster runs or names, and a newer version's, but another user's older version that nothing
 runs goes (they rebuild it with `aidc k8s build`). If a prune fails part way, run it again: it

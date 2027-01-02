@@ -154,10 +154,10 @@ export HOME="$SCRATCH/home" AIDC_SCRIPTS="$AIDC_ROOT/scripts" K_LOG="$SCRATCH/ku
 export AIDC_K8S_IMAGE_CHECK_WAIT=0
 . "$SCRIPT_DIR/lib/stub-tools.sh"
 stub_tools "$SCRATCH/bin"
-# backend: kubernetes: the cluster is this user's default (aidc_default_backend), so aidc git and
+# connection: cluster: the cluster is this user's default (aidc_default_connection), so aidc git and
 # aidc repo talk to its git container; a kubernetes: block alone would leave them on Docker.
 cat > "$HOME/.config/aidc/config.yaml" <<'EOF'
-backend: kubernetes
+connection: cluster
 kubernetes:
   context: lab
   user: alice
@@ -470,12 +470,12 @@ echo "=== aidc create --repo on kubernetes takes only a working copy or a GitHub
 # pins the clone and the start): anything else is refused before anything is applied.
 for form in "--repo hello" "--repo=/home/alice/hello"; do
     # shellcheck disable=SC2086  # the flag and its value, split on purpose
-    out=$(run create demo --backend kubernetes $form)
+    out=$(run create demo --on cluster $form)
     assert_has "create $form (neither a local working copy nor owner/name) is refused, saying what --repo takes" \
         "neither a local working copy nor a GitHub repo" "$out"
     assert_eq "and nothing is applied" "" "$(cat "$K_APPLIED")"
 done
-out=$(run create demo --backend kubernetes)
+out=$(run create demo --on cluster)
 assert_has "without --repo the session is created, starting at this folder's place on the disk" "repo /home/alice/code" "$out"
 
 echo "=== the repo folder step (chown, chmod and rm stubbed: they need root, or delete) ==="

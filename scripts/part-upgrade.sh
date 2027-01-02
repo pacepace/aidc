@@ -18,7 +18,7 @@ usage() {
 aidc upgrade git|mcp|broker|sync [--yes]
 
 Moves one of aidc's own running parts onto the aidc version installed here, on your default
-backend or the one --backend names. It restarts, and what it keeps stays (logins, accounts, repos,
+connection or the one --on names. It restarts, and what it keeps stays (logins, accounts, repos,
 waiting requests, tokens, history).
 
   git      your git container
@@ -61,7 +61,7 @@ why=$(part_has "$PART") || die "$why"
 parts_require
 state=$(part_state "$PART") || die "cannot tell whether ${WHAT} runs ${WHERE}: ${state}"
 [ "$state" != "NOT RUNNING" ] \
-    || die "${WHAT} is not running ${WHERE}, so there is nothing to upgrade: ${ON} --backend ${BACKEND} turns it on, on this version"
+    || die "${WHAT} is not running ${WHERE}, so there is nothing to upgrade: ${ON} --on ${AIDC_CONNECTION:-$([ "$BACKEND" = docker ] && echo local || echo cluster)} turns it on, on this version"
 if [ "$BACKEND" = kubernetes ]; then parts_settings_ready "part:${PART}" || die "nothing was changed"; fi
 if [ "$YES" != 1 ]; then
     printf 'Move %s %s onto aidc %s:\n  - it restarts: %s\nProceed? [y/N] ' "$WHAT" "$WHERE" "$AIDC_VERSION_TAG" "$CUTS" >&2

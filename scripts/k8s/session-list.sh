@@ -42,7 +42,7 @@ printf '%s\n' "$rows" | while IFS='|' read -r s ready profile started; do
     [ -n "$s" ] || continue
     case "${ready:-0}" in 0|'') st="starting" ;; *) st="running" ;; esac
     printf '%-20s %-15s %-10s %-25s %-9s %s\n' "$s" "$st" "${profile:-?}" "$started" \
-        "$(k8s_session_taint "$ns" "$s" | cut -d' ' -f1)" "cluster"
+        "$(k8s_session_taint "$ns" "$s" | cut -d' ' -f1)" "${AIDC_CONNECTION:-cluster}"
 done
 # Nothing starts while the user's storage is locked: say so, not only "starting".
 case "$(printf '%s\n' "$rows" | cut -d'|' -f2 | sed 's/^$/0/' | sort -u) $(printf '%s' "$git" | cut -d'|' -f1)" in *0*|*" ") k8s_settle_storage "$ns" || true ;; esac
@@ -50,5 +50,5 @@ case "$(printf '%s\n' "$rows" | cut -d'|' -f2 | sed 's/^$/0/' | sort -u) $(print
 if [ -n "$git" ]; then
     IFS='|' read -r ready started <<<"$git"
     case "${ready:-0}" in 0|'') st="starting" ;; *) st="running" ;; esac
-    printf '%-20s %-15s %-10s %-25s %-9s %s\n' "$K8S_GIT_SESSION" "$st" "git-agent" "$started" "-" "cluster"
+    printf '%-20s %-15s %-10s %-25s %-9s %s\n' "$K8S_GIT_SESSION" "$st" "git-agent" "$started" "-" "${AIDC_CONNECTION:-cluster}"
 fi

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # aidc upgrade --all [--yes]: everything of aidc's that runs an older version than the one
-# installed here onto it, on both backends (or the one --backend names): aidc's own parts first,
+# installed here onto it, everywhere it runs (or where --on says): aidc's own parts first,
 # then the sessions, each by its own upgrade. It lists them and what stops, and asks once. A
 # tainted session, or one whose taint cannot be read, is left (SEC-06). One that fails does not
 # stop the others; the exit is then 1. aidc itself is never updated here (aidc update).
@@ -19,7 +19,7 @@ aidc upgrade --all [--yes]
 
 Moves everything of aidc's that runs an older version onto the one installed here: your git
 container, MCP server, Claude account broker, the cluster's Syncthing, and every session, on this
-machine and in your cluster (--backend docker or --backend kubernetes for one). It lists them
+machine and in your cluster (--on <connection> for one). It lists them
 first and asks. A tainted session is left. For a new version build its images first (aidc
 rebuild). aidc status shows what is behind.
 USAGE
@@ -96,7 +96,7 @@ for on in docker kubernetes; do
         in_backend "$on" parts_settings_ready "${these[@]}" || die "nothing was changed"
     fi
     [ "${#these[@]}" = 0 ] || in_backend "$on" parts_images_ready "${these[@]}" \
-        || die "nothing was changed: build the images first (aidc rebuild --backend ${on})"
+        || die "nothing was changed: build the images first (aidc rebuild $(parts_on "$on"))"
 done
 
 printf 'Onto aidc %s:\n' "$AIDC_VERSION_TAG" >&2

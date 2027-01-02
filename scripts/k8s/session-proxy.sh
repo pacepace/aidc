@@ -15,7 +15,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-aidc proxy <session> <subcommand> [args]     (kubernetes backend)
+aidc proxy <session> <subcommand> [args]     (on a cluster)
 
 Subcommands:
   add  <PORT|HOST:CONTAINER>   tunnel a session port to localhost:HOST on this machine

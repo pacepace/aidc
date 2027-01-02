@@ -92,7 +92,7 @@ export AIDC_K8S_IMAGE_CHECK_WAIT=0
 stub_tools "$SCRATCH/bin"
 CFG="$HOME/.config/aidc/config.yaml"
 cat > "$CFG" <<'CFG_K8S_CLAUDE_m3'
-backend: kubernetes
+connection: cluster
 kubernetes:
   context: lab
   user: alice
@@ -242,11 +242,11 @@ out=$(: > "$K_LOG"; K_RUNNING=1 run account use -h)
 assert_has "-h too" "account use <name>" "$out"
 
 echo "=== on Docker: the Docker broker, never the cluster ==="
-out=$(: > "$K_LOG"; ("$AIDC_ROOT/scripts/aidc" claude account add work --backend docker 2>&1 </dev/null); echo "exit=$?")
-assert_eq "--backend docker asks no cluster" "" "$(cat "$K_LOG")"
+out=$(: > "$K_LOG"; ("$AIDC_ROOT/scripts/aidc" claude account add work --on local 2>&1 </dev/null); echo "exit=$?")
+assert_eq "--on local asks no cluster" "" "$(cat "$K_LOG")"
 assert_not_has "...and is not refused as cluster-only" "is for sessions in a cluster" "$out"
 assert_not_has "...it stops at the docker that does not answer" "exit=0" "$out"
-out=$("$AIDC_ROOT/scripts/aidc" claude help --backend docker 2>&1 </dev/null)
+out=$("$AIDC_ROOT/scripts/aidc" claude help --on local 2>&1 </dev/null)
 assert_has "its help names the Docker broker" "aidc-claude-broker" "$out"
 
 echo "=== broker is never moved onto an image the cluster lacks ==="

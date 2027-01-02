@@ -127,6 +127,6 @@ aidc_mcp_token_shared_note() {
     d=$(aidc_mcp_token_file_read "$(aidc_mcp_token_file_of docker)" 2>/dev/null) || return 0
     k=$(aidc_mcp_token_file_read "$(aidc_mcp_token_file_of kubernetes)" 2>/dev/null) || return 0
     [ -n "$d" ] && [ "$d" = "$k" ] || return 0
-    printf '[aidc] your Docker and cluster MCP servers have one token (%s and %s hold the same): an orchestrator with both cannot tell their replies apart; aidc mcp token rotate --backend docker gives the Docker server its own (then put it in the orchestrator'"'"'s entry for that server)\n' \
+    printf '[aidc] your Docker and cluster MCP servers have one token (%s and %s hold the same): an orchestrator with both cannot tell their replies apart; aidc mcp token rotate --on local gives the Docker server its own (then put it in the orchestrator'"'"'s entry for that server)\n' \
         "$(aidc_mcp_token_file_of docker)" "$(aidc_mcp_token_file_of kubernetes)" >&2
 }

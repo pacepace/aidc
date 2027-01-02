@@ -231,7 +231,7 @@ has "what remains on the node is named" "the nodes' own disk|note" "$(places k8s
 printf shared > "$SCRATCH/diskclass"
 has "with their disk on another class it is not" "your disk (repos, conversations)" "$(places k8s_enc_refusals aidc-u-alice)"
 printf aidc-u-alice > "$SCRATCH/diskclass"
-aidc() { "$AIDC_ROOT/scripts/aidc" "$@" --backend kubernetes </dev/null 2>&1; echo "rc=$?"; }
+aidc() { "$AIDC_ROOT/scripts/aidc" "$@" --on cluster </dev/null 2>&1; echo "rc=$?"; }
 has "aidc list says it, beside sessions that do not start" "storage on the cluster is locked" "$(aidc list)"
 out=$(aidc restart proj); has "aidc restart does not wait for what cannot start" "nothing changed" "$out"
 has "...and says why" "aidc storage unlock" "$out"

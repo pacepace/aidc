@@ -23,7 +23,7 @@ You need `kubectl`, `yq` and `jq`, and two things from the cluster's admin: a lo
 **1. Save the login file somewhere private, and add the settings** to `~/.config/aidc/config.yaml`:
 
 ```yaml
-backend: kubernetes              # new sessions go to the cluster; without this line, to Docker
+connection: cluster              # new sessions go to the cluster; without this line, to Docker
 kubernetes:
   kubeconfig: ~/.kube/aidc-alice.kubeconfig
   user: alice
@@ -64,8 +64,8 @@ file and says so.
 
 ### Cluster or Docker?
 
-`backend: kubernetes` makes the cluster the default for `create`, `git`, `repo`, `mcp` and `claude`. For one command, add
-`--backend docker` or `--backend kubernetes`. A `kubernetes:` block alone changes nothing.
+`connection: cluster` makes the cluster the default for `create`, `git`, `repo`, `mcp` and `claude`. For one command, add
+`--on local` or `--on cluster`. A `kubernetes:` block alone changes nothing.
 
 Commands that name a session find it wherever it runs, and `aidc list` shows both places in one table.
 
@@ -115,7 +115,7 @@ Asking for more than the configured limit raises the limit too. `aidc status` sh
 | `aidc upgrade <name>` | moves it to this aidc version's images, once an admin has built them. A tainted session is refused |
 | `aidc refresh <name>` | fetches the malware list again now |
 | `aidc kill <name>` | removes it. Your disk and the record of the session are kept |
-| `aidc clean-env <name> --backend kubernetes` | removes what a `create` or `kill` that stopped halfway left. The record is kept |
+| `aidc clean-env <name> --on cluster` | removes what a `create` or `kill` that stopped halfway left. The record is kept |
 
 After a restart or upgrade Claude resumes its conversation. **The images and volumes of the session's own Docker are deleted**, so copy a
 database kept in one to your disk first.
@@ -278,7 +278,7 @@ aidc config global edit --user team
 ```
 
 - There: `orchestrator`, `mcp`, `git`, `claude_accounts` and the rest.
-- In your own config, as each belongs to a machine: `backend`, `kubernetes`, `storage`, `sync`, `ports`, `testament` and `audit_dir`.
+- In your own config, as each belongs to a machine: `connection`, `kubernetes`, `storage`, `sync`, `ports`, `testament` and `audit_dir`.
 - The shared settings refuse one that names a file, and text with a quote, a line break, a backslash, a backtick or a dollar sign.
 - After a change, start what uses it again: `aidc mcp start`, `aidc git start` or `aidc claude broker start`, with `--user team`.
 

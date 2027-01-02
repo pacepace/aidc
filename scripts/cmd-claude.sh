@@ -4,8 +4,7 @@
 # One broker per user holds each account's login and gives every session it manages the active
 # account's credentials, switching between accounts as their weekly usage runs out: on Kubernetes
 # a pod in your namespace (scripts/k8s/claude.sh), on Docker the container aidc-claude-broker
-# (scripts/docker/claude.sh). The backend is aidc's one rule (aidc_default_backend): --backend,
-# else the config's backend: line, else Docker.
+# (scripts/docker/claude.sh). On the default connection, or the one --on names.
 
 set -euo pipefail
 

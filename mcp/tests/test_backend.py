@@ -167,55 +167,65 @@ def test_the_git_agents_session_user_is_its_git_user():
     assert backend.is_git_session("git") and not backend.is_git_session("gitx")
 
 
-# --- the default backend: one rule, the shell's ------------------------------------------
+# --- the default connection: one rule, the shell's ------------------------------------------
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GIT_COMMON = REPO_ROOT / "scripts" / "lib" / "git-common.sh"
+CONNECTIONS = REPO_ROOT / "scripts" / "lib" / "connections.sh"
 
-# Configs the rule must read the same way on both sides: no file, no backend line, a
+# Configs the rule must read the same way on both sides: no file, no connection line, a
 # kubernetes: block alone (Docker: the block does not change the default), quoted values, an
 # indented key of another section, two lines (the first counts), an empty value, a CRLF file.
-DEFAULT_BACKEND_CONFIGS = [
+DEFAULT_CONNECTION_CONFIGS = [
     None,
     "",
     "profile: multi\n",
     "kubernetes:\n  user: alice\n  storage_class: x\n",
-    "backend: kubernetes\n",
+    "connection: cluster\n",
+    "connection: my-lab.2\n",
+    'connection: "cluster"\n',
+    "connection: 'local'\n",
     "backend: k8s\n",
     'backend: "kubernetes"\n',
     "backend: 'docker'\n",
-    "kubernetes:\n  backend: kubernetes\nbackend: docker\nbackend: kubernetes\n",
+    "backend: docker\nconnection: cluster\n",
+    "kubernetes:\n  backend: kubernetes\nconnection: local\nconnection: cluster\n",
     "backend:\n",
-    "backend: kubernetes  # the cluster\n",
-    "backend: kubernetes\r\n",
+    "connection:\n",
+    "connection: cluster  # the cluster\n",
+    "connection: cluster\r\n",
 ]
 
 
-def _shell_default_backend(home: Path) -> str:
-    """aidc_default_backend, the shell rule `aidc create`, `aidc git` and `aidc repo` share."""
+def _shell_default_connection(home: Path) -> str:
+    """aidc_default_connection, the shell rule `aidc create`, `aidc git` and `aidc repo` share."""
     import subprocess
 
     out = subprocess.run(
-        ["bash", "-c", '. "$1"; AIDC_BACKEND_FLAG="" aidc_default_backend', "bash", str(GIT_COMMON)],
+        ["bash", "-c", '. "$1"; aidc_default_connection', "bash", str(CONNECTIONS)],
         env={"HOME": str(home), "PATH": "/usr/bin:/bin"}, capture_output=True, text=True,
         check=False)
     return out.stdout.strip() if out.returncode == 0 else f"error: {out.stderr.strip()}"
 
 
-@pytest.mark.parametrize("config", DEFAULT_BACKEND_CONFIGS)
-def test_create_backend_is_the_shell_rule(config, tmp_path, monkeypatch):
-    """The MCP server's create_backend is a Python copy of the shell's aidc_default_backend:
-    session_create must pick the backend `aidc create` will, or the arguments it passes (the
-    Kubernetes create refuses --repo) are the other backend's. Held to the shell itself."""
+@pytest.mark.parametrize("config", DEFAULT_CONNECTION_CONFIGS)
+def test_create_connection_is_the_shell_rule(config, tmp_path, monkeypatch):
+    """The MCP server's create_connection is a Python copy of the shell's
+    aidc_default_connection: session_create must pick the one `aidc create` will, or the arguments
+    it passes (the Kubernetes create refuses --repo) are the other type's. A config that still says
+    `backend:` is refused by both. Held to the shell itself."""
     monkeypatch.setenv("HOME", str(tmp_path))
     if config is not None:
         cfg = tmp_path / ".config" / "aidc" / "config.yaml"
         cfg.parent.mkdir(parents=True)
         cfg.write_text(config, encoding="utf-8")
-    shell = _shell_default_backend(tmp_path)
-    py = backend.create_backend()
-    # The shell says "kubernetes" for both spellings; Python keeps the CLI's spelling.
-    assert ("kubernetes" if backend.is_kubernetes(py) else py) == shell, config
+    shell = _shell_default_connection(tmp_path)
+    if shell.startswith("error: "):
+        assert "aidc connection use" in shell
+        with pytest.raises(backend.BackendConfigError, match="aidc connection use"):
+            backend.create_connection()
+        return
+    assert backend.create_connection() == shell, config
 
 
 def test_git_session_name_is_the_shells():
@@ -478,9 +488,9 @@ def test_a_kubernetes_server_creates_in_the_cluster_whatever_the_config_says(k8s
                                                                              monkeypatch):
     cfg = tmp_path / ".config" / "aidc" / "config.yaml"
     cfg.parent.mkdir(parents=True)
-    cfg.write_text("backend: docker\n", encoding="utf-8")
+    cfg.write_text("connection: local\n", encoding="utf-8")
     monkeypatch.setenv("HOME", str(tmp_path))
-    assert backend.create_backend() == "kubernetes"
+    assert backend.create_connection() == "cluster"
 
 
 # --- the callers, against a kubectl stub ---------------------------------------------------
@@ -616,7 +626,7 @@ def test_a_server_with_unusable_backend_settings_does_not_start(kind, ns, monkey
 
 async def test_a_kubernetes_servers_cli_calls_go_to_the_cluster(k8s, monkeypatch):
     """session_list, session_status and their resources run the CLI's session verbs with
-    --backend kubernetes: without it the CLI asks the cluster and falls back to Docker,
+    --on cluster: without it the CLI asks the cluster and falls back to Docker,
     which the server's pod does not have, so a session the cluster lacks would read as a
     Docker failure. A Docker server passes nothing (its CLI's own rule decides)."""
     from aidc_mcp import resources
@@ -634,11 +644,11 @@ async def test_a_kubernetes_servers_cli_calls_go_to_the_cluster(k8s, monkeypatch
     await ses.status("p")
     await resources.list_all_sessions()
     await resources.session_status_resource("p")
-    assert seen.count(["list", "--backend", "kubernetes"]) == 2
-    assert seen.count(["status", "p", "--backend", "kubernetes"]) == 2
-    for named in (["create", "p", "--backend", "docker"], ["create", "p", "--backend=k8s"]):
+    assert seen.count(["list", "--on", "cluster"]) == 2
+    assert seen.count(["status", "p", "--on", "cluster"]) == 2
+    for named in (["create", "p", "--on", "local"], ["create", "p", "--on=cluster"]):
         com.run_cli(named)
-        assert seen[-1] == named, "a backend a caller names is kept"
+        assert seen[-1] == named, "a connection a caller names is kept"
     monkeypatch.setenv(backend.KIND_ENV, "docker")
     com.run_cli(["status", "p"])
     assert seen[-1] == ["status", "p"]

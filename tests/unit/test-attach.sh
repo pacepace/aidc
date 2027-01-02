@@ -128,8 +128,8 @@ mkdir -p "$T/home"
 HOME="$T/home" bash "$AIDC_SCRIPTS/cmd-attach.sh" demo --take-over >/dev/null 2>&1
 has "it runs as the session's user in its dev container" "exec -it -u vscode aidc-demo-dev sh -c" "$(cat "$T/docker.log")"
 has "...with the switch" "aidc-attach take aidc attach demo" "$(cat "$T/docker.log")"
-HOME="$T/home" AIDC_ATTACH_BACKEND=" --backend docker" bash "$AIDC_SCRIPTS/cmd-attach.sh" demo >/dev/null 2>&1
-has "...and offers commands that name the backend given" "aidc-attach ask aidc attach demo --backend docker" "$(cat "$T/docker.log")"
+HOME="$T/home" AIDC_ATTACH_BACKEND=" --on local" bash "$AIDC_SCRIPTS/cmd-attach.sh" demo >/dev/null 2>&1
+has "...and offers commands that name the backend given" "aidc-attach ask aidc attach demo --on local" "$(cat "$T/docker.log")"
 
 echo
 echo "attach: ${PASS} passed, ${FAIL} failed"

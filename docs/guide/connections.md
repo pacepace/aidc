@@ -168,6 +168,7 @@ aidc login --check              # only say it
 | another machine | aidc puts this machine's ssh key there, and asks for your password there once. Then it does what that machine itself needs: its GitHub and Claude logins |
 | GitHub, for the git container | a code you approve in your browser |
 | a Claude account whose login ended | in your browser |
+| [messages](messages.md#sign-in), when a service is set | a one-time code. Another machine over ssh gets one from this one |
 
 - **Your other machines** are the ones you added, and the ones under [`sync.peers`](config.md#your-other-machines). `ssh <address>` must work from here without a password.
 - **With the cluster admin's login on this machine,** `aidc login` uses it, and asks nobody.

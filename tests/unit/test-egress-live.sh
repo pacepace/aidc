@@ -58,7 +58,7 @@ case "$1" in
     info) exit 0 ;;
     ps)
         case "$*" in
-            *label=aidc.egress*) printf 'aidc-s1-egressx-10-1-2-3|adhoc|10.1.2.3|10.1.2.3|%s|running\n' "$FAKE_PORTS" ;;
+            *label=aidc.egress*) printf 'aidc-s1-egressx-%s|adhoc|%s|%s|%s|running\n' "$(printf %s "$FAKE_HOST" | tr . -)" "$FAKE_HOST" "$FAKE_IP" "$FAKE_PORTS" ;;
             *) printf 'abc123\n' ;;
         esac ;;
     inspect)
@@ -89,6 +89,7 @@ egress() {
     out=$(env -i PATH="$SCRATCH/bin:$PATH" HOME="$SCRATCH/home" \
         AIDC_ROOT="$AIDC_ROOT" AIDC_SCRIPTS="$AIDC_ROOT/scripts" AIDC_VERSION_TAG=v0.0.0 \
         FAKE_LOG="$SCRATCH/log" FAKE_AUDIT="$audit" FAKE_PORTS="${FAKE_PORTS:-5432}" \
+        FAKE_HOST="${FAKE_HOST:-10.1.2.3}" FAKE_IP="${FAKE_IP:-10.1.2.3}" \
         FAKE_JOIN_OK="${FAKE_JOIN_OK:-}" FAKE_TARGETS="$SCRATCH/targets" FAKE_NO_NAMES="${FAKE_NO_NAMES:-}" \
         bash "$AIDC_ROOT/scripts/cmd-egress.sh" "$@" 2>&1) || rc=$?
     printf '%s|%s' "$rc" "$out"
@@ -134,6 +135,11 @@ has "...each by the name the session uses, to its relay container" \
     "aidc-s1-egress-10-1-2-3 aidc-s1-egressx-10-1-2-3" "$(cat "$SCRATCH/targets")"
 got=$(FAKE_JOIN_OK=1 egress /audit s1 add db.example.org:5432)
 has "a host relay keeps its name on the session's network" "network connect --alias db.example.org aidc-s1-net aidc-s1-egressx-db-example-org" "$(cat "$SCRATCH/log")"
+got=$(FAKE_JOIN_OK=1 FAKE_PORTS=443 FAKE_HOST=sites.example.org FAKE_IP=10.9.9.9 egress /audit s1 add sites.example.org:443)
+has "a name whose address is the same: nothing to do" "already relayed" "$got"
+got=$(FAKE_JOIN_OK=1 FAKE_PORTS="443 8443" FAKE_HOST=sites.example.org FAKE_IP=10.9.9.8 egress /audit s1 add sites.example.org:443)
+has "a name that is at another address now is relayed there" "TCP:10.9.9.9:443" "$(cat "$SCRATCH/log")"
+has "...with the ports it had" "TCP:10.9.9.9:8443" "$(cat "$SCRATCH/log")"
 rm -f "$SCRATCH/targets"
 got=$(FAKE_JOIN_OK=1 egress /audit s1 add self.example.org:443)
 eq "a name for this machine (loopback in /etc/hosts) is relayed" "0" "${got%%|*}"

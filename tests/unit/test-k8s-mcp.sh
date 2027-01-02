@@ -986,6 +986,34 @@ out=$(K_NO_STATE=1 run start)
 assert_has "an endpoint that is not <ipv4>:<port> is refused" "kubernetes.api_endpoints: api.example.org:6443 is not <ipv4>:<port>" "$out"
 write_config
 
+echo "=== messages for the sessions it makes (docs/guide/messages.md) ==="
+MSG="$HOME/.config/aidc/synced/messages.yaml" MKEY="$HOME/.config/aidc/messages-server-key.json"
+mkdir -p "${MSG%/*}"
+# The key's own making is tests/unit/test-messages.sh: this one is for this service already, so it is taken as it is.
+printf 'url: https://messages.test\n' > "$MSG"; printf '{"key.pem": "K-m3ss", "person.json": "{\\"url\\": \\"https://messages.test\\"}"}\n' > "$MKEY"
+out=$(K_RUNNING=1 run start)
+assert_not_has "a server that makes no sessions gets nothing of it" "messages" "$(pod . | sed 's/messages-waiting//; s/AIDC_MESSAGES_WAITING//')"
+yq -i '.mcp.session_create = true' "$CFG"
+out=$(K_RUNNING=1 run start)
+assert_has "a service this machine cannot find: what to set" "set mcp.kubernetes.messages_address to the messaging service's IPv4 address" "$out"
+assert_has "...and the server starts" "exit=0" "$out"
+yq -i '.mcp.kubernetes.messages_address = "10.43.8.9"' "$CFG"
+out=$(K_RUNNING=1 run start)
+assert_eq "the server is let out to the service and nowhere else" '[{"to":[{"ipBlock":{"cidr":"10.43.8.9/32"}}],"ports":[{"protocol":"TCP","port":443}]}]' \
+    "$(q 'select(.kind == "NetworkPolicy" and .metadata.name == "aidc-mcp-messages") | .spec.egress' | tail -1)"
+assert_eq "it has which service, and its key from a Secret only it can read" '["synced/messages.yaml","messages-server-key.json 256"]' \
+    "$(pod '.volumes[] | select(.name == "config") | .projected.sources' | jq -c '[.[] | (.configMap // .secret).items[] | select(.path | test("messages")) | .path + (if .mode then " \(.mode)" else "" end)]')"
+assert_eq "...the setting in its config" "url: https://messages.test" "$(q 'select(.kind == "ConfigMap" and .metadata.name == "aidc-mcp-config") | .data."messages.yaml"' | tail -1 | jq -r .)"
+assert_not_has "...and the key in no config or argument" "K-m3ss" "$(q 'select(.kind != "Secret")') $(cat "$K_LOG")"
+assert_has "a changed key restarts it" "aidc/messages-digest" "$(pod_meta .annotations)"
+sed -i.b '/session_create/d' "$CFG"
+out=$(K_RUNNING=1 K_HELD_SC=true run start)
+assert_has "started from a machine that leaves session_create to the server: it keeps its messages" "10.43.8.9/32" "$(q 'select(.metadata.name == "aidc-mcp-messages")')"
+rm "$MSG" "$MKEY"
+out=$(K_RUNNING=1 K_HELD_POLICIES="messages" run start)
+assert_has "another machine's start had a service: refused, naming it" "does not set (aidc messages service)" "$out"
+write_config
+
 echo "=== aidc mcp stop, status, logs ==="
 out=$(K_RUNNING=1 run stop)
 assert_has "stop removes the server, its policies and Ingress" "delete deployment,networkpolicy,ingress -l app=aidc-mcp" "$(cat "$K_LOG")"

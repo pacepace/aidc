@@ -66,3 +66,16 @@ The command, on every connection, and upgrade, restart and kill.
 
 ## Decided while building
 
+- **The way to the service is a live relay, added after create.** One that cannot be made then never stops a create, and a
+  service at another address is followed by adding it again. So `aidc egress add` on both backends now follows a changed address.
+- **The session's connector goes past the proxy by its own setting,** given with its code, so no proxy variable of the session
+  is changed.
+- **One exit code says "later":** the connector ends with 75 when the same may work later. Anything else takes the person, and is
+  tried again only after `aidc login messages` or when they ask.
+- **What is left is joined by one process,** which any later aidc command starts again. It gives up after 7 days.
+- **Claude gets the hooks and tools as `--plugin-dir`,** from the image or from the session's own folder, so a session's settings
+  are not touched and no session points into an installed aidc.
+- **The server's key is one file in the config folder** it is given to read already, and one Secret on a cluster. It is made by
+  `aidc mcp start`, and made again at each sign-in.
+- **On a cluster the server's way to the service is a policy of its own,** there only while it makes sessions.
+- **The connector's Python is its own** in the sessions' image: it needs 3.14, and the image's others are on a shared volume.

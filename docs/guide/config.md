@@ -182,6 +182,7 @@ On a cluster, also these, under `mcp.kubernetes`:
 | `nats_address`, `nats_namespace`, `nats_pod_label` | none | the mesh's NATS: its IPv4 address as the cluster reaches it and, if it runs there, its namespace and a `key=value` label of its pods |
 | `state_l3_address`, `state_l3_namespace`, `state_l3_pod_label` | none | the same for the Postgres in `state_l3_url_file` |
 | `otel_address`, `otel_namespace`, `otel_pod_label` | none | the same for the collector in `otel_endpoint` |
+| `messages_address`, `messages_namespace`, `messages_pod_label` | none | the same for your [messaging service](messages.md#sessions-an-orchestrator-makes) |
 
 Only for a [3tears mesh](orchestrators.md#on-a-3tears-mesh). The first four are required for it, and so is a `faces` of `mesh` or `both`:
 

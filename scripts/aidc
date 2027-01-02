@@ -177,7 +177,8 @@ storage_gate() {
     local backend="$1" a; shift
     for a in "$@"; do case "$a" in -h|--help) return 0 ;; esac; done
     case "$1" in
-        help|list|status|logs|attach|storage|update|rebuild|images|config|claude-token|user|k8s|sync|connection|login|messages) return 0 ;;
+        help|list|status|logs|attach|storage|update|rebuild|images|config|claude-token|user|k8s|sync|connection|login) return 0 ;;
+        messages) case "${2:-}" in join|leave|check) ;; *) return 0 ;; esac ;;   # these three are in a session
         git|repo|mcp|claude|audit|egress|network|proxy)
             case "${2:-}" in ""|status|stop|list|ls|logs|attach|requests|token) return 0 ;; esac
             case "$1 ${2:-} ${3:-}" in "claude account list"|"claude account "|"claude broker "|"claude broker status"|"claude broker stop") return 0 ;; esac ;;

@@ -295,13 +295,19 @@ mcp_messages() {
     local at key=""
     # shellcheck disable=SC2034  # read by the manifests (_k8s_mcp_peer, by name)
     K8S_MCP_MESSAGES_IP="" K8S_MCP_MESSAGES_PORT="" K8S_MCP_MESSAGES_HOST="" K8S_MCP_MESSAGES_NAMESPACE="" K8S_MCP_MESSAGES_LABEL="" K8S_MCP_MESSAGES_SUM=""
-    [ "${AIDC_MCP_SESSION_CREATE:-}" = true ] && [ -n "$(aidc_messages_env)" ] || return 0
+    if [ "${AIDC_MCP_SESSION_CREATE:-}" != true ] || [ -z "$(aidc_messages_env)" ]; then
+        mcp_file_secret "$K8S_MCP_MESSAGES_SECRET" key "" K8S_MCP_MESSAGES_SUM "the server's key to messages"
+        return
+    fi
     at=$(python3 -B "$AIDC_SCRIPTS/messages.py" +address) && [ -n "$at" ] \
         && mcp_peer MESSAGES "the messaging service" "aidc messages service" "messages://${at% *}:${at#* }" "${at#* }" messages \
         || { err "sessions your MCP server makes get no messages until this is put right, and aidc mcp start again"; return 0; }
     aidc_messages_server_key
-    # None here (this machine is not signed in): one another machine's start brought stays.
     key=$(cat "${HOME}/.config/aidc/messages-server-key.json" 2>/dev/null) || key=""
+    # None here (this machine is not signed in): one another machine's start brought stays, and its server is not restarted.
+    # shellcheck disable=SC2034  # read by k8s_render_mcp
+    [ -n "$key" ] || K8S_MCP_MESSAGES_SUM=$(k8s_get "$ns" deployment "$K8S_MCP_NAME" \
+        -o "jsonpath={.spec.template.metadata.annotations.${K8S_MCP_MESSAGES_DIGEST}}" 2>/dev/null) || K8S_MCP_MESSAGES_SUM=""
     [ -z "$key" ] || mcp_file_secret "$K8S_MCP_MESSAGES_SECRET" key "$key" K8S_MCP_MESSAGES_SUM "the server's key to messages"
 }
 

@@ -797,3 +797,9 @@ version and put it on the owner's machines and the cluster, checking with the se
 **2027-01-02, several clusters and Docker on other machines, as one thing.** Owner: "can we have more than one cluster? Can we control a remote
 docker aidc?" Asked which to do first, they said: "cluster first, but the work should mostly be the similar and I don't want you writing two
 separate systems so let's just get them both done at the same time in the most DRY way that makes sense".
+
+**2027-01-02, connections: named once, typed once.** Owner approved building several clusters and Docker on other machines as one thing, with
+sessions without a container as the last piece (asked for each time, permission questions on), on a branch, nothing merged or released until they
+say so: "1. yes, but I want to be sure we make the comand switches sane a this point, we have "--backend" and whatever, It hink we should create
+the connection with a name and only when we create that do we tell it what the connection type is.  We choose the default connection (local,
+cluster, remote docker), etc."

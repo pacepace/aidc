@@ -793,3 +793,7 @@ checks pass (no release), the owner said: "1. yes 2. yes".
 **2027-01-01, messaging step 2 starts; the next aidc release goes out.** Asked whether to start step 2 of messaging (service, address
 list, permissions, connector) on its own branch, nothing merged or released without their word, and whether to release the next aidc
 version and put it on the owner's machines and the cluster, checking with the session agents first, the owner said: "1. yes 2. yes".
+
+**2027-01-02, several clusters and Docker on other machines, as one thing.** Owner: "can we have more than one cluster? Can we control a remote
+docker aidc?" Asked which to do first, they said: "cluster first, but the work should mostly be the similar and I don't want you writing two
+separate systems so let's just get them both done at the same time in the most DRY way that makes sense".

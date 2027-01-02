@@ -19,12 +19,12 @@ import pytest
 from aidc_mcp import audit
 from aidc_mcp import session_facts as sf
 from aidc_mcp import transcript as ts
-from aidc_mcp.screen import classify
 from aidc_mcp.service import delivery as dlv
 from aidc_mcp.service import sending as snd
 from aidc_mcp.service import state as ss
 from aidc_mcp.service import tmux as tmx
 from aidc_mcp.service import turns as tn
+from claude_terminal.screen import classify
 from tests import hooks as hk
 from tests import toolcall
 from tests.logs import patch_log_event
@@ -178,7 +178,7 @@ class TestCheckFree:
         session.screen = "Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n"
         state = await tn.session_state("aidc-proj-dev", "proj")
         assert (state.turn, state.why) == (tn.TURN_RUNNING, "waiting_on_permission")
-        assert state.screen.dialog == ""
+        assert state.screen.dialog == "permission_menu"
         assert await session.check() == "claude_not_at_prompt"
 
     @staticmethod
@@ -245,7 +245,7 @@ class TestCheckFree:
             " Esc to cancel · Tab to amend", ""])
         state = await tn.session_state("aidc-proj-dev", "proj")
         assert (state.turn, state.why) == (tn.TURN_RUNNING, "waiting_on_permission")
-        assert state.screen.dialog == ""
+        assert state.screen.dialog == "permission_menu"
 
     async def test_the_trust_screen_never_ends_a_turn_the_hooks_say_is_running(self, session):
         """Even a screen read as the trust prompt does not outrank a hook that says a turn is

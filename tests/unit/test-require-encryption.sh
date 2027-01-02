@@ -76,7 +76,7 @@ user() { printf 'share_scratchpad: %s\n%s\n' "${PAD:-false}" "${1:-}" > "$G"; }
 create() {
     local rc=0
     rm -rf "$AUDIT" "$D_COMPOSE"; : > "$D_LOG"
-    OUT=$(bash "$AIDC_ROOT/scripts/aidc" create demo --backend docker "$@" 2>&1) || rc=$?
+    OUT=$(bash "$AIDC_ROOT/scripts/aidc" create demo --on local "$@" 2>&1) || rc=$?
     if [ "$rc" = 0 ] && [ -f "$D_COMPOSE" ]; then R=made
     elif [ "$rc" != 0 ] && [ ! -e "$AUDIT" ] && [ ! -e "$D_COMPOSE" ] && ! grep -E 'run|create|up' "$D_LOG" >/dev/null; then
         case "$OUT" in *"requires encrypted storage"*) R=refused ;; *) R="failed: $(printf '%s' "$OUT" | tail -2)" ;; esac

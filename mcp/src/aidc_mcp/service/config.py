@@ -20,7 +20,7 @@ def _yaml_scalar(raw: str) -> str:
     """Parse the value half of a `key: value` config line into a plain string.
 
     Strips an inline `# comment` and surrounding quotes. The comment strip is
-    NOT optional politeness: the config template shipped in the README (and by
+    NOT optional politeness: the config template in docs/guide/config.md (and by
     `aidc config default`) documents every key with a trailing comment —
 
         callback_url: ""    # base URL of the orchestrator's callback endpoint (e.g. https://...)

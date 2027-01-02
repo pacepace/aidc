@@ -249,6 +249,7 @@ PLATFORM_CODES: dict[str, str | None] = {
     "repo_not_allowed": PERMISSION_DENIED,
     "tainted": PERMISSION_DENIED,
     "no_such_session": None,
+    "not_there": None,
     "not_created_here": None,
     "taint_unknown": None,
     "turn_running": None,

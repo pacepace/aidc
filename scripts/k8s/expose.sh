@@ -41,7 +41,7 @@ k8s_expose_check() {
     local s="$1" login="$2" p first=1 host
     shift 2
     [ -n "$AIDC_K8S_INGRESS_DOMAIN" ] || {
-        printf -- '--expose needs kubernetes.ingress.domain in your config: the wildcard domain your pages live under (README, Kubernetes backend)\n' >&2
+        printf -- '--expose needs kubernetes.ingress.domain in your config: the wildcard domain your pages live under (docs/guide/kubernetes.md)\n' >&2
         return 1; }
     k8s_valid_domain "$AIDC_K8S_INGRESS_DOMAIN" || {
         printf 'kubernetes.ingress.domain %s is not a domain name\n' "'$AIDC_K8S_INGRESS_DOMAIN'" >&2; return 1; }
@@ -56,7 +56,7 @@ k8s_expose_check() {
     if [ "$login" = 1 ]; then
         case "$AIDC_K8S_INGRESS_CONTROLLER" in
             traefik|ingress-nginx) ;;
-            *) printf -- '--login: aidc puts a login in front of a page with Traefik or ingress-nginx; the controller of IngressClass %s is %s (set kubernetes.ingress.controller when it is one of those; README, Kubernetes backend, says how to add one by hand)\n' "'$AIDC_K8S_INGRESS_CLASS'" "'$AIDC_K8S_INGRESS_CONTROLLER'" >&2
+            *) printf -- '--login: aidc puts a login in front of a page with Traefik or ingress-nginx; the controller of IngressClass %s is %s (set kubernetes.ingress.controller when it is one of those; docs/guide/kubernetes.md says how to add one by hand)\n' "'$AIDC_K8S_INGRESS_CLASS'" "'$AIDC_K8S_INGRESS_CONTROLLER'" >&2
                return 1 ;;
         esac
         command -v openssl >/dev/null 2>&1 || { printf -- '--login needs openssl on this machine (it hashes the password)\n' >&2; return 1; }

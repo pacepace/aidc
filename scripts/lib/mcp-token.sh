@@ -22,7 +22,9 @@ aidc_mcp_token_file_of() {
     case "$1" in
         kubernetes)
             # Another aidc user's (CLI-32) is kept apart: their server's token is not this one's.
-            if [ -n "${AIDC_ACT_AS:-}" ]; then printf '%s/.config/aidc/users/%s.mcp-token' "$HOME" "$AIDC_ACT_AS"
+            # So is that of a cluster that was added (lib/connections.sh).
+            if [ -n "${AIDC_ACT_AS:-}" ]; then printf '%s/users/%s.mcp-token' "${AIDC_CONNECTION_DIR:-${HOME}/.config/aidc}" "$AIDC_ACT_AS"
+            elif [ -n "${AIDC_CONNECTION_DIR:-}" ]; then printf '%s/mcp-token' "$AIDC_CONNECTION_DIR"
             else printf '%s' "${HOME}/.config/aidc/mcp-token-kubernetes"; fi ;;
         docker) printf '%s' "${HOME}/.config/aidc/mcp-token" ;;
         *) printf '[aidc] error: no MCP token file for backend %s\n' "'$1'" >&2; return 1 ;;
@@ -127,6 +129,6 @@ aidc_mcp_token_shared_note() {
     d=$(aidc_mcp_token_file_read "$(aidc_mcp_token_file_of docker)" 2>/dev/null) || return 0
     k=$(aidc_mcp_token_file_read "$(aidc_mcp_token_file_of kubernetes)" 2>/dev/null) || return 0
     [ -n "$d" ] && [ "$d" = "$k" ] || return 0
-    printf '[aidc] your Docker and cluster MCP servers have one token (%s and %s hold the same): an orchestrator with both cannot tell their replies apart; aidc mcp token rotate --backend docker gives the Docker server its own (then put it in the orchestrator'"'"'s entry for that server)\n' \
+    printf '[aidc] your Docker and cluster MCP servers have one token (%s and %s hold the same): an orchestrator with both cannot tell their replies apart; aidc mcp token rotate --on local gives the Docker server its own (then put it in the orchestrator'"'"'s entry for that server)\n' \
         "$(aidc_mcp_token_file_of docker)" "$(aidc_mcp_token_file_of kubernetes)" >&2
 }

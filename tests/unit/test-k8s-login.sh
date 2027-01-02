@@ -77,18 +77,23 @@ login "$KC" 31 -1
 out=$(list)
 has "it is said" "your login to the cluster ended on " "$out"
 has "...with the file" "($KC)" "$out"
-has "...what to run" "run: aidc user creds alice" "$out"
-has "...and where its file goes" "Copy the file it names over $KC" "$out"
+has "...what to run" "Log in again: aidc login cluster" "$out"
+hasnt "...and no other way beside it" "aidc user creds" "$out"
 has "...and the command fails" "exit=1" "$out"
 hasnt "the cluster is not blamed" "did not answer" "$out"
 has "...nor asked" "calls=0" "calls=$(wc -l < "$K_LOG" | tr -d ' ')"
-has "this machine's own sessions still show" "docker-one" "$(AIDC_LIST_DOCKER_ROWS="docker-one" list)"
+cp "$SCRATCH/bin/docker" "$SCRATCH/docker.kept"
+printf '#!/bin/bash\ncase "$*" in "ps -a --filter label=aidc.role=dev"*) printf "aidc-docker-one-dev\\tUp\\n" ;; esac\n' > "$SCRATCH/bin/docker"
+out=$(bash "$AIDC_ROOT/scripts/aidc" list 2>&1 </dev/null; echo "exit=$?")
+has "this machine's own sessions still show" "docker-one" "$out"
+has "...with what to run" "Log in again: aidc login cluster" "$out"
+has "...and not as if that were all" "did not answer: cluster" "$out"
+mv "$SCRATCH/docker.kept" "$SCRATCH/bin/docker"
 login "$KC" 31 -1 aidc-u-team:aidc-user-ann
-has "a person's own is made again for them" "aidc user creds team --for ann" "$(list)"
+has "a person's own: the same line" "Log in again: aidc login cluster" "$(list)"
 login "$KC" 31 -1 other:thing
 out=$(list)
-has "one aidc did not make is replaced by whoever did" "from whoever gave you this one" "$out"
-hasnt "...with no aidc command" "aidc user creds" "$out"
+has "one aidc did not make: the same line (test-login.sh: what it then says)" "Log in again: aidc login cluster" "$out"
 
 echo "=== another user's login, kept here ==="
 login "$KC" 0 30
@@ -98,7 +103,7 @@ has "theirs is said, not your own" "users/team.kubeconfig)" "$(AIDC_ACT_AS=team 
 echo "=== a login that ends soon ==="
 login "$KC" 27 3
 out=$(list)
-has "it is said, with what renews it" "renew it now, here: aidc user creds alice" "$out"
+has "it is said, with what renews it" "Log in again: aidc login cluster" "$out"
 has "...and the command goes on" "exit=0" "$out"
 hasnt "...said once a day" "ends on" "$(list)"
 rm -f "$SAID"
@@ -139,14 +144,14 @@ has "...as their own, in its own file" "aidc-u-team:aidc-user-ann" "$(yq -r '.us
 has "...and the machine's own is not touched" "$mine" "$(cat "$KC")"
 own 27 3
 out=$(K_SAY=down list)
-has "a cluster that is away: when it ends is said" "renew it now, here: aidc user creds alice" "$out"
+has "a cluster that is away: when it ends is said" "Log in again: aidc login cluster" "$out"
 has "...once, and the login is left as it was" "1 [3]" "$(printf '%s\n' "$out" | grep -c 'ends on') [$(left)]"
 own 27 3
 : > "$K_LOG"; "$AIDC_ROOT/scripts/aidc" user creds alice >/dev/null 2>&1 </dev/null
 has "renewing by hand makes one token, not two" "made=1" "made=$(grep -c 'create token' "$K_LOG")"
 own 27 3
 out=$(K_NO_TOKEN=1 list)
-has "one that cannot be is said, with the command" "renew it now, here: aidc user creds alice" "$out"
+has "one that cannot be is said, with the command" "Log in again: aidc login cluster" "$out"
 has "...and is left as it was" "[3]" "[$(left)]"
 has "...and the command goes on" "exit=0" "$out"
 own 5 1
@@ -160,7 +165,7 @@ echo "=== the cluster refuses, or is not there ==="
 login "$KC" 0 30
 out=$(K_SAY=refused list)
 has "a refused login is said" "the cluster refused your login" "$out"
-has "...with what to run" "aidc user creds alice" "$out"
+has "...with what to run" "aidc login cluster" "$out"
 hasnt "...not as no answer" "did not answer" "$out"
 hasnt "kubectl's log lines are not shown" "memcache.go" "$out"
 out=$(K_SAY=down list)
@@ -173,26 +178,26 @@ echo "=== a command that names a session ==="
 # docker: a stub with the one session "here".
 printf '#!/bin/bash\ncase "$*" in "ps -a"*aidc-here-dev*) echo abc ;; esac\n' > "$SCRATCH/bin/docker"; chmod +x "$SCRATCH/bin/docker"
 aidc() { "$AIDC_ROOT/scripts/aidc" "$@" 2>&1 </dev/null; echo "exit=$?"; }
-where() { (. "$AIDC_SCRIPTS/lib/git-common.sh"; aidc_session_backend "$1"; echo "rc=$?") 2>&1; }
+where() { (. "$AIDC_SCRIPTS/lib/git-common.sh"; aidc_find_session "$1"; echo "rc=$?") 2>&1; }
 for how in ended refused; do
     if [ "$how" = ended ]; then login "$KC" 31 -1; unset K_SAY; else login "$KC" 0 30; export K_SAY=refused; fi
     for verb in attach logs status; do
         out=$(aidc "$verb" web)
-        has "$verb, login $how: the fix is said" "run: aidc user creds alice" "$out"
+        has "$verb, login $how: the fix is said" "Log in again: aidc login cluster" "$out"
         hasnt "...not as no answer" "did not answer" "$out"
-        hasnt "...and no session is looked for on Docker" "trying Docker" "$out"
+        hasnt "...and no session is looked for on Docker" "elsewhere" "$out"
     done
-    has "one on this machine is still reached, login $how" "docker" "$(where here | tail -n 1 | sed 's/rc=0//')"
+    has "one on this machine is still reached, login $how" "local" "$(where here | tail -n 1 | sed 's/rc=0//')"
 done
 unset K_SAY
 login "$KC" 31 -1
 out=$(aidc upgrade --all --yes)
 login "$HOME/.config/aidc/users/team.kubeconfig" 0 30 aidc-u-team:aidc-user
 out=$(K_SAY=refused aidc attach web --user team)
-has "a refused one, working as another user, is said" "run: aidc user creds team" "$out"
+has "a refused one, working as another user, is said" "Log in again: aidc login cluster --user team" "$out"
 hasnt "...not as no answer" "did not answer" "$out"
 out=$(aidc upgrade --all --yes)
-has "upgrade --all says it too" "run: aidc user creds alice" "$out"
+has "upgrade --all says it too" "Log in again: aidc login cluster" "$out"
 has "--configured stays quiet" "[]" "[$(bash "$AIDC_SCRIPTS/k8s/session-where.sh" --configured 2>&1)]"
 
 echo "=== the admin's login, kept apart (K8S-32) ==="
@@ -212,7 +217,7 @@ hasnt "...only" "own=0" "$(used)"
 hasnt "...and speaks of no admin" "admin" "$out"
 : > "$K_LOG"; out=$(AIDC_K8S_AS_ADMIN=1 aidc list)
 has "...whatever the environment says" "admin=0" "$(used)"
-for cmd in "k8s setup" "k8s build" "k8s teardown --yes --dry-run" "images prune --dry-run --backend kubernetes" "user add bob" "user remove bob --yes" \
+for cmd in "k8s setup" "k8s build" "k8s teardown --yes --dry-run" "images prune --dry-run --on cluster" "user add bob" "user remove bob --yes" \
         "user move bob" "user allow-network bob shop" "user creds bob" "user creds alice --list"; do
     : > "$K_LOG"
     # shellcheck disable=SC2086  # a command line
@@ -223,7 +228,7 @@ for cmd in "k8s setup" "k8s build" "k8s teardown --yes --dry-run" "images prune 
 done
 own 31 -1; before=$(cat "$ADM")
 out=$(list)
-has "your own ended: one command mends it here" "To fix it, run: aidc user creds alice" "$out"
+has "your own ended: one command mends it here" "Log in again: aidc login cluster" "$out"
 hasnt "...with nothing to copy" "Copy the file" "$out"
 : > "$K_LOG"; out=$(K_ME=system:admin K_CTX=boss aidc user creds alice --duration 2592000s)
 has "...and it does, in your own file" "exit=0 [30]" "$(printf '%s\n' "$out" | tail -n 1) [$(left)]"
@@ -242,7 +247,7 @@ has "...with your own, never the admin's" "admin=0" "$(used)"
 whose() { yq -r '.users[0].user.token' "$1" | cut -d. -f2 | tr '_-' '/+' | awk '{ while (length($0) % 4) $0 = $0 "="; print }' | base64 -d | jq -r .sub; }
 asadm() { K_ME=system:admin K_CTX=boss aidc "$@" --duration 2592000s; }
 own 0 30; login "$TEAM" 31 -1 aidc-u-team:aidc-user-ann; yq -i '.["current-context"] = "aidc-u-team"' "$TEAM"
-has "a person's own, ended: the same one command" "To fix it, run: aidc user creds team" "$(AIDC_ACT_AS=team list)"
+has "a person's own, ended: the same one command" "Log in again: aidc login cluster" "$(AIDC_ACT_AS=team list)"
 : > "$K_LOG"; out=$(asadm user creds team)
 has "...renews it in its file, as theirs" "create token aidc-user-ann " "$(cat "$K_LOG")"
 has "......and says so" "kubeconfig for ann (in team's area)" "$out"
@@ -282,7 +287,7 @@ has "...her file as it was" "$hers" "$(cat "$TEAM")"
 mv "$CFG.two" "$CFG"
 # No kubeconfig named: the login is in kubectl's own file.
 mkdir -p "$HOME/.kube"; own 31 -1; mv "$KC" "$HOME/.kube/config"; sed -i.b '/^  kubeconfig:/d' "$CFG"
-has "one in kubectl's own file: the one command" "To fix it, run: aidc user creds alice" "$(list)"
+has "one in kubectl's own file: the one command" "Log in again: aidc login cluster" "$(list)"
 out=$(K_OTHER="$HOME/.kube/config" asadm user creds alice)
 has "...replaces it there" "valid until" "$(printf '%s\n' "$out" | grep "$HOME/.kube/config")"
 has "...and it works" "exit=0" "$(list)"
@@ -305,7 +310,7 @@ hasnt "...and the rest with your own" "own=0" "$(used)"
 has "...and when it may not" "note:    the admin's login (kubernetes.admin_kubeconfig) may not create namespaces" "$(K_ADMIN_MAY=no aidc k8s check)"
 has "...or gives no answer" "or the cluster did not answer it" "$(K_ADMIN_MAY= ; export K_ADMIN_MAY=" "; aidc k8s check)"
 login "$KC" 31 -1
-has "one under another context's name is still copied by hand" "Copy the file it names over $KC" "$(list)"
+has "one under another context's name: the same line" "Log in again: aidc login cluster" "$(list)"
 own 0 30
 out=$(. "$AIDC_SCRIPTS/k8s/lib.sh"; . "$AIDC_SCRIPTS/k8s/manifests.sh"; k8s_load_settings; k8s_mcp_config)
 has "the MCP server is given the settings" "storage_class: d" "$out"
@@ -316,7 +321,7 @@ has "aidc k8s check names the setting that is set" "the admin's login (kubernete
 has "a context alone: the same file, that context" "--kubeconfig $KC --context boss" "$(cat "$K_LOG")"
 for bad in "admin_kubeconfig: /no/such/file" "admin_context: nobody"; do
     cp "$SCRATCH/config.one" "$CFG"; printf '  %s\n' "$bad" >> "$CFG"
-    for cmd in "user creds alice" "user add bob" "k8s build" "k8s setup" "images prune --backend kubernetes"; do
+    for cmd in "user creds alice" "user add bob" "k8s build" "k8s setup" "images prune --on cluster"; do
         # shellcheck disable=SC2086  # a command line
         out=$(aidc $cmd)
         has "$bad: aidc $cmd names the setting" "kubernetes.${bad%%:*} names ${bad#*: }, which is not" "$out"

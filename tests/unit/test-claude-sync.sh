@@ -167,7 +167,7 @@ pj=$(aidc_sync_stignore_projects)
 assert_has "a Mac's alias folders are never synced (projects folder)" "/-Users-*" "$pj"
 assert_eq "...and nothing else of projects is left out" "0" "$(printf '%s\n' "$pj" | grep -c '^\*$')"
 assert_eq "the two folder ids" "aidc-claude-projects aidc-claude-shared" "$AIDC_SYNC_PROJECTS_ID $AIDC_SYNC_SHARED_ID"
-assert_eq "the settings folder lets git.yaml in and nothing else (a copy set aside stays where it is)" '!/git.yaml *' \
+assert_eq "the settings folder lets git.yaml and the connections in and nothing else (a copy set aside stays where it is)" '*.sync-conflict-* !/git.yaml !/connection-*.yaml *' \
     "$(aidc_sync_stignore_settings | grep -v '^//' | paste -sd' ' -)"
 # shellcheck disable=SC2016,SC2088  # the literal text a settings file holds
 while IFS='|' read -r cmd want; do
@@ -336,7 +336,7 @@ assert_eq "...which are these" '["PostToolUse","SessionEnd","SessionStart","Stop
 
 echo "== the hook as Claude Code runs it on a machine: aidc sync lease-hook, through the aidc CLI"
 DH="$SCRATCH/dhome"; mkdir -p "$DH/.config/aidc" "$SCRATCH/dbin"
-printf 'backend: kubernetes\nkubernetes:\n  user: alice\n' > "$DH/.config/aidc/config.yaml"
+printf 'connection: cluster\nkubernetes:\n  user: alice\n' > "$DH/.config/aidc/config.yaml"
 printf '#!/bin/sh\necho "$*" >> "%s/kubectl-called"\nexit 1\n' "$SCRATCH" > "$SCRATCH/dbin/kubectl"
 chmod +x "$SCRATCH/dbin/kubectl"
 rm -f "$P"/*.aidc-lease "$SCRATCH/kubectl-called"
@@ -354,7 +354,7 @@ out=$(viaaidc PostToolUse mac 2>&1; echo "|$?"); assert_eq "a tool call: exit 0"
 out=$(viaaidc Stop mac 2>&1; echo "|$?"); assert_eq "a turn end: exit 0 (a Stop is never blocked)" "|0" "$out"
 out=$(printf '{}' | HOME="$DH" PATH="$SCRATCH/dbin:$PATH" "$AIDC_ROOT/scripts/aidc" sync reconcile --hook 2>&1; echo "|$?")
 assert_eq "the reconciler hook: exit 0, nothing said" "|0" "$out"
-assert_eq "with backend: kubernetes configured, no hook calls the cluster (no audit check, nothing)" "no" \
+assert_eq "with connection: cluster configured, no hook calls the cluster (no audit check, nothing)" "no" \
     "$([ -e "$SCRATCH/kubectl-called" ] && echo yes || echo no)"
 # An install whose lease script fails, with no VERSION file (the dispatcher would exit 2 on it):
 # the hook says 1, an error Claude shows and moves past, never 2, which would refuse the prompt.

@@ -38,7 +38,7 @@ for f in "$AIDC_SCRIPTS"/cmd-*.sh; do
     [ "$(gate docker "$c" x)" = refused ] || free="${free:+$free }$c"
 done
 assert_eq "only these run while it is locked, whatever they are asked" \
-    "attach claude-token config help images k8s list logs rebuild status storage sync update user" "$free"
+    "attach claude-token config connection help images k8s list login logs rebuild status storage sync update user" "$free"
 for c in "git start" "git login" "repo add /x" "repo remove x" "claude broker start" "claude account add x" "claude account use x" "egress add s h:1" \
          "audit trim" "mcp start" "create r" "kill s" "restart s" "upgrade s" "refresh s"; do
     # shellcheck disable=SC2086  # words
@@ -54,7 +54,7 @@ echo "=== the command line itself ==="
 for c in "git start" "repo add ." "claude broker start" "kill s" "upgrade git" "upgrade --all" "audit trim"; do
     : > "$D_LOG"
     # shellcheck disable=SC2086  # words
-    out=$(bash "$AIDC_SCRIPTS/aidc" $c --backend docker 2>&1 </dev/null); rc=$?
+    out=$(bash "$AIDC_SCRIPTS/aidc" $c --on local 2>&1 </dev/null); rc=$?
     assert_eq "aidc ${c}: refused, saying why" "1 yes" "$rc $(case "$out" in *"your encrypted folder is not there"*) echo yes ;; *) echo "$out" ;; esac)"
     assert_eq "...having asked nothing of Docker that changes anything" "" "$(grep -vE '^(info|ps|version|inspect|container inspect|image inspect|volume (ls|inspect)|network (ls|inspect)|context)' "$D_LOG")"
 done

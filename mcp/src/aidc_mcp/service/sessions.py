@@ -15,7 +15,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from aidc_mcp import audit, backend, headless, repo, scope, session_mcp
+from aidc_mcp import audit, backend, headless, places, repo, scope, session_mcp
 from aidc_mcp import session_facts as sf
 from aidc_mcp import turns_view as tv
 from aidc_mcp.service import common as com
@@ -112,6 +112,8 @@ async def session_report(name: str) -> dict[str, Any]:
     """What the session is doing, beside what it is: taint, where its audit trail and
     repository are, its branch, and whether its coding agent is working on a turn.
     Container health is not activity; `working` is."""
+    if places.elsewhere(name):
+        return await _report_elsewhere(name)
     container = backend.target(name)
     state, taint, audit, repo_dir = await asyncio.gather(
         tn.session_state(container, name), sf.taint_or_none(name), sf.audit_dir(name),
@@ -137,7 +139,8 @@ async def session_report(name: str) -> dict[str, Any]:
         "turn": state.turn,
         "why": state.why,
         # The dialog Claude shows instead of its input box (trust_prompt, add_dir_prompt,
-        # question, limit_menu), only while it shows one: the bare why does not say which.
+        # question, limit_menu, permission_menu), only while it shows one: the bare why
+        # does not say which.
         **({"dialog": state.screen.dialog}
            if state.screen is not None and state.screen.dialog else {}),
         # What the open turn is: what opened it, since when, its newest step. Read
@@ -147,6 +150,37 @@ async def session_report(name: str) -> dict[str, Any]:
         "last_reply_at": tv.last_reply_at(objs),
         "watched_conversation_id": dlv.watched_conversation(name) or None,
         "claude_account": claude_account(name),
+    }
+
+
+async def _report_elsewhere(name: str) -> dict[str, Any]:
+    """:func:`session_report` for a session on another machine, or with no container."""
+    seen = await places.look(name)
+    taint = await sf.taint_or_none(name)
+    state = await tn.session_state("", name)
+    away = seen.state == places.UNKNOWN
+    objs, _, _ = tn.session_transcript(name)
+    working = state.claude_running and state.turn == tn.TURN_RUNNING
+    notes = [f"It cannot be asked now: {seen.why}"] if away else []
+    if seen.clock_off:
+        notes.append(f"The clock there is {abs(seen.clock_off):.0f} seconds "
+                     f"{'ahead of' if seen.clock_off > 0 else 'behind'} this server's: until the "
+                     "user sets it right, whether a turn is over may be told late or early.")
+    return {
+        **({"note": " ".join(notes)} if notes else {}),
+        "connection": places.split(name)[1],
+        "container": seen.container,
+        "tainted": taint, "audit_dir": None,
+        "repo": seen.repo or None, "branch": None, "head": None,
+        "claude_running": None if away else state.claude_running,
+        "working": None if away else working,
+        "turn": state.turn, "why": state.why,
+        **({"dialog": state.screen.dialog}
+           if state.screen is not None and state.screen.dialog else {}),
+        **(tv.turn_info(objs) if working else tv.NO_TURN),
+        "last_reply_at": tv.last_reply_at(objs),
+        "watched_conversation_id": dlv.watched_conversation(name) or None,
+        "claude_account": None,
     }
 
 
@@ -161,7 +195,7 @@ def claude_account(name: str) -> dict[str, Any] | None:
     read. `notice` is what needs the user: a switch waiting, a failing renewal, no account
     that can be used."""
     try:
-        doc = json.loads((Path(ss.TRANSCRIPTS_BASE) / name / CLAUDE_ACCOUNT_FILE)
+        doc = json.loads((ss.mirror_of(name) / CLAUDE_ACCOUNT_FILE)
                          .read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
@@ -180,10 +214,10 @@ CREATE_TIMEOUT_S = {backend.DOCKER: 300.0, backend.KUBERNETES: 1080.0}
 
 
 def _create_backend_of(args: list[str]) -> str:
-    """The backend a create's arguments name (session_create always passes --backend): a
-    Docker-hosted server may create on the cluster when the config says so."""
-    named = args[args.index("--backend") + 1] if "--backend" in args[:-1] else ""
-    return backend.KUBERNETES if backend.is_kubernetes(named) else backend.DOCKER
+    """The backend of the connection a create's arguments name (session_create always passes
+    --on): a Docker-hosted server may create on a cluster when the config says so."""
+    named = args[args.index("--on") + 1] if "--on" in args[:-1] else backend.LOCAL
+    return backend.KUBERNETES if backend.reached(named) == backend.CLUSTER else backend.DOCKER
 
 
 async def create_session(
@@ -246,6 +280,7 @@ async def create(
     mcp_bearer: str = "",
     git_name: str = "",
     git_email: str = "",
+    connection: str = "",
     *,
     progress: Callable[[str], Awaitable[Any]] | None = None,
 ) -> dict[str, Any]:
@@ -269,10 +304,27 @@ async def create(
     if (why := scope.create_refusal()) is not None:
         audit.log_event("tool_call", tool="session_create", session=name, refused="out_of_scope")
         return com.envelope_err(why, code="create_not_allowed")
-    # The backend the CLI will create on, decided here and passed to it explicitly, so
-    # the arguments built below are the ones that backend takes.
-    create_backend = backend.create_backend()
-    if backend.is_kubernetes(create_backend):
+    # Where the CLI will create, decided here and passed to it explicitly, so the arguments
+    # built below are the ones that place takes: what the caller named, else the default.
+    own = own_connection()
+    try:
+        if connection != own:
+            default = backend.create_connection()
+            if connection and connection != default:
+                return await _create_elsewhere(name, connection, profile, repo, workspace,
+                                               identity, wants_mcp)
+            connection = default
+        how = await asyncio.to_thread(backend.reached, connection)
+    except backend.BackendConfigError as exc:
+        if connection and places.place_of(connection) is not None:
+            return await _create_elsewhere(name, connection, profile, repo, workspace, identity,
+                                           wants_mcp)
+        return com.envelope_err(str(exc), code="not_configured")
+    if how not in (backend.LOCAL, backend.CLUSTER):
+        # The user's default is another machine: it is asked, or it is said how to turn it on.
+        return await _create_elsewhere(name, connection, profile, repo, workspace, identity,
+                                       wants_mcp)
+    if how == backend.CLUSTER:
         # On the cluster the repo is a GitHub repo on the user's disk, named owner/name (or by
         # its URL): `aidc create --repo` starts the session in it, as the CLI does. A path means
         # nothing to a server in the cluster, and workspace is Docker's.
@@ -280,7 +332,7 @@ async def create(
             audit.log_event("tool_call", tool="session_create", session=name,
                       refused="repo_on_kubernetes", repo=repo or "", workspace=workspace or "")
             return com.envelope_err(
-                "the configured backend is kubernetes: name the repo as owner/name (or "
+                "new sessions go to a cluster: name the repo as owner/name (or "
                 "https://github.com/owner/name); it must be on the user's disk already "
                 "(aidc create --repo or aidc repo add, from the user's machine, or repo_add "
                 "where it is offered). workspace "
@@ -288,9 +340,9 @@ async def create(
         args = ["create", name, "--profile", profile]
         if repo:
             args += ["--repo", repo]
-        args += [*identity, "--backend", create_backend]
+        args += [*identity, "--on", connection]
         audit.log_event("tool_call", tool="session_create", session=name, profile=profile,
-                  backend=create_backend, repo=repo or "", git_name=git_name,
+                  connection=connection, repo=repo or "", git_name=git_name,
                   git_email=git_email)
         return await create_session(name, args, progress, wants_mcp, mcp_server, mcp_path,
                                     mcp_bearer)
@@ -315,11 +367,60 @@ async def create(
     args = ["create", name, "--profile", profile, "--repo", repo]
     if workspace:
         args += ["--workspace", workspace]
-    args += [*identity, "--backend", create_backend]
+    args += [*identity, "--on", connection]
     audit.log_event("tool_call", tool="session_create", session=name, profile=profile, repo=repo,
                     git_name=git_name, git_email=git_email)
     return await create_session(name, args, progress, wants_mcp, mcp_server, mcp_path,
                                 mcp_bearer)
+
+
+def own_connection() -> str:
+    """What the place this server's own sessions are in is called in its answers."""
+    return backend.LOCAL if backend.kind() == backend.DOCKER else backend.CLUSTER
+
+
+async def _create_elsewhere(session: str, connection: str, profile: str, repo: str,
+                            workspace: str | None, identity: list[str],
+                            wants_mcp: bool) -> dict[str, Any]:
+    """Create a session on another machine, or one with no container, by the aidc there."""
+    place = places.place_of(connection)
+    name = f"{session}@{connection}"
+    if place is None:
+        return com.envelope_err(places.refusal(name) or f"{connection} is not turned on",
+                                code="not_configured")
+    if not repo:
+        return com.envelope_err(f"repo is required: the folder on {connection} to work in, as a "
+                                "path there or from the home folder there (work/shop)",
+                                code="invalid_argument")
+    refused = [what for what, given in (
+        ("workspace", bool(workspace)), ("mcp_server", wants_mcp),
+        ("profile", not place.container and profile != "multi"),
+        ("git_name", not place.container and bool(identity))) if given]
+    if refused:
+        why = ("its sessions have no container: Claude runs as the user, with their own settings"
+               if not place.container else "it is another machine")
+        return com.envelope_err(f"{refused[0]} is not used on {connection}: {why}. Nothing was "
+                                "made", code="invalid_argument")
+    args = ["create", session, f"--repo={repo}"]
+    if place.container:
+        args += [f"--profile={profile}", *identity]
+    audit.log_event("tool_call", tool="session_create", session=name, connection=connection,
+                    repo=repo, profile=profile)
+    before, was = await tn.session_instance(name)
+    try:
+        log = await places.ask(place, args, limit=CREATE_TIMEOUT_S[backend.DOCKER])
+    except places.PlaceError as exc:
+        return com.envelope_err(f"{exc}", code="cli_failed")
+    places.forget(name)
+    await _record_made(name, before, was, created=True)
+    com.session_changed(name)
+    answer: dict[str, Any] = {"name": name, "log": log, "container": place.container}
+    if not place.container:
+        answer["note"] = (
+            f"This session has no container. Its Claude runs as the user on {connection}, and can "
+            "change whatever they can: no network filter, no git approvals, no record. It asks "
+            "before it acts, and a person answers that at the session.")
+    return com.envelope_ok(answer)
 
 
 async def list_sessions() -> dict[str, Any]:
@@ -328,16 +429,24 @@ async def list_sessions() -> dict[str, Any]:
     audit.log_event("tool_call", tool="session_list")
     # The CLI runs in a thread; the per-session facts below read state the event
     # loop owns (send queues, watchers), so they are gathered here on the loop.
-    result, rows = await asyncio.gather(asyncio.to_thread(com.run_cli, ["list"]),
-                                        sf.dev_containers())
+    result, rows, others = await asyncio.gather(
+        asyncio.to_thread(com.run_cli, ["list"]), sf.dev_containers(),
+        asyncio.gather(*(places.sessions(p) for p in places.places())))
     if result["exit"] != 0:
         return com.envelope_err(result["stderr"] or "list failed", result, code="cli_failed")
     listed = [r for r in rows or [] if scope.refusal(r["name"]) is None]
 
+    listed += [r for o in others for r in o.rows if scope.refusal(r["name"]) is None]
+    own = own_connection()
+
     async def one(row: dict[str, str]) -> dict[str, Any]:
         name = row["name"]
         report = await session_report(name)
-        return {**row, "tainted": report["tainted"], "repo": report["repo"],
+        return {**row, "connection": report.get("connection", own),
+                "container": report.get("container", True),
+                **({"note": report["note"]} if "connection" in report and "note" in report
+                   else {}),
+                "tainted": report["tainted"], "repo": report["repo"],
                 "branch": report["branch"], "claude_running": report["claude_running"],
                 "working": report["working"],
                 **({"dialog": report["dialog"]} if "dialog" in report else {}),
@@ -346,7 +455,13 @@ async def list_sessions() -> dict[str, Any]:
                 "queue_depth": len(ss.pending_sends.get(name, []))}
 
     sessions = list(await asyncio.gather(*(one(r) for r in listed)))
-    return com.envelope_ok({"raw": scope.filter_list(result["stdout"]), "sessions": sessions})
+    # Every place this server makes and lists sessions in, one that does not answer with why.
+    connections = [{"name": own, "type": own, "container": True, "answers": True},
+                   *({"name": o.place.name, "type": o.place.type, "container": o.place.container,
+                      "answers": not o.problem, **({"problem": o.problem} if o.problem else {})}
+                     for o in others)]
+    return com.envelope_ok({"raw": scope.filter_list(result["stdout"]), "sessions": sessions,
+                            "connections": connections})
 
 
 async def status(name: str) -> dict[str, Any]:
@@ -355,6 +470,8 @@ async def status(name: str) -> dict[str, Any]:
     audit.log_event("tool_call", tool="session_status", session=name)
     # The CLI call runs in a thread; the send queue below is read back here on
     # the event loop, the only thread that changes it.
+    if places.elsewhere(name):
+        return await _status_elsewhere(name)
     result = await asyncio.to_thread(com.run_cli, ["status", name])
     if result["exit"] != 0:
         # A session that does not exist is no_such_session, as every other tool says it,
@@ -366,16 +483,33 @@ async def status(name: str) -> dict[str, Any]:
         return com.envelope_err(said, result, code="cli_failed")
     report, found = await asyncio.gather(
         session_report(name), headless.container_runs(backend.target(name)))
-    # Prompts sent to the session and not pasted yet, each with why it waits.
-    queue = [{"prompt_id": q.prompt_id, "prompt_preview": q.text[:120],
+    return com.envelope_ok({**report, "send_queue": _queue(name),
+                         "headless_runs": headless.merge(name, found),
+                         "raw": result["stdout"]})
+
+
+async def _status_elsewhere(name: str) -> dict[str, Any]:
+    session, where = places.split(name)
+    place = places.place_of(where)
+    if place is None or (await tn.session_instance(name))[0] == tn.SESSION_GONE:
+        return com.envelope_err(f"There is no session named '{session}' on {where}. Check "
+                                "session_list.", code="no_such_session")
+    try:
+        raw = await places.ask(place, ["status", session])
+    except places.PlaceError as exc:
+        raw = str(exc)
+    return com.envelope_ok({**await session_report(name), "send_queue": _queue(name),
+                            "headless_runs": [], "raw": raw})
+
+
+def _queue(name: str) -> list[dict[str, Any]]:
+    """Prompts sent to the session and not pasted yet, each with why it waits."""
+    return [{"prompt_id": q.prompt_id, "prompt_preview": q.text[:120],
               "enqueued_at": q.enqueued_at,
               "waiting_reason": q.waiting_reason,
               "waiting_because": snd.WAITING_EXPLAINED.get(q.waiting_reason, ""),
               "paste_attempts": q.paste_attempts}
              for q in ss.pending_sends.get(name, [])]
-    return com.envelope_ok({**report, "send_queue": queue,
-                         "headless_runs": headless.merge(name, found),
-                         "raw": result["stdout"]})
 
 
 def exec_command(name: str, cmd: str, timeout_seconds: int = 60) -> dict[str, Any]:

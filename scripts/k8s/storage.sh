@@ -97,7 +97,8 @@ write_wrapped() { # <key, wrapped> [<next, wrapped>]
 kept_file() {
     local d
     d=$(aidc_storage_dir)
-    printf '%s/storage-keys/%s' "${d:-${XDG_STATE_HOME:-$HOME/.local/state}/aidc}" "$ns"
+    [ -z "$d" ] || [ -z "${AIDC_CONNECTION_DIR:-}" ] || d="${d}/connections/${AIDC_CONNECTION}"   # one a cluster
+    printf '%s/storage-keys/%s' "${d:-${AIDC_CONNECTION_STATE:-${XDG_STATE_HOME:-${HOME}/.local/state}/aidc}}" "$ns"
 }
 kept_key() { # sets KEPT
     KEPT=""
@@ -110,7 +111,7 @@ write_kept() {
     mkdir -p "${f%/*}" && chmod 700 "${f%/*}" && (umask 077; printf '%s\n' "$1" > "${f}.new") && mv -f "${f}.new" "$f"
 }
 # How the last look by cron went, on this machine: nobody sees what cron prints. "<time><tab>ok" or why not.
-last_file() { printf '%s/aidc/storage-keys/%s.last' "${XDG_STATE_HOME:-$HOME/.local/state}" "$ns"; }
+last_file() { printf '%s/storage-keys/%s.last' "${AIDC_CONNECTION_STATE:-${XDG_STATE_HOME:-${HOME}/.local/state}/aidc}" "$ns"; }
 write_last() {
     local f; f=$(last_file)
     mkdir -p "${f%/*}" && printf '%s\t%s\n' "$(date +%s)" "$1" > "${f}.new" && mv -f "${f}.new" "$f"
@@ -133,7 +134,7 @@ login_ends() {
 # It names the user, whoever aidc user use has made the usual one by the time it runs.
 quoted() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 cron_set() { # on|off
-    local all bin line="" mark="# aidc-storage-unlock:${ns}"
+    local all bin line="" mark="# aidc-storage-unlock:${AIDC_CONNECTION_DIR:+${AIDC_CONNECTION}/}${ns}"
     # What is there is written back: a crontab that could not be read must not be taken for none.
     all=$(crontab -l 2>&1) || case "$all" in *"no crontab"*) all="" ;; *) err "cannot read your crontab: ${all}"; return 1 ;; esac
     all=$(printf '%s\n' "$all" | awk -v m="$mark" 'substr($0, length($0) - length(m) + 1) != m')
@@ -142,7 +143,7 @@ cron_set() { # on|off
         bin=$(command -v aidc 2>/dev/null) || bin=""
         [ -n "$bin" ] && [ "$bin" -ef "${AIDC_SCRIPTS}/aidc" ] || bin="${AIDC_SCRIPTS}/aidc"
         case "${bin}${PATH}${KUBECONFIG:-}" in *%*|*$'\n'*) err "cron cannot run a path with % in it"; return 1 ;; esac
-        line="* * * * * PATH=$(quoted "$PATH")${KUBECONFIG:+ KUBECONFIG=$(quoted "$KUBECONFIG")} $(quoted "$bin") storage unlock --kept --user ${AIDC_K8S_USER} >/dev/null 2>&1 ${mark}"
+        line="* * * * * PATH=$(quoted "$PATH")${KUBECONFIG:+ KUBECONFIG=$(quoted "$KUBECONFIG")} $(quoted "$bin") storage unlock --kept --on ${AIDC_CONNECTION:-cluster} --user ${AIDC_K8S_USER} >/dev/null 2>&1 ${mark}"
     fi
     printf '%s\n' "$all" ${line:+"$line"} | crontab -
 }
@@ -319,7 +320,7 @@ storage_keys() {
             printf 'storage: %s\nkey held by aidc: %s\n' "$R_KEY" "$([ "$R_HELD" = yes ] && echo 'yes: it opens by itself after a restart' || echo 'no')"
             kept_key
             printf 'this machine: %s\n' "$(if [ -n "$KEPT" ]; then echo 'keeps the key, and opens the storage after a restart'; elif [ -e "$(kept_file).refused" ]; then echo 'kept a key that has since been replaced'; else echo 'does not keep the key'; fi)"
-            [ -z "$KEPT" ] || { say_last; m=$(login_ends); [ -z "$m" ] || printf '  its login to the cluster ends %s: a new one before then (aidc user creds, an admin)\n' "$m"; }
+            [ -z "$KEPT" ] || { say_last; m=$(login_ends); [ -z "$m" ] || printf '  its login to the cluster ends %s: a new one before then: aidc login %s\n' "$m" "${AIDC_CONNECTION:-cluster}"; }
             m=$(machines | paste -sd' ' -); printf 'machines that keep it: %s\n' "${m:-none}"
             [ "$R_HELD" = yes ] || [ -n "$m" ] || printf 'after a restart of the server it waits for you: aidc storage unlock%s\n' "$ME" ;;
         keep)
@@ -332,7 +333,7 @@ storage_keys() {
             note "aidc/machine.$(this_machine)=$(date -u +%F)" || true
             [ "$(uname)" = Darwin ] || pgrep -x 'cron|crond' >/dev/null 2>&1 || err "cron does not seem to be running on this machine: start it, or the key is not sent"
             info "this machine keeps your key ($(kept_file)) and opens the storage within a minute or two of a restart, while it is on"
-            m=$(login_ends); [ -z "$m" ] || info "its login to the cluster ends ${m}, and it cannot send the key after that: have an admin give you a new one before then (aidc user creds). aidc storage keys${ME} says how it goes"
+            m=$(login_ends); [ -z "$m" ] || info "its login to the cluster ends ${m}, and it cannot send the key after that: aidc storage keys${ME} says how it goes. A new login before then: aidc login ${AIDC_CONNECTION:-cluster}"
             [ "$(aidc_enc_path "$(dirname "$(kept_file)")" | cut -d' ' -f1)" = yes ] || info "that disk is not shown to be encrypted: whoever has it has the key (aidc storage check)" ;;
         forget)
             f=$(kept_file)

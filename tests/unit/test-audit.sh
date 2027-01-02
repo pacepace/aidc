@@ -101,7 +101,7 @@ assert_eq "...of one never closed too, which has no kill time" "- yes" \
 old_k=$(du -sk "$AUDIT/old-20260101T000000Z" | awk '{print $1}')
 assert_eq "...about the 300 KB written" "yes" "$([ "$old_k" -ge 290 ] && [ "$old_k" -le 340 ] && echo yes || echo "no: ${old_k} KB")"
 assert_has "each trail's size" "$(aidc_audit_human $((old_k * 1024)))" "$out"
-assert_has "a total per backend" "docker: 5 trails" "$out"
+assert_has "a total per backend" "local: 5 trails" "$out"
 assert_not_has "no cluster is asked when none is configured" "get" "$(cat "$K_LOG")"
 out=$(D_DOWN=1 run audit list)
 assert_eq "Docker down: an unclosed trail is unknown, never ended" "unknown" \
@@ -128,7 +128,7 @@ out=$(run audit trim --older-than 30d --dry-run)
 assert_has "the dry run lists the old trails" "old-20260101T000000Z" "$out"
 assert_has "all of them" "gone-20260301T000000Z" "$out"
 assert_has "with what goes" "To remove: 3 trails" "$out"
-assert_has "the running session's trail is kept, and said" "live-20260101T000000Z (docker, running)" "$out"
+assert_has "the running session's trail is kept, and said" "live-20260101T000000Z (local, running)" "$out"
 assert_not_has "a young trail is not listed" "new-20991231T000000Z" "$out"
 assert_has "the dry run says it" "Dry run: nothing removed." "$out"
 assert_eq "and removes nothing" 5 "$(ls "$AUDIT" | wc -l | tr -d ' ')"
@@ -157,7 +157,7 @@ assert_has "an age and a name: a trail must match both" "To remove: 1 trail " "$
 
 fresh_trails
 out=$(run audit trim live --yes)
-assert_has "a running session's trail is refused by name" "live-20260101T000000Z (docker, running)" "$out"
+assert_has "a running session's trail is refused by name" "live-20260101T000000Z (local, running)" "$out"
 assert_has "and the request fails" "exit=1" "$out"
 assert_eq "and the trail stays" "yes" "$([ -d "$AUDIT/live-20260101T000000Z" ] && echo yes || echo no)"
 out=$(D_DOWN=1 run audit trim gone live old-20260101T000000Z --yes)
@@ -300,13 +300,13 @@ assert_eq "...from when it began, by its claim's name" "2025-11-11" \
     "$(printf '%s\n' "$out" | awk '$1 == "pv-orphan" { print $3 }')"
 assert_not_has "a released volume that is not an audit trail is not" "pv-other" "$out"
 assert_has "the total counts what aidc kill measured, and says what it could not" \
-    "kubernetes: 5 trails, 2 MB in the cluster (4 of unknown size" "$out"
+    "cluster: 5 trails, 2 MB (4 of unknown size" "$out"
 assert_eq "listing refreshes the cached total" "aidc-u-alice 2097152 3" \
     "$(cut -d' ' -f2- "$XDG_CACHE_HOME/aidc/audit-k8s-size")"
 out=$(K_NO_PV=1 run audit list)
 assert_has "volumes it may not read: said, and the claims still listed" "released audit volumes are not listed" "$out"
 assert_has "the claims" "demo-audit-20260101000000" "$out"
-out=$(K_DOWN=1 run audit list --backend kubernetes)
+out=$(K_DOWN=1 run audit list --on cluster)
 assert_has "a cluster that does not answer is an error, not an empty list" "the cluster did not answer" "$out"
 assert_has "and fails" "exit=1" "$out"
 
@@ -338,8 +338,8 @@ assert_has "the data is said to be on the storage backend" "its data is still on
 assert_has "and it fails" "exit=1" "$out"
 
 out=$(run audit trim run mnt --yes)
-assert_has "a running session's claim is refused" "run-audit-20260101000000 (kubernetes, running)" "$out"
-assert_has "so is a mounted one" "mnt-audit-20260101000000 (kubernetes, running)" "$out"
+assert_has "a running session's claim is refused" "run-audit-20260101000000 (cluster, running)" "$out"
+assert_has "so is a mounted one" "mnt-audit-20260101000000 (cluster, running)" "$out"
 assert_not_has "nothing is deleted" "delete" "$(cat "$K_LOG")"
 assert_has "and it fails" "exit=1" "$out"
 out=$(bash "$AIDC_ROOT/scripts/k8s/audit.sh" trim run-audit-20260101000000 2>&1; echo "exit=$?")
@@ -377,7 +377,7 @@ touch "$HOME/.config/aidc/config.yaml"
 out=$(run list)
 assert_has "a config changed since (another cluster or user) makes the cache stale" "aidc/kept=audit" "$(cat "$K_LOG")"
 printf '%s aidc-u-alice 999999999 0\n' "$now" > "$XDG_CACHE_HOME/aidc/audit-k8s-size"
-out=$(run list --backend docker)
+out=$(run list --on local)
 assert_not_has "a Docker command never asks the cluster" "aidc/kept=audit" "$(cat "$K_LOG")"
 assert_not_has "nor warns about the cluster's trails" "in the cluster" "$out"
 out=$(K_DOWN=1 AIDC_AUDIT_CACHE_SECONDS=0 run list)

@@ -93,7 +93,7 @@ mkdir -p "$TAP"
 # What the tap held before: aidc@1.9 from the old keg-only template (no aidc command), aidc@1.8
 # likewise, this line's aidc@2.0 and the unversioned aidc.rb.
 old_formula() { # file line safe tag sha
-    printf 'class AidcAT%s < Formula\n  desc "AI Dev Container %s"\n  url "https://github.com/pacepace/aidc/archive/refs/tags/%s.tar.gz"\n  sha256 "%s"\n  keg_only :versioned_formula\nend\n' \
+    printf 'class AidcAT%s < Formula\n  desc "AI Dev Command %s"\n  url "https://github.com/pacepace/aidc/archive/refs/tags/%s.tar.gz"\n  sha256 "%s"\n  keg_only :versioned_formula\nend\n' \
         "$3" "$2" "$4" "$5" > "$1"
 }
 old_formula "$TAP/aidc@1.9.rb" 1.9 19 v1.9.10 "$SHA_A"

@@ -67,7 +67,7 @@ In-flight claude conversation is interrupted; claude --continue re-attaches.
 testament's newest release goes into the session too, when your config names its
 repo (testament.repo); without access it says so and the upgrade goes on.
 
-Run 'aidc rebuild --backend docker' first if you want the latest image content.
+Run 'aidc rebuild --on local' first if you want the latest image content.
 
 Use 'aidc restart <session>' instead for an in-place restart against the
 SAME image (no version swap).
@@ -119,7 +119,7 @@ esac
 NEW_TAG="aidc/dev-base:${AIDC_VERSION_TAG}"
 NEW_DIGEST=$(docker image inspect "$NEW_TAG" --format '{{.Id}}' 2>/dev/null || true)
 if [ -z "$NEW_DIGEST" ]; then
-    die "no local image found for ${NEW_TAG}; run 'aidc rebuild --backend docker' first"
+    die "no local image found for ${NEW_TAG}; run 'aidc rebuild --on local' first"
 fi
 OLD_DIGEST=$(docker inspect "$DEV_CT" --format '{{.Image}}' 2>/dev/null || true)
 # The proxy sidecars the session has, and those on another image than this version's: each one's
@@ -134,7 +134,7 @@ for role in $AIDC_PROXY_ROLES; do
     ct="$(container_name "$NAME" "$role")"
     have=$(docker inspect "$ct" --format '{{.Image}}' 2>/dev/null) || continue
     want=$(docker image inspect "aidc/${role}:${AIDC_VERSION_TAG}" --format '{{.Id}}' 2>/dev/null || true)
-    [ -n "$want" ] || die "no local image found for aidc/${role}:${AIDC_VERSION_TAG}; run 'aidc rebuild --backend docker' first"
+    [ -n "$want" ] || die "no local image found for aidc/${role}:${AIDC_VERSION_TAG}; run 'aidc rebuild --on local' first"
     if [ "$have" != "$want" ] || { [ "$ADD_RESOLVER" = 1 ] && [ "$role" = squid ]; }; then
         PROXY_STALE="${PROXY_STALE:+${PROXY_STALE} }${role}"
     fi

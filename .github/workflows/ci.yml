@@ -33,6 +33,12 @@ on:
       - '!.claude/rules/**'
       # read by mcp/tests/test_tools.py (the D6 error-code table)
       - 'docs/design-10-turn-state-and-sending.md'
+      - 'docs/design-12-kubernetes.md'
+      - 'docs/design-13-3tears-tools.md'
+      - 'docs/guide/kubernetes.md'
+      - '.prawduct/artifacts/api-contract.md'
+      - '.prawduct/artifacts/observability-strategy.md'
+      - '.prawduct/artifacts/operational-spec.md'
   pull_request:
     branches: [develop, main]
     # (the same list as push's; test-ci-paths.sh holds them equal)
@@ -47,6 +53,12 @@ on:
       - '!.claude/rules/**'
       # read by mcp/tests/test_tools.py (the D6 error-code table)
       - 'docs/design-10-turn-state-and-sending.md'
+      - 'docs/design-12-kubernetes.md'
+      - 'docs/design-13-3tears-tools.md'
+      - 'docs/guide/kubernetes.md'
+      - '.prawduct/artifacts/api-contract.md'
+      - '.prawduct/artifacts/observability-strategy.md'
+      - '.prawduct/artifacts/operational-spec.md'
 
 permissions: {}
 
@@ -81,26 +93,24 @@ jobs:
         run: bash release/lint-formula-template.sh
 
   unit:
-    name: shell unit tests (no Docker)
+    name: shell unit tests (no Docker) — ${{ matrix.share }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [a, b, c]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # BLOCKING (unlike the shellcheck advisory above): these are real
       # regression tests, not style lint. Each one is a standalone script
       # that sources the exact production code it covers (no re-implemented
       # copy to drift), so a failure here means shipped behavior broke.
+      # Shares of every suite, each run several at a time: one after the other they take 25 to 40
+      # minutes. The share comes from the matrix itself, so adding one leaves nothing out.
       - name: Run tests/unit/*.sh
-        run: |
-          shopt -s nullglob
-          rc=0
-          for t in tests/unit/*.sh; do
-            echo "::group::$t"
-            bash "$t" || rc=1
-            echo "::endgroup::"
-          done
-          exit "$rc"
+        run: bash tests/run-unit.sh --part ${{ strategy.job-index }}/${{ strategy.job-total }}
 
   mcp:
     name: mcp tests (pytest + ruff + mypy) — py${{ matrix.python-version }}

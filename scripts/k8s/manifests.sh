@@ -2301,8 +2301,8 @@ K8S_MCP_TAINT_PORT=7879
 # Where the server keeps its state in its pod (its claim) and reads the mirror.
 K8S_MCP_STATE_DIR=/var/lib/aidc-mcp
 
-# k8s_mcp_config: the user's global config as the server's CLI reads it, on stdout: the backend
-# is the cluster; kubernetes.user is set (the pod's own login name is root); the settings that
+# k8s_mcp_config: the user's global config as the server's CLI reads it, on stdout: its default
+# connection is the cluster; kubernetes.user is set (the pod's own login name is root); the settings that
 # name this machine's kubeconfigs and contexts are left out (in the pod kubectl uses its
 # ServiceAccount); ports: are left out (a tunnel ends on the machine that runs it, and the
 # server may not open one). Returns 1, saying why, when the config cannot be read.
@@ -2316,12 +2316,12 @@ k8s_mcp_config() {
     # Another user's server (CLI-32) is not told what is this machine's own.
     if [ -n "${AIDC_ACT_AS:-}" ]; then
         yq -o=json '.' "$cfg" | jq --argjson keys "$K8S_SETTINGS_KEYS" \
-            'with_entries(select(.key == "kubernetes" or (.key | IN($keys[])))) | .backend = "kubernetes"
+            'with_entries(select(.key == "kubernetes" or (.key | IN($keys[])))) | .connection = "cluster"
              | del(.kubernetes.kubeconfig, .kubernetes.context, .kubernetes.admin_kubeconfig, .kubernetes.admin_context)' | yq -p=json -P '.' \
             || { printf '[aidc] error: cannot read %s\n' "$cfg" >&2; return 1; }
         return 0
     fi
-    AIDC_K8S_USER="$AIDC_K8S_USER" yq '.backend = "kubernetes"
+    AIDC_K8S_USER="$AIDC_K8S_USER" yq 'del(.backend) | .connection = "cluster"
         | .kubernetes.user = strenv(AIDC_K8S_USER)
         | del(.kubernetes.kubeconfig) | del(.kubernetes.context)
         | del(.kubernetes.admin_kubeconfig) | del(.kubernetes.admin_context) | del(.ports)' "$cfg" \
@@ -2452,6 +2452,23 @@ _k8s_mcp_peer_alias() {
     if [ "$2" = "[]" ]; then printf '[%s]' "$entry"; else printf '%s, %s]' "${2%]}" "$entry"; fi
 }
 
+# k8s_render_mcp_place <connection> <ipv4> <port>: the server's way out to one of the user's machines
+# (aidc mcp connect): that address and port, in a policy of its own (aidc-mcp-place-<connection>). Its
+# label aidc/place keeps it when the server is stopped (k8s_deployment_stop): the connection is still on.
+k8s_render_mcp_place() {
+    cat <<EOF
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: ${K8S_MCP_NAME}-place-$1, namespace: $(k8s_user_ns "$AIDC_K8S_USER"), labels: {${K8S_MANAGED_BY}, aidc/user: ${AIDC_K8S_USER}, app: ${K8S_MCP_NAME}, aidc/place: $1}}
+spec:
+  podSelector: {matchLabels: {app: ${K8S_MCP_NAME}}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ipBlock: {cidr: $2/32}}]
+      ports: [{protocol: TCP, port: $3}]
+EOF
+}
+
 # k8s_render_mcp <node-selector-json> [<ip>:<port> ...]: the server's Service, its NetworkPolicy
 # (who may connect; egress to the API server at those addresses only), the callback's policy
 # when there is a callback, and its Deployment.
@@ -2502,13 +2519,16 @@ $(k8s_render_mcp_callback "${K8S_MCP_CALLBACK_IP}:${K8S_MCP_CALLBACK_PORT:?}")
 "
     fi
     # The mesh's NATS (aidc-mcp-nats, while the mesh face is on) and the state store's Postgres
-    # (aidc-mcp-state-l3, while mcp.state_l3_url_file names one), each in a policy of its own
+    # (aidc-mcp-state-l3, while mcp.state_l3_url_file names one), and the collector its traces go to
+    # (aidc-mcp-otel, while mcp.otel_endpoint names one), each in a policy of its own
     # (_k8s_mcp_peer), their names in the pod's hosts file
-    local nats l3
+    local nats l3 otel
     nats=$(_k8s_mcp_peer NATS nats)
     l3=$(_k8s_mcp_peer L3 state-l3)
+    otel=$(_k8s_mcp_peer OTEL otel)
     aliases=$(_k8s_mcp_peer_alias NATS "$aliases")
     aliases=$(_k8s_mcp_peer_alias L3 "$aliases")
+    aliases=$(_k8s_mcp_peer_alias OTEL "$aliases")
     # The faces (mcp.faces) and, with the mesh on, its settings; the mounts and volumes of the
     # server's Secrets: the state store's Postgres DSN and the mesh identity key
     local face_env="" line key_dsn_mounts="" key_dsn_volumes=""
@@ -2562,6 +2582,7 @@ spec:
   egress:
 ${egress}${callback}${nats:+${nats}
 }${l3:+${l3}
+}${otel:+${otel}
 }---
 apiVersion: apps/v1
 kind: Deployment

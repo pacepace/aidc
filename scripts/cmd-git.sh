@@ -7,9 +7,8 @@
 # (docs/design-12-kubernetes.md, "Git"). Each subcommand is one script, scripts/git/git-<name>.sh,
 # for both backends: it reaches the git container through its backend's small interface (the
 # gb_* functions of scripts/docker/lib.sh and scripts/k8s/lib.sh). Only start, which makes the
-# container, is per backend (scripts/<backend>/git-setup.sh). The backend is the one every
-# command defaults to (lib/git-common.sh, aidc_default_backend: --backend, the config's
-# top-level backend:, else Docker).
+# container, is per backend (scripts/<backend>/git-setup.sh). The connection is the one
+# every command defaults to (lib/connections.sh, aidc_default_connection), or --on.
 
 set -euo pipefail
 

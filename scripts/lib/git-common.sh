@@ -16,87 +16,52 @@ aidc_is_git_session() { [ "${1:-}" = "$AIDC_GIT_SESSION" ]; }
 # scripts/part-upgrade.sh). No new session may take one of these names, on either backend.
 aidc_is_part() { case "${1:-}" in "$AIDC_GIT_SESSION"|mcp|broker|sync) return 0 ;; esac; return 1; }
 
-# aidc_part_name_taken <name>: whether a session has that name all the same (made before the names
-# were kept), so that `aidc upgrade <name>` means it. --backend narrows where it looks.
+# The connections, and which one a command goes to (lib/connections.sh).
+# shellcheck source=connections.sh
+declare -F aidc_on >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/connections.sh"
+
+# aidc_part_name_taken <name> [<connection>]: whether a session (there, or anywhere) has that name all
+# the same (made before the names were kept), so that `aidc upgrade <name>` means it.
 aidc_part_name_taken() {
+    local c
     ! aidc_is_git_session "$1" || return 1
-    case "${AIDC_BACKEND_FLAG:-}" in
-        docker) ;;
-        *) ! bash "${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}/k8s/session-where.sh" "$1" >/dev/null || return 0 ;;
-    esac
-    case "${AIDC_BACKEND_FLAG:-}" in kubernetes|k8s) return 1 ;; esac
-    declare -F docker_has_dev_container >/dev/null || . "$AIDC_SCRIPTS/lib/common.sh"
-    docker_has_dev_container "$1"
+    for c in ${2:-$(aidc_clusters) local}; do
+        if aidc_on "$c" +session-where "$1" >/dev/null; then return 0; fi
+    done
+    return 1
 }
 
-# aidc_default_backend: the backend a command uses when no --backend flag says, "docker" or
-# "kubernetes". The one rule, for `aidc create`, `aidc git` and `aidc repo` alike (and the MCP
-# server's create_backend, held to it by its tests): the --backend flag (the dispatcher passes it
-# as AIDC_BACKEND_FLAG), else the first top-level `backend:` line of the global config, else
-# docker. A `kubernetes:` block alone changes nothing: a Docker user who ran `aidc k8s check`
-# keeps Docker. Returns 1, saying why on stderr, for any other name.
+# aidc_default_backend: how the scripts that serve both types call the type of the connection the
+# command is on, "docker" or "kubernetes": what the dispatcher settled (AIDC_BACKEND_FLAG), else the
+# default connection's. Returns 1, saying why on stderr, when that cannot be told, or is neither: on
+# another machine that machine's own aidc runs, never these scripts.
 aidc_default_backend() {
-    local b="${AIDC_BACKEND_FLAG:-}" cfg="${HOME}/.config/aidc/config.yaml"
-    if [ -z "$b" ] && [ -f "$cfg" ]; then
-        b=$(sed -n 's/^backend:[[:space:]]*["'"'"']\{0,1\}\([a-z0-9]*\).*/\1/p' "$cfg" 2>/dev/null | head -n1)
+    local b="${AIDC_BACKEND_FLAG:-}" name type
+    if [ -z "$b" ]; then
+        name=$(aidc_default_connection) && type=$(aidc_connection_type "$name") || return 1
+        case "$type" in
+            local) b=docker ;;
+            cluster) b=kubernetes ;;
+            *) echo "[aidc] error: ${name} is neither Docker on this machine nor a cluster: say where with --on" >&2; return 1 ;;
+        esac
     fi
-    case "${b:-docker}" in
-        docker) printf 'docker' ;;
-        kubernetes|k8s) printf 'kubernetes' ;;
-        *) printf '[aidc] error: unknown backend: %s; the backends are docker and kubernetes\n' "$b" >&2; return 1 ;;
-    esac
-}
-
-# aidc_session_backend <name>: the backend that holds session <name>, "docker" or "kubernetes".
-# The one rule for a command that names a session (the dispatcher's session verbs, `aidc config
-# <session>`): the --backend flag (AIDC_BACKEND_FLAG) decides; else the configured cluster is
-# asked first (k8s/session-where.sh: a quiet no when none is configured), and Docker otherwise. A
-# cluster that did not answer, or answered with an error rather than yes or no, is said on stderr
-# before Docker is tried, so a session in an unreachable cluster is never silently looked for on
-# Docker alone. A name that is a session in the cluster and on this machine's Docker both is
-# never picked for the user: refused, saying how to name the one meant (--backend). The git agent
-# (the reserved name git), which each backend may run, goes to the cluster's as before. Returns
-# 1, saying why on stderr, for an unknown --backend name or a name on both.
-aidc_session_backend() {
-    local name="${1:-}" where rc=0
-    case "${AIDC_BACKEND_FLAG:-}" in
-        "") ;;
-        docker) printf 'docker'; return 0 ;;
-        kubernetes|k8s) printf 'kubernetes'; return 0 ;;
-        *) printf '[aidc] error: unknown backend: %s; the backends are docker and kubernetes\n' "$AIDC_BACKEND_FLAG" >&2; return 1 ;;
-    esac
-    where=$(bash "${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}/k8s/session-where.sh" "$name") || rc=$?
-    case "$rc" in
-        0)
-            # common.sh's Docker helper asks the Docker side; no docker call here.
-            declare -F docker_has_dev_container >/dev/null || . "$AIDC_SCRIPTS/lib/common.sh"
-            if [ "$name" != "${AIDC_GIT_SESSION:-git}" ] && docker_has_dev_container "$name"; then
-                printf "[aidc] error: '%s' is a session both on this machine and in the cluster: say which with --backend docker (this machine) or --backend kubernetes (the cluster)\n" "$name" >&2
-                return 1
-            fi
-            printf 'kubernetes'; return 0 ;;
-        2) printf '[aidc] %s\n' "the configured cluster did not answer; trying Docker for '${name}' (--backend kubernetes to insist)" >&2 ;;
-        3) printf '[aidc] %s\n' "the configured cluster answered with an error, not whether '${name}' is there (${where}); trying Docker (--backend kubernetes to insist)" >&2 ;;
-        4)  # said already, with the fix: Docker is used only for a session that is there
-            declare -F docker_has_dev_container >/dev/null || . "$AIDC_SCRIPTS/lib/common.sh"
-            docker_has_dev_container "$name" || return 1 ;;
-    esac
-    printf 'docker'
+    printf '%s' "$b"
 }
 
 # aidc_rebuild_advice: what to run after the CLI changed version, one line each ("<command>  #
-# <why>"): the builder for the user's default backend (aidc_default_backend), both builders when
-# Docker is the default and the global config has a `kubernetes:` block too, then aidc upgrade,
-# which goes to wherever each session lives. Returns 1 for a backend it cannot name (said on
-# stderr by aidc_default_backend).
+# <why>"): the builder of the default connection, and each cluster's when that is none, then aidc
+# upgrade, which goes to wherever each session lives. A default on another machine was not updated, so
+# this machine's Docker is named. Returns 1 when the default cannot be told (said on stderr).
 aidc_rebuild_advice() {
-    local def cfg="${HOME}/.config/aidc/config.yaml"
-    def=$(aidc_default_backend) || return 1
-    if [ "$def" = docker ]; then
-        printf '%s\n' "aidc rebuild                 # bake the Docker images at the new version"
-        if [ -f "$cfg" ] && grep -q '^kubernetes:' "$cfg"; then
-            printf '%s\n' "aidc rebuild --backend kubernetes   # and the cluster's (a cluster user: whether they are there)"
-        fi
+    local def type on="           " c
+    def=$(aidc_default_connection) && type=$(aidc_connection_type "$def") || return 1
+    case "${AIDC_BACKEND_FLAG:-}" in docker) type=local ;; kubernetes) type=cluster ;; esac
+    if [ "$type" != cluster ]; then
+        [ "$type" = local ] || on=" --on local"
+        printf '%s\n' "aidc rebuild${on}      # bake the Docker images at the new version"
+        for c in $(aidc_clusters); do
+            printf '%s\n' "aidc rebuild --on ${c}   # and the cluster's (a cluster user: whether they are there)"
+        done
     else
         printf '%s\n' "aidc rebuild                 # the cluster's images at the new version (a cluster user: whether they are there)"
     fi

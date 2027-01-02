@@ -2,6 +2,8 @@
 
 **What this covers.** The end-to-end threat model: what aidc protects against, how each defense works, and the **taint mechanism** that turns "the proxy saw something bad" into "this container is dead, throw it away." This doc is the place to look when asking "is X safe?" or "what happens when Y goes wrong?"
 
+**What this does not cover:** a session on a `tmux` connection (CLI-37). It has no container, so none of the defenses below apply: Claude runs as the user, with the user's files, logins and network, and Claude Code's own permission questions are all there is. It is made only on a connection added for it and named each time.
+
 **Requirements implemented:** SEC-01 through SEC-12, and the deliberate holes of NET-13 and NET-15. Cross-references most other design docs.
 
 ---
@@ -276,6 +278,15 @@ copies. Its network reaches public addresses only. What remains, by design or no
   the one `session_create` recorded, so a person's session is never its to end, nor is one of the
   same name made later. Tainted, or with a taint that cannot be read, a session waits for a person.
 
+- **The server on another of the user's machines** (`aidc mcp connect`, MCP-53) is off until the user turns it on, for one
+  connection at a time. What holds: the server has an ssh key of its own there, and sshd runs one program for it
+  (`restrict,command=` in `~/.ssh/authorized_keys`), `aidc --served`, which takes eight commands from a fixed list and
+  checks their arguments. It knows that machine by the host keys read when it was turned on. A session's folder must be in
+  the home folder, and not a hidden one or a Mac's `Library`. That machine writes down what was asked (`aidc connection log`), without
+  the prompts. The server has a copy of each conversation until its session ends. What does not hold: whoever has the server's token, or took the
+  server over, can give prompts to those sessions. Where they have no container, that is work done as the user, held back only
+  by Claude's questions, which the server cannot answer.
+
 - **Whether an orchestrator may decide git requests** (`git.orchestrator_approve`, K8S-31) is
   enforced by the request holder, from settings mounted read-only in the git container, not by the
   MCP server: a decision that does not say it is the user's own is refused, and the server never
@@ -429,23 +440,22 @@ The policy sidecar's `taint_response` setting (from effective config) determines
 
 #### `log`
 
-Just write the flag file. No additional action. Surfaced in `aidc status` and `aidc list`. The container keeps running.
+Write the flag and tell you, as `notify` does. Today the two do the same. Surfaced in `aidc status` and `aidc list`. The container keeps running.
 
 **Use case:** unattended runs where humans review afterward. Useful for batch / automated workloads.
 
-#### `notify` (default — SEC-08)
+#### `notify`
 
 Write the flag + push an alert:
 
-- Default channel: write to a host-visible FIFO at `${audit_dir}/taint-events` that any subscriber can `tail -f`.
+- Always: a line in `taint-events.log` in the session's audit dir, which you can `tail -f`. (A FIFO you make yourself at `taint-events` there is written to instead.)
 - Optional: hit a webhook URL configured in `~/.config/aidc/config.yaml` (`notify_webhook: https://...`).
-- Optional: on macOS, `osascript -e 'display notification ...'`; on Linux with notify-send, use that.
 
-The container keeps running while the alert goes out. Pace decides what to do next.
+The container keeps running while the alert goes out. You decide what to do next.
 
-**Use case:** default interactive mode. Pace is around; he wants to know now but doesn't want his session vaporized mid-thought.
+**Use case:** you are at the keyboard and want to know now, without the session stopping mid-thought.
 
-#### `freeze`
+#### `freeze` (default — SEC-08)
 
 Write the flag + immediately `docker pause aidc-<session>-dev`. Claude is frozen mid-process; nothing further executes until `aidc kill` (which can't be undone to pause). Even attaching via `aidc attach` will succeed but the underlying processes are frozen, so the user sees a stopped terminal.
 
@@ -478,7 +488,7 @@ Once tainted, **there is no rehabilitation**. The only way out is `aidc kill <na
 The audit aggregator (`design-04-proxy-stack.md`) preserves everything needed for post-hoc review. After a taint event:
 
 1. Note the audit dir: `~/aidc-audit/<session>-<timestamp>/`.
-2. Read `taint-events` to see what triggered.
+2. Read `taint-events.log` to see what triggered.
 3. Read `squid-access.log` to see the full request leading up to the taint, including any earlier requests that might indicate how Claude got there.
 4. Read `dev-shell-history` to see what commands ran.
 5. Read `claude-transcript/` if available — what was Claude reasoning about?

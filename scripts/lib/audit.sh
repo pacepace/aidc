@@ -198,7 +198,7 @@ aidc_audit_warn_docker() {
 
 # aidc_audit_k8s_cache_file: where the Kubernetes total is kept between cluster commands.
 aidc_audit_k8s_cache_file() {
-    printf '%s/aidc/audit-k8s-size%s' "${XDG_CACHE_HOME:-$HOME/.cache}" "${AIDC_ACT_AS:+-${AIDC_ACT_AS}}"
+    printf '%s/aidc/audit-k8s-size%s' "${XDG_CACHE_HOME:-$HOME/.cache}" "${AIDC_CONNECTION_DIR:+@${AIDC_CONNECTION}}${AIDC_ACT_AS:+-${AIDC_ACT_AS}}"
 }
 
 # aidc_audit_k8s_cache_fresh: 0 when the cache exists, is younger than a day, and is newer
@@ -235,7 +235,8 @@ aidc_audit_k8s_cache_clear() { rm -f "$(aidc_audit_k8s_cache_file)" 2>/dev/null 
 aidc_audit_warn_k8s() {
     local f ts ns total
     if ! aidc_audit_k8s_cache_fresh; then
-        bash "${AIDC_SCRIPTS:?}/k8s/audit.sh" refresh >/dev/null 2>&1 || return 0
+        # Quiet about the login: what it would say, or renew, is the command's own to show.
+        AIDC_K8S_LOGIN_QUIET=1 bash "${AIDC_SCRIPTS:?}/k8s/audit.sh" refresh >/dev/null 2>&1 || return 0
     fi
     f=$(aidc_audit_k8s_cache_file)
     read -r ts ns total _ < "$f" 2>/dev/null || return 0

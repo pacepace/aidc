@@ -13,7 +13,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from aidc_mcp import audit, backend, scope
+from aidc_mcp import audit, backend, places, scope
 from aidc_mcp import transcript as ts
 from aidc_mcp.service import callbacks as cbk
 from aidc_mcp.service import common as com
@@ -214,7 +214,7 @@ async def _baseline_watermark(session: str, conversation_id: str, *,
     # it and anchor past the real session's response. Genuine rotation-while-down is
     # still handled by the drain's stale-pin recovery.
     active = ts.resolve_active_transcript(
-        Path(transcripts_base) / session,
+        ss.mirror_of(session, transcripts_base),
         prefer_session_id=mark.session_id or None,
     )
     if active is not None:
@@ -354,7 +354,7 @@ async def _rotate_if_stale_pin(session: str, conversation_id: str,
 
     :returns: True when it rotated the watermark forward; False otherwise.
     """
-    d = Path(transcripts_base) / session
+    d = ss.mirror_of(session, transcripts_base)
     best, best_ts = None, ts.newest_message_ts(pinned_objs)
     # Off the event loop: the first scan after a restart reads every earlier
     # transcript, seconds of work for a long-lived session, and every tool call and
@@ -523,7 +523,7 @@ async def _drain_once_body(session: str, conversation_id: str, callback_base: st
     # whole files and bumps their mtimes, so a plain newest-mtime resolution flaps
     # between transcript files — and each flap looked like a rotation that reset the
     # watermark and replayed the whole file (the incident that hammered the webhook).
-    active = ts.resolve_active_transcript(Path(transcripts_base) / session,
+    active = ts.resolve_active_transcript(ss.mirror_of(session, transcripts_base),
                                           prefer_session_id=mark.session_id or None)
     if active is None:
         return
@@ -531,6 +531,12 @@ async def _drain_once_body(session: str, conversation_id: str, callback_base: st
     try:
         objs, end_offset = ts.read_transcript(active)
     except OSError:
+        return
+    unsure = ss.maybe_sent.get(session)
+    if session in ss.typing_into or (
+            unsure is not None and ts.prompt_index_since(objs, *unsure) is not None):
+        # A prompt is there, or may be, that is not on record as sent yet: its reply would be
+        # told as one to a person's words. The send records it, and the next pass delivers.
         return
     key = (session, conversation_id)
 
@@ -606,7 +612,7 @@ async def _drain_once_body(session: str, conversation_id: str, callback_base: st
                            and ts.ledger_fingerprint(
                                state_dir, session, conversation_id, t,
                                ts.opener_of(objs, t.terminal_uuid)) not in delivered_before]
-            newest = ts.resolve_active_transcript(Path(transcripts_base) / session)
+            newest = ts.resolve_active_transcript(ss.mirror_of(session, transcripts_base))
             if undelivered:
                 mark.last_delivered_uuid = anchor
                 ts.save_watermark(state_dir, mark)
@@ -939,7 +945,7 @@ async def resend_reply(session: str, conversation_id: str, callback_base: str, *
     target = None
     source = ""
     opener = ts.Opener()
-    for path in ts.session_transcripts(Path(transcripts_base) / session,
+    for path in ts.session_transcripts(ss.mirror_of(session, transcripts_base),
                                        prefer_session_id=prefer):
         try:
             data = path.read_text(encoding="utf-8", errors="replace")
@@ -1004,6 +1010,12 @@ async def resend_reply(session: str, conversation_id: str, callback_base: str, *
     return ("resent" if ok else "failed", target)
 
 
+#: How often a session on another machine is asked for news, each time over ssh.
+ELSEWHERE_POLL_S = 4.0
+#: How long after it ended what it said last still has to go out, before its copy here is removed.
+ELSEWHERE_LAST_S = tn.STOP_HOOK_WAIT_S + 60.0
+
+
 async def _run_transcript_watcher(session: str, conversation_id: str, callback_base: str, *,
                                   poll_interval: float = 2.0,
                                   settle_seconds: float | None = None) -> None:
@@ -1013,12 +1025,29 @@ async def _run_transcript_watcher(session: str, conversation_id: str, callback_b
     per watcher; pass settle_seconds to override (tests)."""
     if settle_seconds is None:
         settle_seconds = orc.orchestrator_turn_settle_seconds()
+    gone_since = 0.0
     while True:
-        await asyncio.sleep(poll_interval)
+        await asyncio.sleep(max(poll_interval, ELSEWHERE_POLL_S) if places.elsewhere(session)
+                            else poll_interval)
         try:
+            state = (await places.look(session)).state if places.elsewhere(session) \
+                else places.EXISTS
+            if state == places.UNKNOWN:
+                continue
             await _drain_transcript_once(session, conversation_id, callback_base,
                                          settle_seconds=settle_seconds,
-                                         detect_interrupts=True)
+                                         detect_interrupts=state == places.EXISTS)
+            if state == places.EXISTS:
+                gone_since = 0.0
+                continue
+            gone_since = gone_since or time.monotonic()
+            if time.monotonic() - gone_since >= settle_seconds + ELSEWHERE_LAST_S:
+                ts.remove_watch(ss.WATCHER_STATE_DIR, session)
+                await asyncio.to_thread(places.clear_away, session)
+                com.session_changed(session)
+                audit.log_event("session_watch_dropped", session=session,
+                                reason="session_killed")
+                return
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # prawduct:allow prawduct/broad-except -- watcher must survive

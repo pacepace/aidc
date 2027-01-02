@@ -15,6 +15,7 @@ FROM python:3.14-alpine
 # the cluster (MCP-13 as amended). gettext is for envsubst, which `aidc create` requires to
 # render a session's compose file: session_create runs the CLI in here, and without it the
 # tool failed at the door with "required commands missing: envsubst".
+# openssh is for the sessions on the user's other machines (aidc mcp connect).
 # tests/unit/test-mcp-image-deps.sh keeps this list in step with what the CLI requires.
 RUN apk add --no-cache \
         bash \
@@ -25,6 +26,8 @@ RUN apk add --no-cache \
         gettext \
         jq \
         kubectl \
+        openssh-client-default \
+        openssh-keygen \
         yq-go \
         ca-certificates
 
@@ -51,15 +54,17 @@ WORKDIR /opt/aidc-mcp
 # fetches a git source with the git CLI over https. git is installed for the sync only and
 # removed in the same layer, so the running server has no git. --extra mesh: the mesh face's
 # packages (the ToolServer, the registry's client, agent-audit and the NATS client), so the
-# one image serves either face.
+# one image serves either face. --extra otel, prometheus: what mcp.otel_endpoint and mcp.metrics
+# need, off unless set.
 COPY pyproject.toml uv.lock ./
 COPY src/ ./src/
 RUN apk add --no-cache --virtual .uv-git-sources git \
-    && uv sync --frozen --no-dev --extra mesh --python python3.14 \
+    && uv sync --frozen --no-dev --extra mesh --extra otel --extra prometheus --python python3.14 \
     && apk del .uv-git-sources \
     && python -c "import mcp; print('mcp SDK version:', getattr(mcp, '__version__', 'unknown'))" \
     && python -c "import threetears.mcp, threetears.tool_contract.mcp_face; print('3tears-mcp', threetears.mcp.__version__)" \
-    && python -c "import aidc_mcp.mesh; print('mesh face: ok')"
+    && python -c "import aidc_mcp.mesh; print('mesh face: ok')" \
+    && python -c "import prometheus_client, opentelemetry.exporter.otlp.proto.http.trace_exporter; print('traces and metrics: ok')"
 
 # The aidc CLI, baked in for the cluster, where nothing mounts it (MCP-13 as amended). The
 # Docker server mounts the host's CLI over it (cmd-mcp.sh), so a host CLI update still takes

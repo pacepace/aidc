@@ -15,9 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from aidc_mcp import audit, backend, headless, scope
+from aidc_mcp import audit, backend, headless, places, scope
 from aidc_mcp import hook_events as he
-from aidc_mcp import screen as scr
 from aidc_mcp import session_facts as sf
 from aidc_mcp import store as state_store
 from aidc_mcp import transcript as ts
@@ -30,6 +29,8 @@ from aidc_mcp.service import gitapprove, made
 from aidc_mcp.service import state as ss
 from aidc_mcp.service import tmux as tmx
 from aidc_mcp.service import turns as tn
+from claude_terminal import driver
+from claude_terminal import screen as scr
 
 # session_send's `deliver`: what to do with a prompt sent while the agent is mid-turn.
 DELIVER_QUEUE = "queue"
@@ -193,6 +194,11 @@ def _join_refusal(name: str, state: tn.SessionState) -> str:
     return ""
 
 
+#: why a prompt is not joined to a turn on another machine, or with no container: one goes in there
+#: only when Claude is free
+JOIN_NOT_THERE = "join_not_there"
+
+
 async def join_running_turn(container: str, name: str, prompt: ts.QueuedPrompt) -> str:
     """Paste `prompt` into the turn running in `name` now, for session_send's
     deliver="join". Called under the session's send lock, with nothing queued.
@@ -209,7 +215,7 @@ async def join_running_turn(container: str, name: str, prompt: ts.QueuedPrompt) 
     # A first-launch screen is no turn, but not a prompt an ordinary send can go into either.
     if state.claude_running and state.turn != tn.TURN_RUNNING and state.why != tn.WHY_NOT_AT_PROMPT:
         return "idle"
-    refusal = _join_refusal(name, state)
+    refusal = JOIN_NOT_THERE if places.elsewhere(name) else _join_refusal(name, state)
     if not refusal and await sf.taint_or_none(name) is not None:
         refusal = "session_tainted"
     if refusal:
@@ -431,8 +437,20 @@ async def inject(container: str, text: str, window: str, *, session: str,
     framed as answering something the person typed. `prompts` are the session_send
     prompts `text` carries (one, or a batch joined by _BATCH_SEPARATOR); the record
     keeps each one's id, sender and conversation with the paste time, which the
-    reply callback returns as `prompts` and `pasted_at`."""
+    reply callback returns as `prompts` and `pasted_at`. No reply goes out between the
+    first key and that record (ss.typing_into): it would be framed falsely too."""
+    ss.typing_into.add(session)
+    try:
+        return await _inject(container, text, window, session, sent_by, prompts)
+    finally:
+        ss.typing_into.discard(session)
+
+
+async def _inject(container: str, text: str, window: str, session: str, sent_by: str,
+                  prompts: Sequence[ts.QueuedPrompt]) -> bool:
     ids = tuple(q.prompt_id for q in prompts)
+    if places.elsewhere(session):
+        return await _inject_elsewhere(text, ids, session, sent_by, prompts)
     # Judged against the screen the free check just read: every caller pastes only
     # after _check_free said "" for this session, which it says only having read the
     # screen (a session whose screen could not be read is never free). With the
@@ -462,7 +480,7 @@ async def inject(container: str, text: str, window: str, *, session: str,
                       waited_s=_PASTE_CONFIRM_POLLS * _PASTE_CONFIRM_POLL_S)
             return False
     ss.unsubmitted_paste.pop(session, None)
-    watermark = (he.newest_event_name(Path(ss.TRANSCRIPTS_BASE) / session)
+    watermark = (he.newest_event_name(ss.mirror_of(session))
                  if backend.kind() == backend.KUBERNETES else "")
     await tmx.tmux_exec(container, ["send-keys", "-t", f"main:{window}", "Enter"])
     if await _refused_by_lease(session, watermark):
@@ -471,6 +489,48 @@ async def inject(container: str, text: str, window: str, *, session: str,
         audit.log_event("session_send_refused_held_elsewhere", session=session,
                   prompt_len=len(text), holder=_holder(session))
         return False
+    _went_in(session, text, sent_by, prompts)
+    return True
+
+
+async def _inject_elsewhere(text: str, ids: tuple[str, ...], session: str, sent_by: str,
+                            prompts: Sequence[ts.QueuedPrompt]) -> bool:
+    """:func:`inject` for a session on another machine, or with no container: the machine it is on
+    types it in, by the same rules (claude_terminal.driver), and says what became of it."""
+    unsure = ss.maybe_sent.pop(session, None)
+    if unsure is not None and unsure[0] == text:
+        # The machine went away while it was typed. The transcript, read since, says whether it was.
+        await places.look(session)
+        if ts.prompt_index_since(tn.session_transcript(session)[0], text, unsure[1]) is not None:
+            audit.log_event("session_send_found_sent", session=session, prompt_len=len(text))
+            _went_in(session, text, sent_by, prompts)
+            return True
+    for q in prompts:
+        if q.request_key:
+            ts.record_request(ss.WATCHER_STATE_DIR, session, q, "", ts.now_iso())
+    asked_at, typed = time.time(), False
+    try:
+        outcome = await places.type_in(session, text)
+    except places.NotReached as exc:
+        ss.maybe_sent[session] = (text, asked_at)
+        outcome, typed = str(exc), True
+    except places.PlaceError as exc:
+        outcome = str(exc)
+    if outcome != driver.FREE:
+        if typed or outcome == driver.NOT_TAKEN:
+            # It may be in the input box: the next try is this same message, and finishes it.
+            ss.unsubmitted_paste[session] = (text, ids)
+        audit.log_event("session_send_not_taken_there", session=session, prompt_len=len(text),
+                        outcome=outcome[:300])
+        return False
+    ss.unsubmitted_paste.pop(session, None)
+    _went_in(session, text, sent_by, prompts)
+    return True
+
+
+def _went_in(session: str, text: str, sent_by: str, prompts: Sequence[ts.QueuedPrompt]) -> None:
+    """Records a prompt that was typed in and submitted, and holds the session busy until its
+    transcript shows it."""
     pasted_at = ts.now_iso()
     batch = ({"pasted_at": pasted_at,
               "prompts": [q.batch_entry() for q in prompts]}
@@ -484,7 +544,6 @@ async def inject(container: str, text: str, window: str, *, session: str,
     ss.sent_awaiting_echo[session] = (text, sent_at)
     com.fire(tn.watch_for_echo(session, text, sent_at))
     com.session_changed(session)
-    return True
 
 
 #: A cluster session's conversation is synced with the user's machines, and one machine at a
@@ -531,7 +590,7 @@ async def _refused_by_lease(session: str, watermark: str) -> bool:
     Docker, whose sessions run no lease."""
     if backend.kind() != backend.KUBERNETES:
         return False
-    mirror = Path(ss.TRANSCRIPTS_BASE) / session
+    mirror = ss.mirror_of(session)
     for _ in range(max(1, int(_REFUSAL_WAIT_S / _REFUSAL_POLL_S))):
         for event in he.read_events(mirror, after=watermark):
             if event.event == he.PROMPT_REFUSED:
@@ -622,7 +681,7 @@ async def _set_waiting_reason(container: str, name: str, reason: str) -> None:
 async def show_waiting_on_input(container: str, name: str, show: bool) -> None:
     """Set or clear the status-line notice, tracking whether it is showing on its own
     (not from a prompt's reason, which other paths overwrite)."""
-    if show == (name in ss.waiting_notice_shown):
+    if show == (name in ss.waiting_notice_shown) or places.elsewhere(name):
         return
     args = (["set-option", "-t", "main", "@aidc_waiting", _WAITING_ON_INPUT_TEXT] if show
             else ["set-option", "-t", "main", "-u", "@aidc_waiting"])
@@ -813,6 +872,8 @@ def start_limit_recovery(container: str, name: str) -> None:
     closing it and sending the refused prompt again once the broker has switched the
     session's account. Called by the drainer's free check when it finds the menu, and by
     the transcript watcher when a turn ends on a limit refusal."""
+    if places.elsewhere(name):
+        return   # the accounts there are not this server's user's to switch: a person answers it
     task = ss.limit_recoveries.get(name)
     if task is not None and not task.done():
         return
@@ -1229,6 +1290,9 @@ WAITING_EXPLAINED = {
     "input_has_text": "someone has unsent text in Claude's input box in the session "
                       "(the session's status line tells them)",
     "claude_not_running": "Claude is not running in the session",
+    tn.WHY_AWAY: ("the machine the session is on does not answer (session_list says why); the "
+                  "prompt goes in once it does"),
+    JOIN_NOT_THERE: "a prompt joins a running turn only in a session in this server's own place",
     tn.WHY_NOT_AT_PROMPT: ("Claude is showing a dialog instead of its prompt: a first-launch "
                            "screen (session_status names it in `dialog`) or a permission "
                            "prompt (session_status says why \"waiting_on_permission\"), which "
@@ -1302,6 +1366,12 @@ async def send(
             f"There is no session named '{name}'. "
             "Check session_list.", code="no_such_session"
         )
+    why = places.prompt_refusal(name, prompt)
+    if why is not None:
+        # Refused here: its place would refuse it each time it was tried, and hold up the rest.
+        audit.log_event("tool_call", tool="session_send_failed", session=name,
+                  prompt_len=len(prompt), reason="shell_command")
+        return com.envelope_err(why, code="invalid_argument")
     if request_key:
         # Before the git answer below: "Approve" sent twice must not decide the next request.
         async with ss.session_send_locks.setdefault(name, asyncio.Lock()):
@@ -1463,6 +1533,7 @@ QUESTION_NOT_ANSWERED = {
 #: answer_question_menu takes the screen for answered then)
 _DIALOG_NAMES = {scr.TRUST_PROMPT: "the folder-trust prompt",
                  scr.ADD_DIR_PROMPT: "the prompt to add a folder",
+                 scr.PERMISSION_MENU: "a permission prompt",
                  scr.LIMIT_MENU: "Claude's usage-limit menu"}
 
 

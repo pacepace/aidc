@@ -1,31 +1,34 @@
 #!/usr/bin/env bash
 # The versions part of `aidc status`: aidc's own parts and the sessions, each with the version it
-# runs, and what moves the ones that are behind. Reads only. Never fails status: what could not be
-# asked is a line saying so.
+# runs, and what moves the ones that are behind, on the connection asked about or on every one. Reads
+# only. Never fails status: what could not be asked is a line saying so.
 
 set -uo pipefail
 : "${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}"
 : "${AIDC_VERSION_TAG:?AIDC_VERSION_TAG not set}"
 # shellcheck source=lib/common.sh
 . "$AIDC_SCRIPTS/lib/common.sh"
-# shellcheck source=lib/parts.sh
-. "$AIDC_SCRIPTS/lib/parts.sh"
+# shellcheck source=lib/connections.sh
+. "$AIDC_SCRIPTS/lib/connections.sh"
 
 behind=0 note=""
+line() { printf '  %-20s %-13s %-20s %s\n' "$1" "$(aidc_place_label "$2")" "$3" "$4" | sed 's/ *$//'; }
 printf '\nVersions (aidc here: %s)\n' "$AIDC_VERSION_TAG"
-for b in $(parts_backends); do
-    w=$(parts_where "$b")
-    if ! rows=$(parts_of "$b" 2>/dev/null); then
-        printf '  %-20s %-13s %s\n' "?" "$w" "unknown (${rows:-it could not be asked})"
-        continue
-    fi
-    while IFS='|' read -r _ name v st; do
-        [ -n "$name" ] || continue
-        case "$st" in current) st="" ;; behind) behind=$((behind + 1)); st="behind" ;; esac
-        printf '  %-20s %-13s %-20s %s\n' "$name" "$w" "$v" "$st" | sed 's/ *$//'
-    done <<<"$rows"
-    [ -z "$rows" ] || note="${note}$(parts_note "$b" 2>/dev/null)"
-done
-[ -z "$note" ] || printf '%s\n' "$note"
+rows=$(aidc_ask_places --quiet 30 +versions list) || true
+while IFS=$'\t' read -r place row why; do
+    case "$row" in
+        "") ;;
+        "!") line "?" "$place" "unknown (${why})" "" ;;
+        "aidc|$AIDC_VERSION_TAG"|"aidc|$AIDC_VERSION_TAG|"*) ;;
+        # Another machine has an aidc of its own.
+        "aidc|"*) v="${row#*|}"; line aidc "$place" "${v%%|*}" "not the version here: aidc update --on ${place}" ;;
+        "note|"*) note="${note}${row#*|}"$'\n' ;;
+        "run|"*)
+            IFS='|' read -r _ _ name v st _ <<<"$row"
+            case "$st" in current) st="" ;; behind) behind=$((behind + 1)) ;; esac
+            line "$name" "$place" "$v" "$st" ;;
+    esac
+done <<<"$rows"
+printf '%s' "$note" | sort -u
 [ "$behind" = 0 ] || printf '%s behind: aidc upgrade <name>, or aidc upgrade --all\n' "$behind"
 exit 0

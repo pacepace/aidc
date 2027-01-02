@@ -47,6 +47,13 @@ lib/claude-front.sh:cf_exec_tty
 lib/claude-front.sh:cf_start
 lib/claude-front.sh:cf_stop
 lib/claude-front.sh:cf_logs
+lib/parts-answer.sh:parts_versions
+lib/parts-answer.sh:parts_blind
+lib/parts-answer.sh:parts_settings_ready
+lib/parts-answer.sh:parts_images_ready
+lib/parts-answer.sh:part_taint
+lib/parts-answer.sh:part_roll
+lib/parts-answer.sh:session_roll
 "
 
 # libraries <scripts-dir>: the paths (lib/x.sh, k8s/y.sh, ...) a source line under it names.

@@ -4,8 +4,9 @@
 #
 #   aidc_attach_args "$@"        reads the switches: sets ATTACH_MODE (ask, share, watch, take)
 #                                and ATTACH_NAME (the one other argument, or "")
-#   "${AIDC_ATTACH_CMD[@]}" "$ATTACH_MODE" "<the command a person would run again>"
+#   "${AIDC_ATTACH_CMD[@]}" "$ATTACH_MODE" "<the command a person would run again>" [<tmux> <args>]
 #                                what to run in the container, on a terminal, as the session's user
+#                                (or with no container: then which tmux it is, and its socket)
 #
 # The question and the attach are one program in the container, so the answer is about the
 # terminals there now and no second trip to a cluster is made.
@@ -44,19 +45,20 @@ aidc_attach_args() {
 # it. A session that has no tmux yet falls through to tmux's own error.
 # shellcheck disable=SC2016  # expanded in the container
 _AIDC_ATTACH_SH='
-mode=$1 again=$2
+mode=$1 again=$2; shift 2
+[ $# -gt 0 ] || set -- tmux
 case "$mode" in
-    share) exec tmux attach -t main ;;
-    watch) exec tmux attach -r -f read-only,ignore-size -t main ;;
-    take) exec tmux attach -d -t main ;;
+    share) exec "$@" attach -t main ;;
+    watch) exec "$@" attach -r -f read-only,ignore-size -t main ;;
+    take) exec "$@" attach -d -t main ;;
 esac
 n=0 last=0
-for c in $(tmux list-clients -t main -F "#{client_readonly}:#{client_activity}" 2>/dev/null); do
+for c in $("$@" list-clients -t main -F "#{client_readonly}:#{client_activity}" 2>/dev/null); do
     [ "${c%%:*}" = 0 ] || continue
     n=$((n + 1))
     [ "${c#*:}" -le "$last" ] || last=${c#*:}
 done
-[ "$n" -gt 0 ] || exec tmux attach -t main
+[ "$n" -gt 0 ] || exec "$@" attach -t main
 ago=$(($(date +%s) - last))
 if [ "$ago" -lt 60 ]; then ago="less than a minute"
 elif [ "$ago" -lt 7200 ]; then ago="$((ago / 60)) min"

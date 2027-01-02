@@ -26,6 +26,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -449,42 +451,76 @@ def cut_egress_args(policy: str) -> list[str]:
             "-p", '[{"op": "add", "path": "/spec/egress", "value": []}]', _K8S_READ_WAIT]
 
 
-_BACKEND_LINE = re.compile(r"""backend:\s*["']?([a-z0-9]*)""")
+#: The connections every aidc has (scripts/lib/connections.sh): this machine's Docker, and the
+#: cluster of the config's `kubernetes:` block, which is what a server in a cluster is given.
+LOCAL = "local"
+CLUSTER = "cluster"
+_DEFAULT_LINE = re.compile(r"""(connection|backend):\s*["']?([A-Za-z0-9_.-]*)""")
 
 
-def create_backend() -> str:
-    """The backend `aidc create` is told to use (session_create passes it as --backend).
+def create_connection() -> str:
+    """The connection `aidc create` is told to use (session_create passes it as --on).
 
-    A Kubernetes server creates its user's sessions in the cluster, whatever a config says.
-    The Docker server keeps the rule `aidc create` follows with no --backend flag: a copy of
-    the CLI's one rule (scripts/lib/git-common.sh, aidc_default_backend, which `aidc git` and
-    `aidc repo` use too; tests/test_backend.py holds this copy to it): the first top-level
-    `backend:` line of $HOME/.config/aidc/config.yaml, docker when there is none. The file is
+    A Kubernetes server creates its user's sessions in its cluster, whatever a config says.
+    The Docker server keeps the rule `aidc create` follows with no --on: a copy of the CLI's
+    one rule (scripts/lib/connections.sh, aidc_default_connection; tests/test_backend.py holds
+    this copy to it): the first top-level `connection:` line of $HOME/.config/aidc/config.yaml,
+    local when there is none. The file is
     the one the CLI this server runs would read (same HOME), not the /aidc-config mount:
     inside the aidc-mcp container the dispatcher does not see that mount and creates on
-    Docker, and session_create must agree with it, because the two backends take different
-    create arguments (the Kubernetes create takes --repo as owner/name)."""
+    Docker, and session_create must agree with it, because the two types take different
+    create arguments (the Kubernetes create takes --repo as owner/name).
+
+    :raises BackendConfigError: for a config that still says `backend:` and no `connection:`"""
     if _k8s():
-        return KUBERNETES
+        return CLUSTER
     path = Path(os.environ.get("HOME", "")) / ".config" / "aidc" / "config.yaml"
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
-        return "docker"
+        return LOCAL
+    said: dict[str, str] = {}
     for line in lines:
-        if line.startswith("backend:"):
-            m = _BACKEND_LINE.match(line)
-            return (m.group(1) if m else "") or "docker"
-    return "docker"
+        if m := _DEFAULT_LINE.match(line):
+            said.setdefault(m.group(1), m.group(2))
+    if said.get("connection"):
+        return said["connection"]
+    if old := said.get("backend"):
+        raise BackendConfigError(
+            f"`backend: {old}` in {path} is not read any more: aidc connection use "
+            f"{LOCAL if old == DOCKER else CLUSTER}")
+    return LOCAL
+
+
+def reached(connection: str) -> str:
+    """How a connection is reached: local (Docker here), cluster, ssh (another machine) or tmux.
+    Every connection but the two built in has a name the user chose, which says nothing of it, so
+    the CLI's own list (scripts/connections.py) is asked.
+
+    :raises BackendConfigError: for one that is not on it, or when it cannot be asked"""
+    if connection in (LOCAL, CLUSTER):
+        return connection
+    cli = Path(os.environ.get("AIDC_CLI", "/aidc/scripts/aidc"))
+    try:
+        said = subprocess.run([sys.executable, "-B", str(cli.with_name("connections.py")), "names"],
+                              capture_output=True, text=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise BackendConfigError(f"the connections cannot be listed: {exc}") from exc
+    for line in said.stdout.splitlines():
+        name, how, *_ = [*line.split(), "", ""]
+        if name == connection:
+            return how
+    why = said.stderr.strip().splitlines() or ["see aidc connection list"]
+    raise BackendConfigError(f"there is no connection named {connection}: {why[-1]}")
 
 
 def cli_args(args: list[str]) -> list[str]:
-    """The arguments the CLI is run with: `args`, and on Kubernetes `--backend kubernetes` unless
-    they name a backend. On its own the CLI there takes Docker, which the server's pod has not
-    (it reads the backend from a config file under HOME, and the pod's is at /aidc-config).
+    """The arguments the CLI is run with: `args`, and on Kubernetes `--on cluster` unless
+    they name a connection. On its own the CLI there takes Docker, which the server's pod has not
+    (it reads the default from a config file under HOME, and the pod's is at /aidc-config).
     Everything that runs the CLI passes its arguments through here, so no caller can forget."""
-    named = any(a == "--backend" or a.startswith("--backend=") for a in args)
-    return [*args, "--backend", KUBERNETES] if _k8s() and not named else list(args)
+    named = any(a == "--on" or a.startswith("--on=") for a in args)
+    return [*args, "--on", CLUSTER] if _k8s() and not named else list(args)
 
 
 def is_kubernetes(name: str) -> bool:

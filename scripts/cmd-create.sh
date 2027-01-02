@@ -516,7 +516,7 @@ TS=$(aidc_timestamp)
 # same thing on the host, the mount inside aidc-mcp.
 AUDIT_DIR="${AIDC_AUDIT_DIR}/${NAME}-${TS}"
 aidc_mkdir_host "$AUDIT_DIR" || \
-    die "cannot write the audit dir ${AUDIT_DIR} from here: aidc-mcp needs it mounted (restart it with 'aidc mcp restart')"
+    die "cannot write the audit dir ${AUDIT_DIR} from here: aidc-mcp needs it mounted (aidc mcp start gives it that)"
 AUDIT_WRITE="$AIDC_LOCAL_PATH"
 if [ "$AUDIT_WRITE" = "$AUDIT_DIR" ]; then
     AUDIT_DIR=$(realpath_portable "$AUDIT_DIR")
@@ -825,7 +825,7 @@ MCP_TRANSCRIPTS_DIR="${MCP_AUDIT_BASE}/transcripts/${NAME}"
 # Created through the mount when this runs inside aidc-mcp (see aidc_local_path); the
 # mount string below always carries the HOST spelling, which is what docker resolves.
 aidc_mkdir_host "$MCP_TRANSCRIPTS_DIR" || \
-    die "cannot write the transcript mirror dir ${MCP_TRANSCRIPTS_DIR} from here: aidc-mcp needs its state dir mounted (restart it with 'aidc mcp restart')"
+    die "cannot write the transcript mirror dir ${MCP_TRANSCRIPTS_DIR} from here: aidc-mcp needs its state dir mounted (aidc mcp start gives it that)"
 MCP_TRANSCRIPTS_WRITE="$AIDC_LOCAL_PATH"
 MCP_AUDIT_BASE_WRITE=$(aidc_local_path "$MCP_AUDIT_BASE") || MCP_AUDIT_BASE_WRITE="$MCP_TRANSCRIPTS_WRITE"
 # Keep the whole tree private (transcripts hold conversation content).

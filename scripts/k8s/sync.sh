@@ -22,6 +22,8 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/lib/egress.sh"
 # shellcheck source=../lib/claude-sync.sh
 . "$AIDC_SCRIPTS/lib/claude-sync.sh"
+# shellcheck source=../lib/machine.sh
+. "$AIDC_SCRIPTS/lib/machine.sh"
 
 
 # sync_peers [machine]: the configured peers, "<name> <device-id> <ipv4> <port>" a line; dies on
@@ -188,7 +190,7 @@ sync_push_settings() {
         die "nothing pushed. Put the hook's script under ~/.claude/hooks/ (synced to the cluster) and name it there, or leave such hooks out of the template: aidc sync push-settings --skip-hooks"
     fi
     tmpl=$(aidc_sync_settings_template "${src}/settings.json" "$src" "$out") || die "${src}/settings.json is not JSON"
-    me=$(sync_machine_id) || exit 1
+    me=$(aidc_machine_id) || exit 1
     me="${me} $(sync_machine_name)"
     sync_template_origin_check "$tmpl" "$me" "$replace"
     printf '%s\n' "$tmpl" | k8s_kubectl -n "$ns" exec -i "deployment/${K8S_SYNC_NAME}" -c syncthing -- \
@@ -240,21 +242,6 @@ sync_push_settings() {
     fi
     # Last, so a session that cannot be written stops nothing above.
     sync_sessions_settings "$tmpl" "$sessions"
-}
-
-# sync_machine_id: this machine's own id for the template's origin, made once and kept in its
-# aidc config dir. A host name alone is no identity: machines can share one (WSL distributions
-# on one PC, cloned VMs) and a Mac's can change with the network it joins.
-sync_machine_id() {
-    local f="${HOME}/.config/aidc/machine-id" id=""
-    [ ! -f "$f" ] || id=$(head -c 64 "$f" | tr -cd '0-9a-f')
-    if [ "${#id}" != 32 ]; then
-        id=$(od -An -N16 -tx1 /dev/urandom | tr -cd '0-9a-f')
-        [ "${#id}" = 32 ] || die "could not make this machine's id for the settings template"
-        mkdir -p "${HOME}/.config/aidc" && printf '%s\n' "$id" > "$f" \
-            || die "could not write ${f} (this machine's id for the settings template)"
-    fi
-    printf '%s' "$id"
 }
 
 # sync_machine_name: this machine's short host name, the label the template's origin carries.

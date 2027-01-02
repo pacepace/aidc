@@ -74,7 +74,7 @@ CFG_C01_SIZE
 
 run() {
     : > "$D_LOG"; rm -f "$D_COMPOSE"
-    (cd "$HOME/code/proj" && "$AIDC_ROOT/scripts/aidc" create demo --backend docker "$@" 2>&1 </dev/null)
+    (cd "$HOME/code/proj" && "$AIDC_ROOT/scripts/aidc" create demo --on local "$@" 2>&1 </dev/null)
     echo "exit=$?"
 }
 dev() { yq -o=json -I=0 ".services.dev${1}" "$D_COMPOSE"; }
@@ -209,7 +209,7 @@ out=$(run --cpu)
 assert_has "a flag with no value is refused" "--cpu needs a value" "$out"
 out=$(run --memory --gpu)
 assert_has "...and one followed by another flag" "--memory needs a value" "$out"
-out=$(cd "$HOME/code/proj" && "$AIDC_ROOT/scripts/aidc" create --help --backend docker 2>&1)
+out=$(cd "$HOME/code/proj" && "$AIDC_ROOT/scripts/aidc" create --help --on local 2>&1)
 assert_has "the help names the flags" "[--cpu N] [--memory Q] [--cpu-limit N] [--memory-limit Q] [--gpu]" "$out"
 assert_has "...and says what a GPU needs on the host" "NVIDIA Container Toolkit" "$out"
 

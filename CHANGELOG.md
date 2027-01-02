@@ -13,6 +13,61 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.44] - 2027-01-02
+The forty-fourth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): sessions run on named connections, which can be Docker
+here, one or several clusters, another machine over ssh, or a tmux with no container. From a 2.0 beta, `aidc update`, then `aidc rebuild`
+(on a cluster its admin's `aidc k8s build`), then `aidc upgrade mcp`. Running sessions keep working and need nothing.
+
+After `aidc update`, run `aidc upgrade mcp`: an MCP server from before cannot create sessions with this version until you do.
+If your config has a `backend:` line, aidc tells you the one command to run.
+
+### Added
+- **Connections: the places your sessions run, each with a name.** `local` is Docker on this machine, `cluster` is the cluster in your
+  config, and `aidc connection add lab cluster --kubeconfig FILE` adds another. `--on <name>` runs any command there, `aidc connection use
+  <name>` makes one the default, and `aidc connection list` says whether each answers. See `docs/guide/connections.md`.
+- **Several clusters.** Each has its own login, which renews itself, its own admin login, MCP server token, kept user and open ports.
+- **Another machine as a connection.** `aidc connection add mac remote --ssh HOST`, then `--on mac`: any command runs there over ssh, by the
+  aidc installed there, on its own Docker. `aidc attach` finds a session there by name. `aidc login mac` sets up ssh, asking for the
+  password once, and then does that machine's own logins.
+- **Sessions with no container, if you ask for one.** `aidc connection add desk tmux` (or `--ssh HOST` for another machine), then `aidc
+  create demo --on desk`: Claude Code as you, in a tmux of its own, to leave and come back to. There is no network filter, git approval or
+  record, and aidc says so each time. Claude asks before it acts. It is never the default, and `aidc list` marks it.
+- **`aidc send <name> <prompt>`** gives a prompt to such a session, when Claude is waiting for one.
+- **An orchestrator can use those places too, once you say so.** `aidc mcp connect mac` lets aidc's server create, list, prompt, read and end
+  sessions there, and nothing else, with an ssh key made for that alone. `aidc mcp disconnect mac` takes it away. `session_create` takes
+  `connection`, `session_list` shows every place, and such a session is called `demo@mac`. On Docker and on a cluster. The server keeps a
+  copy of such a conversation only until the session ends.
+- **`aidc connection log`** shows what aidc's server did in a machine's sessions: when, which command and which session, never the prompts.
+- **`mcp.allowed_sessions`, `mcp.otel_endpoint` and `mcp.metrics`** are settings now. Before, only the server's own environment had them, and
+  aidc's image lacked what traces and measurements need. On a cluster the server is let out to the collector you name, and nowhere else.
+- **Everything at once.** `aidc list`, `status`, `audit`, `storage check` and `upgrade --all` cover every connection, all asked at the same
+  time. One that is slow or away is named with its reason, and the others are shown. A session is found on any of them by name.
+- **The same connections on all your machines,** when they are paired with `aidc sync`. Names and addresses are shared, logins never.
+- **`aidc login`: one command for every login.** It shows what is logged in, and logs in to what is not: a cluster, by asking another of
+  your machines over ssh for a new login; GitHub; and Claude accounts whose login ended. `--check` only says it. Every message about a
+  missing or ended login now ends with it, and in a terminal a command that needs a cluster login offers it and goes on.
+
+### Changed
+- **`aidc mcp start` puts changed settings in place.** It restarts a running Docker server when a setting or the image changed, where before
+  it said "already running" and ignored them. The first start after this update restarts it once. `aidc mcp status` says when a change waits.
+- `aidc audit list` names the connection in its last column: `local` and `cluster`, where it said `docker` and `kubernetes`. When a cluster
+  does not answer, `aidc status` still shows the versions of the rest, and no total.
+- aidc now stands for **AI Dev Command**. The command, the repo and the package are still `aidc`.
+- The README is one page. Everything else it held is in short guides, one per task, in `docs/guide/`.
+- `tests/run-unit.sh` runs several suites at a time (`--jobs`), and CI runs them in three shares side by side.
+
+### Removed
+- **`--backend` and the config's `backend:`.** `--backend docker` is `--on local`, `--backend kubernetes` is `--on cluster`, and a
+  `backend:` line becomes `aidc connection use local` or `aidc connection use cluster`. Typing or keeping the old one says so. A
+  `kubernetes:` block works as it is.
+
+### Fixed
+- A reply that came back very fast could be passed to your orchestrator as one to something you had typed yourself. Now it waits until the
+  prompt is on record as sent.
+- On an encrypted folder, the MCP server's key and database-address files are mounted the safe way, like everything else.
+- Claude Code 2.1.358 words its folder-trust and permission questions in a new way, and aidc knows them again, in every kind of session.
+  `session_status` also says `dialog: permission_menu` while Claude asks for a permission.
+
 ## [2.0.0-beta.43] - 2027-01-02
 The forty-third 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): a cluster admin who also works on the cluster
 keeps two logins apart, and no login is written over another person's. From a 2.0 beta, `aidc update`, then `aidc rebuild` (on a

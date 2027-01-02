@@ -78,6 +78,10 @@ that ships separately.
   starts empty with each session instance (`aidc create`; the git container's main process; on
   Kubernetes the dev pod's mirror step). Retention is the writer's: it keeps the newest 200 event
   files; the reader never removes one.
+- **Second producer**: `scripts/tmux/hook.py`, for a session with no container (SessionStart,
+  UserPromptSubmit, Notification, Stop, given with `--settings`): the same files in the session's own
+  notes folder, which `+follow` carries to the server. The session runs its own copy, by a command that
+  always ends with 0, because an aidc update removes the folder the session was made from.
 - **Rule**: the writer never fails or prints (a Stop hook's output is read as a decision); a
   writer that cannot write shows as `hook_events_missing`, never as silence. A new Claude Code
   hook field the reader depends on is measured against a real session first.
@@ -193,6 +197,64 @@ that ships separately.
 - **Rule**: the request id always comes from the agent's own question, never from the caller's
   text; the holder refuses these verbs to anything reaching it through sudo or as another user,
   so only an exec from outside the container decides.
+
+### This machine's CLI ↔ the aidc on another machine (`aidc --here`)
+- **Producer**: the other machine's `scripts/aidc --here <local|tmux>=<name> <command>`, over ssh, of
+  whatever version is installed there.
+- **Consumer**: `scripts/remote.py`, `scripts/everywhere.py`, `scripts/login.py`, and what shows the rows:
+  `list-all.sh`, `versions.sh`, `upgrade-all.sh`, `cmd-audit.sh`, `cmd-storage.sh`.
+- **Contract**: `--here` alone answers `aidc <version> machine <id>`; an aidc without it is too old. A
+  question is a command that starts with `+`, and answers a row a line:
+
+  | Question | Row |
+  |---|---|
+  | `+probe` | words: whether it answers |
+  | `+sessions` | `name\|status\|profile\|started\|tainted\|<"no container" or empty>` |
+  | `+session-where <name>` | nothing: exit 0 when it is there, 1 when not |
+  | `+versions list` | `aidc\|version`, `run\|part or session\|name\|version\|state`, `note\|words` |
+  | `+versions taint` | `name\|yes, no or unknown` |
+  | `+audit rows` | tabs: type, id, session, created, killed, tainted, bytes, state, where; `note\|words` |
+  | `+disks` | `what\|where\|<yes, no, unknown or note> why`; `folder\|`, `swap\|` and `howto\|` with words |
+  | `+logins` | tabs: the fields of `login.py`'s `Row`, the last ones left out when empty |
+
+  Exit code 3 of `send` and `attach`: not now, try again. 4: this machine's login to the place is missing or
+  ended. 255 is ssh's own.
+- **Rule**: a field is only added at the end of a row, with the ones before it written even when empty, and
+  never changes its meaning. A reader leaves out fields it does not know. `login.py` says a row it cannot read,
+  since a login left out reads as one that is fine. `tests/unit/test-everywhere.sh` runs each reader against a
+  machine whose rows have one field more.
+
+### The MCP server ↔ the aidc on another machine (`aidc --served`)
+- **Producer**: `scripts/served.py` there, the one program the server's key runs (`command=` in
+  `~/.ssh/authorized_keys`), and behind it `docker/talk.py` or `tmux/sessions.py`.
+- **Consumer**: aidc-mcp's `places.py`. The CLI's `mcp_connect.py` uses its `let-in` and `keep-out`.
+- **Contract**: the command is base64 of shell words, in SSH_ORIGINAL_COMMAND, and is one of `served.py`'s `MAY`.
+  `+follow <session>`: on stdin `{"instance", "events", "files": {name: [size, digest]}}`, what the server has; the
+  answer is `{"gone": true}` or `{"instance", "command", "screen", "repo", "tainted", "now", "events": [[name, text]],
+  "files": {name: {"from", "data", "time", "more"}}, "more"}`. `+send <session>`: the prompt on stdin; the answer is one
+  of the words of `claude_terminal/driver.py` (`free`: it went in). `let-in` answers `{"user", "keys"}`. A refusal
+  is exit 2 and a line on stderr.
+- **Rule**: the line in `authorized_keys` names `aidc` by the PATH of a login shell, never a version's folder, and
+  outlives every update: `--served <kind>=<name>` keeps working. Keys and words are added, never changed; the
+  server takes a word it does not know for "not typed". The list only grows by what the user is told `aidc mcp
+  connect` allows. Every request is written down there, without the prompt.
+
+### `aidc mcp connect` ↔ the running MCP server
+- **Producer**: `scripts/mcp_connect.py`, by exec of `python -m aidc_mcp.places key|put|drop|try|list` in the server's
+  container (`docker/mcp-place.sh`, `k8s/mcp-place.sh`).
+- **Consumer**: the server process itself, over a socket in its container (`places.answering`).
+- **Contract**: `key` prints `<id> <public key>`; `put` takes the `places` document (data-model.md) on stdin; `drop` prints
+  the id or nothing; `list` prints name, type and id with tabs. A server from before it says `No module named`.
+- **Rule**: the state store has one process, so nothing else in the container opens it.
+
+### The user's machines ↔ each other: the shared connections (Syncthing)
+- **Producer and consumer**: `scripts/connections.py` on every paired machine, in
+  `~/.config/aidc/synced/connection-<name>.yaml`.
+- **Contract**: `name`, `type` (`cluster`, `remote`, `tmux`); for a cluster `server` and the keys of `SHARED`; for the
+  others `machine` (that machine's id) and `ssh`. Never a login.
+- **Rule**: what is read is another machine's data: each value is checked, a key this aidc does not know is left out,
+  and a type it does not know is shown as one that cannot be used (`aidc update`). A file can be gone at any time:
+  another machine removed the connection.
 
 ### The session compose file
 - **Producer**: `scripts/cmd-create.sh` + `proxy/compose.yaml.template`.

@@ -92,7 +92,7 @@ MeshConfigError = faces.MeshConfigError
 @dataclass(frozen=True)
 class MeshConfig:
     """The mesh face's settings: the server's environment, which `aidc mcp start` sets from
-    the aidc config's `mcp.mesh` (README, CHANGELOG)."""
+    the aidc config's `mcp.mesh_*` (docs/guide/config.md)."""
 
     nats_url: str
     namespace: str

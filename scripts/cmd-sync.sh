@@ -33,7 +33,7 @@ by Syncthing over your LAN or VPN only, as three folders:
                         output-styles/, hooks/, keybindings.json and statusline-command.sh:
                         between your machines both ways, and to the cluster, never from it;
                         sessions read them and cannot change them
-  aidc-settings         ~/.config/aidc/synced: git.yaml, your git settings per repo
+  aidc-settings         ~/.config/aidc/synced: your connections (never a login), and git.yaml, your git settings per repo
                         (git.admin_merge, git.repo_modes): between your machines only
 Never: credentials, .claude.json, live state. settings.json: push-settings.
 
@@ -348,7 +348,7 @@ case "$VERB" in
         # The cluster's side only: a Docker session bind-mounts this machine's own ~/.claude
         # history (share_memory), so there is nothing to sync for it.
         if [ "${AIDC_BACKEND_FLAG:-}" = docker ]; then
-            err "aidc sync ${VERB} is for the cluster's Syncthing pod (the kubernetes backend): a Docker session already uses this machine's own Claude history (share_memory bind-mounts it), so Docker needs no sync; drop --backend docker"
+            err "aidc sync ${VERB} is for the cluster's Syncthing pod: a Docker session already uses this machine's own Claude history (share_memory bind-mounts it), so Docker needs no sync; drop --on local"
             exit 2
         fi
         [ "$VERB" = status ] || exec bash "$AIDC_SCRIPTS/k8s/sync.sh" "$VERB" "$@"

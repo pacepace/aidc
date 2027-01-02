@@ -161,15 +161,15 @@ mkdir -p "$WC"; git -C "$WC" init -q; git -C "$WC" remote add origin https://git
 echo "=== which backend aidc git talks to ==="
 out=$(run git status)
 assert_has "no config: Docker" "git container: aidc-git-dev (Docker" "$out"
-printf 'kubernetes:\n  user: alice\n  storage_class: x\nbackend: docker\n' > "$HOME/.config/aidc/config.yaml"
+printf 'kubernetes:\n  user: alice\n  storage_class: x\nconnection: local\n' > "$HOME/.config/aidc/config.yaml"
 out=$(run git status)
-assert_has "a kubernetes block with backend: docker: Docker" "git container: aidc-git-dev (Docker" "$out"
-printf 'backend: kubernetes\n' > "$HOME/.config/aidc/config.yaml"
-out=$(run git status --backend docker)
-assert_has "--backend docker wins over the config" "git container: aidc-git-dev (Docker" "$out"
-out=$(run git status --backend mars)
-assert_has "an unknown backend is refused" "unknown backend: mars" "$out"
-assert_eq "with an error" 2 "$(run git status --backend mars >/dev/null; echo $?)"
+assert_has "a kubernetes block with connection: local: Docker" "git container: aidc-git-dev (Docker" "$out"
+printf 'connection: cluster\n' > "$HOME/.config/aidc/config.yaml"
+out=$(run git status --on local)
+assert_has "--on local wins over the config" "git container: aidc-git-dev (Docker" "$out"
+out=$(run git status --on mars)
+assert_has "a connection there is not is refused" "there is no connection named 'mars'" "$out"
+assert_eq "with an error" 2 "$(run git status --on mars >/dev/null; echo $?)"
 : > "$HOME/.config/aidc/config.yaml"
 
 printf 'kubernetes:\n  user: alice\n  storage_class: x\n' > "$HOME/.config/aidc/config.yaml"
@@ -178,7 +178,7 @@ assert_has "a kubernetes block alone (no backend: line) stays on Docker, as aidc
 out=$(run repo list)
 assert_not_has "aidc repo too" "kubectl" "$out"
 cr=$(cat "$AIDC_ROOT/scripts/aidc")
-assert_has "aidc create takes the same rule (one place: aidc_default_backend)" 'BACKEND=$(AIDC_BACKEND_FLAG="" aidc_default_backend)' "$cr"
+assert_has "aidc create takes the same rule (one place: aidc_default_connection)" 'default) CONN=$(aidc_default_connection)' "$cr"
 : > "$HOME/.config/aidc/config.yaml"
 
 echo "=== aidc git start ==="
@@ -236,10 +236,10 @@ assert_has "the list of added repos is mounted read-only at the path gitctl read
 assert_eq "it is mounted once, and only read-only" 1 "$(printf '%s\n' "$git_run" | grep -o -- ':/etc/aidc/git-repos[:a-z]*' | sort -u | wc -l | tr -d ' ')"
 assert_eq "setup made the folder and an empty list (so Docker makes no root-owned folder in its place)" "yes 0" \
     "$([ -d "$HOMEP/.config/aidc/git-added" ] && echo yes) $(wc -c < "$HOMEP/.config/aidc/git-added/repos" | tr -d ' ')"
-assert_has "it says what comes next" "aidc git login" "$out"
+assert_has "it says what comes next" "aidc login local" "$out"
 out=$(D_NET=0 D_GH=yes run git setup)
 assert_has "logged in already: setup says so" "It is logged in to GitHub." "$out"
-assert_not_has "...and never sends the user to log in again" "aidc git login" "$out"
+assert_not_has "...and never sends the user to log in again" "aidc login" "$out"
 out=$(D_NET=0 D_GH=unknown run git setup)
 assert_has "GitHub did not confirm the login: said as not known" "Whether GitHub accepts its login is not known now" "$out"
 out=$(D_VOLS="aidc-git-home aidc-git-cred aidc-git-run aidc-git-requests" run git setup)
@@ -549,10 +549,10 @@ out=$(run attach git --take-over)
 assert_has "a switch reaches it through aidc attach git" "aidc-attach take aidc attach git" "$(calls)"
 out=$(run git attach --watch)
 assert_has "...and through aidc git attach" "aidc-attach watch aidc git attach" "$(calls)"
-out=$(run git attach --backend docker)
-assert_has "a backend given is in the commands it offers, so they reach the same git agent" "aidc-attach ask aidc git attach --backend docker" "$(calls)"
-out=$(run attach git --backend docker)
-assert_has "...through aidc attach git too" "aidc-attach ask aidc attach git --backend docker" "$(calls)"
+out=$(run git attach --on local)
+assert_has "a backend given is in the commands it offers, so they reach the same git agent" "aidc-attach ask aidc git attach --on local" "$(calls)"
+out=$(run attach git --on local)
+assert_has "...through aidc attach git too" "aidc-attach ask aidc attach git --on local" "$(calls)"
 out=$(run git login)
 assert_has "login runs gitctl login in its terminal" "aidc-git-dev gitctl login" "$(calls)"
 for v in kill restart proxy network egress refresh; do   # upgrade git: test-upgrade-parts.sh

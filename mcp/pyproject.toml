@@ -1,6 +1,6 @@
 [project]
 name = "aidc-mcp"
-version = "2.0.0b43"
+version = "2.0.0b44"
 description = "aidc control plane: MCP server exposing aidc CLI as tools + resources"
 requires-python = ">=3.14"
 dependencies = [
@@ -40,7 +40,7 @@ mesh = [
     "3tears-agent-audit>=0.96,<0.97",
 ]
 # Tracing export (AIDC_MCP_OTEL_ENDPOINT, OTLP/HTTP) and metrics (AIDC_MCP_METRICS); both off
-# unless configured, and not in the default image (TRS-14).
+# unless configured (TRS-14). The image has them.
 otel = ["3tears-observe[otel-http]>=0.96,<0.97"]
 prometheus = ["prometheus-client>=0.20"]
 dev = [

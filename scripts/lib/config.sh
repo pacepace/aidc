@@ -740,9 +740,11 @@ _aidc_yaml_nested() {
 # the aidc-mcp container (which runs `aidc create` for session_create, with HOME
 # /root), the /aidc-config mount. Echoes nothing when neither exists.
 # AIDC_CONFIG_FILE names the one to use instead, while a command acts as another aidc user (their
-# settings, k8s/lib.sh, k8s_act_as).
+# settings, k8s/lib.sh, k8s_act_as); AIDC_CONNECTION_CONFIG the one of an added cluster
+# (lib/connections.sh).
 _aidc_global_config_file() {
     if [ -n "${AIDC_CONFIG_FILE:-}" ]; then printf '%s' "$AIDC_CONFIG_FILE"; return 0; fi
+    if [ -n "${AIDC_CONNECTION_CONFIG:-}" ]; then printf '%s' "$AIDC_CONNECTION_CONFIG"; return 0; fi
     local host_cfg="${HOME}/.config/aidc/config.yaml"
     local mcp_cfg="${AIDC_MCP_CONFIG_MOUNT:-/aidc-config}/config.yaml"
     if [ -f "$host_cfg" ]; then
@@ -783,7 +785,7 @@ aidc_bind() {
 aidc_git_synced_dir() {
     local cfg
     [ -z "${AIDC_CONFIG_FILE:-}" ] || return 0
-    cfg=$(_aidc_global_config_file)
+    cfg=$(AIDC_CONNECTION_CONFIG="" _aidc_global_config_file)
     printf '%s/synced' "$(dirname -- "${cfg:-${HOME}/.config/aidc/config.yaml}")"
 }
 
@@ -999,6 +1001,10 @@ mcp_load_settings() {
     export AIDC_MCP_BIND_ADDRESS AIDC_MCP_PORT AIDC_MCP_SESSION_CREATE AIDC_MCP_FACES \
         AIDC_MCP_MESH_NATS_URL AIDC_MCP_MESH_NAMESPACE AIDC_MCP_MESH_POD_ID \
         AIDC_MCP_MESH_ISSUER AIDC_MCP_MESH_KEY_FILE AIDC_MCP_MESH_CUSTOMER_ID
+    # These three may be said in the environment too, for this start.
+    AIDC_MCP_ALLOWED_SESSIONS="${AIDC_MCP_ALLOWED_SESSIONS:-}" AIDC_MCP_OTEL_ENDPOINT="${AIDC_MCP_OTEL_ENDPOINT:-}"
+    AIDC_MCP_METRICS="${AIDC_MCP_METRICS:-}"
+    export AIDC_MCP_ALLOWED_SESSIONS AIDC_MCP_OTEL_ENDPOINT AIDC_MCP_METRICS
     [ -n "$cfg" ] || return 0
 
     local b="" p="" c=""
@@ -1037,6 +1043,15 @@ mcp_load_settings() {
         var="AIDC_MCP_$(printf '%s' "$key" | tr '[:lower:]' '[:upper:]')"
         printf -v "$var" '%s' "$v"
     done
+    for key in allowed_sessions otel_endpoint metrics; do
+        var="AIDC_MCP_$(printf '%s' "$key" | tr '[:lower:]' '[:upper:]')"
+        [ -z "${!var}" ] || continue
+        if _aidc_has_yq; then v=$(aidc_yq ".mcp.${key}" "$cfg" 2>/dev/null || printf ''); [ "$v" != null ] || v=""
+        else v=$(_aidc_yaml_nested "$cfg" mcp "$key"); fi
+        # A list, one a line or in brackets, as well as names with commas.
+        v=$(printf '%s\n' "$v" | sed 's/^- *//' | tr -d '[]"'"'" | tr '\n' ',')
+        printf -v "$var" '%s' "${v%,}"
+    done
     [ -z "$AIDC_MCP_MESH_KEY_FILE" ] || AIDC_MCP_MESH_KEY_FILE=$(_aidc_expand_path "$AIDC_MCP_MESH_KEY_FILE")
     [ -z "$AIDC_MCP_STATE_L3_URL_FILE" ] \
         || AIDC_MCP_STATE_L3_URL_FILE=$(_aidc_expand_path "$AIDC_MCP_STATE_L3_URL_FILE")
@@ -1044,6 +1059,24 @@ mcp_load_settings() {
         AIDC_MCP_MESH_NATS_URL AIDC_MCP_MESH_NAMESPACE AIDC_MCP_MESH_POD_ID \
         AIDC_MCP_MESH_ISSUER AIDC_MCP_MESH_KEY_FILE AIDC_MCP_MESH_CUSTOMER_ID \
         AIDC_MCP_MESH_JWKS_ROOT_KEY AIDC_MCP_STATE_L3_URL_FILE
+}
+
+# mcp_plain_settings_check: whether mcp.allowed_sessions, mcp.otel_endpoint and mcp.metrics are what they
+# should be (they go into the server's environment as they are). Says why not, and returns 1.
+mcp_plain_settings_check() {
+    local LC_ALL=C
+    case "${AIDC_MCP_ALLOWED_SESSIONS:-}" in *[!a-z0-9@,\ -]*) printf '[aidc] error: mcp.allowed_sessions is a list of session names (one on another connection: demo@mac)\n' >&2; return 1 ;; esac
+    case "${AIDC_MCP_OTEL_ENDPOINT:-}" in ""|http://*|https://*) ;; *) printf '[aidc] error: mcp.otel_endpoint is the http:// or https:// address of a collector\n' >&2; return 1 ;; esac
+    case "${AIDC_MCP_OTEL_ENDPOINT:-}" in *[!A-Za-z0-9:/._~?=\&%-]*) printf '[aidc] error: mcp.otel_endpoint has a character an address cannot have\n' >&2; return 1 ;; esac
+    case "${AIDC_MCP_METRICS:-}" in ""|true|false) ;; *) printf '[aidc] error: mcp.metrics is true or false\n' >&2; return 1 ;; esac
+}
+
+# mcp_limit_kept <running server's allowed sessions>: refuses a start that would lift the limit a running
+# server has, when this machine says nothing of one.
+mcp_limit_kept() {
+    [ -n "$1" ] && [ -z "${AIDC_MCP_ALLOWED_SESSIONS:-}" ] || return 0
+    printf '[aidc] error: the running server serves only these sessions: %s. This start would serve every one. Keep the limit with mcp.allowed_sessions in ~/.config/aidc/config.yaml, or lift it: aidc mcp stop, then start\n' "$1" >&2
+    return 1
 }
 
 # mcp_mesh_on: whether mcp.faces (after mcp_load_settings) includes the mesh face. Unloaded, the
@@ -1113,6 +1146,9 @@ MCP_MESH_KEY_IN_SERVER=/aidc-mesh/identity-key.pem
 MCP_STATE_L3_IN_SERVER=/aidc-state-l3/url
 mcp_faces_env() {
     printf 'AIDC_MCP_FACES=%s\n' "${AIDC_MCP_FACES:-local}"
+    [ -z "${AIDC_MCP_ALLOWED_SESSIONS:-}" ] || printf 'AIDC_MCP_ALLOWED_SESSIONS=%s\n' "$AIDC_MCP_ALLOWED_SESSIONS"
+    [ -z "${AIDC_MCP_OTEL_ENDPOINT:-}" ] || printf 'AIDC_MCP_OTEL_ENDPOINT=%s\n' "$AIDC_MCP_OTEL_ENDPOINT"
+    [ -z "${AIDC_MCP_METRICS:-}" ] || printf 'AIDC_MCP_METRICS=%s\n' "$AIDC_MCP_METRICS"
     [ -z "${AIDC_MCP_STATE_L3_URL_FILE:-}" ] || printf 'AIDC_MCP_STATE_L3_URL_FILE=%s\n' "$MCP_STATE_L3_IN_SERVER"
     mcp_mesh_on || return 0
     printf 'AIDC_MCP_MESH_NATS_URL=%s\n' "$AIDC_MCP_MESH_NATS_URL"

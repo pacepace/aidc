@@ -17,13 +17,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Final, Literal, overload
 
-from aidc_mcp import audit, backend
+from aidc_mcp import audit, backend, places
 from aidc_mcp import hook_events as he
-from aidc_mcp import screen as scr
 from aidc_mcp import store as state_store
 from aidc_mcp import transcript as ts
 from aidc_mcp.service import state as ss
 from aidc_mcp.service import tmux as tmx
+from claude_terminal import screen as scr
 
 # The transcript is copied to the MCP about every 2 s. A turn it shows still being written
 # (a reply a Stop hook pushed back on, or one a hook event has not caught up with) counts as
@@ -64,6 +64,8 @@ PREDATES_HOOK_EVENTS = "session_predates_hook_events"
 # (screen.LIMIT_MENU) the screen's `dialog` names which. Not screen.NOT_AT_PROMPT, which is
 # an input_box value.
 WHY_NOT_AT_PROMPT = "claude_not_at_prompt"
+#: why nothing is known of a session: the machine it is on cannot be asked now (places.look)
+WHY_AWAY = "place_not_reached"
 #: why a session waits inside a turn: on a permission prompt, or on its question tool's menu
 #: (AskUserQuestion), which raises the same notification (permission_prompt)
 WHY_ON_PERMISSION = "waiting_on_permission"
@@ -158,7 +160,8 @@ async def _sync_session_markers(name: str) -> None:
 
 async def read_screen(container: str, name: str) -> scr.ScreenState:
     await _sync_session_markers(name)
-    raw = await tmx.capture_screen(container, tmx.SESSION_WINDOW)
+    raw = ((await places.look(name)).screen if places.elsewhere(name)
+           else await tmx.capture_screen(container, tmx.SESSION_WINDOW))
     ss.last_screen_raw[name] = raw
     return scr.classify(raw)
 
@@ -167,7 +170,7 @@ def session_transcript(name: str) -> tuple[list[dict], float, str]:
     """The session's active mirrored transcript, its last-modified time, and whether
     it could be read: "ok", "none" (nobody has prompted the session yet) or
     "unreadable"."""
-    active = ts.resolve_active_transcript(Path(ss.TRANSCRIPTS_BASE) / name)
+    active = ts.resolve_active_transcript(ss.mirror_of(name))
     if active is None:
         return [], 0.0, "none"
     try:
@@ -279,7 +282,7 @@ def latest_hook_event(name: str, mirror_base: Path | None = None
     an MCP restart every file is read once. Nothing here removes one: the session's hook
     writer keeps its dir small (.devcontainer/hook-event.sh), and in the cluster this
     server's mount of the mirror is read-only."""
-    mirror = Path(ss.TRANSCRIPTS_BASE if mirror_base is None else mirror_base) / name
+    mirror = ss.mirror_of(name, mirror_base)
     new = he.read_events(mirror, after=ss.hook_events_read.get(name, ""))
     for event in new:
         if _relevant(event):
@@ -399,6 +402,8 @@ def _starting(name: str, now: float) -> str:
 
 async def _hooks_installed(container: str, name: str) -> bool | None:
     """Whether the session's Claude runs aidc's hooks, read once per session instance."""
+    if places.elsewhere(name):
+        return True   # with a container, as with none, aidc started that Claude with them
     installed = ss.hooks_installed.get(name)
     if installed is None:
         installed = await tmx.hooks_installed(container)
@@ -426,7 +431,14 @@ async def session_outdated(container: str, name: str) -> bool:
 
 
 async def session_state(container: str, name: str) -> SessionState:
-    if not await tmx.is_claude_running(container):
+    if places.elsewhere(name):
+        seen = await places.look(name)
+        if seen.state == places.UNKNOWN:
+            return SessionState(False, None, TURN_UNKNOWN, WHY_AWAY)
+        running = seen.running
+    else:
+        running = await tmx.is_claude_running(container)
+    if not running:
         return SessionState(False, None, TURN_IDLE, "claude_not_running")
     await _sync_session_markers(name)
     objs, mtime, status = session_transcript(name)
@@ -488,6 +500,7 @@ def not_at_prompt_reason(screen: scr.ScreenState) -> str:
 def paste_reason(state: SessionState) -> str:
     """"" when a prompt may be pasted now, else why not:
 
+      place_not_reached     the machine the session is on does not answer
       session_outdated      the session predates hook events: recreate it (MCP-47)
       claude_not_running    the claude window is at a shell
       claude_asking_question  Claude's question menu (AskUserQuestion) instead of the
@@ -502,6 +515,8 @@ def paste_reason(state: SessionState) -> str:
                             in it), where typed keys are list commands
       input_has_text        a person has unsent text in the input box
     """
+    if state.why == WHY_AWAY:
+        return WHY_AWAY
     if state.turn == TURN_UNKNOWN:
         return "session_outdated"
     if not state.claude_running or state.screen is None:
@@ -640,6 +655,10 @@ async def session_instance(name: str) -> tuple[str, str]:
     failure (a daemon restart, a socket error, a missing docker context) is unknown,
     and queues keep holding.
     """
+    if places.elsewhere(name):
+        seen = await places.look(name)
+        return {places.EXISTS: SESSION_EXISTS, places.GONE: SESSION_GONE}.get(
+            seen.state, SESSION_UNKNOWN), seen.instance
     try:
         proc = await asyncio.create_subprocess_exec(
             *backend.instance_argv(name),

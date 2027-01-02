@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # aidc upgrade --all [--yes]: everything of aidc's that runs an older version than the one
-# installed here onto it, on both backends (or the one --backend names): aidc's own parts first,
-# then the sessions, each by its own upgrade. It lists them and what stops, and asks once. A
+# installed here onto it, everywhere it runs (or where --on says), each place asked and told by
+# +versions (lib/parts-answer.sh); on another machine, onto the version installed there. aidc's own
+# parts first, then the sessions, each by its own upgrade. It lists them and what stops, and asks once. A
 # tainted session, or one whose taint cannot be read, is left (SEC-06). One that fails does not
 # stop the others; the exit is then 1. aidc itself is never updated here (aidc update).
 
@@ -10,17 +11,17 @@ set -euo pipefail
 : "${AIDC_VERSION_TAG:?AIDC_VERSION_TAG not set}"
 # shellcheck source=lib/common.sh
 . "$AIDC_SCRIPTS/lib/common.sh"
-# shellcheck source=lib/parts.sh
-. "$AIDC_SCRIPTS/lib/parts.sh"
+# shellcheck source=lib/connections.sh
+. "$AIDC_SCRIPTS/lib/connections.sh"
 
 usage() {
     cat <<'USAGE'
 aidc upgrade --all [--yes]
 
 Moves everything of aidc's that runs an older version onto the one installed here: your git
-container, MCP server, Claude account broker, the cluster's Syncthing, and every session, on this
-machine and in your cluster (--backend docker or --backend kubernetes for one). It lists them
-first and asks. A tainted session is left. For a new version build its images first (aidc
+container, MCP server, Claude account broker, the cluster's Syncthing, and every session, on every
+connection (--on <connection> for one). It lists them first and asks. A tainted session is left. On
+another machine they move onto the version installed there: aidc update --on <name> first. For a new version build its images first (aidc
 rebuild). aidc status shows what is behind.
 USAGE
 }
@@ -34,51 +35,36 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-# in_backend <backend> <function> [args]: one of its functions, in a process of its own.
-in_backend() {
-    local b="$1"
-    shift
-    (
-        case "$b" in
-            docker) . "$AIDC_SCRIPTS/docker/parts.sh" ;;
-            kubernetes) . "$AIDC_SCRIPTS/k8s/parts.sh"; k8s_require || exit 1 ;;
-        esac
-        "$@"
-    ) </dev/null
-}
-
 TODO="" LEFT="" FAILED=0
-while IFS= read -r b; do
-    [ -n "$b" ] || continue
-    w=$(parts_where "$b")
-    if ! rows=$(parts_of "$b"); then
-        LEFT="${LEFT}  ${w}: ${rows}
-"
-        FAILED=1
-        continue
-    fi
-    while IFS='|' read -r kind name v st; do
-        [ -n "$name" ] || continue
-        case "$st" in
-            current) continue ;;
-            behind) ;;
-            *) LEFT="${LEFT}  ${name} (${w}): ${st}
-"; FAILED=1; continue ;;
+leave() { LEFT="${LEFT}  $1
+"; }
+rows=$(aidc_ask_places --quiet 30 +versions list) || true
+# Whether each session that is behind is tainted, when one is.
+taints=""
+! printf '%s\n' "$rows" | grep -E 'run\|session\|[^|]*\|[^|]*\|behind(\||$)' >/dev/null || taints=$(aidc_ask_places --quiet 60 +versions taint) || true
+while IFS=$'\t' read -r place row why; do
+    w=$(aidc_place_label "$place")
+    case "$row" in
+        "!") leave "${w}: ${why}"; FAILED=1; continue ;;
+        "run|"*) IFS='|' read -r _ kind name v st _ <<<"$row" ;;
+        *) continue ;;
+    esac
+    case "$st" in
+        current) continue ;;
+        behind) ;;
+        *) leave "${name} (${w}): ${st}"; FAILED=1; continue ;;
+    esac
+    if [ "$kind" = session ]; then
+        t=$(printf '%s\n' "$taints" | awk -F'[\t|]' -v p="$place" -v n="$name" '$1 == p && $2 == n { print $3; exit }')
+        case "$t" in
+            no) ;;
+            yes) leave "${name} (${w}): tainted, it gets nothing new (aidc status ${name})"; continue ;;
+            *) leave "${name} (${w}): cannot tell whether it is tainted (${t:-no answer})"; FAILED=1; continue ;;
         esac
-        if [ "$kind" = session ]; then
-            t=$(in_backend "$b" part_taint "$name") || t="unknown"
-            case "$t" in
-                no) ;;
-                yes) LEFT="${LEFT}  ${name} (${w}): tainted, it gets nothing new (aidc status ${name})
-"; continue ;;
-                *) LEFT="${LEFT}  ${name} (${w}): cannot tell whether it is tainted (${t})
-"; FAILED=1; continue ;;
-            esac
-        fi
-        TODO="${TODO}${kind}|${b}|${name}|${v}
+    fi
+    TODO="${TODO}${kind}|${place}|${name}|${v}
 "
-    done <<<"$rows"
-done <<<"$(parts_backends)"
+done <<<"$rows"
 
 left() { [ -z "$LEFT" ] || printf 'Left as they are:\n%s' "$LEFT" >&2; }
 if [ -z "$TODO" ]; then
@@ -89,18 +75,18 @@ if [ -z "$TODO" ]; then
 fi
 TODO=$(printf '%s' "$TODO" | sort)   # "part" sorts before "session"
 # Missing images are said now, before anything restarts.
-for on in docker kubernetes; do
+for place in $(printf '%s\n' "$TODO" | cut -d'|' -f2 | sort -u); do
     these=()
-    while IFS='|' read -r kind b name _; do [ "$b" != "$on" ] || these+=("${kind}:${name}"); done <<<"$TODO"
-    if [ "$on" = kubernetes ] && [ "${#these[@]}" != 0 ]; then
-        in_backend "$on" parts_settings_ready "${these[@]}" || die "nothing was changed"
-    fi
-    [ "${#these[@]}" = 0 ] || in_backend "$on" parts_images_ready "${these[@]}" \
-        || die "nothing was changed: build the images first (aidc rebuild --backend ${on})"
+    while IFS='|' read -r kind b name _; do [ "$b" != "$place" ] || these+=("${kind}:${name}"); done <<<"$TODO"
+    aidc_on "$place" +versions ready "${these[@]}" </dev/null || die "nothing was changed"
 done
 
 printf 'Onto aidc %s:\n' "$AIDC_VERSION_TAG" >&2
-while IFS='|' read -r kind b name v; do printf '  %-20s %-13s %s\n' "$name" "$(parts_where "$b")" "$v" >&2; done <<<"$TODO"
+while IFS='|' read -r kind b name v; do
+    there=$(printf '%s\n' "$rows" | awk -F'[\t|]' -v p="$b" '$1 == p && $2 == "aidc" { print $3; exit }')
+    [ "$there" = "$AIDC_VERSION_TAG" ] || v="${v} (onto ${there}, the aidc there)"
+    printf '  %-20s %-13s %s\n' "$name" "$(aidc_place_label "$b")" "$v" >&2
+done <<<"$TODO"
 left
 printf 'Each restarts. A session keeps its conversation, but a Claude turn, tests and anything else running in it stop.\n' >&2
 if [ "$YES" != 1 ]; then
@@ -110,10 +96,9 @@ if [ "$YES" != 1 ]; then
 fi
 BAD=""
 while IFS='|' read -r kind b name _; do
-    w=$(parts_where "$b")
+    w=$(aidc_place_label "$b")
     info "=== ${name} (${w})"
-    if [ "$kind" = part ]; then in_backend "$b" part_roll "$name" || BAD="${BAD} ${name} (${w}),"
-    else in_backend "$b" session_roll "$name" || BAD="${BAD} ${name} (${w}),"; fi
+    aidc_on "$b" +versions roll "$kind" "$name" </dev/null || BAD="${BAD} ${name} (${w}),"
 done <<<"$TODO"
 [ -z "$BAD" ] || die "not upgraded:${BAD%,} (see above); the others are on aidc ${AIDC_VERSION_TAG}"
 info "done: what was behind is on aidc ${AIDC_VERSION_TAG}"

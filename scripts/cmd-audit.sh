@@ -5,7 +5,7 @@
 #
 # Every session leaves an audit trail that outlives it: a folder under the audit dir on Docker,
 # a kept claim on Kubernetes (K8S-26). Audit is evidence, so trails go only when asked, and never
-# a running session's. Rows come from lib/audit.sh (Docker) and k8s/audit.sh (Kubernetes).
+# a running session's. Each connection's rows come from its own audit.sh (docker/, k8s/).
 
 set -euo pipefail
 : "${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}"
@@ -13,6 +13,8 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/lib/common.sh"
 # shellcheck source=lib/audit.sh
 . "$AIDC_SCRIPTS/lib/audit.sh"
+# shellcheck source=lib/connections.sh
+. "$AIDC_SCRIPTS/lib/connections.sh"
 
 usage() {
     cat <<'USAGE'
@@ -26,7 +28,8 @@ aidc audit <subcommand>
          list shows it). Lists exactly what will go and asks first, unless --yes. Never
          removes a running session's trail. --dry-run lists and removes nothing.
 
-  --backend docker|kubernetes   only that backend's trails (default: both, where present)
+  --on <connection>   only that connection's trails (default: every connection's). One that does not
+                      answer is named, and trim then removes nothing
 
 States: running (the session still exists: never trimmed), kept (killed with aidc kill),
 ended (Docker: the session went without aidc kill), released (Kubernetes: the claim is gone but its
@@ -62,30 +65,18 @@ if [ "$SUB" = list ] && { [ -n "$OLDER" ] || [ "${#NAMES[@]}" -gt 0 ] || [ "$YES
     die "aidc audit list takes no arguments"
 fi
 
-# Which backends: the flag, else Docker always and the cluster when one is configured.
-WANT_DOCKER=1 WANT_K8S=0
-case "${AIDC_BACKEND_FLAG:-}" in
-    "") bash "$AIDC_SCRIPTS/k8s/session-where.sh" --configured && WANT_K8S=1 ;;
-    docker) ;;
-    kubernetes|k8s) WANT_DOCKER=0 WANT_K8S=1 ;;
-    *) die "unknown backend: ${AIDC_BACKEND_FLAG}; the backends are docker and kubernetes" ;;
-esac
-
-# Gather every row. A backend that cannot be read is said, and for trim stops everything: a
-# trail on it could be one a name or an age meant.
-ROWS="" FAILED=""
-if [ "$WANT_DOCKER" = 1 ]; then
-    ROWS=$(aidc_audit_docker_rows)
-fi
-if [ "$WANT_K8S" = 1 ]; then
-    if k8s_rows=$(bash "$AIDC_SCRIPTS/k8s/audit.sh" rows); then
-        ROWS="${ROWS:+${ROWS}
-}${k8s_rows}"
-    else
-        FAILED="kubernetes"
-    fi
-fi
-ROWS=$(printf '%s\n' "$ROWS" | sed '/^$/d')
+# Every row, its first field the connection it is on. One that cannot be read is said, and for trim
+# stops everything: a trail on it could be one a name or an age meant.
+FAILED="" ROWS="" NOTES=""
+while IFS=$'\t' read -r place row; do
+    case "$row" in
+        "") ;;
+        "note|"*) NOTES="${NOTES}${place}: ${row#*|}"$'\n' ;;
+        "!"*) FAILED="${FAILED:+${FAILED}, }${place}" ;;
+        *) ROWS="${ROWS}${place}"$'\t'"${row#*$'\t'}"$'\n' ;;
+    esac
+done <<<"$(aidc_ask_places 60 +audit rows)"
+ROWS=$(printf '%s' "$ROWS")
 
 TAB="$(printf '\t')"
 FMT='%-34s %-16s %-20s %-20s %-7s %-8s %-8s %s\n'
@@ -103,27 +94,26 @@ if [ "$SUB" = list ]; then
         printf 'No kept audit trails.\n'
     else
         # shellcheck disable=SC2059  # FMT is this script's own format
-        printf "$FMT" TRAIL SESSION CREATED KILLED TAINTED SIZE STATE BACKEND
-        while IFS="$TAB" read -r backend id session created killed tainted size state _where; do
+        printf "$FMT" TRAIL SESSION CREATED KILLED TAINTED SIZE STATE WHERE
+        while IFS="$TAB" read -r backend id session created killed tainted size state _; do
             # shellcheck disable=SC2059
             printf "$FMT" "$id" "$session" "$(day "$created")" "$(day "$killed")" "$tainted" \
                 "$(aidc_audit_human "$size")" "$state" "$backend"
         done <<<"$ROWS"
-        for b in docker kubernetes; do
+        for b in $(printf '%s\n' "$ROWS" | cut -f1 | uniq); do
             sub=$(printf '%s\n' "$ROWS" | awk -F'\t' -v b="$b" '$1 == b')
             [ -n "$sub" ] || continue
             read -r t u <<<"$(printf '%s\n' "$sub" | total)"
             n=$(printf '%s\n' "$sub" | wc -l | tr -d ' ')
-            case "$b" in
-                docker) where="in $(aidc_audit_host_dir)" ;;
-                kubernetes) where="in the cluster" ;;
-            esac
-            printf '%s: %s, %s %s%s\n' "$b" "$(trails "$n")" "$(aidc_audit_human "$t")" "$where" \
+            where=""
+            [ "$(aidc_connection_type "$b")" != local ] || where=" in $(aidc_audit_host_dir)"
+            printf '%s: %s, %s%s%s\n' "$b" "$(trails "$n")" "$(aidc_audit_human "$t")" "$where" \
                 "$([ "$u" -gt 0 ] && printf ' (%s of unknown size: running, or killed before its size was recorded)' "$u")"
         done
     fi
+    printf '%s' "$NOTES"
     if [ -n "$FAILED" ]; then
-        err "the ${FAILED} trails could not be read (above)"
+        err "the trails of ${FAILED} could not be read (above)"
         exit 1
     fi
     exit 0
@@ -137,7 +127,7 @@ AGE=""
 if [ -n "$OLDER" ]; then
     AGE=$(aidc_audit_parse_age "$OLDER") || die "--older-than ${OLDER}: an age is a number of days (30 or 30d), hours (12h) or weeks (2w)"
 fi
-[ -z "$FAILED" ] || die "the ${FAILED} trails could not be read, so what a trim would remove is unknown; nothing removed (--backend docker trims only the Docker trails)"
+[ -z "$FAILED" ] || die "the trails of ${FAILED} could not be read, so what a trim would remove is unknown; nothing removed (--on <connection> trims one alone)"
 
 # Every named trail or session must exist: a typo never turns into "nothing to do".
 for n in ${NAMES[@]+"${NAMES[@]}"}; do
@@ -147,7 +137,7 @@ done
 
 NOW=$(date +%s)
 SELECTED="" REFUSED=""
-while IFS="$TAB" read -r backend id session created killed tainted size state where; do
+while IFS="$TAB" read -r backend id session created killed tainted size state where _; do
     [ -n "$id" ] || continue
     if [ "${#NAMES[@]}" -gt 0 ]; then
         hit=0
@@ -192,10 +182,10 @@ read -r T U <<<"$(printf '%s\n' "$SELECTED" | total)"
 N=$(printf '%s\n' "$SELECTED" | wc -l | tr -d ' ')
 printf 'To remove: %s (%s%s):\n' "$(trails "$N")" "$(aidc_audit_human "$T")" \
     "$([ "$U" -gt 0 ] && printf ', and %s of unknown size' "$U")"
-while IFS="$TAB" read -r backend id session created killed tainted size state where; do
+while IFS="$TAB" read -r backend id session created killed tainted size state where _; do
     printf '  %-34s %-8s created %-17s %-8s %s\n' "$id" "$(aidc_audit_human "$size")" "$(day "$created")" "$state" "$where"
 done <<<"$SELECTED"
-if printf '%s\n' "$SELECTED" | awk -F'\t' '$1 == "kubernetes" { f = 1 } END { exit !f }'; then
+if printf '%s\n' "$SELECTED" | awk -F'\t' '$9 ~ /^(claim|volume) / { f = 1 } END { exit !f }'; then
     printf 'On Kubernetes each claim'\''s volume is set to Delete first, so the volume and its data on the\nstorage backend go too, whatever the storage class keeps by default.\n'
 fi
 if [ "$DRY" = 1 ]; then
@@ -212,30 +202,8 @@ if [ "$YES" != 1 ]; then
     esac
 fi
 
-# Docker: ask again just before each removal whether a container mounts the trail, since a
-# session could have been made with it in between (an upgrade or restart keeps its trail).
-docker_ids=$(printf '%s\n' "$SELECTED" | awk -F'\t' '$1 == "docker" { print $2 }')
-if [ -n "$docker_ids" ]; then
-    if mounts=$(_aidc_audit_docker_mounts); then docker_ok=1; else docker_ok=0; fi
-    while read -r id; do
-        state=$(printf '%s\n' "$SELECTED" | awk -F'\t' -v id="$id" '$1 == "docker" && $2 == id { print $8 }')
-        if [ "$docker_ok" = 1 ] && printf '%s\n' "$mounts" | grep -xF -- "$id" >/dev/null; then
-            err "${id} is now mounted by a session; not removed"; rc=1; continue
-        fi
-        if [ "$docker_ok" = 0 ] && [ "$state" != kept ]; then
-            err "${id}: Docker cannot say whether its session still exists; not removed"; rc=1; continue
-        fi
-        if aidc_audit_docker_remove "$id"; then
-            printf 'removed %s/%s\n' "$(aidc_audit_host_dir)" "$id"
-        else
-            err "${id}: could not remove $(aidc_audit_host_dir)/${id} (files owned by root? sudo rm -rf it)"; rc=1
-        fi
-    done <<<"$docker_ids"
-fi
-
-k8s_ids=$(printf '%s\n' "$SELECTED" | awk -F'\t' '$1 == "kubernetes" { print $2 }')
-if [ -n "$k8s_ids" ]; then
-    # shellcheck disable=SC2086  # one id per word; ids are claim and volume names
-    bash "$AIDC_SCRIPTS/k8s/audit.sh" trim $k8s_ids || rc=1
-fi
+for place in $(printf '%s\n' "$SELECTED" | cut -f1 | uniq); do
+    # shellcheck disable=SC2046  # one id per word; ids are folder, claim and volume names
+    aidc_on "$place" +audit trim $(printf '%s\n' "$SELECTED" | awk -F'\t' -v p="$place" '$1 == p { print $2 }') </dev/null || rc=1
+done
 exit "$rc"

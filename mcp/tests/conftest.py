@@ -128,7 +128,7 @@ def _docker_server_and_no_cluster(tmp_path_factory, monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_operator_config(tmp_path, monkeypatch):
     """session_create reads the backend from $HOME/.config/aidc/config.yaml, as the CLI
-    does. No test reads the developer's own config: a `backend: kubernetes` there would
+    does. No test reads the developer's own config: a `connection: cluster` there would
     change every create a test makes."""
     home = tmp_path / "operator-home"
     home.mkdir()

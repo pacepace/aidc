@@ -149,10 +149,10 @@ aidc_storage_volumes_busy() {
             | while read -r c v; do case "$c" in aidc-git-dev|aidc-git-squid|aidc-claude-broker) ;; *) echo "${v:-$c}/uses" ;; esac; done
     } | sort -u | while IFS= read -r c; do
         case "$c" in
-            aidc-mcp) echo "the MCP server: aidc mcp stop --backend docker" ;;
-            aidc-claude-broker) echo "the Claude account broker: aidc claude broker stop --backend docker" ;;
+            aidc-mcp) echo "the MCP server: aidc mcp stop --on local" ;;
+            aidc-claude-broker) echo "the Claude account broker: aidc claude broker stop --on local" ;;
             git|git/uses) ;;
-            aidc-git-dev|aidc-git-squid) echo "the git container: aidc git stop --backend docker" ;;
+            aidc-git-dev|aidc-git-squid) echo "the git container: aidc git stop --on local" ;;
             */uses) echo "session ${c%/uses} keeps a volume that is moved: aidc kill ${c%/uses} (its own volumes cannot be moved)" ;;
             *) echo "session ${c} is running: aidc kill ${c}, or docker stop its containers" ;;
         esac

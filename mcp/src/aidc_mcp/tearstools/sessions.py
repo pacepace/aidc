@@ -36,6 +36,9 @@ class SessionCreate(AidcTool):
             "without them a session made here has no git identity and its commits fail."))] = "",
         git_email: Annotated[str, Field(description=(
             "The email address that goes with git_name."))] = "",
+        connection: Annotated[str, Field(description=(
+            "Where to make it: a name from session_list's `connections`. Left out, where the "
+            "user's own new sessions go. The session is then called <name>@<connection>."))] = "",
     ) -> dict[str, Any]:
         """Create and start an aidc session. ~30s. Streams progress.
 
@@ -48,7 +51,8 @@ class SessionCreate(AidcTool):
             repo: absolute host path to mount (required on the Docker backend). On the
                 Kubernetes backend, owner/name (or its GitHub URL) of a repo already on the
                 user's disk, to start the session in; empty starts it in the user's home.
-                The session makes its own worktree in the repo.
+                The session makes its own worktree in the repo. With a `connection` on
+                another machine or with no container: a folder there, in the user's home.
             workspace: optional parent dir for sibling-repo access (Docker only)
             mcp_server: optional. With mcp_path and mcp_bearer: an MCP server on your
                 own API for the session's Claude, as session_mcp_set gives one.
@@ -65,6 +69,7 @@ class SessionCreate(AidcTool):
             mcp_bearer=mcp_bearer,
             git_name=git_name,
             git_email=git_email,
+            connection=connection,
             progress=progress_of(ctx),
         )
 
@@ -140,7 +145,7 @@ class SessionList(AidcTool):
     local_name = "session_list"
 
     async def call(self, ctx: CallContext | None) -> dict[str, Any]:
-        """List the running aidc sessions, one record each.
+        """List the running aidc sessions, one record each, and the places they can be in.
 
         `sessions` holds, per session: name, container status, profile, started,
         tainted ({at, trigger, domain} or null), repo, branch, claude_running, working
@@ -148,7 +153,15 @@ class SessionList(AidcTool):
         gives it, only while Claude shows one instead of its input box), the conversation its
         webhook delivers to, and how many sent prompts wait to be pasted. A container
         that is up is not an agent that is working: read `working`. `raw` is the CLI's
-        own table.
+        own table, of this server's own place.
+
+        Each also has `connection` (where it is) and `container`. One on another of the
+        user's machines, or with no container, is named <name>@<connection>: use that name.
+        With `container` false its Claude runs as the user on that machine, with no network
+        filter, git approvals or record; commands and files are not available for it.
+        `connections` holds every place the user turned on: name, type (local, cluster,
+        remote, tmux), container, answers, and `problem` (why) for one that does not answer
+        now: it may be a laptop that is off.
         """
         return await ses.list_sessions()
 
@@ -167,7 +180,8 @@ class SessionStatus(AidcTool):
         dialog ("trust_prompt" while Claude shows its folder-trust screen,
         "add_dir_prompt" while it asks about a folder added with --add-dir; only a person
         at the session can answer either, with why "claude_not_at_prompt"; "question" while
-        its question menu is open; "limit_menu" while Claude Code's usage-limit menu is up
+        its question menu is open; "permission_menu" while it asks for a
+        permission; "limit_menu" while Claude Code's usage-limit menu is up
         after a prompt hit the account's limit: aidc closes it and sends the refused prompt
         again once your account broker has moved the session to another account, and
         otherwise (switching waits for you, or every account is spent) it waits for a

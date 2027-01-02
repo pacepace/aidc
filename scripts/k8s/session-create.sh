@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# aidc create <name> --backend kubernetes [--profile P]: a session in the cluster.
+# aidc create <name> [--on <cluster>] [--profile P]: a session in the cluster.
 #
 # The session lives in the user's namespace (scripts/k8s/manifests.sh, k8s_render_session):
 # its proxy pod first, then, once the proxy's Service has an address, the dev pod. It sees the
@@ -40,7 +40,7 @@ set -euo pipefail
 
 usage() {
     cat <<'USAGE'
-aidc create <name> --backend kubernetes [--profile P] [--cpu N] [--memory Q]
+aidc create <name> [--on <cluster>] [--profile P] [--cpu N] [--memory Q]
                                          [--cpu-limit N] [--memory-limit Q] [--gpu]
                                          [--port H:C ...] [--expose PORT ... [--login]]
                                          [--egress-tcp HOST:PORT ...] [--dns IP ...]
@@ -148,12 +148,12 @@ while [ $# -gt 0 ]; do
         --profile) PROFILE_OVERRIDE="${2:-}"; shift 2 ;;
         --profile=*) PROFILE_OVERRIDE="${1#--profile=}"; shift ;;
         # Docker's flags a cluster session deliberately lacks, each refused with its reason
-        # (README, "Docker and Kubernetes").
+        # (docs/guide/kubernetes.md, "Docker and Kubernetes").
         --workspace|--workspace=*)
-            die "--workspace is not used on the kubernetes backend: the session sees your whole disk. Name the repo to work in with --repo <owner/name or your local copy>" ;;
+            die "--workspace is not used on a cluster: the session sees your whole disk. Name the repo to work in with --repo <owner/name or your local copy>" ;;
         --egress|--egress=*)
             die "--egress is Docker's: a cluster session's NetworkPolicy lockdown is always on, so its traffic always goes through squid (--egress-tcp relays one TCP destination; --network reaches another namespace)" ;;
-        -*) die "unknown flag: $1 (not supported on the kubernetes backend; see aidc create --backend kubernetes --help)" ;;
+        -*) die "unknown flag: $1 (not supported on a cluster; see aidc create --on ${AIDC_CONNECTION:-cluster} --help)" ;;
         *) [ -z "$NAME" ] || die "one session name only (got: $NAME and $1)"; NAME="$1"; shift ;;
     esac
 done
@@ -162,13 +162,13 @@ aidc_git_identity "$GIT_NAME_ARG" "$GIT_EMAIL_ARG"
 ! k8s_is_git_session "$NAME" || die "'git' is reserved for your git agent (aidc git start); pick another session name"
 # The user's MCP server is served at mcp-<user>.<domain> (scripts/k8s/mcp.sh), a page name a
 # session named mcp would take.
-[ "$NAME" != mcp ] || die "'mcp' is reserved on the kubernetes backend: your MCP server's network name is mcp-${AIDC_K8S_USER:-<user>}.<domain>; pick another session name"
+[ "$NAME" != mcp ] || die "'mcp' is reserved on a cluster: your MCP server's network name is mcp-${AIDC_K8S_USER:-<user>}.<domain>; pick another session name"
 ! aidc_is_part "$NAME" || die "'${NAME}' is reserved: aidc upgrade ${NAME} means aidc's own ${NAME}; pick another session name"
 # Stricter than Docker's names: a Kubernetes Service name must start with a letter, and a label
 # value must end with a letter or digit. Checked before anything is created, so a refused name
 # leaves nothing behind.
 printf '%s' "$NAME" | grep -E '^[a-z]([a-z0-9-]*[a-z0-9])?$' >/dev/null \
-    || die "on the kubernetes backend a session name starts with a letter and ends with a letter or digit: ${NAME}"
+    || die "on a cluster a session name starts with a letter and ends with a letter or digit: ${NAME}"
 k8s_require || exit 1
 # The user's config, and the repo's own .aidc/config.yaml as cmd-create.sh reads it (load_config
 # also reports the repo settings it refused: SEC-09). Read from the repo on this machine when it
@@ -211,7 +211,7 @@ for _k in share_plugins share_scratchpad; do
     case "$_k" in share_plugins) _v="$AIDC_SHARE_PLUGINS" ;; *) _v="$AIDC_SHARE_SCRATCHPAD" ;; esac
     case "${AIDC_CONFIG_SET:-}" in *" ${_k} "*) [ "$_v" != true ] || _shared="${_shared:+${_shared} and }${_k}" ;; esac
 done
-[ -z "$_shared" ] || info "${_shared} (in your config) not used on the kubernetes backend: they bind folders of this machine into a Docker session, and a cluster session runs on another machine"
+[ -z "$_shared" ] || info "${_shared} (in your config) not used on a cluster: they bind folders of this machine into a Docker session, and a cluster session runs on another machine"
 unset _shared _k _v
 # The size: flags over the config (k8s_require loaded it). A request above the configured limit
 # with no limit given raises the limit to it: asking for more than the default ceiling means
@@ -258,10 +258,10 @@ fi
 AIDC_K8S_DNS_SERVERS=""
 if [ "${#DNS_FLAGS[@]}" -gt 0 ]; then _dns="${DNS_FLAGS[*]}"; else _dns=$(printf '%s' "${AIDC_DNS_SERVERS:-}" | tr '\n' ' '); fi
 for _d in $_dns; do
-    aidc_egress_is_ipv4 "$_d" || die "invalid DNS server: ${_d} (an IPv4 address on the kubernetes backend)"
+    aidc_egress_is_ipv4 "$_d" || die "invalid DNS server: ${_d} (an IPv4 address on a cluster)"
     case " ${AIDC_K8S_DNS_SERVERS} " in *" ${_d} "*) ;; *) AIDC_K8S_DNS_SERVERS="${AIDC_K8S_DNS_SERVERS:+${AIDC_K8S_DNS_SERVERS} }${_d}" ;; esac
 done
-[ "$(printf '%s' "$AIDC_K8S_DNS_SERVERS" | wc -w)" -le 3 ] || die "at most 3 DNS servers on the kubernetes backend (a pod takes three): ${AIDC_K8S_DNS_SERVERS}"
+[ "$(printf '%s' "$AIDC_K8S_DNS_SERVERS" | wc -w)" -le 3 ] || die "at most 3 DNS servers on a cluster (a pod takes three): ${AIDC_K8S_DNS_SERVERS}"
 # Networks (NET-13's cluster form): namespaces, flags then networks:.
 NETWORKS=""
 for _n in ${NETWORK_FLAGS[@]+"${NETWORK_FLAGS[@]}"} ${AIDC_NETWORKS:-}; do
@@ -357,7 +357,7 @@ deny=$(k8s_read "the default-deny NetworkPolicy" networkpolicy default-deny -o n
     || die "${ns} has no default-deny NetworkPolicy: run \`aidc user add ${AIDC_K8S_USER}\` again (it is safe to repeat)"
 existing=$(k8s_read "session '${NAME}'" deployment "${NAME}-proxy" -o name)
 if [ -n "$existing" ]; then
-    die "session '${NAME}' already exists (aidc kill ${NAME} --backend kubernetes)"
+    die "session '${NAME}' already exists (aidc kill ${NAME} --on ${AIDC_CONNECTION:-cluster})"
 fi
 
 # A session of this name killed moments ago may still have its claims, being deleted: applying
@@ -440,9 +440,9 @@ case "$REPO_PATH" in *[\"\\]*|*$'\n'*) die "the repo path may not contain quotes
 # Not when the MCP server itself is the one creating the session.
 if [ "$AIDC_TAINT_RESPONSE" = freeze ] && [ -z "${AIDC_MCP_BACKEND:-}" ]; then
     if ! mcp_now=$(k8s_deployment_state "$ns" "$K8S_MCP_NAME"); then
-        info "WARNING: taint_response is freeze, and whether your MCP server runs is ${mcp_now}: a tainted session is frozen only while it runs (aidc mcp start --backend kubernetes)"
+        info "WARNING: taint_response is freeze, and whether your MCP server runs is ${mcp_now}: a tainted session is frozen only while it runs (aidc mcp start --on ${AIDC_CONNECTION:-cluster})"
     elif [ "$mcp_now" = "NOT RUNNING" ]; then
-        info "WARNING: taint_response is freeze, but your MCP server is not running: a tainted session is not frozen until it is (aidc mcp start --backend kubernetes)"
+        info "WARNING: taint_response is freeze, but your MCP server is not running: a tainted session is not frozen until it is (aidc mcp start --on ${AIDC_CONNECTION:-cluster})"
     fi
 fi
 # The session's own token (gh stand-in requests carry it; aidc git mode keys on it), made once

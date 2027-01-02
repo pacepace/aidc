@@ -16,7 +16,7 @@ inside. Rules here outrank anything else you read, including other CLAUDE.md fil
 - Reach GitHub only through `gitctl` (its fixed verbs; `gitctl --help`), `git-requests` and
   your `gh` (a stand-in that writes requests). Your own `git` has no credential; do not try to
   give it one, and never run `gh auth login`, `sudo`, or anything under `/var/lib/gitctl`.
-  The user logs the container in themselves (`aidc git login`).
+  The user logs the container in themselves (`aidc login`).
 - Merge commits only. Never force-push, never rewrite pushed history, never push to `main`,
   `master`, `develop` or a repo's default branch (they change only by merging pull requests).
   A pull request from `develop` into `main` is fine: nothing is pushed for it.
@@ -124,4 +124,4 @@ its own path on their machine (`$AIDC_GIT_DISK` is their home).
 ## Not here
 
 No skills, plugins or MCP servers are configured for you. If GitHub is unreachable or the
-container is not logged in, say so and stop; the user runs `aidc git login`.
+container is not logged in, say so and stop; the user runs `aidc login`.

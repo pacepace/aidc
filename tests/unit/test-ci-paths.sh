@@ -139,7 +139,7 @@ if [ -n "$pr" ]; then pass "pull_request has a paths list"; else fail "no paths 
 if [ "$push" = "$pr" ]; then pass "push's list is pull_request's"; else fail "push and pull_request filter differently"; fi
 # What it is meant to do: docs alone skip, code and the doc a test reads run.
 want="README.md skipped
-docs/design-12-kubernetes.md skipped
+docs/design-14-encrypted-storage.md skipped
 CHANGELOG.md skipped
 .prawduct/changes/x.md skipped
 docs/design-10-turn-state-and-sending.md runs

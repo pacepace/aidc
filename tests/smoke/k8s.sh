@@ -5,7 +5,7 @@
 # checks the Docker one: the session's only way out is its own Squid, Docker runs inside it
 # without privileged mode, the malware feeds are loaded, a blocklisted request taints the
 # session, and `aidc kill` removes it. Needs a configured cluster on which `aidc k8s setup`,
-# `aidc k8s build` and `aidc user add <you>` have run (README, "Kubernetes backend").
+# `aidc k8s build` and `aidc user add <you>` have run (docs/guide/kubernetes.md).
 #
 # Usage: bash tests/smoke/k8s.sh            (uses ~/.config/aidc/config.yaml)
 #        AIDC_SMOKE_HOME=<dir> bash tests/smoke/k8s.sh   (a HOME holding another config)
@@ -79,7 +79,7 @@ sg_git() { k8s_kubectl -n "$NS" exec deploy/git -c git -- "$@" </dev/null; }
 sg_holder() { k8s_kubectl -n "$NS" exec deploy/git -c gitreq -- "$@" </dev/null; }
 # shellcheck disable=SC2329  # called by git.sh
 sg_make_gh_wc() {
-    "$AIDC" repo add "$AIDC_SMOKE_GIT_REPO" --path "$SG_GH_WC_PATH" --backend kubernetes </dev/null >&2 || return 1
+    "$AIDC" repo add "$AIDC_SMOKE_GIT_REPO" --path "$SG_GH_WC_PATH" --on cluster </dev/null >&2 || return 1
     printf '%s' "$SG_GH_WC_PATH"
 }
 # shellcheck source=git.sh
@@ -95,7 +95,7 @@ cleanup() {
 remove_repos() {
     local wc
     for wc in "$SG_WC" "$SG_GH_WC_PATH"; do
-        "$AIDC" repo remove "$wc" --delete-working-copy --even-unpushed --backend kubernetes </dev/null >/dev/null 2>&1 || true
+        "$AIDC" repo remove "$wc" --delete-working-copy --even-unpushed --on cluster </dev/null >/dev/null 2>&1 || true
     done
 }
 trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
@@ -106,7 +106,7 @@ assert "aidc k8s check passes" "'$AIDC' k8s check </dev/null"
 echo "[1b/7] the git container, and a public repo on the user's disk"
 sg_part_setup
 assert "aidc repo add ${PUBLIC_REPO} clones it onto the user's disk" \
-    "'$AIDC' repo add '${PUBLIC_REPO}' --path '${SG_WC}' --backend kubernetes </dev/null"
+    "'$AIDC' repo add '${PUBLIC_REPO}' --path '${SG_WC}' --on cluster </dev/null"
 
 echo "[2/7] create"
 mkdir -p "$REPO"
@@ -116,8 +116,8 @@ CREATE_FLAGS="--port ${TPORT}:8080"
 [ -z "${AIDC_SMOKE_EGRESS_TCP:-}" ] || CREATE_FLAGS="${CREATE_FLAGS} --egress-tcp ${AIDC_SMOKE_EGRESS_TCP}"
 [ "${AIDC_SMOKE_GPU:-}" != 1 ] || CREATE_FLAGS="${CREATE_FLAGS} --gpu"
 CREATE_LOG="$(mktemp)"
-assert "aidc create --backend kubernetes makes a ready session (${CREATE_FLAGS})" \
-    "(cd '$REPO' && '$AIDC' create '$SESSION' --backend kubernetes ${CREATE_FLAGS} </dev/null 2>'$CREATE_LOG')"
+assert "aidc create --on cluster makes a ready session (${CREATE_FLAGS})" \
+    "(cd '$REPO' && '$AIDC' create '$SESSION' --on cluster ${CREATE_FLAGS} </dev/null 2>'$CREATE_LOG')"
 assert "aidc list shows it, on the kubernetes backend" \
     "'$AIDC' list </dev/null | grep -E '^${SESSION} .*kubernetes'"
 assert "aidc status reports it clean" "status_has 'taint:    clean'"
@@ -181,7 +181,7 @@ if [ -n "$AIDC_K8S_INGRESS_DOMAIN" ]; then
     assert "and serves the session's page with it" "WANT=200 page -u '$LOGIN'"
     assert "a wrong password is refused" "WANT=401 page -u 'nobody:wrong'"
 else
-    echo "  note: kubernetes.ingress is not configured; no page checked (README, Kubernetes backend)"
+    echo "  note: kubernetes.ingress is not configured; no page checked (docs/guide/kubernetes.md)"
 fi
 if [ "${AIDC_SMOKE_GPU:-}" = 1 ]; then
     assert "--gpu: the GPU is in the session (nvidia-smi -L)" "in_dev 'nvidia-smi -L | grep -q GPU'"
@@ -286,7 +286,7 @@ assert "the audit volume holds the policy events" \
 # server it is pending, and says so.
 # Captured first, as in status_has: grep -q stops reading at the first line, and under pipefail
 # the rest of the status written to the closed pipe made a running server look stopped.
-mcp_state=$("$AIDC" mcp status --backend kubernetes </dev/null 2>/dev/null || true)
+mcp_state=$("$AIDC" mcp status --on cluster </dev/null 2>/dev/null || true)
 if case "$mcp_state" in *"): RUNNING"*) true ;; *) false ;; esac; then
     for _ in $(seq 30); do status_has 'freeze:   FROZEN' && break; sleep 3; done
     assert "the user's MCP server freezes the tainted session within 90 s, and aidc status says so" \
@@ -318,7 +318,7 @@ assert "and stops this machine's tunnel to it" "! curl -s -m 3 -o /dev/null 'htt
 trap - EXIT INT TERM
 sg_cleanup_github
 remove_repos
-assert "the smoke's working copies are removed from the user's disk" "! '$AIDC' repo list --backend kubernetes </dev/null | grep -q 'aidc-smoke-k8s/${SESSION}'"
+assert "the smoke's working copies are removed from the user's disk" "! '$AIDC' repo list --on cluster </dev/null | grep -q 'aidc-smoke-k8s/${SESSION}'"
 assert "nothing of it is left but its audit claim" \
     "[ -z \"\$(k8s_kubectl -n '$NS' get statefulset,deployment,service,networkpolicy,ingress -l aidc/session=$SESSION -o name)\" ]"
 assert "its audit claim is kept (${AUDIT:-none named})" "[ -n '$AUDIT' ] && k8s_kubectl -n '$NS' get pvc '$AUDIT'"
@@ -359,12 +359,12 @@ rmdir "$REPO" "$(dirname "$REPO")" 2>/dev/null || true
 # aidc audit: the kept claim is listed with the size aidc kill recorded, and trim removes it with
 # its volume, so smoke runs do not pile up claims (AIDC_SMOKE_KEEP_AUDIT=1 keeps it).
 k8s_kubectl -n "$NS" wait --for=delete pod -l "aidc/session=${SESSION}" --timeout=180s >/dev/null 2>&1 || true
-audit_row() { "$AIDC" audit list --backend kubernetes </dev/null | awk -v c="$AUDIT" '$1 == c'; }
+audit_row() { "$AIDC" audit list --on cluster </dev/null | awk -v c="$AUDIT" '$1 == c'; }
 assert "aidc audit list shows the kept claim, kept, with the size aidc kill recorded" \
     "audit_row | grep -Eq ' [0-9]+ (B|KB|MB) +kept +kubernetes\$'"
 if [ "${AIDC_SMOKE_KEEP_AUDIT:-}" != 1 ] && [ -n "$AUDIT" ]; then
     AUDIT_PV=$(k8s_kubectl -n "$NS" get pvc "$AUDIT" -o jsonpath='{.spec.volumeName}' 2>/dev/null)
-    assert "aidc audit trim removes the claim" "'$AIDC' audit trim '$AUDIT' --yes --backend kubernetes </dev/null"
+    assert "aidc audit trim removes the claim" "'$AIDC' audit trim '$AUDIT' --yes --on cluster </dev/null"
     assert "and its volume, whatever the class's reclaim policy" \
         "[ -n '$AUDIT_PV' ] && ! k8s_kubectl get pv '$AUDIT_PV' >/dev/null 2>&1"
     AUDIT="(trimmed)"

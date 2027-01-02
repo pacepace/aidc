@@ -37,7 +37,7 @@ export HOME="$SCRATCH/home" XDG_STATE_HOME="$SCRATCH/home/.local/state"
 stub_tools "$SCRATCH/bin"
 
 cat > "$HOME/.config/aidc/config.yaml" <<'CFG_RENDER_ALL_r7'
-backend: kubernetes
+connection: cluster
 kubernetes:
   context: lab
   user: alice
@@ -53,6 +53,7 @@ mcp:
   mesh_issuer: the-hub
   mesh_key_file: ~/.config/aidc/mesh-key.pem
   state_l3_url_file: ~/.config/aidc/state-l3-url
+  otel_endpoint: http://collector.test:4318
 CFG_RENDER_ALL_r7
 # prawduct:allow prawduct/credential-shape -- a made-up test fixture, not a credential
 printf -- '-----BEGIN PRIVATE KEY-----\nKEYr7\n-----END PRIVATE KEY-----\n' > "$HOME/.config/aidc/mesh-key.pem"
@@ -99,6 +100,7 @@ k8s_render_mcp '$SEL' 192.0.2.10:6443
 k8s_render_mcp_service
 k8s_render_mcp_expose
 k8s_render_mcp_callback 192.0.2.40:443 192.0.2.41:443
+k8s_render_mcp_place mac 192.0.2.7 22
 CASES_RENDER_ALL_r7
 )
 

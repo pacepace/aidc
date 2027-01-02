@@ -5,7 +5,7 @@ a k3s cluster with a GPU node that runs Sysbox).
 Measurements below come from the reference cluster aidc was developed against: k3s 1.35.5
 with one amd64 agent node for sessions (Ubuntu 26.04, kernel 7.0, OpenZFS 2.4.1, containerd
 2.2.3, Sysbox 0.7.2, an NVIDIA GPU). Nothing in aidc depends on that cluster: every
-cluster-specific value is configuration (README, "Kubernetes backend"). It covers where code lives, how git leaves
+cluster-specific value is configuration ([Run on a cluster](guide/kubernetes.md#settings)). It covers where code lives, how git leaves
 the sandbox, how sessions get Docker and the GPU without privileged mode, how egress stays
 fenced, how ports reach the user, and how Claude logins, account switching and conversation
 history work across the cluster and the user's own machines.
@@ -24,7 +24,7 @@ on this backend and on Docker), tunnels and LAN pages ("Ports"), TCP egress rela
 local face and on a 3tears mesh), and the Claude account broker with account switching. Built,
 not yet checked on the cluster: the taint freeze ("Taint on Kubernetes") and Syncthing. All of
 it ships in aidc 2.0 (owner ruling 2026-11-24), at parity with the Docker backend wherever the
-two can be (README, "Docker and Kubernetes"; each difference that stays has its reason there). Owner rulings are
+two can be ([Docker and Kubernetes](guide/kubernetes.md#docker-and-kubernetes); each difference that stays has its reason there). Owner rulings are
 in `.prawduct/owner-rulings.md`; each open item says what will settle it, and items marked
 **proposal** await the owner.
 
@@ -546,7 +546,7 @@ The same image, gitctl, request watcher, managed CLAUDE.md, modes and tokens on 
 backend (owner rulings 2026-11-24, "The git container works on Docker too" and "On Docker the
 git container works on the user's own working copies"). `aidc git` and `aidc repo` pick the
 backend by the one rule every command uses (`scripts/lib/git-common.sh`,
-`aidc_default_backend`): `--backend`, else the config's top-level `backend:`, else Docker; a
+`aidc_default_backend`): `--on`, else the config's top-level `connection:`, else Docker; a
 `kubernetes:` block alone changes nothing. Each `aidc git` verb is one script for both backends
 (`scripts/git/`), reaching the git container through a small interface each backend's library
 defines (the `gb_*` functions of `scripts/docker/lib.sh` and `scripts/k8s/lib.sh`); only `aidc
@@ -612,12 +612,7 @@ delivery stands (2026-11-24):
   as gitreq for the one waiting request the question names, then sends the answer into the
   question (design-10 S10). Whether the question widget takes the pasted answer is checked by
   hand with a logged-in git agent (tests/smoke/README.md); the decision does not depend on it.
-- Kubernetes: the question does not reach an orchestrator yet. The MCP server's session tools
-  reach cluster sessions only through the per-user MCP server (K8S-07). Owner ruling 2026-11-24
-  ("aidc 2.0 is the Kubernetes work and the 3tears adoption, released together"): the Kubernetes
-  backend ships only in 2.0, with that server, and 2.0 must route Kubernetes git approvals
-  through the orchestrator before it ships. Until then the user answers with `aidc git
-  approve|deny`.
+- Kubernetes: the same, through the user's own MCP server in the cluster (K8S-07).
 - Both: `aidc git requests|approve|deny` always work, and answer the request whatever the agent
   is asking.
 
@@ -858,7 +853,11 @@ of the machine's own.
 - **The choice is never taken from the environment:** the dispatcher unsets it, so one command's cannot leak into the next.
 - **One function (`k8s_login_for`) says which file everyday commands use for a user, and whose login it holds.**
   `aidc user creds <name>` replaces that one where it is, ended or not, as the same person's, with the cluster address it had,
-  and the message about an ended login promises that only when it is so. A person's removed login is made again only by name. The login renewing itself (`AIDC_K8S_OWN_LOGIN`) never uses the admin's.
+  and `aidc login` runs it when the admin's login is here. A person's removed login is made again only by name. The login renewing itself (`AIDC_K8S_OWN_LOGIN`) never uses the admin's.
+- **Every message about a missing, ended or refused login is one line: `aidc login <connection>`** (`k8s_login_fix`), but for the admin's own.
+  With no admin's login here it asks the user's other machines over ssh, each of which makes a new token with its own login
+  (`aidc login <connection> --give`). Of the answer only the address, certificate and token are used (`scripts/lib/kubeconfig.py`), so a
+  kubeconfig from elsewhere can never name a program to run.
 - Accepted: both files are readable by anything running as their owner. This prevents mistakes, not theft.
 
 **A login per person** (K8S-29). `aidc user creds <name> --for <person>` (an admin;
@@ -1731,7 +1730,7 @@ As built (chunk 19; Q-K11: the user's own machines only):
   be a local change in a Receive Only folder. What still flows from the cluster to
   the machines is `projects/` (transcripts and memory); see docs/security-model.md.
 - **The git settings per repo** (GIT-10, ruled 2026-12-31): a third folder, `aidc-settings`,
-  `~/.config/aidc/synced` on each machine, holding `git.yaml` alone (`git.admin_merge` and
+  `~/.config/aidc/synced` on each machine, holding the connections (`connection-<name>.yaml`: names and addresses, never a login) and `git.yaml` (`git.admin_merge` and
   `git.repo_modes`, in the config's own shape). `aidc sync pair` shares it with the user's machines
   and never with the pod, and takes a pod out that was put there: the cluster runs the sessions, and
   this file decides what a session's request may do. Once it exists it is read alone, not merged
@@ -1834,7 +1833,7 @@ namespace (TRS-23, MCP-02/03 as amended):
 - **Identity:** the `aidc-mcp` ServiceAccount (K8S_MCP_RULES: the session lifecycle in this
   namespace only), its token mounted, because the server runs kubectl. Its environment says the
   backend and the namespace (`AIDC_MCP_BACKEND=kubernetes`, `AIDC_K8S_NAMESPACE`), and its CLI
-  calls pass `--backend kubernetes`.
+  calls pass `--on cluster`.
 - **State:** its store, watermarks and access log on its own claim, `aidc-mcp-state` (the
   user's retained class), Recreate and one replica, since one process holds a store.
 - **Transcripts:** the user's mirror claim, mounted whole and read-only. Its files are 0600 and
@@ -1851,7 +1850,7 @@ namespace (TRS-23, MCP-02/03 as amended):
   2026-12-01: copying the Secret over the file locked callers out); `token rotate` replaces it (delete, then create from stdin, never on a command
   line) and restarts the server, so an MCP session opened with the old token is refused on its
   next message (TRS-08). The user's Role may read that one Secret by name, no other.
-- **Config:** a ConfigMap of the user's config for the cluster: `backend: kubernetes`,
+- **Config:** a ConfigMap of the user's config for the cluster: `connection: cluster`,
   `kubernetes.user` set, the kubeconfig and context left out (kubectl uses the ServiceAccount),
   `ports:` left out (a tunnel ends on the machine that runs it).
 - **Reach (MCP-10/11, owner ruling Q-M1):** always in the cluster by its Service,
@@ -1949,7 +1948,7 @@ namespace (TRS-23, MCP-02/03 as amended):
   start puts it on an image rebuilt since. A cluster that does not say which digest the running
   server has stops start before anything is changed. The kubeconfig's server URL is read for
   this only when some cluster has a record of the image.
-- **Adding repos (MCP-52):** `repo_add` runs `aidc repo add <owner/name> --backend kubernetes` in the server's pod, only
+- **Adding repos (MCP-52):** `repo_add` runs `aidc repo add <owner/name> --on cluster` in the server's pod, only
   for a repo `mcp.repo_add` lists (passed as `AIDC_MCP_REPO_ADD`; empty, the tool is not
   registered). Two steps differ from a person's, so that the ServiceAccount needs no new right: the
   root folder step is a one-replica Deployment, `repo-step`, instead of a bare pod (the same script,
@@ -1958,7 +1957,7 @@ namespace (TRS-23, MCP-02/03 as amended):
   server refuses as a conflict like a replace. `repo-add.sh` prints `[aidc] refused: <code>` for
   the server, which returns the code. One add runs at a time.
 - **Creating sessions (MCP-38/39, TRS-23):** with `mcp.session_create: true` the server's
-  `session_create` runs `aidc create --backend kubernetes` in its pod, under its ServiceAccount:
+  `session_create` runs `aidc create --on cluster` in its pod, under its ServiceAccount:
   no repo or workspace (refused), the session starting at `/home/<user>` (the pod's home and
   working dir), the user's config from the ConfigMap, no tunnel (its config has no `ports:`),
   the git identity its caller gives (`git_name`, `git_email`: the image has no git, so there is
@@ -2027,8 +2026,8 @@ Built first, with no behaviour change (branch `refactor/backend-seam`):
     resources (`aidc://sessions/{name}/audit[/{file}]`) read the trail in the session's
     audit sidecar on both backends, where it is mounted.
 - **CLI:** the switch point is the dispatcher: `scripts/aidc` runs `scripts/cmd-<verb>.sh` for
-  Docker and `scripts/k8s/session-<verb>.sh` for Kubernetes. `--backend docker|kubernetes`
-  chooses; without it, `create` takes the config's top-level `backend:`, a verb that names a
+  Docker and `scripts/k8s/session-<verb>.sh` for Kubernetes. `--on <connection>`
+  chooses; without it, `create` takes the config's top-level `connection:`, a verb that names a
   session asks the configured cluster first (`scripts/k8s/session-where.sh`, quiet when no
   cluster is configured) and goes to Docker otherwise, and `list` shows both. Such a verb with
   `-h` or `--help` anywhere prints its help and asks no backend. A verb the
@@ -2048,6 +2047,5 @@ Built first, with no behaviour change (branch `refactor/backend-seam`):
 | Syncthing in a pod | built (chunk 19); live: one per-user pod paired with a laptop |
 | Alias symlinks: purge, retention, `/resume` picker, long hashed names | live test on a Mac |
 | Git agent's question answered by `session_send` (Docker) | the decision: `mcp/tests/test_git_approve.py` (approve, deny with a reason, a request not waiting, ambiguous and unclear answers, the gitreq command); the answer into the widget and the request run: live check with a logged-in git agent (tests/smoke/README.md) |
-| Git agent's question reaching an orchestrator on Kubernetes | owner ruling; aidc 2.0's per-user MCP server |
 | A real push, PR, merge, tidy and protect through the git container | the smokes' GitHub part, with a login and a scratch repo |
 | The Docker git container on macOS (volume ownership, the mount check) | live test on a Mac |

@@ -101,7 +101,7 @@ eq "with it (inside aidc-mcp) they follow the host's home" \
     "$(host_paths "$SCRATCH/container" "$SCRATCH/host")"
 
 # `aidc mcp start` must pass it, or the fix above never reaches the container.
-run_cmd=$(grep -A 20 'docker run -d' "$AIDC_ROOT/scripts/cmd-mcp.sh")
+run_cmd=$(grep -A 20 'RUN_ARGS=(' "$AIDC_ROOT/scripts/cmd-mcp.sh")
 # shellcheck disable=SC2016  # matching the literal ${HOME} / ${AUDIT_DIR} in the script
 case "$run_cmd" in
     *'AIDC_HOST_HOME=${HOME}'*) echo "  PASS: aidc mcp start passes the host home"; PASS=$((PASS + 1)) ;;

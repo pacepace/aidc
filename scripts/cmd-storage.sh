@@ -14,6 +14,8 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/docker/storage.sh"
 # shellcheck source=lib/storage-move.sh
 . "$AIDC_SCRIPTS/lib/storage-move.sh"
+# shellcheck source=lib/connections.sh
+. "$AIDC_SCRIPTS/lib/connections.sh"
 
 usage() {
     cat <<'EOT'
@@ -36,10 +38,10 @@ Linux Docker's shared volumes. It shows the list and asks, compares every copy w
 and asks again before removing the originals. Everything that writes there has to be stopped first;
 it names what is. --yes answers the first question only.
 
-check: says, for each place on this machine and, when you have one, your cluster that holds a repo's content, whether its disk is encrypted:
+check: says, for each place on this machine and on your other connections that holds a repo's content, whether its disk is encrypted:
 the repo (the one you are in, unless you name another), Claude's folder, the audit records,
-Docker's storage, /tmp, and the sync database when there is one; on the cluster your disks and
-the nodes' own. --backend docker leaves the cluster out. Changes nothing.
+Docker's storage, /tmp, and the sync database when there is one; on a cluster your disks and
+the nodes' own. --on local leaves the other connections out. Changes nothing.
 
 "cannot tell" means just that: aidc found nothing that says either way. Swap is shown for you to
 judge and does not count.
@@ -47,7 +49,7 @@ judge and does not count.
 storage.encrypted_dir in your config names a folder inside an encrypted mount for what aidc and
 Claude keep on this machine. While it is locked aidc refuses what would write here.
 
-The machines your conversations sync to are named, not checked: run it on each.
+The machines your conversations sync to are named, not checked, unless you added them as connections: run it on each.
 
 Your encrypted storage on the cluster, once an admin has given you it (aidc user add <you>
 --encrypted; a self-run cluster with ZFS):
@@ -76,7 +78,7 @@ case "${1:-}" in
 esac
 case " $* " in " move "*" --cluster "*) die "a user's storage on the cluster is moved by its admin: aidc user move <user>" ;; esac
 if [ "${CLUSTER:-0}" = 1 ]; then
-    [ "${AIDC_BACKEND_FLAG:-}" != docker ] || die "aidc storage $1 is about your storage on the cluster: drop --backend docker"
+    [ "${AIDC_BACKEND_FLAG:-}" != docker ] || die "aidc storage $1 is about your storage on the cluster: drop --on local"
     exec bash "$AIDC_SCRIPTS/k8s/storage.sh" "$@"
 fi
 case "${1:-}" in
@@ -110,59 +112,44 @@ if [ -n "$REPO" ]; then
 else
     REPO=$(git rev-parse --show-toplevel 2>/dev/null || true)
 fi
-load_config "$REPO" "$REPO"
-
-BAD=0 ALL=0
-say() { # <what> <path> <"state why">
+# Each place asked says "<what>|<where>|<yes, no, unknown or note> <why>" a line, one with no <what>
+# a line about the whole, and "howto|<text>" how to mend it (docker/disks.sh, k8s/disks.sh).
+BAD=0 ALL=0 HOWTO="" FAILED=0
+say() { # <what> <where> <"state why">
     local word
     case "$3" in
         yes*) word="encrypted:" ;;
-        note) printf '%-15s %s%s %s\n' "note:" "$1" "${2:+ ($2)}" "${3#* }"; return 0 ;;
+        note*) printf '%-15s %s%s %s\n' "note:" "$1" "${2:+ ($2)}" "${3#* }"; return 0 ;;
         no*) word="NOT encrypted:"; BAD=$((BAD + 1)) ;;
         *) word="cannot tell:"; BAD=$((BAD + 1)) ;;
     esac
     ALL=$((ALL + 1))
     printf '%-15s %s%s: %s\n' "$word" "$1" "${2:+ ($2)}" "${3#* }"
 }
+# show <row>
+show() {
+    local what where why
+    case "$1" in
+        "folder|"*) printf '%-15s %s\n' "your folder:" "${1#*|}" ;;
+        "swap|"*) printf '%-15s %s\n' "note:" "${1#*|}" ;;
+        "howto|"*) HOWTO="${1#*|}" ;;
+        *) IFS='|' read -r what where why _ <<<"$1"; say "$what" "$where" "$why" ;;
+    esac
+}
 
 echo "This machine:"
-# The encrypted folder first: locked, the places linked into it have nothing to be judged by.
-STATE=$(aidc_storage_state)
-case "$STATE" in
-    off) ;;
-    open*) printf '%-15s %s\n' "your folder:" "${STATE#* }, open (storage.encrypted_dir)" ;;
-    locked*) printf '%-15s %s\n' "your folder:" "${STATE#* } is not there: locked, or not made yet (storage.encrypted_dir)" ;;
-    *) printf '%-15s %s\n' "your folder:" "${STATE#* } (storage.encrypted_dir)" ;;
-esac
-aidc_enc_places "$REPO" "$AIDC_AUDIT_DIR" > /dev/null   # sets AIDC_ENC_PLACES
-while IFS='|' read -r what path; do
-    [ -n "$what" ] || continue
-    say "$what" "$path" "$(aidc_enc_path "$path")"
-done <<EOT
-$AIDC_ENC_PLACES
-EOT
-say "Docker's storage" "" "$(aidc_storage_docker)"
-aidc_enc_swap | while read -r state why; do
-    [ "$state" = yes ] || printf '%-15s %s\n' "note:" "swap is not shown to be encrypted (${why}): memory can be written there"
-done
-# The cluster too, when there is one: a repo is worked on in both, and its conversations synced.
-HOWTO=""
-if [ "${AIDC_BACKEND_FLAG:-}" != docker ] && bash "$AIDC_SCRIPTS/k8s/session-where.sh" --configured; then
-    # shellcheck source=k8s/lib.sh
-    . "$AIDC_SCRIPTS/k8s/lib.sh"
-    # shellcheck source=k8s/manifests.sh
-    . "$AIDC_SCRIPTS/k8s/manifests.sh"
-    # shellcheck source=k8s/encryption.sh
-    . "$AIDC_SCRIPTS/k8s/encryption.sh"
-    k8s_require || exit 1
-    echo; echo "The cluster:"
-    before=$BAD
-    places=$(k8s_enc_places "$(k8s_user_ns "$AIDC_K8S_USER")")
-    while IFS='|' read -r what answer; do say "$what" "" "$answer"; done <<EOT
-$places
-EOT
-    [ "$BAD" = "$before" ] || HOWTO="$K8S_ENC_HOWTO"
-fi
+mine=$(bash "$AIDC_SCRIPTS/docker/disks.sh" "$REPO") || exit 1
+while IFS= read -r row; do [ -z "$row" ] || show "$row"; done <<<"$mine"
+# Every other connection too: a repo is worked on in each, and its conversations synced. --on local leaves them out.
+last=""
+while IFS=$'\t' read -r place row why; do
+    [ -n "$place" ] || continue
+    if [ "$place" != "$last" ]; then
+        last="$place"; echo
+        case "$place" in cluster) echo "The cluster:" ;; *) echo "${place}:" ;; esac
+    fi
+    if [ "$row" = "!" ]; then printf '%-15s %s\n' "cannot tell:" "it did not answer: ${why}"; FAILED=1; else show "$row"; fi
+done <<<"$(aidc_ask_places --not-local 60 +disks)"
 # Conversations are copied to every synced machine, whose disks only they can see.
 # Read as written: a machine that is off, or whose name does not resolve now, still has copies.
 # shellcheck source=k8s/lib.sh
@@ -172,6 +159,7 @@ PEERS=$(_k8s_cfg_json '.sync.peers' '[]' | jq -r 'map(.name // .address // "one 
 echo
 [ -z "$PEERS" ] || printf 'Conversations are synced between: %s. Run aidc storage check on each: this cannot see their disks.\n\n' "$PEERS"
 [ -z "$HOWTO" ] || printf 'On the cluster, %s\n\n' "$HOWTO"
+if [ "$BAD" = 0 ] && [ "$FAILED" = 1 ]; then echo "All ${ALL} places that could be seen are encrypted, but not every connection answered."; exit 1; fi
 if [ "$BAD" = 0 ]; then echo "All ${ALL} places seen from here are encrypted."; exit 0; fi
 echo "${BAD} of ${ALL} places are not shown to be encrypted."
 exit 1

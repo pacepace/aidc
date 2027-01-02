@@ -15,12 +15,12 @@ import pytest
 from aidc_mcp import repo, scope
 from aidc_mcp import session_facts as sf
 from aidc_mcp import transcript as ts
-from aidc_mcp.screen import NOT_AT_PROMPT, ScreenState
 from aidc_mcp.service import common as com
 from aidc_mcp.service import sending as snd
 from aidc_mcp.service import state as ss
 from aidc_mcp.service import tmux as tmx
 from aidc_mcp.service import turns as tn
+from claude_terminal.screen import NOT_AT_PROMPT, ScreenState
 from tests import toolcall
 
 OLD = time.time() - 3600
@@ -177,13 +177,11 @@ async def test_status_says_when_the_sessions_claude_account_needs_the_person(fac
     assert d["claude_account"] is None          # no broker manages it
     f = tmp_path / "transcripts" / "proj" / "claude-account.json"
     f.write_text(json.dumps({"account": "work", "at": "2026-11-26T21:00:00Z",
-                             "notice": "every Claude account's login has ended: aidc claude "
-                                       "account add <name> again for each"}))
+                             "notice": "every Claude account's login has ended: aidc login"}))
     d = (await _tool("session_status")(name="proj"))["data"]
     assert d["claude_account"] == {
         "account": "work", "at": "2026-11-26T21:00:00Z",
-        "notice": "every Claude account's login has ended: aidc claude account add <name> "
-                  "again for each"}
+        "notice": "every Claude account's login has ended: aidc login"}
     lst = (await _tool("session_list")())["data"]
     assert {s["name"]: s for s in lst["sessions"]}["proj"]["claude_account"]["account"] == "work"
     f.write_text("not json")

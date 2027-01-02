@@ -218,13 +218,13 @@ class TestSessionCreate:
         assert seen == ["proj"]
 
 
-def _configure_backend(value):
-    """Write the operator's config with a top-level `backend:` line (value None: no line)."""
+def _configure_default(value):
+    """Write the operator's config with a top-level `connection:` line (value None: no line)."""
     cfg = Path(os.environ["HOME"]) / ".config" / "aidc" / "config.yaml"
     cfg.parent.mkdir(parents=True, exist_ok=True)
     lines = ["mcp:", "  session_create: true"]
     if value is not None:
-        lines.insert(0, f"backend: {value}   # where aidc create puts a session")
+        lines.insert(0, f"connection: {value}   # where aidc create puts a session")
     cfg.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -232,49 +232,56 @@ class TestSessionCreateBackend:
     """The Kubernetes create refuses --repo (sessions there see the user's whole disk and
     make their own worktrees), so session_create must build the arguments for the backend
     the CLI will create on, read from the same config line the CLI dispatcher reads.
-    Without it every MCP create fails for a user whose config says backend: kubernetes."""
+    Without it every MCP create fails for a user whose config says connection: cluster."""
 
     @pytest.fixture(autouse=True)
     def _no_host_home(self, monkeypatch):
         monkeypatch.delenv("AIDC_HOST_HOME", raising=False)
 
     async def test_docker_by_default_passes_the_repo_and_names_the_backend(self, monkeypatch):
-        _configure_backend(None)
+        _configure_default(None)
         rec = []
         _patch_cli(monkeypatch, {"exit": 0, "stdout": "created", "stderr": ""}, record=rec)
         res = await _create_tool(monkeypatch)(
             name="proj", repo="/host/repo", workspace="/host", ctx=None)
         assert res["ok"] is True
         assert rec[0][0] == ["create", "proj", "--profile", "multi", "--repo", "/host/repo",
-                             "--workspace", "/host", "--backend", "docker"]
+                             "--workspace", "/host", "--on", "local"]
 
     async def test_no_config_at_all_is_docker(self, monkeypatch):
         rec = []
         _patch_cli(monkeypatch, {"exit": 0, "stdout": "created", "stderr": ""}, record=rec)
         res = await _create_tool(monkeypatch)(name="proj", repo="/host/repo", ctx=None)
-        assert res["ok"] is True and rec[0][0][-2:] == ["--backend", "docker"]
+        assert res["ok"] is True and rec[0][0][-2:] == ["--on", "local"]
 
     async def test_kubernetes_config_leaves_out_the_repo(self, monkeypatch):
-        _configure_backend("kubernetes")
+        _configure_default("cluster")
         rec = []
         _patch_cli(monkeypatch, {"exit": 0, "stdout": "ready", "stderr": ""}, record=rec)
         res = await _create_tool(monkeypatch)(name="proj", profile="python", ctx=None)
         assert res["ok"] is True
-        assert rec[0][0] == ["create", "proj", "--profile", "python", "--backend", "kubernetes"]
+        assert rec[0][0] == ["create", "proj", "--profile", "python", "--on", "cluster"]
         assert "--repo" not in rec[0][0]
 
-    async def test_the_k8s_spelling_and_quotes_are_read_as_the_cli_reads_them(self, monkeypatch):
-        _configure_backend('"k8s"')
+    async def test_an_added_cluster_and_quotes_are_read_as_the_cli_reads_them(self, monkeypatch):
+        _configure_default('"lab"')
+        aidc = Path(os.environ["HOME"]) / ".config" / "aidc"
+        monkeypatch.setenv("AIDC_CLI", str(Path(__file__).parents[2] / "scripts" / "aidc"))
+        for path, text in (("synced/connection-lab.yaml",
+                            "name: lab\ntype: cluster\nserver: https://lab.example:6443\n"),
+                           ("connections/lab/settings.yaml", "kubeconfig: /nowhere/lab.kc\n")):
+            (aidc / path).parent.mkdir(parents=True, exist_ok=True)
+            (aidc / path).write_text(text, encoding="utf-8")
         rec = []
         _patch_cli(monkeypatch, {"exit": 0, "stdout": "ready", "stderr": ""}, record=rec)
         res = await _create_tool(monkeypatch)(name="proj", ctx=None)
-        assert res["ok"] is True and rec[0][0][-2:] == ["--backend", "k8s"]
+        assert res["ok"] is True and rec[0][0][-2:] == ["--on", "lab"]
         assert "--repo" not in rec[0][0]
 
     async def test_a_github_repo_on_kubernetes_is_passed_on_as_the_cli_takes_it(self, monkeypatch):
         """On the cluster session_create starts the session in a repo on the user's disk, named
         owner/name or by its GitHub URL, as `aidc create --repo` does (owner ruling 2026-12-02)."""
-        _configure_backend("kubernetes")
+        _configure_default("cluster")
         for given in ("owner/app", "https://github.com/owner/app.git"):
             rec = []
             _patch_cli(monkeypatch, {"exit": 0, "stdout": "ready", "stderr": ""}, record=rec)
@@ -288,11 +295,11 @@ class TestSessionCreateBackend:
             assert res["ok"] is True, given
             assert ("tool_call", given) in [(k, f.get("repo")) for k, f in events], given
             assert rec[0][0] == ["create", "proj", "--profile", "multi", "--repo", given,
-                                 "--backend", "kubernetes"]
+                                 "--on", "cluster"]
 
     async def test_a_path_or_a_workspace_on_kubernetes_is_refused_saying_what_it_takes(
             self, monkeypatch):
-        _configure_backend("kubernetes")
+        _configure_default("cluster")
 
         def boom(*a, **k):
             raise AssertionError("the CLI must not run for a refused create")
@@ -311,12 +318,12 @@ class TestSessionCreateBackend:
         to five minutes, the dev pod up to ten)."""
         monkeypatch.setenv(backend.KIND_ENV, "kubernetes")
         monkeypatch.setenv(backend.NAMESPACE_ENV, "aidc-u-alice")
-        _configure_backend("docker")
+        _configure_default("local")
         rec = []
         _patch_cli(monkeypatch, {"exit": 0, "stdout": "ready", "stderr": ""}, record=rec)
         res = await _create_tool(monkeypatch)(name="proj", ctx=None)
         assert res["ok"] is True
-        assert rec[0][0] == ["create", "proj", "--profile", "multi", "--backend", "kubernetes"]
+        assert rec[0][0] == ["create", "proj", "--profile", "multi", "--on", "cluster"]
         assert rec[0][1] >= 900
         res = await _create_tool(monkeypatch)(name="proj", repo="/home/alice/app", ctx=None)
         assert (res["ok"], res["error_code"]) == (False, "invalid_argument")
@@ -325,8 +332,8 @@ class TestSessionCreateBackend:
         rec = []
         _patch_cli(monkeypatch, {"exit": 0, "stdout": "ready", "stderr": ""}, record=rec)
         create = _create_tool(monkeypatch)
-        for kind in ("kubernetes", None):
-            _configure_backend(kind)
+        for kind in ("cluster", None):
+            _configure_default(kind)
             res = await create(name="proj", repo="" if kind else "/host/repo", ctx=None,
                                git_name="Zoë O'Neil", git_email="z@example.com")
             assert res["ok"] is True
@@ -341,15 +348,15 @@ class TestSessionCreateBackend:
 
     async def test_a_docker_server_creating_on_the_cluster_waits_as_long(self, monkeypatch):
         """The timeout follows the backend the create runs on, not the server's: a Docker
-        server whose config says backend: kubernetes makes a cluster session, with the
+        server whose config says connection: cluster makes a cluster session, with the
         cluster's two waits."""
-        _configure_backend("kubernetes")
+        _configure_default("cluster")
         rec = []
         _patch_cli(monkeypatch, {"exit": 0, "stdout": "ready", "stderr": ""}, record=rec)
         res = await _create_tool(monkeypatch)(name="proj", ctx=None)
-        assert res["ok"] is True and rec[0][0][-2:] == ["--backend", "kubernetes"]
+        assert res["ok"] is True and rec[0][0][-2:] == ["--on", "cluster"]
         assert rec[0][1] == ses.CREATE_TIMEOUT_S[backend.KUBERNETES] >= 900
-        _configure_backend(None)
+        _configure_default(None)
         rec.clear()
         res = await _create_tool(monkeypatch)(name="proj", repo="/host/repo", ctx=None)
         assert rec[0][1] == 300.0
@@ -375,14 +382,14 @@ class TestSessionCreateBackend:
         assert res["ok"] is True
         assert reported == ["creating", "proxy", "dev pod", "ready"]
 
-    async def test_only_the_first_top_level_backend_line_counts(self, monkeypatch):
-        """The dispatcher takes the first line starting `backend:`; an indented key of
+    async def test_only_the_first_top_level_connection_line_counts(self, monkeypatch):
+        """The dispatcher takes the first line starting `connection:`; an indented key of
         another section is not it."""
         cfg = Path(os.environ["HOME"]) / ".config" / "aidc" / "config.yaml"
         cfg.parent.mkdir(parents=True)
-        cfg.write_text("kubernetes:\n  backend: kubernetes\nbackend: docker\n"
-                       "backend: kubernetes\n", encoding="utf-8")
-        assert backend.create_backend() == "docker"
+        cfg.write_text("kubernetes:\n  connection: cluster\nconnection: local\n"
+                       "connection: cluster\n", encoding="utf-8")
+        assert backend.create_connection() == "local"
 
 
 # --- session_list / status / kill (thin _run_cli wrappers) -------------------

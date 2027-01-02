@@ -48,7 +48,8 @@ itself (2026-09-17), not from a survey: everything below is what the repo alread
 - **Data modeling**: frozen dataclasses for read models (`Turn`, `SessionState`, `ScreenState`);
   plain dicts only at the wire boundary.
 - **Module split**: `transcript.py` is the pure core (parsing, delivery decisions, persistence
-  helpers) with no I/O of its own; `screen.py` and `scope.py` own one concept each; the service
+  helpers) with no I/O of its own; `scope.py` owns one concept; `claude_terminal/` (Claude's screen, a prompt
+  typed into it) is shared with the CLI, names nothing of aidc's and runs on Python 3.9; the service
   package `service/` holds the send queue, the watchers, delivery, resume and the session
   operations, with no MCP or 3tears types (`test_service_boundary`), its state in
   `service/state.py`; `tearstools/` holds one 3tears `TearsTool` per tool over it (schemas and

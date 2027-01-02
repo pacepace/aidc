@@ -7,8 +7,8 @@
 # onto the user's disk; on Docker, the git container works on the user's own working copies
 # (docs/design-12-kubernetes.md, "Git"). Each subcommand is scripts/k8s/repo-<name>.sh or
 # scripts/docker/repo-<name>.sh: the two add a repo differently (a clone onto the cluster disk; the
-# user's own working copy mounted on Docker). The backend is the one every command defaults to
-# (lib/git-common.sh, aidc_default_backend).
+# user's own working copy mounted on Docker). The connection is the one every command defaults
+# to (lib/connections.sh, aidc_default_connection), or --on.
 
 set -euo pipefail
 

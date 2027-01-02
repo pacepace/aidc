@@ -4,7 +4,7 @@
 # Everything cluster-specific comes from the `kubernetes:` block of the global config
 # (~/.config/aidc/config.yaml), so the backend works on any cluster that has Sysbox (or
 # another runtime that runs Docker without privileged mode) and a storage class several pods on
-# one node can share. docs/design-12-kubernetes.md is the design; README "Kubernetes backend"
+# one node can share. docs/design-12-kubernetes.md is the design; docs/guide/kubernetes.md
 # shows the block.
 #
 # Sourced by scripts/k8s/*.sh and by the cmd-*.sh verbs that route to them. Sources the
@@ -59,7 +59,10 @@ K8S_SETTINGS_KEYS='["profile","claude_mode","claude_resume","taint_response","tl
 # k8s_home_path <path>: with the literal "~/" a user wrote in the config file as their home.
 # shellcheck disable=SC2088
 k8s_home_path() { case "$1" in "~/"*) printf '%s/%s' "$HOME" "${1#\~/}" ;; *) printf '%s' "$1" ;; esac; }
-k8s_user_kubeconfig() { printf '%s/.config/aidc/users/%s.kubeconfig' "$HOME" "$1"; }
+# Another user's login, kept on this machine: one set a connection (lib/connections.sh).
+k8s_user_kubeconfig() { printf '%s/users/%s.kubeconfig' "${AIDC_CONNECTION_DIR:-${HOME}/.config/aidc}" "$1"; }
+# k8s_conn: the cluster as a sentence names it: by its connection's name when it was given one.
+k8s_conn() { aidc_connection_words "${AIDC_CONNECTION:-cluster}"; }
 
 # k8s_act_as: with AIDC_ACT_AS set, writes the settings the command uses (this machine's cluster,
 # that user's everything else, and their kubeconfig when this machine has one) and points
@@ -83,8 +86,12 @@ k8s_act_as() {
     k8s_login_ok || return 1
     if ! raw=$(k8s_get "$(k8s_user_ns "$AIDC_ACT_AS")" configmap "$K8S_SETTINGS_CM" -o json); then
         if k8s_login_refused "$raw"; then K8S_LOGIN_ENDED=1; return 1; fi
-        printf '[aidc] error: cannot read the settings of the aidc user %s: %s%s\n' "$AIDC_ACT_AS" "$raw" \
-            "$([ -f "$kc" ] || printf ' (this machine has no login of its own for %s: an admin makes one with aidc user creds %s, for %s)' "$AIDC_ACT_AS" "$AIDC_ACT_AS" "$kc")" >&2
+        printf '[aidc] error: cannot read the settings of the aidc user %s: %s\n' "$AIDC_ACT_AS" "$raw" >&2
+        if [ ! -f "$kc" ]; then
+            info "this machine has no login of its own for ${AIDC_ACT_AS} (${kc})"
+            case "$raw" in *Forbidden*) K8S_LOGIN_ENDED=1 ;; esac
+            k8s_login_fix
+        fi
         return 1
     fi
     AIDC_K8S_SETTINGS=none theirs='{}'
@@ -103,7 +110,7 @@ k8s_act_as() {
     fi
     # What may not be kept (K8S_SETTINGS_KEYS, K8S_SETTINGS_BAD) is dropped here too:
     # aidc config global edit refuses it, but the ConfigMap can be written without that.
-    dir="${XDG_STATE_HOME:-${HOME}/.local/state}/aidc/users" f="${dir}/${AIDC_ACT_AS}.yaml"
+    dir="${AIDC_CONNECTION_STATE:-${XDG_STATE_HOME:-${HOME}/.local/state}/aidc}/users" f="${dir}/${AIDC_ACT_AS}.yaml"
     (umask 077 && mkdir -p "$dir") && tmp=$(umask 077 && mktemp "${f}.XXXXXX") \
         || { printf '[aidc] error: cannot write %s\n' "$f" >&2; return 1; }
     if ! printf '%s\n%s\n' "$mine" "$theirs" | jq -s --argjson keys "$K8S_SETTINGS_KEYS" --arg u "$AIDC_ACT_AS" --arg kc "$AIDC_K8S_KUBECONFIG" --arg ctx "$AIDC_K8S_CONTEXT" "def settings_bad: ${K8S_SETTINGS_BAD};"'
@@ -573,25 +580,22 @@ k8s_login_renew() {
     printf 'aidc user creds %s%s' "${rest%%:*}" "$person"
 }
 
-# k8s_login_fix <whose>: how to replace a login the cluster no longer takes, to stderr.
+# k8s_login_fix: what to run for a login that is missing, ended or refused, to stderr: always the one
+# line, aidc login, which does what can be done from here and says the rest (scripts/login.py). Not for
+# the cluster admin's own login: aidc did not make it, and cannot.
 k8s_login_fix() {
-    local cmd user here
-    cmd=$(k8s_login_renew "$1")
-    if [ -z "$cmd" ]; then
-        info "To fix it: put a new kubeconfig there, from whoever gave you this one."
-        return 0
-    fi
-    # The admin's login is here too, and replaces this one where it is.
-    user="${cmd#aidc user creds }" user="${user%% *}"
-    if [ -n "${K8S_ADMIN_LOGIN:-}" ] && [ -z "${AIDC_K8S_AS_ADMIN:-}" ] && here=$(k8s_login_for "$user") \
-            && [ "${here%%$'\t'*}" = "$(k8s_login_file)" ]; then
-        info "To fix it, run: aidc user creds ${user}"
-        return 0
-    fi
-    info "To fix it:"
-    info "  1. Where aidc uses the cluster admin's login, run: ${cmd}"
-    info "     (not the admin? ask them to)"
-    info "  2. Copy the file it names over $(k8s_login_file)"
+    if [ -n "${AIDC_K8S_AS_ADMIN:-}" ] && [ -n "${K8S_ADMIN_LOGIN:-}" ]; then
+        info "It is the cluster admin's: put a new kubeconfig there, from whoever gave you this one"
+    else info "$(k8s_login_line)"; fi
+}
+k8s_login_line() { printf 'Log in again: aidc login %s%s' "${AIDC_CONNECTION:-cluster}" "${AIDC_USER_ASKED:+ --user ${AIDC_USER_ASKED}}"; }
+
+# k8s_login_soon <issued> <ends> <now>: whether a login ends soon: in a week, or the last quarter of a
+# shorter one.
+k8s_login_soon() {
+    local soon=604800
+    if [ "$1" -gt 0 ] && [ $(( ($2 - $1) / 4 )) -lt "$soon" ]; then soon=$(( ($2 - $1) / 4 )); fi
+    [ $(( $2 - $3 )) -lt "$soon" ]
 }
 
 # k8s_login_renew_self <issued> <ends> <whose>: the login in use issued again in its own file, for as
@@ -612,7 +616,7 @@ k8s_login_renew_self() {
     times=$(k8s_token_times "$(k8s_login_token)") && [ -n "$times" ] || return 1
     times="${times#* }" times="${times%% *}"
     [ "$times" -gt "$2" ] || return 1
-    info "renewed your login to the cluster: it now ends on $(k8s_when "$times")"
+    info "renewed your login to $(k8s_conn): it now ends on $(k8s_when "$times")"
 }
 
 # k8s_login_ok: whether the login in use is still in date, read from its own file, with no call to
@@ -621,60 +625,69 @@ k8s_login_renew_self() {
 # quarter of a shorter one) is renewed (k8s_login_renew_self), or said when it cannot be: tried once a
 # day, and not at all with AIDC_K8S_LOGIN_QUIET set. Any other kind of login passes. K8S_LOGIN_ENDED tells a caller of k8s_load_settings why that failed.
 k8s_login_ok() {
-    local token times from ends whose now soon cmd said
+    local token times from ends whose now said
+    if [ -n "${AIDC_K8S_KUBECONFIG:-}" ] && [ ! -e "$AIDC_K8S_KUBECONFIG" ]; then
+        err "you are not logged in to $(k8s_conn): there is no ${AIDC_K8S_KUBECONFIG}"
+        k8s_login_fix
+        K8S_LOGIN_ENDED=1
+        return 1
+    fi
     token=$(k8s_login_token)
     [ -n "$token" ] && times=$(k8s_token_times "$token") && [ -n "$times" ] || return 0
     read -r from ends whose <<<"$times"
     now=$(date +%s)
     if [ "$ends" -le "$now" ]; then
-        err "your login to the cluster ended on $(k8s_when "$ends") ($(k8s_login_file))"
-        k8s_login_fix "$whose"
+        err "your login to $(k8s_conn) ended on $(k8s_when "$ends") ($(k8s_login_file))"
+        k8s_login_fix
         # shellcheck disable=SC2034  # session-where.sh reads it
         K8S_LOGIN_ENDED=1
         return 1
     fi
-    soon=604800
-    if [ "$from" -gt 0 ] && [ $(( (ends - from) / 4 )) -lt "$soon" ]; then soon=$(( (ends - from) / 4 )); fi
-    [ $(( ends - now )) -lt "$soon" ] && [ -z "${AIDC_K8S_LOGIN_QUIET:-}" ] || return 0
+    k8s_login_soon "$from" "$ends" "$now" && [ -z "${AIDC_K8S_LOGIN_QUIET:-}" ] || return 0
     # Kept in a file: one aidc command is many processes, and each would say it again.
-    said="${XDG_STATE_HOME:-${HOME}/.local/state}/aidc/login-ends-said"
+    said="${AIDC_CONNECTION_STATE:-${XDG_STATE_HOME:-${HOME}/.local/state}/aidc}/login-ends-said"
     if [ "$(cat "$said" 2>/dev/null)" != "$(date +%F) ${ends}" ]; then
         { mkdir -p "${said%/*}" && printf '%s %s\n' "$(date +%F)" "$ends" > "$said"; } 2>/dev/null || true
         if k8s_login_renew_self "$from" "$ends" "$whose"; then return 0; fi
-        cmd=$(k8s_login_renew "$whose")
-        # A person's login renews itself under the user's name alone.
-        info "your login to the cluster ends on $(k8s_when "$ends")${cmd:+; renew it now, here: ${cmd%% --for *}}"
+        info "your login to $(k8s_conn) ends on $(k8s_when "$ends"). $(k8s_login_line)"
     fi
 }
 
 # k8s_login_refused <what kubectl said>: whether the cluster refused the login itself (revoked, say);
 # when it did, says so and how to fix it, to stderr.
 k8s_login_refused() {
-    local times
     case "$1" in *"must be logged in"*|*"provide credentials"*|*Unauthorized*) ;; *) return 1 ;; esac
-    err "the cluster refused your login: it was revoked or replaced ($(k8s_login_file))"
-    times=$(k8s_token_times "$(k8s_login_token)") || true
-    k8s_login_fix "${times##* }"
+    err "$(k8s_conn) refused your login: it was revoked or replaced ($(k8s_login_file))"
+    k8s_login_fix
 }
 
 # k8s_no_sessions_why <namespace> <what kubectl said>: why the sessions there could not be read, to
 # stderr: a login the cluster refuses, or no answer, in kubectl's own last words.
 k8s_no_sessions_why() {
     ! k8s_login_refused "$2" || return 0
-    err "the cluster did not answer; its sessions are unknown ($1)"
+    err "$(k8s_conn) did not answer; its sessions are unknown ($1)"
     [ -z "$2" ] || info "kubectl says: $(printf '%s\n' "$2" | tail -n 1)"
 }
 
-# k8s_require: the tools and settings every Kubernetes verb needs; prints what is missing
-# to stderr and returns 1.
+# k8s_require: the tools and settings every Kubernetes verb needs, and a login that is in date; prints
+# what is missing to stderr and returns 1. A missing or ended login can be made there and then, when
+# someone is at the terminal (lib/connections.sh), and the command goes on.
 k8s_require() {
+    _k8s_require && return 0
+    [ -n "${K8S_LOGIN_ENDED:-}" ] && [ -z "${AIDC_K8S_LOGIN_QUIET:-}" ] || return 1
+    [ -z "${AIDC_K8S_AS_ADMIN:-}" ] || [ -z "${K8S_ADMIN_LOGIN:-}" ] || return 1
+    aidc_login_offer "${AIDC_CONNECTION:-cluster}" || return 1
+    K8S_LOGIN_ENDED=""
+    _k8s_require
+}
+_k8s_require() {
     local bad=0
     command -v kubectl >/dev/null 2>&1 || { err "kubectl not found on PATH"; bad=1; }
-    _aidc_has_yq || { err "yq not found on PATH (the kubernetes backend reads its settings with it)"; bad=1; }
+    _aidc_has_yq || { err "yq not found on PATH (the settings of a cluster are read with it)"; bad=1; }
     [ "$bad" = 0 ] || return 1
     k8s_load_settings || return 1
     if [ "$AIDC_K8S_CONFIGURED" != "true" ]; then
-        err "no kubernetes block in $(_aidc_global_config_file || true) (see README, Kubernetes backend)"
+        err "no kubernetes block in $(_aidc_global_config_file || true) (see docs/guide/kubernetes.md)"
         return 1
     fi
     k8s_valid_label "$AIDC_K8S_PREFIX" || { err "kubernetes.namespace_prefix '${AIDC_K8S_PREFIX}' is not a DNS label"; bad=1; }
@@ -684,7 +697,10 @@ k8s_require() {
     [ "$AIDC_K8S_GIT_REPO_MODES" != "!bad" ] || { err "git.repo_modes: a map of owner/name to ask, own-branch or rules ($(aidc_git_repo_settings_file))"; bad=1; }
     [ "$AIDC_K8S_GIT_ADMIN_MERGE" != "!bad" ] || { err "git.admin_merge: a list of owner/name ($(aidc_git_repo_settings_file))"; bad=1; }
     [ "$AIDC_K8S_GIT_ORCHESTRATOR" != "!bad" ] || { err "git.orchestrator_approve: true or false"; bad=1; }
-    [ "$bad" = 0 ] || return 1
+    if [ "$bad" != 0 ]; then
+        [ -z "${AIDC_CONNECTION_DIR:-}" ] || info "the settings of ${AIDC_CONNECTION} are in ${AIDC_CONNECTION_DIR}/settings.yaml, with no kubernetes: before them"
+        return 1
+    fi
     k8s_login_ok
 }
 
@@ -887,12 +903,13 @@ k8s_deployment_state() {
 }
 
 # k8s_deployment_stop <namespace> <app> [ingress]: its Deployment and NetworkPolicies (and its
-# Ingress, when asked) removed, claims, Secrets and Services kept, waiting for them to go.
+# Ingress, when asked) removed, claims, Secrets and Services kept (and the server's way to a connection
+# that is on, aidc/place: k8s_render_mcp_place), waiting for them to go.
 k8s_deployment_stop() {
     if [ "${3:-}" = ingress ]; then
-        k8s_kubectl -n "$1" delete deployment,networkpolicy,ingress -l "app=$2" --wait=true >&2
+        k8s_kubectl -n "$1" delete deployment,networkpolicy,ingress -l "app=$2,!aidc/place" --wait=true >&2
     else
-        k8s_kubectl -n "$1" delete deployment,networkpolicy -l "app=$2" --wait=true >&2
+        k8s_kubectl -n "$1" delete deployment,networkpolicy -l "app=$2,!aidc/place" --wait=true >&2
     fi
 }
 

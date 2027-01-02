@@ -800,3 +800,62 @@ switch that machine to the owner's own login once it is released, the owner said
 
 **2027-01-02, v2.0.0-beta.43 goes out.** Asked whether to merge the admin login change into `develop`, release it as v2.0.0-beta.43 and put it on
 the owner's machines and the cluster (sessions not restarted), the owner said: "1. yes".
+
+**2027-01-02, several clusters and Docker on other machines, as one thing.** Owner: "can we have more than one cluster? Can we control a remote
+docker aidc?" Asked which to do first, they said: "cluster first, but the work should mostly be the similar and I don't want you writing two
+separate systems so let's just get them both done at the same time in the most DRY way that makes sense".
+
+**2027-01-02, connections: named once, typed once.** Owner approved building several clusters and Docker on other machines as one thing, with
+sessions without a container as the last piece (asked for each time, permission questions on), on a branch, nothing merged or released until they
+say so: "1. yes, but I want to be sure we make the comand switches sane a this point, we have "--backend" and whatever, It hink we should create
+the connection with a name and only when we create that do we tell it what the connection type is.  We choose the default connection (local,
+cluster, remote docker), etc."
+
+**2027-01-02, sessions in tmux with no container.** Owner, on the connections design: "and yes, we want to be able to specifically create tmux
+aidc's". So it is a connection type of its own, named `tmux`.
+
+**2027-01-02, connections are shared between a user's machines, and messaging runs on the cluster's NATS.** Owner: "and with this all properly
+sync'd with syncthing, you'll get every system on every other system and they will all be able to communicate. For our setup, we're going to use
+NATS on [our cluster]."
+
+**2027-01-02, logging in must be easy on any machine.** Owner: "we need to make it easy to login to things on machines, so when I go to one that
+hasn't logged into something, it is easy to get it updated properly."
+
+**2027-01-02, the name.** Owner: "and aidc's new name is "AI Dev Connection"". The command, repo and package stay `aidc`.
+
+**2027-01-02, rewrite the docs.** Owner: "please rewrite docs as you can tell this system is becomig bigger and much more useful". Style as ruled
+before: bottom line up front, short, direct, clear, no jargon.
+
+**2027-01-02, Python only where it makes sense.** Asked "so do we switch to python?", and told that connections could be written in Python over
+today's bash scripts, the owner said: "Thinkgs like our mcp are python, so we should be careful to only do the things that make sense". Read as:
+new code that suits Python may be Python; nothing that works is rewritten for its language.
+
+**2027-01-02, build to be lifted into 3tears.** Owner: "remember we're a 3tears consumer, so when it makes sense, be sure to build things to be
+lifted if they would be useful to other 3tears consumers."
+
+**2027-01-02, other products are built on aidc, and follow its betas.** The owner said that aidc is an important component of another product of
+theirs, and, when a longer period of old spellings and special output was proposed for it: "[it] is totally dependent on our betas, don't make this
+more difficult than it has to be". So: change it, and tell that product's agent.
+
+**2027-01-02, what agent messaging is for.** Owner: "it is important we make the communication between agents much better than what claude tries
+to give us. That is key, aidc offers a lower level of communication than [the product built on it], when things are working on the same task they
+can rapidly communicate via aidc instead of going to the message boards. It also allows communication without [that product] when you aren't using
+it but need what claude code tries to offer actually work across accounts, systems, etc." So: fast, direct exchange on a shared task is a first
+goal, and aidc's messaging must work in full with nothing else installed above it.
+
+**2027-01-02, keep what was learned.** Owner, on agent messaging: "also we have learned a lot in the current aidc mcp and in [another 3tears
+product], do not lose these learnings, they have solved a lot of issues already that are important." So each lesson is listed with its evidence,
+and the messaging design says where it is met before the part it belongs to is built.
+
+**2027-01-02, the name is AI Dev Command.** Owner: ""AI Dev Command" is that better than communication?" Told that it is the best of the three,
+because it covers running, directing and approving agents, and because "connections" is now a feature's name, and asked whether to change it:
+"1 yes". It replaces "AI Dev Connection" of the same day, which was never released.
+
+**2027-01-02, how the work is done.** Owner: "launch up to 3 subagents to get this work done, be efficient, do not rull full suites until your work is merged, do not
+make a make, be sure to clean up merged branches and workstrees". So: at most three helpers, targeted tests until the parts are merged, then the full suites and one
+review; merged branches and worktrees are removed as they merge.
+
+**2027-01-02, a removed person's inboxes.** Asked whether administrators take them over: "1. yesish, in the future I told you we want e2e encryption, so when that happens,
+the admin should take the messages, but they will be useless, but what we want is to make sure we can clean things up." Then, corrected: "and no, there are two modes, were in
+non-e2e mode now, an admin takes ove rand can read me message, we wil, in the future, have e2e mode, what we are doing now is making sure we don't make that difficult in
+the future". So: today the administrator takes over and can read; a later end-to-end mode, where they cannot, must stay easy to add.

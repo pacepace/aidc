@@ -470,7 +470,7 @@ async def test_a_menu_never_closed_by_aidc_still_ends_as_gone(monkeypatch):
 # --- the triggers ------------------------------------------------------------------------
 
 async def test_the_drainers_free_check_starts_the_recovery(monkeypatch):
-    from aidc_mcp import screen as scr
+    from claude_terminal import screen as scr
     started = []
     monkeypatch.setattr(snd, "start_limit_recovery",
                         lambda container, name: started.append((container, name)))
@@ -484,7 +484,7 @@ async def test_the_drainers_free_check_starts_the_recovery(monkeypatch):
 
 
 async def test_a_free_check_without_the_menu_starts_nothing(monkeypatch):
-    from aidc_mcp import screen as scr
+    from claude_terminal import screen as scr
     started = []
     monkeypatch.setattr(snd, "start_limit_recovery",
                         lambda container, name: started.append((container, name)))
@@ -502,7 +502,7 @@ async def test_nothing_queued_goes_in_before_a_late_closed_menus_refused_prompt(
     """The Esc closes the menu after its pass stopped looking, with a prompt queued behind the
     refusal: the drainer's free check finds an empty box but does not paste; the watch's next
     pass puts the refused prompt back at the head, and then the box is free."""
-    from aidc_mcp import screen as scr
+    from claude_terminal import screen as scr
     s = SlowMenu(monkeypatch)
     behind = ts.QueuedPrompt(text="later", enqueued_at=ts.now_iso(), paste_text="later")
     ss.pending_sends["sess"] = [behind]
@@ -529,7 +529,7 @@ async def test_nothing_queued_goes_in_before_a_late_closed_menus_refused_prompt(
 async def test_a_watch_that_gave_up_after_esc_is_started_again_by_the_free_check(monkeypatch):
     """The watch ended (LIMIT_WATCH_S) with aidc's Esc unhandled, and the menu closed after:
     the next free check starts a watch whose first pass puts the refused prompt back."""
-    from aidc_mcp import screen as scr
+    from claude_terminal import screen as scr
     s = SlowMenu(monkeypatch)
     await snd.limit_menu_pass("c", "sess")
     s.redraw()

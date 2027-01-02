@@ -109,7 +109,7 @@ stub_tools "$SCRATCH/bin"
 CFG="$HOME/.config/aidc/config.yaml"
 write_config() {
     cat > "$CFG" <<CFG_K8S_SYNC_t2
-backend: kubernetes
+connection: cluster
 kubernetes:
   context: lab
   user: alice
@@ -415,7 +415,7 @@ assert_eq "an id file that is not one is made again" "32" "$(tr -d '\n' < "$HOME
 rm -f "$HOME/.config/aidc/machine-id"; mkdir "$HOME/.config/aidc/machine-id"; : > "$K_LOG"
 out=$(K_RUNNING=1 run push-settings --no-sessions)
 assert_has "when this machine's id cannot be kept, nothing is pushed" "exit=1" "$out"
-assert_has "...saying why" "machine-id (this machine's id for the settings template)" "$out"
+assert_has "...saying why" "machine-id (this machine's id)" "$out"
 assert_not_has "..." "exec -i deployment/syncthing" "$(cat "$K_LOG")"
 rmdir "$HOME/.config/aidc/machine-id"
 printf '%s\n' "$ME" > "$HOME/.config/aidc/machine-id"

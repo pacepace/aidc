@@ -70,6 +70,7 @@ printf 'kubernetes:\n  storage_class: s\n  user: alice\n' > "$HOME/.config/aidc/
         printf 'RENDER k8s_render_mcp_token %s\n' "$(k8s_render_mcp_token t | kinds)"
         printf 'RENDER k8s_render_mcp_config %s\n' "$(k8s_render_mcp_config 10.0.0.1:6443 | kinds)"
         printf 'RENDER k8s_render_mcp_callback %s\n' "$(k8s_render_mcp_callback 192.0.2.40:443 192.0.2.41:443 | kinds)"
+        printf 'RENDER k8s_render_mcp_place %s\n' "$(k8s_render_mcp_place mac 192.0.2.7 22 | kinds)"
         printf 'RENDER k8s_render_mcp_expose %s\n' "$(AIDC_K8S_INGRESS_DOMAIN=pages.example.org k8s_render_mcp_expose | kinds)"
         printf 'RENDER k8s_render_mcp_service %s\n' "$(k8s_render_mcp_service | kinds)"
         # the mesh identity key's and the Postgres DSN's Secret (mcp.sh, mcp_file_secret)
@@ -223,7 +224,7 @@ needs, other_needs, problems, calls = {}, {}, [], 0
 other = False
 # The user's MCP server runs the CLI under its own ServiceAccount (K8S_MCP_RULES) for
 # session_create, session_end, repo_add, session_list and session_status (and their resources): `aidc
-# create|kill|list|status --backend kubernetes`, with no --port or --expose (its config has no ports:). Every
+# create|kill|list|status --on cluster`, with no --port or --expose (its config has no ports:). Every
 # call those reach must be within the MCP's rules: the scripts of those verbs, minus their
 # page and tunnel lines, and the helpers they call in the libraries.
 MCP_SCRIPTS = {"k8s/session-create.sh", "k8s/session-kill.sh", "k8s/session-list.sh", "k8s/session-status.sh",

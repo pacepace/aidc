@@ -62,6 +62,21 @@ for pkg in kubectl yq-go; do
         *) echo "  FAIL: ${pkg} is NOT installed in mcp/Dockerfile"; FAIL=$((FAIL + 1)) ;;
     esac
 done
+# The server reaches the user's other machines over ssh, with a key it makes (aidc_mcp.places).
+for pkg in openssh-client-default openssh-keygen; do
+    case "$apk_list" in
+        *"$pkg"*) echo "  PASS: ${pkg} is installed (aidc mcp connect)"; PASS=$((PASS + 1)) ;;
+        *) echo "  FAIL: ${pkg} is NOT installed in mcp/Dockerfile"; FAIL=$((FAIL + 1)) ;;
+    esac
+done
+# A setting that is offered has what it needs in the image: mcp.otel_endpoint and mcp.metrics, and the mesh.
+for extra in mesh otel prometheus; do
+    if grep "uv sync .*--extra ${extra} " "$AIDC_ROOT/mcp/Dockerfile" >/dev/null && grep "^${extra} = \[" "$AIDC_ROOT/mcp/pyproject.toml" >/dev/null; then
+        echo "  PASS: the extra ${extra} is installed"; PASS=$((PASS + 1))
+    else
+        echo "  FAIL: mcp/Dockerfile does not install the extra ${extra}"; FAIL=$((FAIL + 1))
+    fi
+done
 # The CLI is baked in (nothing mounts it in the cluster), from a context staged with it.
 if grep -qx 'COPY aidc/ /aidc/' "$AIDC_ROOT/mcp/Dockerfile"; then
     echo "  PASS: the image bakes the CLI in at /aidc"; PASS=$((PASS + 1))
@@ -94,7 +109,7 @@ check_staged "...and every file mcp/Dockerfile copies, but no local virtualenv" 
 # images' build contexts (<tag>|${AIDC_ROOT}/x), which only a machine that builds them needs. A
 # file missing here goes in AIDC_MCP_SHARED (common.sh).
 # shellcheck disable=SC2016  # the scripts' own $AIDC_ROOT and $AIDC_SCRIPTS, as written there
-named=$(find "$AIDC_ROOT/scripts" -type f ! -name 'cmd-*.sh' ! -path '*/docker/*' ! -path '*/hooks/*' -exec cat {} + \
+named=$(find "$AIDC_ROOT/scripts" -type f ! -name 'cmd-*.sh' ! -path '*/docker/*' ! -path '*/hooks/*' ! -path '*/__pycache__/*' -exec cat {} + \
     | grep -vE '^[[:space:]]*#' | sed -E 's/\|\$\{AIDC_ROOT\}[^|"]*//g' \
     | grep -oE '(\$\{?AIDC_ROOT(:\?[^}]*)?\}?|\$\{?AIDC_SCRIPTS(:\?[^}]*)?\}?/\.\.)/[A-Za-z0-9_./-]+' \
     | sed -E 's/^\$\{?AIDC_(ROOT|SCRIPTS)(:\?[^}]*)?\}?\/(\.\.\/)?//' | sort -u)

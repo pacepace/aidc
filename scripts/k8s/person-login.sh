@@ -99,7 +99,7 @@ remove() {
         && k8s_kubectl -n "$ns" delete role "$sa" --ignore-not-found >&2 \
         && k8s_kubectl delete clusterrolebinding "$crb" --ignore-not-found >&2 \
         || die "${PERSON}'s login to ${USER_NAME}'s area is not completely removed (see above); run this again"
-    rm -f "$HOME/.config/aidc/users/${USER_NAME}.${PERSON}.kubeconfig"
+    rm -f "$(k8s_user_kubeconfig "${USER_NAME}.${PERSON}")"
     [ -n "$have" ] || die "${PERSON} has no login of their own to ${USER_NAME}'s area (aidc user creds ${USER_NAME} --list)"
     info "${PERSON}'s login to ${USER_NAME}'s area is removed; everyone else's still works"
     info "it does not take back what they could read there: if they were not to be trusted, also replace the MCP server's token (aidc mcp token rotate --user ${USER_NAME}), ${USER_NAME}'s own login (aidc user creds ${USER_NAME} --revoke), and the GitHub and Claude logins the area holds"

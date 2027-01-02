@@ -377,6 +377,7 @@ missing a code or uses one outside the set:
 
 | Code | Meaning | Caller | Retryable |
 |---|---|---|---|
+| `not_there` | the session has no container, or is on another machine, and the call needs the container from here | use what it does have: send, status, transcript, end | no |
 | `no_such_session` | the session does not exist (its network is gone) | tell the person, no retry | no |
 | `queue_full` | 25 prompts already waiting: the session is wedged | tell the person, no retry | no |
 | `request_key_reused` | `session_send`: this `request_key` was already sent to the session with another prompt (S11); nothing was sent, and `data` names the first (`prompt_id`, `fate`) | give a new send its own key | no |
@@ -430,7 +431,7 @@ Retired in 2.0: `claude_not_running`, `paste_failed` and `turn_not_finished`. On
 synchronous `session_run` returned them, and 2.0 offers no `session_run` (`session_send` queues
 a prompt Claude cannot take yet, a failed paste included, and says why in `waiting_reason`).
 
-`session_send` itself only fails with `no_such_session`, `session_outdated`, `queue_full`, `out_of_scope`, `tainted`, `request_key_reused`, or `invalid_argument` for a `deliver` other than `"queue"` or `"join"` or a `request_key` that is no name. Every other condition, a failed paste and a declined join included, queues the prompt. The
+`session_send` itself only fails with `no_such_session`, `session_outdated`, `queue_full`, `out_of_scope`, `tainted`, `request_key_reused`, or `invalid_argument` for a `deliver` other than `"queue"` or `"join"`, a `request_key` that is no name, or a prompt that starts with `!` for a session with no container. Every other condition, a failed paste and a declined join included, queues the prompt. The
 The orchestrator side never retries a `session_send` without a `request_key`, even after a transport failure (a retry could paste
 the prompt twice; with one it cannot, S11), and retries a read once on a transport failure or `cli_failed`.
 
@@ -1276,7 +1277,7 @@ a `ref`; `repo_status` has no changes to show.
 - Send path: `mcp/src/aidc_mcp/service/sending.py` (`send`, `_drain_pending_sends`,
   `enqueue_send`, `inject`, `_check_free`, `wait_until_free`, `load_persisted_queue`,
   `_drop_prompts_of_removed_session`, `_notify_prompts`, `resume_send_queues`);
-  `service/turns.py` (`session_state`, `turn_from_hooks`, `paste_reason`, `watch_for_echo`); `service/startup.py` (`resume`); `mcp/src/aidc_mcp/screen.py` (`classify`).
+  `service/turns.py` (`session_state`, `turn_from_hooks`, `paste_reason`, `watch_for_echo`); `service/startup.py` (`resume`); `mcp/src/claude_terminal/screen.py` (`classify`).
   `mcp/src/aidc_mcp/tearstools/` holds the tools over them, served by `server.py`.
 - Turn info and join (S5): `transcript.open_turn`, `turns_view.turn_info`,
   `service/sending.py` (`join_running_turn`, `_join_refusal`).

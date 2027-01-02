@@ -43,9 +43,11 @@ _aidc_conn_added() {
     return 1
 }
 
-# _aidc_conn_block: whether the config has a `kubernetes:` block.
+# _aidc_conn_block: whether the config has a `kubernetes:` block. A cluster's own MCP server is on that
+# cluster whatever its config says.
 _aidc_conn_block() {
     local cfg
+    [ "${AIDC_MCP_BACKEND:-}" != kubernetes ] || return 0
     cfg=$(AIDC_CONFIG_FILE="" AIDC_CONNECTION_CONFIG="" _aidc_global_config_file)
     [ -n "$cfg" ] && grep '^kubernetes:' "$cfg" >/dev/null 2>&1
 }

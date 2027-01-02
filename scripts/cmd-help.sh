@@ -12,7 +12,7 @@ set -euo pipefail
 : "${AIDC_SCRIPTS:?AIDC_SCRIPTS not set; invoke via the aidc dispatcher}"
 
 cat <<EOF
-aidc ${AIDC_VERSION:-(unversioned)} - AI Dev Connection CLI
+aidc ${AIDC_VERSION:-(unversioned)} - AI Dev Command CLI
 
 Usage:
   aidc <subcommand> [args...]

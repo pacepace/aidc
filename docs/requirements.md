@@ -1,6 +1,6 @@
 # aidc — Requirements
 
-**What this covers.** Authoritative requirements list for `aidc` (AI Dev Connection). Each requirement has a stable ID, priority, and a source pointer. Design documents in `docs/design-NN-*.md` reference these IDs. Task shards (written later) cite them as well.
+**What this covers.** Authoritative requirements list for `aidc` (AI Dev Command). Each requirement has a stable ID, priority, and a source pointer. Design documents in `docs/design-NN-*.md` reference these IDs. Task shards (written later) cite them as well.
 
 ## ID conventions
 

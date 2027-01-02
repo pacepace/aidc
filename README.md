@@ -1,6 +1,7 @@
-# aidc: AI Dev Connection
+# aidc: AI Dev Command
 
-Run Claude Code on your own machine or on a cluster, let it work without stopping to ask, and reach it from anywhere.
+Start, direct and watch your AI coding agents, on your own machine or on a cluster. They work without stopping to ask, and you can reach
+them from anywhere.
 
 Each session is a container with Claude, your repo and the tools to build it. It keeps running when you close your laptop. It cannot
 touch the rest of your machine, and it can push code only by rules you set.

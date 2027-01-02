@@ -846,3 +846,7 @@ goal, and aidc's messaging must work in full with nothing else installed above i
 **2027-01-02, keep what was learned.** Owner, on agent messaging: "also we have learned a lot in the current aidc mcp and in [another 3tears
 product], do not lose these learnings, they have solved a lot of issues already that are important." So each lesson is listed with its evidence,
 and the messaging design says where it is met before the part it belongs to is built.
+
+**2027-01-02, the name is AI Dev Command.** Owner: ""AI Dev Command" is that better than communication?" Told that it is the best of the three,
+because it covers running, directing and approving agents, and because "connections" is now a feature's name, and asked whether to change it:
+"1 yes". It replaces "AI Dev Connection" of the same day, which was never released.

@@ -37,7 +37,7 @@ session's audit dir (egress-*.log).
 
 Subcommands:
   add   <host:port>   relay a destination. The name is resolved on this machine now;
-                      if its address changes, rm and add it again.
+                      if its address changes, add it again.
                       '*.<domain>:<port>' relays the domain and every name under it
                       to its own name's address (reached through the proxy only:
                       Docker's DNS has no wildcard).
@@ -125,10 +125,15 @@ do_add() {
     kind=$(printf '%s' "$existing" | cut -d'|' -f2)
     ports=$(printf '%s' "$existing" | cut -d'|' -f5)
     for port in $ports; do
-        if [ "$port" = "$want" ]; then
+        [ "$port" = "$want" ] || continue
+        # A live one follows its name to another address; a declared one is in the compose file.
+        if [ "$kind" = "declared" ] || ! ip=$(aidc_egress_resolve "$host") \
+                || { aidc_docker_side_ip "$ip"; [ "$AIDC_DOCKER_SIDE_IP" = "$(printf '%s' "$existing" | cut -d'|' -f4)" ]; }; then
             info "${host}:${want} is already relayed (${kind})"
             return 0
         fi
+        info "${host} is at another address now"
+        ports=$(printf '%s\n' $ports | grep -vx -- "$want" | tr '\n' ' ') || true
     done
     if [ "$kind" = "declared" ]; then
         # One relay per host carries the host's name; a second would share it.

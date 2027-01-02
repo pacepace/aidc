@@ -167,7 +167,7 @@ pj=$(aidc_sync_stignore_projects)
 assert_has "a Mac's alias folders are never synced (projects folder)" "/-Users-*" "$pj"
 assert_eq "...and nothing else of projects is left out" "0" "$(printf '%s\n' "$pj" | grep -c '^\*$')"
 assert_eq "the two folder ids" "aidc-claude-projects aidc-claude-shared" "$AIDC_SYNC_PROJECTS_ID $AIDC_SYNC_SHARED_ID"
-assert_eq "the settings folder lets git.yaml and the connections in and nothing else (a copy set aside stays where it is)" '*.sync-conflict-* !/git.yaml !/connection-*.yaml *' \
+assert_eq "the settings folder lets git.yaml and the connections in and nothing else (a copy set aside stays where it is)" '*.sync-conflict-* !/git.yaml !/connection-*.yaml !/messages.yaml *' \
     "$(aidc_sync_stignore_settings | grep -v '^//' | paste -sd' ' -)"
 # shellcheck disable=SC2016,SC2088  # the literal text a settings file holds
 while IFS='|' read -r cmd want; do

@@ -41,6 +41,8 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/lib/egress.sh"
 # shellcheck source=lib/quantity.sh
 . "$AIDC_SCRIPTS/lib/quantity.sh"
+# shellcheck source=lib/messages.sh
+. "$AIDC_SCRIPTS/lib/messages.sh"
 # shellcheck source=lib/git-identity.sh
 . "$AIDC_SCRIPTS/lib/git-identity.sh"
 
@@ -864,6 +866,7 @@ export CLAUDE_SETTINGS_MOUNT
 export CLAUDE_PLUGINS_MOUNT
 export CLAUDE_PLUGINS_MOUNT_ABS
 export AIDC_SHARE_PLUGINS
+AIDC_MESSAGES=$(aidc_messages_env); export AIDC_MESSAGES
 export CLAUDE_MODE="${AIDC_CLAUDE_MODE:-yolo}"
 
 # Resume: --resume / --no-resume override the config value for this session.
@@ -1322,6 +1325,9 @@ if [ -n "$GIT_REQUESTS_PATH" ]; then
         info "git container: not running, so ${NAME} is not registered yet: its requests wait for your approval until aidc git start"
     fi
 fi
+
+# Its person's agent at their messaging service, when one is set (docs/guide/messages.md).
+aidc_messages_created "$NAME"
 
 # ---- summary -----------------------------------------------------------------
 

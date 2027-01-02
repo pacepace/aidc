@@ -108,7 +108,15 @@ do_add() {
     kind=$(printf '%s' "$row" | cut -d'|' -f2)
     ports=$(printf '%s' "$row" | cut -d'|' -f5)
     for port in $ports; do
-        [ "$port" != "$want" ] || { info "${host}:${want} is already relayed (${kind})"; return 0; }
+        [ "$port" = "$want" ] || continue
+        # It follows its name to another address.
+        if ! ip=$(aidc_egress_resolve "$host") \
+                || { k8s_cluster_side_ip "$ip"; [ "$K8S_CLUSTER_SIDE_IP" = "$(printf '%s' "$row" | cut -d'|' -f4)" ]; }; then
+            info "${host}:${want} is already relayed (${kind})"
+            return 0
+        fi
+        info "${host} is at another address now"
+        ports=$(printf '%s\n' $ports | grep -vx -- "$want" | tr '\n' ' ') || true
     done
     ip=$(aidc_egress_resolve_explained "$host") || die "egress: ${host} has no address to relay to"
     # A host that is this machine is relayed to the address the cluster reaches it at.

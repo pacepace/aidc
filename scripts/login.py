@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""aidc login [<connection>] [--check]: every login aidc needs, for one connection or all of them.
+"""aidc login [<connection>|messages] [--check]: every login aidc needs, for one connection or all of them.
 
 What is logged in is asked of each connection (docker/logins.sh, k8s/logins.sh). What is missing is
 done by the command that always did it: `aidc user creds`, `aidc git login`, `aidc claude account add`.
@@ -27,15 +27,20 @@ from pathlib import Path
 from typing import Any
 
 import connections as places
+import messages
 from connections import kubeconfig, remote, runthere, yamlfile
 
 AIDC = str(places.SCRIPTS / "aidc")
 USER = os.environ.get("AIDC_USER_ASKED", "")
 ACCOUNT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 FINE = ("ok", "ends")
+#: The row of the login to messages: a machine's own, and no connection's. An aidc from before it takes a row it
+#: does not know for a Claude account, named by what follows the seventh letter: here, none.
+MESSAGES = "message"
+HERE = "this machine"
 
 USAGE = """\
-aidc login [<connection>] [--check] [--cluster] [--user NAME]
+aidc login [<connection>|messages] [--check] [--cluster] [--user NAME]
 
 Logs in wherever a login is missing or ended, and skips what is fine. With no connection: all of them.
 
@@ -50,6 +55,8 @@ Logs in wherever a login is missing or ended, and skips what is fine. With no co
                     what that machine itself needs, of the rest of this list
   GitHub            for the git container: a code you approve in your browser
   Claude accounts   each account whose login ended, in your browser
+  messages          with a code that works once, when a messaging service is set (aidc messages).
+                    Another machine of yours gets its code from this one, with nothing to type
 """
 
 
@@ -78,6 +85,8 @@ class Row:
             return "the machine, over ssh"
         if self.what == "github":
             return "GitHub"
+        if self.what == MESSAGES:
+            return "messages"
         return (
             f"Claude account {self.what[len('claude:') :]}"
             if self.what.startswith("claude:")
@@ -264,8 +273,35 @@ def log_in_machine(conn: places.Connection) -> bool:
     return False
 
 
+def log_in_messages(conn: places.Connection | None) -> bool:
+    """This machine signed in to its messaging service (None), or another one with a code this one makes."""
+    if conn is None:
+        if not sys.stdin.isatty():
+            places.say("messages need a code from you, in a terminal: aidc login messages")
+            return False
+        print("\nmessages")
+        messages.sign_in()
+        return True
+    try:
+        chosen = messages.needed()
+        messages.signed_in(chosen)
+        code = messages.connector(messages.STATE, "code", "--only")
+    except messages.Problem as exc:
+        places.say(f"messages ({conn.name}): this machine can make no code for it: {exc}")
+        return False
+    command = conn.over_ssh().argv(["login", "messages"])
+    done = subprocess.run(command, input=code, text=True, capture_output=True, check=False)
+    if done.returncode != 0:
+        places.say(f"messages ({conn.name}): {messages.last(done.stderr)}")
+        return False
+    places.say(f"{conn.name} is signed in to messages, with a code this machine made")
+    return True
+
+
 def log_in(conn: places.Connection, row: Row) -> bool:
     """One missing login, done. False when it is not."""
+    if row.what == MESSAGES:
+        return log_in_messages(conn)
     if row.what == "cluster":
         return log_in_cluster(conn, row)
     if row.what == "ssh" and sys.stdin.isatty():
@@ -330,6 +366,22 @@ def give(conn: places.Connection) -> None:
     )
 
 
+def messages_row() -> Row | None:
+    """This machine's login to messages. None when no service is set."""
+    said = messages.login_row()
+    return None if said is None else Row(MESSAGES, *said)
+
+
+def about_messages(check: bool) -> int:
+    """`aidc login messages`: signs in again too, since somebody who asks for it has a code."""
+    row = messages_row()
+    if check:
+        print(f"{HERE:<20} {'messages':<24} {row.words if row else 'no service is set: aidc messages'}")
+        return 1 if row and row.state not in FINE else 0
+    messages.sign_in()
+    return 0
+
+
 def main(argv: list[str]) -> int:
     check = giving = False
     only = ""
@@ -348,6 +400,8 @@ def main(argv: list[str]) -> int:
             places.fail(f"unknown switch: {arg} (aidc login --help)", 2)
         else:
             names.append(arg)
+    if "messages" in names and not (giving or only or USER):
+        return about_messages(check)
     if len(names) > 1 or (giving and not names):
         places.fail("one connection: aidc login <name>, or none for all of them", 2)
     config = places.main_config()
@@ -361,17 +415,22 @@ def main(argv: list[str]) -> int:
     if giving:
         give(chosen[0])
         return 0
+    # Asked about everything, or by another machine about this one (+logins said it then)
+    own = None if names or USER or only or os.environ.get("AIDC_HERE") else messages_row()
     with ThreadPoolExecutor(max_workers=8) as pool:
         found = list(zip(chosen, pool.map(lambda c: logins(c, only), chosen)))
+    if own is not None:
+        print(f"{HERE:<20} {own.title:<24} {own.words}")
     for conn, rows in found:
         for row in rows:
             print(f"{conn.name:<20} {row.title:<24} {row.words}")
         if not rows:
             print(f"{conn.name:<20} {'-':<24} needs no login")
     bad = [(c, r) for c, rows in found for r in rows if r.state not in FINE]
+    amiss = own is not None and own.state not in FINE
     if check:
-        return 1 if bad else 0
-    left = False
+        return 1 if bad or amiss else 0
+    left = amiss and not (own is not None and own.state != "unknown" and log_in_messages(None))
     for conn, rows in found:
         for row in rows:
             if row.state == "unknown":
@@ -396,5 +455,6 @@ if __name__ == "__main__":
         places.ConnectionProblem,
         yamlfile.YamlFileError,
         kubeconfig.KubeconfigError,
+        messages.Problem,
     ) as problem:
         places.fail(str(problem))

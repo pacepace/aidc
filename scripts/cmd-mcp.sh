@@ -21,6 +21,8 @@ set -euo pipefail
 . "$AIDC_SCRIPTS/lib/config.sh"
 # shellcheck source=lib/git-common.sh
 . "$AIDC_SCRIPTS/lib/git-common.sh"
+# shellcheck source=lib/messages.sh
+. "$AIDC_SCRIPTS/lib/messages.sh"
 # shellcheck source=lib/mcp-token.sh
 . "$AIDC_SCRIPTS/lib/mcp-token.sh"
 
@@ -92,6 +94,11 @@ mcp_run_args() {
     if mcp_mesh_on; then
         aidc_bind "$AIDC_MCP_MESH_KEY_FILE" "$MCP_MESH_KEY_IN_SERVER" ro; face+=("${AIDC_BIND[@]}")
     fi
+    # The person's key to messages (docs/guide/messages.md) is under the home this is given: an empty folder over it.
+    # The server has a key of its own, in the config folder, that can only add the agents of sessions.
+    line="${XDG_STATE_HOME:-$HOME/.local/state}/aidc/messages"
+    line=$(cd -- "$line" 2>/dev/null && pwd -P) || line=""
+    if [ -n "$line" ] && [ "${AIDC_MCP_SESSION_CREATE:-}" = true ]; then create+=(--mount "type=tmpfs,destination=${line}"); fi
     # host.docker.internal: this machine itself, for its sessions with no container (aidc mcp connect).
     RUN_ARGS=(
         --name "$CONTAINER"
@@ -105,6 +112,7 @@ mcp_run_args() {
         -e "AIDC_HOST_HOME=${HOME}"
         -e "AIDC_STORAGE_VOLUMES=$(if _aidc_storage_takes_volumes; then echo yes; else echo no; fi)"
         -e "AIDC_MCP_STATE_HOST=${AUDIT_DIR}"
+        -e "AIDC_MESSAGES_WAITING=/var/log/aidc-mcp/messages-waiting"
         -e "AIDC_MCP_MOUNTS=$(AIDC_MCP_STATE_DIR="$AUDIT_DIR" mcp_mounts_env)"
         -p "${AIDC_MCP_BIND_ADDRESS}:${AIDC_MCP_PORT}:${AIDC_MCP_PORT}"
         ${create[@]+"${create[@]}"}
@@ -145,6 +153,10 @@ mcp_start() {
 
     mkdir -p "$AUDIT_DIR"
     chmod 0700 "$AUDIT_DIR"   # private: transcripts/audit are not world-readable
+    # Made here, so that what the server must not see is covered from its start, whenever a key comes (mcp_run_args).
+    mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/aidc/messages"
+    chmod 0700 "${XDG_STATE_HOME:-$HOME/.local/state}/aidc/messages"
+    [ "${AIDC_MCP_SESSION_CREATE:-}" != true ] || aidc_messages_server_key
     mcp_run_args
     # A running server is left alone when it runs with exactly this; anything else (a setting, the image)
     # replaces it. AIDC_MCP_RECREATE=1 (aidc upgrade mcp) replaces it whatever it runs with.

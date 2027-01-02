@@ -187,14 +187,14 @@ aidc_on_exec() {
     script="${dir}/cmd-${cmd}.sh"
     case "${AIDC_BACKEND_FLAG}/${cmd}" in
         tmux/attach) exec bash "${dir}/tmux/attach.sh" "$@" ;;
-        tmux/update|tmux/login|tmux/connection) ;;   # about that machine, not its sessions
+        tmux/update|tmux/login|tmux/connection|tmux/messages) ;;   # about that machine, not its sessions
         tmux/*)
             case "$cmd" in +*) ;; *) [ -f "$script" ] || exit 127 ;; esac
             command -v python3 >/dev/null 2>&1 || { _aidc_conn_say "python3 is needed for sessions with no container, and is not on your PATH"; exit 1; }
             exec python3 -B "${dir}/tmux/sessions.py" "$cmd" "$@" ;;
         docker/+*) script="${dir}/docker/${cmd#+}.sh" ;;
         kubernetes/+*) script="${dir}/k8s/${cmd#+}.sh" ;;
-        kubernetes/git|kubernetes/repo|kubernetes/audit|kubernetes/mcp|kubernetes/claude|kubernetes/sync|kubernetes/images|kubernetes/config|kubernetes/claude-token|kubernetes/rebuild|kubernetes/update|kubernetes/storage|kubernetes/user|kubernetes/k8s|kubernetes/connection|kubernetes/login|kubernetes/send) ;;
+        kubernetes/git|kubernetes/repo|kubernetes/audit|kubernetes/mcp|kubernetes/claude|kubernetes/sync|kubernetes/images|kubernetes/config|kubernetes/claude-token|kubernetes/rebuild|kubernetes/update|kubernetes/storage|kubernetes/user|kubernetes/k8s|kubernetes/connection|kubernetes/login|kubernetes/send|kubernetes/messages) ;;
         docker/user) _aidc_conn_say "aidc user manages users of a cluster; Docker has no users: drop --on ${conn}"; exit 2 ;;
         docker/k8s) _aidc_conn_say "aidc k8s sets up and checks a cluster; it has nothing to do on Docker: drop --on ${conn}"; exit 2 ;;
         kubernetes/*)

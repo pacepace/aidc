@@ -811,6 +811,8 @@ EOF
 # the user's retained class.
 # shellcheck source=../lib/claude-sync.sh
 . "${AIDC_SCRIPTS}/lib/claude-sync.sh"
+# shellcheck source=../lib/messages.sh
+. "${AIDC_SCRIPTS}/lib/messages.sh"
 K8S_SYNC_NAME=syncthing
 K8S_SYNC_CONFIG=syncthing-config
 K8S_SYNC_CLAIM=syncthing
@@ -1744,6 +1746,8 @@ ${SCRATCH_INIT}        # The repo folder, made as the session user when it is no
             - {name: AIDC_CLAUDE_MODE, value: "${AIDC_CLAUDE_MODE:-yolo}"}
             - {name: AIDC_CLAUDE_RESUME, value: "${AIDC_CLAUDE_RESUME:-true}"}
             - {name: AIDC_CLAUDE_CONVERSATION, value: "${AIDC_CLAUDE_CONVERSATION:-}"}
+            # 1 when a messaging service is set (aidc messages): Claude has the connector's hooks and tools.
+            - {name: AIDC_MESSAGES, value: "$(aidc_messages_env)"}
             - {name: CLAUDE_CONFIG_DIR, value: /home/vscode/.claude}
             # One history per repo (K8S-18): this session's name in a conversation's lease, and
             # the user's shared Claude folder on the disk (a synced status line runs from it).
@@ -2295,6 +2299,10 @@ K8S_MCP_MESH_KEY_DIGEST=aidc/mesh-key-digest
 # /aidc-state-l3, its digest on the pod template, so a changed DSN restarts the server (TRS-25).
 K8S_MCP_L3_SECRET=aidc-mcp-state-l3
 K8S_MCP_L3_DIGEST=aidc/state-l3-digest
+# The server's own key to messages (docs/guide/messages.md: it can only add the agents of sessions), a Secret of its
+# own beside the config, where the Docker server finds it too, and its digest.
+K8S_MCP_MESSAGES_SECRET=aidc-mcp-messages
+K8S_MCP_MESSAGES_DIGEST=aidc/messages-digest
 # The taint webhook (W-M4, K8S-13's one exception): each session's policy sidecar pokes it when
 # the session is tainted; nothing else may reach this port, and nothing on it but the poke.
 K8S_MCP_TAINT_PORT=7879
@@ -2368,12 +2376,14 @@ k8s_render_mcp_config() {
     ns=$(k8s_user_ns "$AIDC_K8S_USER")
     AIDC_MCP_CFG="$cfg" AIDC_MCP_CM="$K8S_MCP_CONFIG" AIDC_MCP_NS="$ns" \
         AIDC_MCP_KC="$(k8s_mcp_kubeconfig "${1:?an API server address}" "$ns")" \
+        AIDC_MCP_MESSAGES="$(if [ -n "$(aidc_messages_env)" ]; then cat "${HOME}/.config/aidc/synced/messages.yaml"; fi)" \
         AIDC_MCP_USER="$AIDC_K8S_USER" AIDC_MCP_APP="$K8S_MCP_NAME" yq -n '
         .apiVersion = "v1" | .kind = "ConfigMap"
         | .metadata.name = strenv(AIDC_MCP_CM) | .metadata.namespace = strenv(AIDC_MCP_NS)
         | .metadata.labels = {"app.kubernetes.io/managed-by": "aidc", "aidc/user": strenv(AIDC_MCP_USER), "app": strenv(AIDC_MCP_APP)}
         | .data."config.yaml" = strenv(AIDC_MCP_CFG)
-        | .data.kubeconfig = strenv(AIDC_MCP_KC)'
+        | .data.kubeconfig = strenv(AIDC_MCP_KC)
+        | with(select(strenv(AIDC_MCP_MESSAGES) != ""); .data."messages.yaml" = strenv(AIDC_MCP_MESSAGES))'
 }
 
 # k8s_render_mcp_token <token>: the token's Secret. Applied from stdin (`kubectl create -f -`),
@@ -2522,13 +2532,21 @@ $(k8s_render_mcp_callback "${K8S_MCP_CALLBACK_IP}:${K8S_MCP_CALLBACK_PORT:?}")
     # (aidc-mcp-state-l3, while mcp.state_l3_url_file names one), and the collector its traces go to
     # (aidc-mcp-otel, while mcp.otel_endpoint names one), each in a policy of its own
     # (_k8s_mcp_peer), their names in the pod's hosts file
-    local nats l3 otel
+    local nats l3 otel messages messages_source=""
     nats=$(_k8s_mcp_peer NATS nats)
     l3=$(_k8s_mcp_peer L3 state-l3)
     otel=$(_k8s_mcp_peer OTEL otel)
+    messages=$(_k8s_mcp_peer MESSAGES messages)
     aliases=$(_k8s_mcp_peer_alias NATS "$aliases")
     aliases=$(_k8s_mcp_peer_alias L3 "$aliases")
     aliases=$(_k8s_mcp_peer_alias OTEL "$aliases")
+    aliases=$(_k8s_mcp_peer_alias MESSAGES "$aliases")
+    # Which service, and its key there, as the Docker server has them (scripts/messages.py)
+    if [ -n "$messages" ]; then
+        messages_source="
+              - configMap: {name: ${K8S_MCP_CONFIG}, optional: true, items: [{key: messages.yaml, path: synced/messages.yaml}]}
+              - secret: {name: ${K8S_MCP_MESSAGES_SECRET}, optional: true, items: [{key: key, path: messages-server-key.json, mode: 256}]}"
+    fi
     # The faces (mcp.faces) and, with the mesh on, its settings; the mounts and volumes of the
     # server's Secrets: the state store's Postgres DSN and the mesh identity key
     local face_env="" line key_dsn_mounts="" key_dsn_volumes=""
@@ -2562,6 +2580,7 @@ $(k8s_render_mcp_callback "${K8S_MCP_CALLBACK_IP}:${K8S_MCP_CALLBACK_PORT:?}")
     [ -z "${K8S_MCP_IMAGE_DIGEST:-}" ] || notes="${K8S_MCP_DIGEST_KEY}: \"${K8S_MCP_IMAGE_DIGEST}\""
     [ -z "${K8S_MCP_MESH_KEY_SUM:-}" ] || notes="${notes:+${notes}, }${K8S_MCP_MESH_KEY_DIGEST}: \"${K8S_MCP_MESH_KEY_SUM}\""
     [ -z "${K8S_MCP_L3_SUM:-}" ] || notes="${notes:+${notes}, }${K8S_MCP_L3_DIGEST}: \"${K8S_MCP_L3_SUM}\""
+    [ -z "${K8S_MCP_MESSAGES_SUM:-}" ] || notes="${notes:+${notes}, }${K8S_MCP_MESSAGES_DIGEST}: \"${K8S_MCP_MESSAGES_SUM}\""
     [ -z "$notes" ] || annotations=", annotations: {${notes}}"
     k8s_render_mcp_service
     cat <<EOF
@@ -2583,6 +2602,7 @@ spec:
 ${egress}${callback}${nats:+${nats}
 }${l3:+${l3}
 }${otel:+${otel}
+}${messages:+${messages}
 }---
 apiVersion: apps/v1
 kind: Deployment
@@ -2616,6 +2636,7 @@ spec:
             - {name: AIDC_MCP_TOKEN_FILE, value: /aidc-config/mcp-token}
             - {name: AIDC_MCP_AUDIT_LOG, value: ${K8S_MCP_STATE_DIR}/access.log}
             - {name: AIDC_MCP_WATCHER_STATE, value: ${K8S_MCP_STATE_DIR}/watcher-state}
+            - {name: AIDC_MESSAGES_WAITING, value: ${K8S_MCP_STATE_DIR}/messages-waiting}
             - {name: AIDC_MCP_TRANSCRIPTS, value: ${K8S_MCP_STATE_DIR}/transcripts}
             - {name: AIDC_MCP_SESSION_CREATE, value: "${session_create}"}
             - {name: AIDC_MCP_REPO_ADD, value: "${AIDC_MCP_REPO_ADD:-}"}
@@ -2647,7 +2668,7 @@ ${key_dsn_mounts}      volumes:
           projected:
             sources:
               - secret: {name: ${K8S_MCP_TOKEN_SECRET}, items: [{key: token, path: mcp-token, mode: 256}]}  # 0400
-              - configMap: {name: ${K8S_MCP_CONFIG}, items: [{key: config.yaml, path: config.yaml}, {key: kubeconfig, path: kubeconfig}]}
+              - configMap: {name: ${K8S_MCP_CONFIG}, items: [{key: config.yaml, path: config.yaml}, {key: kubeconfig, path: kubeconfig}]}${messages_source}
         - {name: state, persistentVolumeClaim: {claimName: ${K8S_MCP_STATE_CLAIM}}}
         - {name: transcripts, persistentVolumeClaim: {claimName: ${K8S_TRANSCRIPTS_CLAIM}}}
         - {name: home, emptyDir: ${K8S_TMP_DIR}}

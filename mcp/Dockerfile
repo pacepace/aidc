@@ -71,6 +71,17 @@ RUN apk add --no-cache --virtual .uv-git-sources git \
 # effect on its next restart without a rebuild.
 COPY aidc/ /aidc/
 
+# The messages connector (docs/guide/messages.md), at the commit sessions have: session_create makes each session's
+# agent with it. Its packages are at least 14 days old, as in the sessions' image.
+RUN apk add --no-cache --virtual .connector-git git \
+    && UV_TOOL_DIR=/opt/aidc-connector UV_TOOL_BIN_DIR=/usr/local/bin \
+        uv tool install --no-cache --compile-bytecode --python python3.14 \
+            --exclude-newer "$(date -u -d '14 days ago' +%FT%TZ)" \
+            "$(grep -v '^#' /aidc/.devcontainer/connector.txt)" \
+    && apk del .connector-git \
+    && 3tears-connector --version
+ENV AIDC_CONNECTOR=/usr/local/bin/3tears-connector
+
 # Default expectations (overridable via env at runtime):
 #   AIDC_CLI            -> /aidc/scripts/aidc
 #   AIDC_MCP_PORT       -> 7878

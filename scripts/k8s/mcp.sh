@@ -288,6 +288,23 @@ mcp_otel() {
     mcp_peer OTEL "the traces' collector" mcp.otel_endpoint "$AIDC_MCP_OTEL_ENDPOINT" "$port" otel
 }
 
+# mcp_messages: for sessions the server makes (docs/guide/messages.md): the messaging service as K8S_MCP_MESSAGES_*
+# (mcp_peer; mcp.kubernetes.messages_address, messages_namespace, messages_pod_label), and the server's own key to it
+# as its Secret, its digest in K8S_MCP_MESSAGES_SUM. What cannot be had is said, and the server starts without it.
+mcp_messages() {
+    local at key=""
+    # shellcheck disable=SC2034  # read by the manifests (_k8s_mcp_peer, by name)
+    K8S_MCP_MESSAGES_IP="" K8S_MCP_MESSAGES_PORT="" K8S_MCP_MESSAGES_HOST="" K8S_MCP_MESSAGES_NAMESPACE="" K8S_MCP_MESSAGES_LABEL="" K8S_MCP_MESSAGES_SUM=""
+    [ "${AIDC_MCP_SESSION_CREATE:-}" = true ] && [ -n "$(aidc_messages_env)" ] || return 0
+    at=$(python3 -B "$AIDC_SCRIPTS/messages.py" +address) && [ -n "$at" ] \
+        && mcp_peer MESSAGES "the messaging service" "aidc messages service" "messages://${at% *}:${at#* }" "${at#* }" messages \
+        || { err "sessions your MCP server makes get no messages until this is put right, and aidc mcp start again"; return 0; }
+    aidc_messages_server_key
+    # None here (this machine is not signed in): one another machine's start brought stays.
+    key=$(cat "${HOME}/.config/aidc/messages-server-key.json" 2>/dev/null) || key=""
+    [ -z "$key" ] || mcp_file_secret "$K8S_MCP_MESSAGES_SECRET" key "$key" K8S_MCP_MESSAGES_SUM "the server's key to messages"
+}
+
 # mcp_state_l3: the state store's Postgres (TRS-25), when mcp.state_l3_url_file names a file
 # holding its postgresql:// DSN, as K8S_MCP_L3_* (mcp_peer): mcp.kubernetes.state_l3_address,
 # state_l3_namespace, state_l3_pod_label. The file must be readable and hold such a DSN.
@@ -655,6 +672,7 @@ mcp_start() {
         || die "could not write the MCP server's config"
     mcp_mesh_key || exit 1
     mcp_state_l3_secret || exit 1
+    mcp_messages || exit 1
     if mcp_mesh_on; then
         info "faces: ${AIDC_MCP_FACES} -- on the mesh at ${AIDC_MCP_MESH_NATS_URL} as tool pod ${AIDC_MCP_MESH_POD_ID} (egress to ${K8S_MCP_NATS_IP}:${K8S_MCP_NATS_PORT})"
     else
@@ -733,6 +751,11 @@ mcp_start() {
         k8s_kubectl -n "$ns" delete networkpolicy "${K8S_MCP_NAME}-otel" --ignore-not-found >/dev/null \
             || err "could not remove the server's old way out to a collector: the cluster did not answer"
     fi
+    # Nor does a messaging service no longer set.
+    if [ -z "${K8S_MCP_MESSAGES_IP:-}" ]; then
+        k8s_kubectl -n "$ns" delete networkpolicy "${K8S_MCP_NAME}-messages" --ignore-not-found >/dev/null \
+            || err "could not remove the server's old way out to a messaging service: the cluster did not answer"
+    fi
     # A mesh no longer served keeps no way out to its NATS.
     if [ -z "${K8S_MCP_NATS_IP:-}" ]; then
         k8s_kubectl -n "$ns" delete networkpolicy "${K8S_MCP_NAME}-nats" --ignore-not-found >/dev/null \
@@ -799,7 +822,7 @@ mcp_callback_check() {
 
 # mcp_shared_settings_check: what the running server was started with that this machine's config
 # does not name, and that a start from here would take away: its callback (every reply), its mesh
-# face's NATS, its Postgres state store and its traces, each known by its own egress policy. Any of them:
+# face's NATS, its Postgres state store, its traces and its messaging service, each known by its own egress policy. Any of them:
 # refused, naming each, before anything changes. The one list of such settings; expose and
 # session_create are kept instead (mcp_start), as nothing about them is this machine's own.
 mcp_shared_settings_check() {
@@ -807,7 +830,8 @@ mcp_shared_settings_check() {
     for entry in "callback|orchestrator.callback_url|${K8S_MCP_CALLBACK_IP:-}" \
             "nats|mcp.faces with the mesh's mcp.mesh_* settings|${K8S_MCP_NATS_IP:-}" \
             "state-l3|mcp.state_l3_url_file|${K8S_MCP_L3_IP:-}" \
-            "otel|mcp.otel_endpoint|${K8S_MCP_OTEL_IP:-}"; do
+            "otel|mcp.otel_endpoint|${K8S_MCP_OTEL_IP:-}" \
+            "messages|aidc messages service|$(aidc_messages_env)"; do
         suffix="${entry%%|*}" have="${entry##*|}" key="${entry#*|}" key="${key%|*}"
         [ -z "$have" ] || continue
         held=$(k8s_get "$ns" networkpolicy "${K8S_MCP_NAME}-${suffix}" -o name) \

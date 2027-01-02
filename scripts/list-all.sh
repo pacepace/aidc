@@ -23,7 +23,7 @@ if [ -n "$shown" ]; then
     table SESSION STATUS PROFILE STARTED TAINTED WHERE
     while IFS=$'\t' read -r place row; do
         case "$row" in ""|"!"*) continue ;; esac
-        IFS='|' read -r name status profile started tainted bare <<<"$row"
+        IFS='|' read -r name status profile started tainted bare _ <<<"$row"
         table "$name" "$status" "$profile" "$started" "$tainted" "$(aidc_place_label "$place")${bare:+ (${bare})}"
     done <<<"$rows"
 elif [ -z "$away" ]; then

@@ -39,7 +39,10 @@ MAY = """\
   it may     create sessions in folders of your home there, list them, send them prompts, read their
              replies, and end them
   it may not log in, change settings or connections, open ports or approve pushes, or run anything else
-  how        with an ssh key of its own, which that machine takes for this and nothing else"""
+  it keeps   a copy of a session's conversation while the session is there, to send the replies on. It
+             deletes the copy when the session ends
+  how        with an ssh key of its own, which that machine takes for this and nothing else. What it does
+             there is written down: aidc connection log, on that machine"""
 NO_CONTAINER = """\
   careful    these sessions have no container. Claude runs there as you and can change whatever you can,
              with no network filter, no git approvals and no record. It still asks before it acts"""
@@ -97,9 +100,9 @@ def record(name: str, ident: str) -> None:
     """Writes down, or with "" takes out, that this server uses it."""
     known = {**recorded(name), SERVER: ident}
     path = record_of(name)
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     left = [f"{server} {key}\n" for server, key in known.items() if key]
     if left:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         path.write_text("".join(left), encoding="utf-8")
     else:
         path.unlink(missing_ok=True)
@@ -239,23 +242,45 @@ def connect(args: list[str]) -> None:
     say(f"to take it away again: aidc mcp disconnect {name}{ON}")
 
 
+def still_there(name: str, ident: str) -> tuple[connections.Connection | None, str]:
+    """The connection to take the server's key away from, or None and why: its entry, which another machine
+    of the user's may have removed, can be gone while the server still has its key."""
+    every = connections.everything(connections.main_config())
+    conn = next((c for c in every if c.name == name), None)
+    if conn is not None and conn.type in ("remote", "tmux") and not conn.problem:
+        return conn, ""
+    try:
+        here = (Path.home() / ".ssh" / "authorized_keys").read_text(errors="replace")
+    except OSError:
+        here = ""
+    if ident and f" aidc-mcp:{ident}" in here:
+        return connections.Connection(name, "tmux", built_in=True), ""
+    why = conn.problem if conn else ""
+    return None, why or f"this machine has no connection named {name} to a machine any more"
+
+
 def disconnect(args: list[str]) -> None:
     if len(args) != 1 or args[0].startswith("-"):
         fail("say which connection: aidc mcp disconnect <connection>", 2)
     name = args[0]
-    conn = the_connection(name)
+    if not connections.NAME.fullmatch(name):
+        fail(f"'{name}' is not a connection's name", 2)
     dropped = backend("ask", "drop", name)
     gone = dropped.returncode == 0
     ident = dropped.stdout.strip() or recorded(name).get(SERVER, "")
     if not ident:
         if not gone:
             fail(last(dropped.stderr))
+        the_connection(name)  # says so when it is none
         say(f"{name} was not on for aidc's server ({SERVER})")
         return
     closed = backend("close", name)
     if closed.returncode != 0:
         say(f"note: {last(closed.stderr)}")
-    code, _, why = there(conn, "keep-out", ident)
+    conn, why = still_there(name, ident)
+    code = 1
+    if conn is not None:
+        code, _, why = there(conn, "keep-out", ident)
     if code != 0 and not gone:
         fail(
             f"neither the server nor {name} answers, so nothing was taken away: {last(dropped.stderr)}; {why}"

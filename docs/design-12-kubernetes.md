@@ -5,7 +5,7 @@ a k3s cluster with a GPU node that runs Sysbox).
 Measurements below come from the reference cluster aidc was developed against: k3s 1.35.5
 with one amd64 agent node for sessions (Ubuntu 26.04, kernel 7.0, OpenZFS 2.4.1, containerd
 2.2.3, Sysbox 0.7.2, an NVIDIA GPU). Nothing in aidc depends on that cluster: every
-cluster-specific value is configuration (README, "Kubernetes backend"). It covers where code lives, how git leaves
+cluster-specific value is configuration ([Run on a cluster](guide/kubernetes.md#settings)). It covers where code lives, how git leaves
 the sandbox, how sessions get Docker and the GPU without privileged mode, how egress stays
 fenced, how ports reach the user, and how Claude logins, account switching and conversation
 history work across the cluster and the user's own machines.
@@ -24,7 +24,7 @@ on this backend and on Docker), tunnels and LAN pages ("Ports"), TCP egress rela
 local face and on a 3tears mesh), and the Claude account broker with account switching. Built,
 not yet checked on the cluster: the taint freeze ("Taint on Kubernetes") and Syncthing. All of
 it ships in aidc 2.0 (owner ruling 2026-11-24), at parity with the Docker backend wherever the
-two can be (README, "Docker and Kubernetes"; each difference that stays has its reason there). Owner rulings are
+two can be ([Docker and Kubernetes](guide/kubernetes.md#docker-and-kubernetes); each difference that stays has its reason there). Owner rulings are
 in `.prawduct/owner-rulings.md`; each open item says what will settle it, and items marked
 **proposal** await the owner.
 

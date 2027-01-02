@@ -2,25 +2,29 @@
 them, and how it reaches them (`aidc mcp connect`).
 
 A session elsewhere is called `demo@mac` here: the session, then the connection. The user turns
-its place on, per connection: that puts in `places/` of the state volume an ssh key made here for
-that one connection, and where the machine is. Both are read again on each use, so a connection
-turned on or off counts at once. The key runs one program on that machine (scripts/served.py),
-which does what its list has and nothing else.
+its place on, per connection: that makes an ssh key for that one connection, a file in `places/` of
+the state volume, and a row of the state store with where the machine is. Both are read again on
+each use, so a connection turned on or off counts at once. The key runs one program on that machine
+(scripts/served.py), which does what its list has and nothing else.
 
 One question, `+follow`, brings everything there is to know of a session: what its screen shows,
 and what its Claude reported and wrote since the last time. That goes into a mirror folder laid out
 like the one a session's own container writes, so turns, replies and transcripts are read by the
-code that reads those.
+code that reads those. The folder is there as long as the session is (`clear_away`).
 
 What `aidc mcp connect` runs in this server's container:
 
     python -m aidc_mcp.places key|put|drop|try <connection>, or list
+
+The state store is one process's, the server's, so that command does nothing itself: it asks the
+server, over a socket only this container has (`answering`).
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import functools
 import hashlib
 import importlib
@@ -33,12 +37,15 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from aidc_mcp import audit
 from aidc_mcp import hook_events as he
+from aidc_mcp import store as state_store
+from aidc_mcp import transcript as ts
 from aidc_mcp.service import state as ss
 from claude_terminal import driver
 
@@ -60,6 +67,9 @@ AT_ONCE = 4
 EVENTS_KEPT, LOOK_ON = 400, 200
 #: A clock further off than this is said: times from there are compared with times from here.
 CLOCK_OFF_S = 5.0
+
+#: The state store's table of the connections turned on (store.py).
+TABLE = "places"
 
 EXISTS, GONE, UNKNOWN = "exists", "gone", "unknown"
 
@@ -121,15 +131,16 @@ class Place:
 
     def argv(self, command: list[str]) -> list[str]:
         """The ssh command that asks it for `aidc <command>`."""
-        where = self.address
+        where: str = self.address
         if self.host:
             try:
-                where = socket.getaddrinfo(self.host, self.port, type=socket.SOCK_STREAM)[0][4][0]
+                found = socket.getaddrinfo(self.host, self.port, type=socket.SOCK_STREAM)
+                where = str(found[0][4][0])
             except OSError:
                 pass
         # A folder each: two connections can be one user on one machine, with a key each.
-        share = Path(os.environ.get("TMPDIR") or "/tmp") / "aidc-ssh" / self.name
-        share.mkdir(mode=0o700, parents=True, exist_ok=True)
+        share = _private("aidc-ssh") / self.name
+        share.mkdir(mode=0o700, exist_ok=True)
         ssh: list[str] = _lib("runthere").Ssh(
             f"{self.user}@{where}", share=share, forced=True, options={
                 "IdentityFile": str(key_file(self.name)), "IdentitiesOnly": "yes",
@@ -141,6 +152,13 @@ class Place:
         return ssh
 
 
+def _private(name: str) -> Path:
+    """A folder of this server's alone for its sockets, gone with its container."""
+    folder = Path(os.environ.get("TMPDIR") or "/tmp") / name
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return folder
+
+
 def _file(name: str, what: str) -> Path:
     return Path(ss.PLACES_DIR) / f"{name}.{what}"
 
@@ -150,7 +168,7 @@ def key_file(name: str) -> Path:
 
 
 def parse(name: str, said: Any) -> Place:
-    """A place as `aidc mcp connect` wrote it down.
+    """A place as `aidc mcp connect` gave it.
 
     :raises PlaceError: for anything else"""
     try:
@@ -172,17 +190,20 @@ def place_of(name: str) -> Place | None:
     if not NAME.fullmatch(name):
         return None
     try:
-        return parse(name, json.loads(_file(name, "json").read_text(encoding="utf-8")))
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError, PlaceError) as exc:
+        said = state_store.for_dir(ss.WATCHER_STATE_DIR).get(TABLE, name)
+        return None if said is None else parse(name, said)
+    except (state_store.StoreError, PlaceError) as exc:
         audit.log_event("place_unreadable", connection=name, error=str(exc)[:200])
         return None
 
 
 def places() -> list[Place]:
-    found = (place_of(p.stem) for p in sorted(Path(ss.PLACES_DIR).glob("*.json")))
-    return [p for p in found if p is not None]
+    try:
+        rows = state_store.for_dir(ss.WATCHER_STATE_DIR).rows(TABLE)
+    except state_store.StoreError as exc:
+        audit.log_event("places_unreadable", error=str(exc)[:200])
+        return []
+    return [p for p in (place_of(row.key) for row in rows) if p is not None]
 
 
 def refusal(name: str) -> str | None:
@@ -215,6 +236,17 @@ def tool_refusal(tool: str, name: str) -> str | None:
                 f"its Claude runs as the user, in tmux. This server can {can}")
     return (f"{tool} works inside a session's container, and '{session}' is on another machine "
             f"({where}), where this server can {can}, and nothing else")
+
+
+def prompt_refusal(name: str, prompt: str) -> str | None:
+    """Why the session `name` can never be given this prompt, or None: a shell command, where Claude
+    has no container. The machine itself refuses it too (scripts/tmux/sessions.py)."""
+    place = place_of(split(name)[1]) if elsewhere(name) else None
+    if place is None or place.container or not driver.is_command(driver.one_line(prompt)):
+        return None
+    return ("Not sent: a prompt that starts with ! is a shell command Claude Code runs without "
+            f"asking, and '{name}' has no container to hold it. Ask Claude in words to run it: it "
+            "then asks the user first")
 
 
 # --- asking --------------------------------------------------------------------------
@@ -322,6 +354,8 @@ async def _look(name: str) -> Look:
             if not isinstance(said, dict):
                 raise ValueError("no answer")
             if said.get("gone"):
+                if name not in ss.session_watchers:   # its last replies may still have to go out
+                    await asyncio.to_thread(clear_away, name)
                 return Look(GONE)
             instance = str(said["instance"])
             if have["instance"] and have["instance"] != instance:
@@ -391,6 +425,17 @@ def _keep(folder: Path, instance: str, said: dict[str, Any]) -> bool:
     return bool(said["more"])
 
 
+def clear_away(name: str) -> None:
+    """Removes this server's copy of a session elsewhere: what it said is kept only as long as the
+    session is there. Its webhook closing does this too, once the last reply is out."""
+    forget(name)
+    folder = ss.mirror_of(name)
+    ts.forget_transcripts(folder)
+    if folder.exists():
+        shutil.rmtree(folder, ignore_errors=True)
+        audit.log_event("place_copy_removed", session=name)
+
+
 async def type_in(name: str, text: str) -> str:
     """Types a prompt in there: claude_terminal.driver's word for what became of it.
 
@@ -427,7 +472,20 @@ async def sessions(place: Place) -> Listed:
         if SESSION.fullmatch(name) and len(rest) >= 3 and (name != "git" or not place.container):
             rows.append({"name": f"{name}@{place.name}", "status": rest[0], "profile": rest[1],
                          "started": rest[2]})
+    # Of a session that ended with nobody asking after it, this server still has its copy.
+    there = {row["name"] for row in rows}
+    for folder in (Path(ss.PLACES_DIR) / "mirror").glob(f"*@{place.name}"):
+        if folder.name not in there and folder.name not in ss.session_watchers:
+            await asyncio.to_thread(clear_away, folder.name)
     return Listed(place, rows)
+
+
+async def sweep() -> None:
+    """At start: the copies of sessions that ended while this server did not run."""
+    for listed in await asyncio.gather(*(sessions(p) for p in places())):
+        if listed.problem:
+            audit.log_event("place_not_asked", connection=listed.place.name,
+                            why=listed.problem[:200])
 
 
 # --- what `aidc mcp connect` runs in this server's container ---------------------------
@@ -454,46 +512,96 @@ def _put(name: str, said: Any) -> None:
     place = parse(name, said)
     _file(name, "known").write_text("".join(f"{name} {k}\n" for k in place.known),
                                     encoding="ascii")
-    new = _file(name, "new")
-    new.write_text(json.dumps(said), encoding="utf-8")
-    new.rename(_file(name, "json"))
+    state_store.for_dir(ss.WATCHER_STATE_DIR).put(TABLE, name, said, connection=name)
 
 
 def _drop(name: str) -> str:
     """Forgets a place, its key first. Gives what the key's line there is found by, or ""."""
     which = ident(_public(name)) if key_file(name).exists() else ""
-    for what in ("key", "key.pub", "json", "known", "new"):
+    for what in ("key", "key.pub", "known"):
         _file(name, what).unlink(missing_ok=True)
+    state_store.for_dir(ss.WATCHER_STATE_DIR).delete(TABLE, name)
     for folder in (Path(ss.PLACES_DIR) / "mirror").glob(f"*@{name}"):
         shutil.rmtree(folder, ignore_errors=True)
     return which
 
 
-def main(args: list[str]) -> int:
-    what, name = args[0], args[1] if len(args) > 1 else ""
+async def _do(what: str, name: str, text: str) -> str:
+    """What `aidc mcp connect` asked for.
+
+    :raises PlaceError: with why it was not done"""
+    if what == "list":
+        return "\n".join(f"{p.name}\t{p.type}\t{ident(_public(p.name))}" for p in places())
+    if not NAME.fullmatch(name):
+        raise PlaceError(f"'{name}' is not a connection's name")
+    if what == "key":
+        return await asyncio.to_thread(_make_key, name)
+    if what == "put":
+        _put(name, json.loads(text))
+        return ""
+    if what == "drop":
+        return _drop(name)
+    place = place_of(name) if what == "try" else None
+    if place is None:
+        raise PlaceError(f"{name} is not turned on for this server")
+    await ask(place, ["+probe"], limit=20.0)
+    return ""
+
+
+async def _answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    """One question of `main`'s."""
     try:
-        if what == "list":
-            for place in places():
-                print(f"{place.name}\t{place.type}\t{ident(_public(place.name))}")
-            return 0
-        if not NAME.fullmatch(name):
-            raise PlaceError(f"'{name}' is not a connection's name")
-        if what == "key":
-            print(_make_key(name))
-        elif what == "put":
-            _put(name, json.load(sys.stdin))
-        elif what == "drop":
-            print(_drop(name))
-        elif what == "try":
-            place = place_of(name)
-            if place is None:
-                raise PlaceError(f"{name} is not turned on for this server")
-            asyncio.run(ask(place, ["+probe"], limit=20.0))
-        else:
-            raise PlaceError(f"{what}?")
-    except (PlaceError, OSError, ValueError, subprocess.SubprocessError) as exc:
-        print(f"[aidc] error: {exc}", file=sys.stderr)
+        said = json.loads(await reader.read())
+        answer = {"out": await _do(said["what"], said["name"], said["text"])}
+        audit.log_event("places_asked", what=said["what"], connection=said["name"])
+    except (PlaceError, OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        answer = {"error": str(exc)}
+    with contextlib.suppress(ConnectionError):
+        writer.write(json.dumps(answer).encode())
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+
+
+def _socket() -> Path:
+    return _private("aidc-places") / "ask"
+
+
+@contextlib.asynccontextmanager
+async def answering() -> AsyncIterator[None]:
+    """Does what `aidc mcp connect` asks, while the server serves."""
+    try:
+        server = await asyncio.start_unix_server(_answer, _socket())
+    except OSError as exc:
+        # The sessions this server has go on without it.
+        audit.log_event("places_not_answering", error=repr(exc)[:300])
+        yield
+        return
+    async with server:
+        yield
+
+
+def main(args: list[str]) -> int:
+    """`aidc mcp connect`'s side, in a process of its own: asks the server."""
+    what, name = args[0], args[1] if len(args) > 1 else ""
+    text = sys.stdin.read() if what == "put" else ""
+    try:
+        with socket.socket(socket.AF_UNIX) as server:
+            server.settimeout(60.0)
+            server.connect(str(_socket()))
+            server.sendall(json.dumps({"what": what, "name": name, "text": text}).encode())
+            server.shutdown(socket.SHUT_WR)
+            with server.makefile("rb") as said:
+                answer = json.loads(said.read())
+    except (OSError, ValueError) as exc:
+        print("[aidc] error: aidc's server is not ready yet: try again in a moment "
+              f"(aidc mcp logs, if it stays so): {exc}", file=sys.stderr)
         return 1
+    if "error" in answer:
+        print(f"[aidc] error: {answer['error']}", file=sys.stderr)
+        return 1
+    if answer["out"]:
+        print(answer["out"])
     return 0
 
 

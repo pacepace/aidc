@@ -162,6 +162,8 @@ rm "$SHARED/.stignore"
 echo "=== the default ==="
 printf '# mine\nclaude_mode: safe   # kept\nbackend: kubernetes\n' > "$CFG"
 aidc git status; eq "a backend: line: a command that needs the default stops" 2 "$rc"; has "...saying what to run" "Run: aidc connection use cluster" "$out"
+aidc connection use; eq "...and is told as no default" 1 "$rc"; has "...with the same words" "Run: aidc connection use cluster" "$out"
+aidc connection list; eq "...nor does the list mark one" "0 0" "$rc $(grep -c ' yes ' <<<"$out")"; has "...it says why" "no default: \`backend: kubernetes\`" "$out"
 aidc status demo --on lab; has "...one told where goes on" "lab.kc:" "$log"
 aidc connection use nope; eq "no such default" 1 "$rc"
 aidc connection use lab; eq "the default is set" 0 "$rc"
@@ -173,6 +175,11 @@ aidc connection list; has "the list marks it" "work                 cluster   ye
 K_DOWN=lab.kc K_REFUSE=work.kc aidc connection list
 has "one that does not answer says so" "lab                  cluster            does not answer" "$out"
 hasnt "a refused login is not 'answers'" "work                 cluster   yes      answers" "$out"
+
+echo "=== a default that is another machine is no type of this one's ==="
+type_of() { bash -c '. "$1/scripts/lib/common.sh"; . "$1/scripts/lib/git-common.sh"; aidc_default_connection() { echo there; }; T2="$2"; aidc_connection_type() { echo "$T2"; }; aidc_default_backend' _ "$AIDC_ROOT" "$1" 2>&1; }
+eq "this machine" "docker" "$(type_of local)"; eq "a cluster" "kubernetes" "$(type_of cluster)"
+for t in ssh tmux; do out=$(type_of "$t"); rc=$?; eq "$t: refused" 1 "$rc"; has "...by name" "there is neither Docker on this machine nor a cluster: say where with --on" "$out"; done
 
 echo "=== --backend says what to type ==="
 aidc list --backend docker; eq "refused" 2 "$rc"; has "docker" "type: --on local" "$out"

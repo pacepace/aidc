@@ -53,6 +53,7 @@ mcp:
   mesh_issuer: the-hub
   mesh_key_file: ~/.config/aidc/mesh-key.pem
   state_l3_url_file: ~/.config/aidc/state-l3-url
+  otel_endpoint: http://collector.test:4318
 CFG_RENDER_ALL_r7
 # prawduct:allow prawduct/credential-shape -- a made-up test fixture, not a credential
 printf -- '-----BEGIN PRIVATE KEY-----\nKEYr7\n-----END PRIVATE KEY-----\n' > "$HOME/.config/aidc/mesh-key.pem"

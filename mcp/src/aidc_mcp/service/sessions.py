@@ -217,7 +217,7 @@ def _create_backend_of(args: list[str]) -> str:
     """The backend of the connection a create's arguments name (session_create always passes
     --on): a Docker-hosted server may create on a cluster when the config says so."""
     named = args[args.index("--on") + 1] if "--on" in args[:-1] else backend.LOCAL
-    return backend.DOCKER if named == backend.LOCAL else backend.KUBERNETES
+    return backend.KUBERNETES if backend.reached(named) == backend.CLUSTER else backend.DOCKER
 
 
 async def create_session(
@@ -304,16 +304,27 @@ async def create(
     if (why := scope.create_refusal()) is not None:
         audit.log_event("tool_call", tool="session_create", session=name, refused="out_of_scope")
         return com.envelope_err(why, code="create_not_allowed")
-    if connection and connection != own_connection():
+    # Where the CLI will create, decided here and passed to it explicitly, so the arguments
+    # built below are the ones that place takes: what the caller named, else the default.
+    own = own_connection()
+    try:
+        if connection != own:
+            default = backend.create_connection()
+            if connection and connection != default:
+                return await _create_elsewhere(name, connection, profile, repo, workspace,
+                                               identity, wants_mcp)
+            connection = default
+        how = await asyncio.to_thread(backend.reached, connection)
+    except backend.BackendConfigError as exc:
+        if connection and places.place_of(connection) is not None:
+            return await _create_elsewhere(name, connection, profile, repo, workspace, identity,
+                                           wants_mcp)
+        return com.envelope_err(str(exc), code="not_configured")
+    if how not in (backend.LOCAL, backend.CLUSTER):
+        # The user's default is another machine: it is asked, or it is said how to turn it on.
         return await _create_elsewhere(name, connection, profile, repo, workspace, identity,
                                        wants_mcp)
-    # Where the CLI will create, decided here and passed to it explicitly, so the arguments
-    # built below are the ones that place takes.
-    try:
-        connection = backend.create_connection()
-    except backend.BackendConfigError as exc:
-        return com.envelope_err(str(exc), code="not_configured")
-    if connection != backend.LOCAL:
+    if how == backend.CLUSTER:
         # On the cluster the repo is a GitHub repo on the user's disk, named owner/name (or by
         # its URL): `aidc create --repo` starts the session in it, as the CLI does. A path means
         # nothing to a server in the cluster, and workspace is Docker's.

@@ -170,8 +170,8 @@ Apply changes with `aidc mcp start`: it restarts the server when something chang
 | `mcp.repo_add` | none | GitHub repos an orchestrator may add: `owner/name` or `owner/*`. Cluster only. `[]` takes it back |
 | `mcp.state_l3_url_file` | none | a file with a `postgresql://` address: keep the server's data there, in a database of its own. Otherwise it is a file |
 | `mcp.allowed_sessions` | none | a list of sessions: the server serves only those, and creates none |
-| `mcp.otel_endpoint` | none | where to send traces, `http://<host>:<port>`. Needs an image with the `otel` extra; a cluster lets nothing out to it |
-| `mcp.metrics` | `false` | serve call counts at `/metrics`. Needs an image with the `prometheus` extra |
+| `mcp.otel_endpoint` | none | where to send traces: an OpenTelemetry collector that takes OTLP over HTTP, `http://<host>:4318` |
+| `mcp.metrics` | `false` | serve how often each tool was called, and how long it took, at `/metrics` for Prometheus. It asks for the server's token |
 
 On a cluster, also these, under `mcp.kubernetes`:
 
@@ -181,6 +181,7 @@ On a cluster, also these, under `mcp.kubernetes`:
 | `callback_address` | looked up | your orchestrator's IPv4 address, as the cluster reaches it |
 | `nats_address`, `nats_namespace`, `nats_pod_label` | none | the mesh's NATS: its IPv4 address as the cluster reaches it and, if it runs there, its namespace and a `key=value` label of its pods |
 | `state_l3_address`, `state_l3_namespace`, `state_l3_pod_label` | none | the same for the Postgres in `state_l3_url_file` |
+| `otel_address`, `otel_namespace`, `otel_pod_label` | none | the same for the collector in `otel_endpoint` |
 
 Only for a [3tears mesh](orchestrators.md#on-a-3tears-mesh). The first four are required for it, and so is a `faces` of `mesh` or `both`:
 

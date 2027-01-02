@@ -184,7 +184,8 @@ def _with_folders(args: list[str]) -> tuple[list[str], str]:
 
 def run(machine: Machine, args: list[str]) -> int:
     """A command there, in this terminal: its output, its exit code. 255 when ssh could not run it."""
-    if args[0] in NOT_THERE:
+    # What aidc's server did there is that machine's to say; the rest of `connection` is this one's.
+    if args[0] in NOT_THERE and args[:2] != ["connection", "log"]:
         fail(f"{NOT_THERE[args[0]]}, not about {machine.name}: drop --on {machine.name}", 2)
     asks_help = any(a in ("-h", "--help") for a in args)
     if args[0] == "create" and not asks_help:

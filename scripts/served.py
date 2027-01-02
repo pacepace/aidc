@@ -8,17 +8,20 @@ one, which ssh starts whatever the server asks for (`command=` in ~/.ssh/authori
     aidc --served tmux=desk keep-out <id>    takes it away again
 
 Nothing that logs in, changes connections or settings, opens ports or approves pushes is on the list.
-Standard library only; Python 3.9.
+What was asked is written down in a small file of this machine's own (`note`), which `aidc connection log`
+shows. Standard library only; Python 3.9.
 """
 
 from __future__ import annotations
 
+import fcntl
 import getpass
 import json
 import os
 import re
 import sys
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, NoReturn
 
@@ -36,6 +39,14 @@ KEY = re.compile(r"(ssh-ed25519) ([A-Za-z0-9+/]{60,100}={0,2})")
 #: A name and an email address as git takes them, and nothing a switch could be.
 WHO = re.compile(r"[^-\x00-\x1f<>][^\x00-\x1f<>]{0,199}")
 PROFILE = re.compile(r"[a-z]{1,16}")
+
+
+#: What the server asked, a line each: when, the connection, the command, the session, what became of it.
+LOG = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local" / "state") / "aidc" / "served.log"
+#: How large that file may get. The older half then goes.
+LOG_MAX = 256 * 1024
+#: Commands that only look. The server asks these every few seconds: each is written down once an hour.
+LOOKS = ("+probe", "+sessions", "+session-where", "+follow", "status")
 
 
 def fail(text: str, code: int = 2) -> NoReturn:
@@ -107,6 +118,29 @@ MAY = {
 }
 
 
+def note(place: str, command: str, session: str, became: str) -> None:
+    """Writes down what was asked. Never a prompt: that comes on stdin, which is not read here."""
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    what = "\t".join((place.partition("=")[2], command.lstrip("+"), session or "-", became))
+    try:
+        LOG.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with open(os.open(LOG, os.O_RDWR | os.O_CREAT, 0o600), "r+", encoding="utf-8") as log:
+            fcntl.flock(log, fcntl.LOCK_EX)
+            kept = log.read()
+            if command in LOOKS and any(
+                line.startswith(now[:13]) and line.endswith(f"\t{what}")
+                for line in kept.splitlines()
+            ):
+                return
+            log.write(f"{now}\t{what}\n")
+            if len(kept) > LOG_MAX:
+                log.seek(0)
+                log.truncate()
+                log.write(kept[len(kept) // 2 :].partition("\n")[2] + f"{now}\t{what}\n")
+    except OSError as exc:
+        print(f"[aidc] note: {LOG} could not be written: {exc.strerror}", file=sys.stderr)
+
+
 def serve(place: str) -> None:
     """The command the server asked for, if it is one it may run."""
     kind = place.partition("=")[0]
@@ -115,13 +149,17 @@ def serve(place: str) -> None:
         command, *args = runthere.unpacked(asked)
         check = MAY[command]
     except (ValueError, KeyError):
+        note(place, "something else", "", "refused")
         fail(
             "this key is aidc's server's: it can create, list, prompt and end sessions here, and nothing else"
         )
+    named = args[0] if args and NAME.fullmatch(args[0]) else ""
     try:
         args = check(args, kind)
     except ValueError as exc:
+        note(place, command, named, "refused")
         fail(f"{command.lstrip('+')}: {exc}")
+    note(place, command, named, "allowed")
     os.execvp("bash", ["bash", str(SCRIPTS / "aidc"), "--here", place, command, *args])
 
 

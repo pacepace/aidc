@@ -19,12 +19,12 @@ while IFS=$'\t' read -r place row why; do
     case "$row" in
         "") ;;
         "!") line "?" "$place" "unknown (${why})" "" ;;
-        "aidc|$AIDC_VERSION_TAG") ;;
+        "aidc|$AIDC_VERSION_TAG"|"aidc|$AIDC_VERSION_TAG|"*) ;;
         # Another machine has an aidc of its own.
-        "aidc|"*) line aidc "$place" "${row#*|}" "not the version here: aidc update --on ${place}" ;;
+        "aidc|"*) v="${row#*|}"; line aidc "$place" "${v%%|*}" "not the version here: aidc update --on ${place}" ;;
         "note|"*) note="${note}${row#*|}"$'\n' ;;
         "run|"*)
-            IFS='|' read -r _ _ name v st <<<"$row"
+            IFS='|' read -r _ _ name v st _ <<<"$row"
             case "$st" in current) st="" ;; behind) behind=$((behind + 1)) ;; esac
             line "$name" "$place" "$v" "$st" ;;
     esac

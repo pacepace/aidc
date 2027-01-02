@@ -1,3 +1,24 @@
+---
+artifact: build-plan
+version: 1
+scope: connections
+branch: feat/places
+base: develop
+lifecycle: active
+last_validated: 2027-01-02
+depends_on:
+  - artifact: docs/requirements.md
+  - artifact: docs/design-12-kubernetes.md
+  - artifact: docs/design-10-turn-state-and-sending.md
+governed_by:
+  - artifact: project-preferences
+    dispositions:
+      - "what must survive a restart is a row of the 3tears state store → conforms: where the server's places are is its `places` table; the ssh keys are files, as ssh reads them"
+      - "bash CLI, shellcheck, shell tests stub what reaches the host on PATH → conforms"
+      - "no private names in the repo → conforms"
+partition: serial — every chunk edits the dispatcher, lib/connections.sh and the guides
+---
+
 # Build plan: connections
 
 Status: approved by the owner 2027-01-02 (`.prawduct/owner-rulings.md`), on its own branch. Nothing merges or is released without their word.
@@ -132,15 +153,41 @@ Liftable means: a folder of its own, no import from the rest of aidc, no aidc na
 
 ## Chunks
 
-0. The shell tests run side by side in CI, as they do on a developer's machine.
-1. Connections in the config, `aidc connection`, `--on`, the default, `aidc_on`; `local` and one cluster through it; `--backend` gone.
-2. Several clusters: per-connection files, login messages and renewal, admin login. The shared list, and what stays on each machine.
-3. `aidc login`, and every login message pointing at it.
-4. Remote: ssh, a terminal for attach, quoting, versions that differ, no aidc there.
-5. List, find, status, versions and upgrade over every connection at once; one that is slow or away.
-6. The MCP server's `session_create` and `session_list` by connection name.
-7. Tmux, with no container: create, attach, share, list, kill, logs, and prompts from an orchestrator.
-8. The README's opening and security claims, which today say every session is a container; the GitHub description, at the release. Docs and every message that names a command; a real trial on two clusters and two machines; cumulative review.
+### Chunk 00: Tests side by side in CI
+
+The shell tests run side by side in CI, as they do on a developer's machine.
+
+### Chunk 01: Connections and --on
+
+Connections in the config, `aidc connection`, `--on`, the default, `aidc_on`; `local` and one cluster through it; `--backend` gone.
+
+### Chunk 02: Several clusters
+
+Several clusters: per-connection files, login messages and renewal, admin login. The shared list, and what stays on each machine.
+
+### Chunk 03: aidc login
+
+`aidc login`, and every login message pointing at it.
+
+### Chunk 04: Another machine
+
+Remote: ssh, a terminal for attach, quoting, versions that differ, no aidc there.
+
+### Chunk 05: Every connection at once
+
+List, find, status, versions and upgrade over every connection at once; one that is slow or away.
+
+### Chunk 06: The MCP server's places
+
+The MCP server's `session_create` and `session_list` by connection name.
+
+### Chunk 07: Sessions with no container
+
+Tmux, with no container: create, attach, share, list, kill, logs, and prompts from an orchestrator.
+
+### Chunk 08: Docs, trial and review
+
+The README's opening and security claims, which today say every session is a container; the GitHub description, at the release. Docs and every message that names a command; a real trial on two clusters and two machines; cumulative review.
 
 ## Decided while building
 
@@ -205,11 +252,6 @@ Liftable means: a folder of its own, no import from the rest of aidc, no aidc na
 - **A prompt that starts with `!` is refused:** Claude Code runs it as a command with no question, and there is nothing around it here.
 - **What was made to lift:** `mcp/src/claude_terminal/` (reading Claude's screen, and typing a prompt), told how to run tmux "there". The
   server's own sending keeps its queue and its async calls, and shares the reading of the screen.
-
-## To settle
-
-- A second cluster to try it on.
-- How the MCP server, itself in a container, reaches remote and tmux connections (chunk 6: an ssh key of its own, or none).
 - **`aidc mcp connect <name>` and `disconnect`** turn a connection on for the server. Not under `aidc connection`, since there are two servers, and
   `--on` already says which one an `aidc mcp` command is about.
 - **One key for each connection, made by the server in its state folder.** Two servers, or two machines, never share one. What is sent is the public half.
@@ -224,3 +266,29 @@ Liftable means: a folder of its own, no import from the rest of aidc, no aidc na
   the list than it is worth today. The docs say so.
 - **On a cluster: one NetworkPolicy for each connection,** with an IPv4 address, because the pod has no DNS. `aidc mcp stop` keeps it.
 - **A label on the Docker server holds a digest of what it was started with,** so a changed setting is seen without a list of settings to compare.
+- **Where a place is, is a row of the server's state store,** which only the server's process may open. So what `aidc mcp connect` runs in the
+  container asks the server over a socket there.
+- **The server's copy of a conversation goes when the session does,** after its last reply is sent.
+- **The machine that lets a server in writes down what it did,** in a file of at most 256 KB: `aidc connection log`. Questions that only look are
+  written once an hour, since they come every few seconds.
+- **Settings of the server that only its environment had** (`mcp.allowed_sessions`, `mcp.otel_endpoint`, `mcp.metrics`) come along, as
+  `aidc mcp start` now replaces a server whose settings changed (MCP-54). They work on the image aidc ships, and on a cluster.
+- **A session's hooks run a copy of their own,** and cannot end with anything but 0: an update removes the folder the session was made from.
+
+## To settle
+
+- A second cluster to try it on.
+
+## Tried for real
+
+2027-01-02, with what ships, beside the tests:
+
+- **Another machine over ssh, with the server's own key:** a real sshd with the forced command, and real Claude Code 2.1.358 in a tmux of its own.
+  Create, prompt, the reply read back through Claude's hooks, end, let in and keep out all work. Eleven requests outside the list, a login and a
+  port forward were refused.
+- **A session with no container on this machine:** create, send, logs and kill with real Claude Code. The user's own tmux was not touched.
+- **A Mac:** the suites of connections, remote, everywhere, login, mcp-connect and tmux-sessions pass there. They showed that macOS's own bash ignores
+  `-m` beside `-c`, which hid a running Claude from aidc: fixed.
+- **Another machine that is away, or has an older aidc:** said in one line, with what to do.
+- **Still to try:** two clusters at once, which needs a second cluster's login from its owner, and a whole session on a Mac from here, which needs this
+  version installed there. Both come right after the release, which is a beta for this purpose.

@@ -15,7 +15,7 @@ import tempfile
 
 import pytest
 
-from aidc_mcp import authz, places
+from aidc_mcp import authz, places, store
 from aidc_mcp import transcript as ts
 from aidc_mcp.service import config as orc
 from aidc_mcp.service import delivery as dlv
@@ -134,16 +134,24 @@ def there(monkeypatch):
     shutil.rmtree(tmp, ignore_errors=True)
 
 
-def turn_on(there, capsys, name="desk", kind="tmux"):
+def turn_on(there, name="desk", kind="tmux"):
     """What `aidc mcp connect` does."""
-    assert places.main(["key", name]) == 0
-    ident, _, key = capsys.readouterr().out.strip().partition(" ")
+    ident, _, key = places._make_key(name).partition(" ")
     said = there.aidc("--served", f"{kind}={name}", "let-in", ident, text=key)
     assert said.returncode == 0, said.stderr
     person = json.loads(said.stdout)
     places._put(name, {"kind": kind, "user": person["user"], "host": "", "address": "192.0.2.9",
                        "port": 22, "known": person["keys"]})
     return ident
+
+
+async def asks(*args, text=""):
+    """`aidc mcp connect`'s question, as it is asked in the server's container: a process of its own."""
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", "aidc_mcp.places", *args, stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    out, err = await proc.communicate(text.encode())
+    return proc.returncode, out.decode().strip(), err.decode().strip()
 
 
 async def announce():
@@ -185,10 +193,8 @@ def replies(monkeypatch):
     return got
 
 
-async def test_a_session_with_no_container_from_create_to_end(there, capsys, replies):
-    turn_on(there, capsys)
-    assert await asyncio.to_thread(places.main, ["try", "desk"]) == 0, capsys.readouterr().err
-
+async def test_a_session_with_no_container_from_create_to_end(there, replies):
+    turn_on(there)
     made = await ses.create("demo", repo="work/shop", connection="desk")
     assert made["ok"], made
     assert made["data"]["name"] == "demo@desk" and made["data"]["container"] is False
@@ -206,6 +212,7 @@ async def test_a_session_with_no_container_from_create_to_end(there, capsys, rep
 
     view = await ses.transcript("demo@desk")
     assert "say hello" in json.dumps(view["data"]["turns"])
+    assert ss.mirror_of("demo@desk").is_dir()
     status = (await ses.status("demo@desk"))["data"]
     assert status["container"] is False and status["connection"] == "desk"
     assert status["claude_running"] is True and status["working"] is False
@@ -220,11 +227,11 @@ async def test_a_session_with_no_container_from_create_to_end(there, capsys, rep
     assert again["data"]["status"] == "already_ended"
 
 
-async def test_a_prompt_waits_for_a_busy_claude_and_goes_in_after(there, capsys, replies,
+async def test_a_prompt_waits_for_a_busy_claude_and_goes_in_after(there, replies,
                                                                   monkeypatch):
     monkeypatch.setattr(snd, "SEND_FREE_WAIT_S", 0.5)
     (there.home / "keep-working").touch()
-    turn_on(there, capsys)
+    turn_on(there)
     assert (await ses.create("demo", repo="work/shop", connection="desk"))["ok"]
     await free("demo@desk")
     await snd.send("demo@desk", "work hard", "conv-1", announce=announce)
@@ -242,8 +249,8 @@ async def test_a_prompt_waits_for_a_busy_claude_and_goes_in_after(there, capsys,
     assert not ss.pending_sends.get("demo@desk")
 
 
-async def test_a_permission_question_is_named_and_nothing_is_typed_into_it(there, capsys, replies):
-    turn_on(there, capsys)
+async def test_a_permission_question_is_named_and_nothing_is_typed_into_it(there, replies):
+    turn_on(there)
     assert (await ses.create("demo", repo="work/shop", connection="desk"))["ok"]
     await free("demo@desk")
     await snd.send("demo@desk", "ask me", "conv-1", announce=announce)
@@ -258,9 +265,9 @@ async def test_a_permission_question_is_named_and_nothing_is_typed_into_it(there
     assert sent["data"]["waiting_reason"] == tn.WHY_NOT_AT_PROMPT
 
 
-async def test_a_machine_that_is_away_keeps_its_prompts_and_says_so(there, capsys, replies,
+async def test_a_machine_that_is_away_keeps_its_prompts_and_says_so(there, replies,
                                                                     monkeypatch):
-    turn_on(there, capsys)
+    turn_on(there)
     assert (await ses.create("demo", repo="work/shop", connection="desk"))["ok"]
     await free("demo@desk")
     there.away.touch()
@@ -282,9 +289,31 @@ async def test_a_machine_that_is_away_keeps_its_prompts_and_says_so(there, capsy
     assert "later" in (await until(came, "the reply"))[0][2]
 
 
+async def test_a_reply_that_is_back_before_the_send_is_still_the_callers_own(
+        there, replies, monkeypatch):
+    """Claude can answer while the ssh that typed the prompt is still closing."""
+    turn_on(there)
+    assert (await ses.create("demo", repo="work/shop", connection="desk"))["ok"]
+    await free("demo@desk")
+    real, early = places.type_in, []
+
+    async def slow(name, text):
+        outcome = await real(name, text)
+        await asyncio.sleep(4)
+        early.extend(replies)
+        return outcome
+    monkeypatch.setattr(places, "type_in", slow)
+    await snd.send("demo@desk", "say hello", "conv-1", announce=announce)
+
+    async def came():
+        return replies
+    assert (await until(came, "the reply"))[0][2].startswith("DID: ")
+    assert not early and "demo@desk" not in ss.typing_into
+
+
 async def test_a_prompt_lost_on_the_way_is_looked_for_before_it_is_typed_again(
-        there, capsys, replies, monkeypatch):
-    turn_on(there, capsys)
+        there, replies, monkeypatch):
+    turn_on(there)
     assert (await ses.create("demo", repo="work/shop", connection="desk"))["ok"]
     await free("demo@desk")
     real, tries = places.type_in, []
@@ -299,12 +328,13 @@ async def test_a_prompt_lost_on_the_way_is_looked_for_before_it_is_typed_again(
     async def gone():
         return not ss.pending_sends.get("demo@desk") and replies
     await until(gone, "the queue is empty")
+    assert replies[0][2].startswith("DID: "), replies
     assert len(tries) == 1
 
 
-async def test_list_names_every_place_and_which_sessions_have_no_container(there, capsys,
+async def test_list_names_every_place_and_which_sessions_have_no_container(there,
                                                                            monkeypatch):
-    turn_on(there, capsys)
+    turn_on(there)
     assert (await ses.create("demo", repo="work/shop", connection="desk"))["ok"]
     monkeypatch.setattr(ses.com, "run_cli", lambda a: {"exit": 0, "stdout": "", "stderr": ""})
     listed = (await ses.list_sessions())["data"]
@@ -315,9 +345,9 @@ async def test_list_names_every_place_and_which_sessions_have_no_container(there
     assert (row["name"], row["connection"], row["container"]) == ("demo@desk", "desk", False)
 
 
-async def test_docker_on_another_machine(there, capsys, replies):
+async def test_docker_on_another_machine(there, replies):
     """Its session is followed and typed into through the docker there."""
-    turn_on(there, capsys, "mac", "local")
+    turn_on(there, "mac", "local")
     subprocess.run(["tmux", "-f", "/dev/null", "-S", str(there.tmp / "demo.sock"), "new-session",
                     "-d", "-s", "main", "-n", "claude", "-x", "200", "-y", "50",
                     f"{there.bin}/claude"], check=True,
@@ -341,32 +371,31 @@ async def test_docker_on_another_machine(there, capsys, replies):
 
 @pytest.mark.parametrize("tool", ["session_exec", "file_get", "file_put", "repo_diff", "audit_get",
                                   "session_invoke", "session_interrupt", "session_mcp_set"])
-async def test_what_needs_a_container_is_refused_with_why(there, capsys, tool):
-    turn_on(there, capsys)
-    turn_on(there, capsys, "mac", "local")
+async def test_what_needs_a_container_is_refused_with_why(there, tool):
+    turn_on(there)
+    turn_on(there, "mac", "local")
     refused = await authz.refusal_of(tool, {"name": "demo@desk"})
     assert refused["error_code"] == "not_there" and "has none" in refused["error"]
     refused = await authz.refusal_of(tool, {"name": "demo@mac"})
     assert refused["error_code"] == "not_there" and "on another machine (mac)" in refused["error"]
 
 
-async def test_a_place_that_is_not_turned_on_is_refused(there, capsys):
-    ident = turn_on(there, capsys)
+async def test_a_place_that_is_not_turned_on_is_refused(there):
+    ident = turn_on(there)
     refused = await authz.refusal_of("session_send", {"name": "demo@mac"})
     assert refused["error_code"] == "no_such_session"
     assert "aidc mcp connect" in refused["error"] and "turned on: desk" in refused["error"]
     assert (await ses.create("x", repo="work", connection="mac"))["error_code"] == "not_configured"
     # Turned off while the server runs: known at once, its key gone.
-    assert places.main(["drop", "desk"]) == 0
-    assert capsys.readouterr().out.strip() == ident
+    assert places._drop("desk") == ident
     assert (await authz.refusal_of("session_send", {"name": "demo@desk"}))["error_code"] \
         == "no_such_session"
     assert (await tn.session_instance("demo@desk"))[0] == tn.SESSION_GONE
     assert list(ss.PLACES_DIR.glob("desk*")) == []
 
 
-async def test_create_there_refuses_what_it_has_no_use_for(there, capsys):
-    turn_on(there, capsys)
+async def test_create_there_refuses_what_it_has_no_use_for(there):
+    turn_on(there)
     for more, named in (({"workspace": "/x"}, "workspace"), ({"profile": "go"}, "profile"),
                         ({"git_name": "A", "git_email": "a@b.example"}, "git_name")):
         refused = await ses.create("demo", repo="work", connection="desk", **more)
@@ -388,8 +417,8 @@ def test_what_is_known_of_a_place_is_checked(there, said):
         places.parse("desk", {**good, **said})
 
 
-def test_ssh_uses_this_places_own_key_and_known_host(there, capsys):
-    turn_on(there, capsys)
+def test_ssh_uses_this_places_own_key_and_known_host(there):
+    turn_on(there)
     argv = places.place_of("desk").argv(["+probe"])
     for option in (f"IdentityFile={ss.PLACES_DIR}/desk.key", "IdentitiesOnly=yes",
                    "StrictHostKeyChecking=yes", "HostKeyAlias=desk", "BatchMode=yes",
@@ -412,3 +441,163 @@ def test_a_mirror_takes_only_what_follows_what_it_has(tmp_path):
     places._keep(tmp_path, "i", said("../b.jsonl", part(0, b"no\n")))
     assert (tmp_path / "a.jsonl").read_bytes() == b"one\ntwo\n"
     assert not (tmp_path.parent / "b.jsonl").exists() and not (tmp_path / "x.json").exists()
+
+
+async def test_the_server_does_what_connect_asks(there):
+    """Over its socket: the state store, which holds what is asked for, is the server's alone."""
+    code, _, err = await asks("list")
+    assert code == 1 and "not ready yet" in err
+    async with places.answering():
+        code, made, err = await asks("key", "desk")
+        assert code == 0, err
+        ident, _, key = made.partition(" ")
+        person = json.loads(there.aidc("--served", "tmux=desk", "let-in", ident, text=key).stdout)
+        place = {"kind": "tmux", "user": person["user"], "host": "", "address": "192.0.2.9",
+                 "port": 22, "known": person["keys"]}
+        assert (await asks("try", "desk"))[2].endswith("desk is not turned on for this server")
+        assert (await asks("put", "desk", text=json.dumps(place)))[0] == 0
+        assert (await asks("try", "desk")) == (0, "", "")
+        assert (await asks("list")) == (0, f"desk\ttmux\t{ident}", "")
+        assert (await asks("put", "desk", text='{"kind": "x"}'))[0] == 1
+        assert (await asks("key", "../x"))[0] == 1 and (await asks("other", "desk"))[0] == 1
+        assert places._socket().parent.stat().st_mode & 0o77 == 0
+        assert store.for_dir(ss.WATCHER_STATE_DIR).get("places", "desk") == place
+        assert (await asks("drop", "desk")) == (0, ident, "")
+        assert (await asks("list")) == (0, "", "")
+    assert store.for_dir(ss.WATCHER_STATE_DIR).rows("places") == []
+
+
+@pytest.mark.parametrize("prompt", ["!touch ran", "\u200b!touch ran", "\ufeff !touch ran"])
+async def test_a_shell_command_for_a_claude_with_no_container_is_refused_not_queued(
+        there, replies, prompt):
+    turn_on(there)
+    assert (await ses.create("demo", repo="work/shop", connection="desk"))["ok"]
+    await free("demo@desk")
+    refused = await snd.send("demo@desk", prompt, "conv-1", announce=announce)
+    assert refused["error_code"] == "invalid_argument" and "no container" in refused["error"]
+    assert not ss.pending_sends.get("demo@desk")
+    after = await snd.send("demo@desk", "and then this", "conv-1", announce=announce)
+    assert after["data"]["status"] == "sent", after
+
+    async def came():
+        return replies
+    assert "and then this" in (await until(came, "the next one's reply"))[0][2]
+    assert not (there.home / "work" / "shop" / "ran").exists()
+
+
+async def test_a_shell_command_goes_to_a_container(there):
+    turn_on(there, "mac", "local")
+    assert places.prompt_refusal("demo@mac", "!ls") is None
+    assert places.prompt_refusal("demo", "!ls") is None
+
+
+async def test_the_copy_of_a_conversation_goes_with_its_session(there, replies, monkeypatch):
+    turn_on(there)
+    copy = ss.mirror_of("demo@desk")
+
+    async def made():
+        assert (await ses.create("demo", repo="work/shop", connection="desk"))["ok"]
+        await free("demo@desk")
+        await places.look("demo@desk")
+        assert list(copy.iterdir())
+
+    def kill():
+        assert there.aidc("--here", "tmux=desk", "kill", "demo").returncode == 0
+
+    async def removed():
+        return not copy.exists()
+    await made()
+    kill()
+    assert (await places.look("demo@desk")).state == places.GONE
+    assert not copy.exists()
+
+    await made()
+    kill()
+    await places.sweep()          # what a server does at start
+    assert not copy.exists()
+
+    # With somebody to tell: its last reply goes out first.
+    monkeypatch.setattr(dlv, "ELSEWHERE_LAST_S", 0.5)
+    await made()
+    await snd.send("demo@desk", "say hello", "conv-1", announce=announce)
+
+    async def written():
+        await places.look("demo@desk")
+        return "DID" in "".join(p.read_text() for p in copy.glob("*.jsonl"))
+    await until(written, "the reply is written")
+    kill()
+    await until(removed, "the copy is gone")
+    assert len(replies) == 1 and "say hello" in replies[0][2]
+    assert "demo@desk" not in ss.session_watchers
+
+    # Ended by this server, with nobody listening: at once.
+    await made()
+    assert (await edg.end("demo@desk", announce=announce))["ok"]
+    assert not copy.exists()
+
+
+@pytest.fixture
+def runs(there, monkeypatch):
+    """What a create on this server's own machine runs, on a machine with a mac for its connection."""
+    ran = []
+
+    def cli(args, timeout=0):
+        ran.append(args)
+        return {"exit": 0, "stdout": "", "stderr": ""}
+
+    async def instance(name):
+        return tn.SESSION_GONE, ""
+    monkeypatch.setattr(ses.com, "run_cli", cli)
+    monkeypatch.setattr(ses.tn, "session_instance", instance)
+    monkeypatch.setenv("HOME", str(there.home))
+    monkeypatch.setenv("AIDC_MCP_BACKEND", "docker")
+    config = there.home / ".config" / "aidc"
+    (config / "synced").mkdir(parents=True)
+    (config / "machine-id").write_text("a" * 32 + "\n")
+
+    def default(text, machine="b" * 32):
+        (config / "config.yaml").write_text(text)
+        (config / "synced" / "connection-mac.yaml").write_text(
+            f"name: mac\ntype: remote\nmachine: {machine}\nssh: me@mac\n")
+    return ran, default
+
+
+async def test_the_connection_a_create_names_is_taken_whatever_the_default_is(runs):
+    ran, default = runs
+    default("connection: cluster\nkubernetes: {storage_class: s}\n")
+    assert (await ses.create("demo", repo="/work/shop", connection="local"))["ok"]
+    assert ran[-1][-2:] == ["--on", "local"] and "/work/shop" in ran[-1]
+    assert (await ses.create("demo", repo="owner/shop"))["ok"]
+    assert (await ses.create("demo", repo="owner/shop", connection="cluster"))["ok"]
+    assert [r[-1] for r in ran] == ["local", "cluster", "cluster"]
+    refused = await ses.create("demo", repo="/work/shop", connection="cluster")
+    assert "new sessions go to a cluster" in refused["error"] and len(ran) == 3
+
+
+async def test_a_default_that_is_this_machines_own_docker_takes_folders(runs):
+    ran, default = runs
+    default("connection: mac\n", machine="a" * 32)
+    assert (await ses.create("demo", repo="/work/shop"))["ok"]
+    assert ran[-1][-2:] == ["--on", "mac"] and "/work/shop" in ran[-1]
+
+
+async def test_a_default_on_another_machine_goes_there_or_is_refused_by_name(runs, there,
+                                                                            monkeypatch):
+    ran, default = runs
+    default("connection: mac\n")
+    refused = await ses.create("demo", repo="/work/shop")
+    assert refused["error_code"] == "not_configured"
+    assert "mac is not a connection turned on" in refused["error"]
+    turn_on(there, "mac", "local")
+    asked = []
+
+    async def ask(place, command, text="", limit=0):
+        asked.append((place.name, command))
+        return "made"
+    monkeypatch.setattr(places, "ask", ask)
+    made = await ses.create("demo", repo="work/shop")
+    assert made["ok"] and made["data"]["name"] == "demo@mac" and ran == []
+    assert asked == [("mac", ["create", "demo", "--repo=work/shop", "--profile=multi"])]
+    default("connection: nowhere\n")
+    refused = await ses.create("demo", repo="work/shop")
+    assert refused["error_code"] == "not_configured" and "nowhere" in refused["error"]

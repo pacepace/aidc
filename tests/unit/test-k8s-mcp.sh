@@ -960,9 +960,19 @@ write_config
 out=$(run start)
 assert_eq "none by default: every session, nothing sent" "||" "$(ev AIDC_MCP_ALLOWED_SESSIONS)|$(ev AIDC_MCP_OTEL_ENDPOINT)|$(ev AIDC_MCP_METRICS)"
 yq -i '.mcp.allowed_sessions = ["demo", "demo@mac"] | .mcp.otel_endpoint = "http://collector.test:4317" | .mcp.metrics = true' "$CFG"
+out=$(run start)
+assert_has "a collector this machine cannot find: what to set" "set mcp.kubernetes.otel_address to the traces' collector's IPv4 address" "$out"
+yq -i '.mcp.kubernetes.otel_address = "10.43.8.8" | .mcp.kubernetes.otel_namespace = "watch"' "$CFG"
 out=$(K_RUNNING=1 run start)
+assert_eq "the server is let out to the collector, and it has its name" \
+    '[{"to":[{"ipBlock":{"cidr":"10.43.8.8/32"}}],"ports":[{"protocol":"TCP","port":4317}]},{"to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"watch"}}}],"ports":[{"protocol":"TCP","port":4317}]}] true' \
+    "$(q 'select(.kind == "NetworkPolicy" and .metadata.name == "aidc-mcp-otel") | .spec.egress' | tail -1) $(pod '.hostAliases' | jq -c 'any(.[].hostnames[]; . == "collector.test")')"
 assert_eq "set: the server gets them" "demo,demo@mac|http://collector.test:4317|true" "$(ev AIDC_MCP_ALLOWED_SESSIONS)|$(ev AIDC_MCP_OTEL_ENDPOINT)|$(ev AIDC_MCP_METRICS)"
 write_config
+out=$(K_RUNNING=1 run start)
+assert_has "no longer set: no way out is left" "delete networkpolicy aidc-mcp-otel --ignore-not-found" "$(cat "$K_LOG")"
+out=$(K_RUNNING=1 K_HELD_POLICIES="otel" run start)
+assert_has "another machine's start had it: refused, naming it" "does not set (mcp.otel_endpoint)" "$out"
 out=$(K_RUNNING=1 K_ALLOWED="demo" run start)
 assert_has "a start that would lift the limit on sessions is refused" "the running server serves only these sessions: demo" "$out"
 assert_eq "...before anything is made" "" "$(cat "$K_APPLIED")"

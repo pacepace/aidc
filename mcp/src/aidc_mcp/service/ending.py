@@ -206,7 +206,7 @@ async def _finish(name: str, row: dict[str, Any],
         ss.forget_session_send_state(name)
     snd.persist_queue(name)
     com.session_changed(name)
-    watcher = ss.session_watchers.get(name)
+    watcher, there = ss.session_watchers.get(name), places.elsewhere(name)
     if watcher is not None:
         async def close() -> None:
             await asyncio.sleep(LAST_REPLY_S)
@@ -214,7 +214,11 @@ async def _finish(name: str, row: dict[str, Any],
             again = state == tn.SESSION_EXISTS and not made.just_ended(name, instance)
             if ss.session_watchers.get(name) is watcher and not again:
                 await dlv.unwatch(name, announce=announce)
+                if there:
+                    await asyncio.to_thread(places.clear_away, name)
         com.fire(close(), session=name, task="ended_session_watcher")
+    elif there:
+        await asyncio.to_thread(places.clear_away, name)
     return row
 
 

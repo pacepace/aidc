@@ -155,6 +155,12 @@ unsubmitted_paste: dict[str, tuple[str, tuple[str, ...]]] = {}
 maybe_sent: dict[str, tuple[str, float]] = {}
 
 
+# Sessions a prompt is being put into, from before its first key until it is on record as sent.
+# Claude can answer sooner than that, over ssh above all, and the reply would be told as one to
+# something a person typed: none goes out meanwhile (transcript delivery).
+typing_into: set[str] = set()
+
+
 # The session instance (see session_instance) the in-memory markers above belong to.
 # A marker on disk records its instance too, and one from another instance (a session
 # killed and created again under the same name) is ignored and removed, so it cannot
@@ -382,6 +388,7 @@ LIFETIMES: dict[str, tuple[str, str]] = {
     "consumed_idle_counts": (WATCH, ""),
     "_drain_locks": (WATCH, ""),
     "background_tasks": (TASK, "each task removes itself when done (common.fire)"),
+    "typing_into": (TASK, "the send that put it there removes it when it ends"),
     "pending_drainers": (TASK, "the drainer removes itself when it ends"),
     "limit_recoveries": (TASK, "the limit-menu task removes itself when it ends"),
     "session_watchers": (TASK, "the watcher's done callback, or session_unwatch"),

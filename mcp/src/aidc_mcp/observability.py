@@ -8,7 +8,8 @@ tool call, and tracing and metrics export only when configured.
 - **Export, off unless configured.** With `AIDC_MCP_OTEL_ENDPOINT` set (an OTLP/HTTP
   collector's base URL), spans are exported there; it needs the aidc-mcp `otel` extra. With
   `AIDC_MCP_METRICS=true`, per-tool call counts and durations are served at `/metrics` behind
-  the bearer; it needs the `prometheus` extra. Neither is set by default, and then nothing opens
+  the bearer; it needs the `prometheus` extra. The image has both (mcp.otel_endpoint and
+  mcp.metrics in the user's config set them). Neither is on by default, and then nothing opens
   a network connection: spans go to OpenTelemetry's no-op provider and metrics are not kept.
 
 The access log stays aidc's file sink (audit.py), the record of tool calls; it is not an

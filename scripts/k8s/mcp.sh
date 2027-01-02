@@ -277,6 +277,17 @@ mcp_nats() {
     mcp_peer NATS "the mesh's NATS" mcp.mesh_nats_url "$AIDC_MCP_MESH_NATS_URL" 4222 nats
 }
 
+# mcp_otel: where the server sends its traces (mcp.otel_endpoint) as K8S_MCP_OTEL_* (mcp_peer);
+# mcp.kubernetes.otel_address, otel_namespace, otel_pod_label.
+mcp_otel() {
+    local port=80
+    # shellcheck disable=SC2034  # read by the manifests (_k8s_mcp_peer, by name)
+    K8S_MCP_OTEL_IP="" K8S_MCP_OTEL_PORT="" K8S_MCP_OTEL_HOST="" K8S_MCP_OTEL_NAMESPACE="" K8S_MCP_OTEL_LABEL=""
+    [ -n "${AIDC_MCP_OTEL_ENDPOINT:-}" ] || return 0
+    case "$AIDC_MCP_OTEL_ENDPOINT" in https:*) port=443 ;; esac
+    mcp_peer OTEL "the traces' collector" mcp.otel_endpoint "$AIDC_MCP_OTEL_ENDPOINT" "$port" otel
+}
+
 # mcp_state_l3: the state store's Postgres (TRS-25), when mcp.state_l3_url_file names a file
 # holding its postgresql:// DSN, as K8S_MCP_L3_* (mcp_peer): mcp.kubernetes.state_l3_address,
 # state_l3_namespace, state_l3_pod_label. The file must be readable and hold such a DSN.
@@ -502,6 +513,7 @@ mcp_start() {
     mcp_faces_check || die "cannot serve mcp.faces: ${AIDC_MCP_FACES} (see above)"
     mcp_nats || exit 1
     mcp_state_l3 || exit 1
+    mcp_otel || exit 1
     eps=$(mcp_api_endpoints) || exit 1
     api_eps="$eps" first="${eps%%$'\n'*}"
     mcp_callback || exit 1
@@ -716,6 +728,11 @@ mcp_start() {
         k8s_kubectl -n "$ns" delete networkpolicy "${K8S_MCP_NAME}-state-l3" --ignore-not-found >/dev/null \
             || err "could not remove the server's old Postgres egress: the cluster did not answer"
     fi
+    # Nor does a collector no longer sent to.
+    if [ -z "${K8S_MCP_OTEL_IP:-}" ]; then
+        k8s_kubectl -n "$ns" delete networkpolicy "${K8S_MCP_NAME}-otel" --ignore-not-found >/dev/null \
+            || err "could not remove the server's old way out to a collector: the cluster did not answer"
+    fi
     # A mesh no longer served keeps no way out to its NATS.
     if [ -z "${K8S_MCP_NATS_IP:-}" ]; then
         k8s_kubectl -n "$ns" delete networkpolicy "${K8S_MCP_NAME}-nats" --ignore-not-found >/dev/null \
@@ -782,14 +799,15 @@ mcp_callback_check() {
 
 # mcp_shared_settings_check: what the running server was started with that this machine's config
 # does not name, and that a start from here would take away: its callback (every reply), its mesh
-# face's NATS and its Postgres state store, each known by its own egress policy. Any of them:
+# face's NATS, its Postgres state store and its traces, each known by its own egress policy. Any of them:
 # refused, naming each, before anything changes. The one list of such settings; expose and
 # session_create are kept instead (mcp_start), as nothing about them is this machine's own.
 mcp_shared_settings_check() {
     local entry suffix key have held missing=""
     for entry in "callback|orchestrator.callback_url|${K8S_MCP_CALLBACK_IP:-}" \
             "nats|mcp.faces with the mesh's mcp.mesh_* settings|${K8S_MCP_NATS_IP:-}" \
-            "state-l3|mcp.state_l3_url_file|${K8S_MCP_L3_IP:-}"; do
+            "state-l3|mcp.state_l3_url_file|${K8S_MCP_L3_IP:-}" \
+            "otel|mcp.otel_endpoint|${K8S_MCP_OTEL_IP:-}"; do
         suffix="${entry%%|*}" have="${entry##*|}" key="${entry#*|}" key="${key%|*}"
         [ -z "$have" ] || continue
         held=$(k8s_get "$ns" networkpolicy "${K8S_MCP_NAME}-${suffix}" -o name) \

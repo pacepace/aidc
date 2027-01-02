@@ -125,6 +125,18 @@ def notes(name: str) -> Path:
     return socket_of(name).with_suffix(".notes")
 
 
+def reports(name: str) -> str:
+    """The hook command of a new session's Claude. It outlives this aidc: an update removes the folder this
+    runs from, and maybe this Python. So the program is the session's own copy. And it always ends with 0:
+    for a hook, 2 is a decision (a prompt refused, an answer held back), and it is what Python ends with
+    when its program is gone."""
+    own = notes(name) / "hook.py"
+    shutil.copyfile(Path(__file__).with_name("hook.py"), own)
+    run = '[ -x "$1" ] || set -- python3 "$2" "$3"; "$1" -I "$2" "$3" >/dev/null 2>&1; exit 0'
+    words = ("/bin/sh", "-c", run, "aidc-hook", sys.executable, str(own), str(notes(name)))
+    return " ".join(shlex.quote(w) for w in words)
+
+
 def names() -> list[str]:
     found = (p.stem for p in SOCKETS.glob("*.sock"))
     return [n for n in sorted(found) if NAME.fullmatch(n) and alive(n)]
@@ -143,7 +155,8 @@ def must_be(args: list[str], command: str) -> str:
 
 
 def window(name: str) -> driver.Window:
-    return driver.Window(lambda args, text: tmux(name, *args, text=text))
+    # Nothing contains Claude here, so a prompt must not be a command it runs without asking.
+    return driver.Window(lambda args, text: tmux(name, *args, text=text), commands=False)
 
 
 def claude() -> str:
@@ -192,19 +205,20 @@ def create(args: list[str]) -> None:
     socket.unlink(missing_ok=True)  # of one that ended without us: a restart of the machine
     shutil.rmtree(notes(name), ignore_errors=True)
     notes(name).mkdir(mode=0o700)
-    reports = f"{shlex.quote(sys.executable)} {shlex.quote(str(Path(__file__).with_name('hook.py')))} {shlex.quote(str(notes(name)))}"
     hooks = {
-        event: [{"hooks": [{"type": "command", "command": reports}]}]
+        event: [{"hooks": [{"type": "command", "command": reports(name)}]}]
         for event in ("SessionStart", "Stop", "Notification", "UserPromptSubmit")
     }
     # Claude gets a process group of its own (-m), so tmux can tell it from the shell it leaves behind.
     # Its permission questions are on whatever the user's settings say.
     shell = os.environ.get("SHELL") or "/bin/sh"
-    start = '"$1" --permission-mode default --settings "$3"; exec "$2" -l'
+    # Job control, so that tmux names Claude and not this bash while it runs. macOS's own bash takes it only
+    # as a command: `bash -mc` does nothing there.
+    start = 'set -m; "$1" --permission-mode default --settings "$3"; set +m; exec "$2" -l'
     code, _ = tmux(
         name,
         *("new-session", "-d", "-s", "main", "-n", "claude", "-c", folder, "-x", "200", "-y", "50"),
-        *("bash", "-mc", start, "aidc-claude", runs, shell, json.dumps({"hooks": hooks})),
+        *("bash", "-c", start, "aidc-claude", runs, shell, json.dumps({"hooks": hooks})),
         *(";", "set-option", "-g", "history-limit", "50000"),
         *(";", "set-option", "-g", "default-terminal", "screen-256color"),
         *(";", "set-option", "-g", "status-right", f"{PLACE}: no container "),
@@ -275,17 +289,7 @@ def kill(args: list[str]) -> None:
     tmux(name, "kill-server")
     socket_of(name).unlink(missing_ok=True)
     shutil.rmtree(notes(name), ignore_errors=True)
-    print(f"{name} has ended. Your folder is as it was left, and no record was kept.")
-
-
-def no_command(prompt: str) -> str:
-    """The prompt, unless it is a command: that runs unasked, and here nothing contains it."""
-    if prompt.lstrip().startswith("!"):
-        fail(
-            "a prompt that starts with ! is a command Claude runs without asking, and here nothing contains it: not sent",
-            2,
-        )
-    return prompt
+    print(f"{name} has ended. Your folder is as it was left, and aidc keeps no record of it.")
 
 
 def type_in(name: str, prompt: str) -> str:
@@ -333,11 +337,15 @@ def send(args: list[str]) -> None:
     prompt = sys.stdin.read() if words == ["-"] else " ".join(words)
     if not prompt.strip():
         fail("there is no prompt: aidc send <name> <prompt>, or - for one on stdin", 2)
-    no_command(prompt)
     state = type_in(name, prompt)
     if state == driver.FREE:
         print(f"sent to {name}")
         return
+    if state == driver.COMMAND:
+        fail(
+            "a prompt that starts with ! is a command Claude runs without asking, and here nothing contains it: not sent",
+            2,
+        )
     why = {
         driver.WORKING: f"Claude is working in {name}: send it again when it is done (aidc status {name}{SWITCH})",
         driver.NOT_TAKEN: f"it was typed into {name}, and Claude did not take it: see aidc attach {name}{SWITCH}",
@@ -375,7 +383,7 @@ def main(command: str, args: list[str]) -> None:
     elif command == "+follow":
         follow_it(args)
     elif command == "+send":
-        print(type_in(must_be(args, "send"), no_command(sys.stdin.read())))
+        print(type_in(must_be(args, "send"), sys.stdin.read()))
     elif command in ("+logins", "+versions"):
         pass  # Claude is the user's own, with its own login, and nothing of aidc's runs in a session
     elif command in COMMANDS:

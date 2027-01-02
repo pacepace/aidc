@@ -85,7 +85,7 @@ is not in the 3tears repo, so what it supports is unknown here.
   `session_send`.
 - **Contract:** every result is the envelope `{ok, data}` / `{ok: false, error, error_code}`
   with a closed set of 20 aidc error codes (design-10 D6, MCP-32); `published-tools.json` is
-  checked byte for byte; within 1.x only additions are allowed (README).
+  checked byte for byte; within 1.x only additions are allowed ([Newer versions](guide/orchestrators.md#look-after-the-server)).
 - **Auth and scope:** one bearer token (also the outbound callback credential); session scope by
   `AIDC_MCP_ALLOWED_SESSIONS`; a taint gate on most tools.
 

@@ -532,6 +532,12 @@ async def _drain_once_body(session: str, conversation_id: str, callback_base: st
         objs, end_offset = ts.read_transcript(active)
     except OSError:
         return
+    unsure = ss.maybe_sent.get(session)
+    if session in ss.typing_into or (
+            unsure is not None and ts.prompt_index_since(objs, *unsure) is not None):
+        # A prompt is there, or may be, that is not on record as sent yet: its reply would be
+        # told as one to a person's words. The send records it, and the next pass delivers.
+        return
     key = (session, conversation_id)
 
     if mark.session_id != sid and mark.session_id:
@@ -1006,6 +1012,8 @@ async def resend_reply(session: str, conversation_id: str, callback_base: str, *
 
 #: How often a session on another machine is asked for news, each time over ssh.
 ELSEWHERE_POLL_S = 4.0
+#: How long after it ended what it said last still has to go out, before its copy here is removed.
+ELSEWHERE_LAST_S = tn.STOP_HOOK_WAIT_S + 60.0
 
 
 async def _run_transcript_watcher(session: str, conversation_id: str, callback_base: str, *,
@@ -1017,15 +1025,29 @@ async def _run_transcript_watcher(session: str, conversation_id: str, callback_b
     per watcher; pass settle_seconds to override (tests)."""
     if settle_seconds is None:
         settle_seconds = orc.orchestrator_turn_settle_seconds()
+    gone_since = 0.0
     while True:
         await asyncio.sleep(max(poll_interval, ELSEWHERE_POLL_S) if places.elsewhere(session)
                             else poll_interval)
         try:
-            if places.elsewhere(session) and (await places.look(session)).state != places.EXISTS:
+            state = (await places.look(session)).state if places.elsewhere(session) \
+                else places.EXISTS
+            if state == places.UNKNOWN:
                 continue
             await _drain_transcript_once(session, conversation_id, callback_base,
                                          settle_seconds=settle_seconds,
-                                         detect_interrupts=True)
+                                         detect_interrupts=state == places.EXISTS)
+            if state == places.EXISTS:
+                gone_since = 0.0
+                continue
+            gone_since = gone_since or time.monotonic()
+            if time.monotonic() - gone_since >= settle_seconds + ELSEWHERE_LAST_S:
+                ts.remove_watch(ss.WATCHER_STATE_DIR, session)
+                await asyncio.to_thread(places.clear_away, session)
+                com.session_changed(session)
+                audit.log_event("session_watch_dropped", session=session,
+                                reason="session_killed")
+                return
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # prawduct:allow prawduct/broad-except -- watcher must survive

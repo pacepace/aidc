@@ -26,6 +26,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -488,6 +490,28 @@ def create_connection() -> str:
             f"`backend: {old}` in {path} is not read any more: aidc connection use "
             f"{LOCAL if old == DOCKER else CLUSTER}")
     return LOCAL
+
+
+def reached(connection: str) -> str:
+    """How a connection is reached: local (Docker here), cluster, ssh (another machine) or tmux.
+    Every connection but the two built in has a name the user chose, which says nothing of it, so
+    the CLI's own list (scripts/connections.py) is asked.
+
+    :raises BackendConfigError: for one that is not on it, or when it cannot be asked"""
+    if connection in (LOCAL, CLUSTER):
+        return connection
+    cli = Path(os.environ.get("AIDC_CLI", "/aidc/scripts/aidc"))
+    try:
+        said = subprocess.run([sys.executable, "-B", str(cli.with_name("connections.py")), "names"],
+                              capture_output=True, text=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise BackendConfigError(f"the connections cannot be listed: {exc}") from exc
+    for line in said.stdout.splitlines():
+        name, how, *_ = [*line.split(), "", ""]
+        if name == connection:
+            return how
+    why = said.stderr.strip().splitlines() or ["see aidc connection list"]
+    raise BackendConfigError(f"there is no connection named {connection}: {why[-1]}")
 
 
 def cli_args(args: list[str]) -> list[str]:

@@ -43,6 +43,7 @@ for a in "$@"; do
 done
 [ -n "$USER_NAME" ] || { usage >&2; exit 2; }
 k8s_valid_label "$USER_NAME" || die "user name must be lowercase letters, digits and dashes (got: ${USER_NAME})"
+k8s_as_admin
 k8s_require || exit 1
 # shellcheck disable=SC2034  # read by the libraries
 AIDC_K8S_USER="$USER_NAME"
@@ -89,7 +90,7 @@ enc=$(k8s_kubectl get namespace "$ns" --ignore-not-found -o 'jsonpath={.metadata
 k8s_storage_open "$ns" || die "nothing done: ${USER_NAME} does that first"
 for verb in "patch persistentvolumes" "patch namespaces"; do
     # shellcheck disable=SC2086  # a verb and a resource
-    k8s_kubectl auth can-i $verb >/dev/null 2>&1 || die "this needs a cluster admin's credentials (kubernetes.kubeconfig): not allowed to ${verb}"
+    k8s_kubectl auth can-i $verb >/dev/null 2>&1 || die "this needs a cluster admin's login (kubernetes.admin_kubeconfig): not allowed to ${verb}"
 done
 sel=$(k8s_node_selector) || exit 1
 

@@ -31,6 +31,7 @@ done
 k8s_valid_label "$USER_NAME" || die "user name '${USER_NAME}' must be lowercase letters, digits and dashes (a DNS label)"
 # shellcheck source=../lib/act-as.sh
 . "$AIDC_SCRIPTS/lib/act-as.sh"
+k8s_as_admin
 k8s_require || exit 1
 WAIT="${AIDC_USER_REMOVE_WAIT:-300s}"
 

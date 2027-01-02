@@ -40,6 +40,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+k8s_as_admin
 k8s_require || exit 1
 WAIT="${AIDC_TEARDOWN_WAIT:-300s}"
 ns=$(k8s_system_ns)

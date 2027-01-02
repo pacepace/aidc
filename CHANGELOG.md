@@ -13,6 +13,22 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.43] - 2027-01-02
+The forty-third 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): a cluster admin who also works on the cluster
+keeps two logins apart, and no login is written over another person's. From a 2.0 beta, `aidc update`, then `aidc rebuild` (on a
+cluster its admin's `aidc k8s build`), then `aidc upgrade mcp`. Running sessions keep working and need nothing.
+
+### Added
+- **Your own login for everyday work, the cluster admin's for admin work.** Name the admin's in `kubernetes.admin_kubeconfig`
+  (or `kubernetes.admin_context`) and your own in `kubernetes.kubeconfig`. Only setting up the cluster, building and pruning
+  its images and managing its users use the admin's, and they say so. If your own login has ended, `aidc user creds <you>`
+  replaces it in place. `aidc k8s check` reports both. An admin login that is missing, or for another cluster, is refused before anything is done. With
+  neither set, nothing changes.
+
+### Fixed
+- `aidc user creds <name>`, with or without `--revoke`, no longer writes one person's login, or the area's shared one, over
+  another's in the same file. It refuses before it revokes anything, and asks for another file (`--out`).
+
 ## [2.0.0-beta.42] - 2027-01-01
 The forty-second 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): your login to the cluster renews itself,
 and one that ended says so, with the fix. From a 2.0 beta, `aidc update`, then `aidc rebuild` (on a cluster its admin's
@@ -2874,7 +2890,8 @@ A broad v1.0.0-readiness spring-clean.
 
 <!-- Pre-1.0 versions have no link definitions: their tags exist only in the
      private pre-release history, so compare links would 404. -->
-[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.42...HEAD
+[Unreleased]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.43...HEAD
+[2.0.0-beta.43]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.42...v2.0.0-beta.43
 [2.0.0-beta.42]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.41...v2.0.0-beta.42
 [2.0.0-beta.41]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.40...v2.0.0-beta.41
 [2.0.0-beta.40]: https://github.com/pacepace/aidc/compare/v2.0.0-beta.39...v2.0.0-beta.40

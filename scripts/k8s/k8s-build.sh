@@ -43,6 +43,7 @@ EOF
     esac
 done
 
+k8s_as_admin
 k8s_require || exit 1
 ns=$(k8s_system_ns)
 # A cluster user's kubeconfig can neither see the registry nor run a builder in the system
@@ -50,7 +51,7 @@ ns=$(k8s_system_ns)
 # are in the cluster, which the node answers by pulling them in the user's own namespace
 # (k8s_images_check, as every create and service start asks).
 if k8s_is_cluster_user; then
-    info "your kubeconfig is a cluster user's: building the cluster's images is its admin's (aidc k8s build with the admin's kubeconfig)"
+    info "your kubeconfig is a cluster user's: building the cluster's images is its admin's (aidc k8s build with the admin's login: kubernetes.admin_kubeconfig, where this machine has one)"
     sel=$(k8s_node_selector) || exit 1
     k8s_images_check "$(k8s_user_ns "$AIDC_K8S_USER")" aidc-build "$sel" "$(k8s_all_image_roles)" || exit 1
     if [ "${K8S_IMAGES_CHECK_RESULT:-}" = ok ]; then

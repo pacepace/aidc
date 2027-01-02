@@ -2303,7 +2303,7 @@ K8S_MCP_STATE_DIR=/var/lib/aidc-mcp
 
 # k8s_mcp_config: the user's global config as the server's CLI reads it, on stdout: the backend
 # is the cluster; kubernetes.user is set (the pod's own login name is root); the settings that
-# name this machine's kubeconfig and context are left out (in the pod kubectl uses its
+# name this machine's kubeconfigs and contexts are left out (in the pod kubectl uses its
 # ServiceAccount); ports: are left out (a tunnel ends on the machine that runs it, and the
 # server may not open one). Returns 1, saying why, when the config cannot be read.
 k8s_mcp_config() {
@@ -2317,13 +2317,14 @@ k8s_mcp_config() {
     if [ -n "${AIDC_ACT_AS:-}" ]; then
         yq -o=json '.' "$cfg" | jq --argjson keys "$K8S_SETTINGS_KEYS" \
             'with_entries(select(.key == "kubernetes" or (.key | IN($keys[])))) | .backend = "kubernetes"
-             | del(.kubernetes.kubeconfig, .kubernetes.context)' | yq -p=json -P '.' \
+             | del(.kubernetes.kubeconfig, .kubernetes.context, .kubernetes.admin_kubeconfig, .kubernetes.admin_context)' | yq -p=json -P '.' \
             || { printf '[aidc] error: cannot read %s\n' "$cfg" >&2; return 1; }
         return 0
     fi
     AIDC_K8S_USER="$AIDC_K8S_USER" yq '.backend = "kubernetes"
         | .kubernetes.user = strenv(AIDC_K8S_USER)
-        | del(.kubernetes.kubeconfig) | del(.kubernetes.context) | del(.ports)' "$cfg" \
+        | del(.kubernetes.kubeconfig) | del(.kubernetes.context)
+        | del(.kubernetes.admin_kubeconfig) | del(.kubernetes.admin_context) | del(.ports)' "$cfg" \
         || { printf '[aidc] error: cannot read %s\n' "$cfg" >&2; return 1; }
 }
 

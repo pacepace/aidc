@@ -3,8 +3,9 @@
 
 `aidc connection add|list|use|remove` (cmd-connection.sh), and what scripts/lib/connections.sh asks:
 
-    names          each connection that was added, "<name> <type>" a line
+    names          each connection that was added, "<name> <how it is reached>" a line
     config <name>  writes the config an added cluster's scripts read, and prints its path
+    over <name> <command> [args]   runs an aidc command on another machine (remote.py)
 
 An added connection is two files. The first is all that other machines ever see:
 
@@ -22,7 +23,6 @@ import re
 import shutil
 import subprocess
 import sys
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NoReturn
@@ -31,6 +31,8 @@ SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS / "lib"))
 
 import kubeconfig  # noqa: E402
+import remote  # noqa: E402
+import runthere  # noqa: E402
 import yamlfile  # noqa: E402
 
 HOME = Path(os.environ["HOME"])
@@ -51,10 +53,14 @@ SHARED = {
     "session_storage_class": OBJECT,
     "runtime_class": OBJECT,
 }
+MACHINE = re.compile(r"[0-9a-f]{32}")
+#: How long a place is given to say whether it answers.
+PROBE_LIMIT = 15.0
 SHARED_COMMENT = (
     "An aidc connection, the same on each of your machines (aidc sync). No login is in it."
 )
 OWN_COMMENT = "What this machine has of its own for this connection. The keys are those of the kubernetes: block."
+OWN_SSH_COMMENT = "How this machine reaches it, when not at the address the others use."
 
 USAGE = """\
 aidc connection <subcommand>
@@ -68,12 +74,15 @@ aidc create demo --on <name>.
                        The user and the storage class are found with it; the switches say them
                        when they cannot be. --admin-kubeconfig FILE: the cluster admin's
                        login, if you have it too, for admin work only
+  add <name> remote --ssh HOST
+                       Docker on another of your machines, by the aidc installed there. HOST is what
+                       you give ssh: a name, an address, or user@host
   use <name>           new sessions, and commands that name none, go there from now on
   remove <name>        forget it. Its sessions are left alone
 
 local is Docker on this machine. cluster is the one in the kubernetes: block of your config, if it
 has one. Neither has to be added. With aidc sync paired, the others are on all your machines; each
-machine has its own login (aidc login).
+machine has its own login (aidc login). A machine you added is itself under the same name there.
 """
 
 
@@ -100,6 +109,34 @@ class Connection:
     def own(self) -> Path:
         return self.folder / "settings.yaml"
 
+    @property
+    def is_here(self) -> bool:
+        """Whether it is this machine itself, whatever its type."""
+        return self.type == "local" or (
+            bool(self.shared.get("machine")) and self.shared["machine"] == machine_id()
+        )
+
+    @property
+    def reached(self) -> str:
+        """How a command gets there, as lib/connections.sh knows it: local, cluster or ssh. For one that
+        cannot be used, its type, which that refuses with the reason."""
+        if self.problem or self.type == "cluster":
+            return self.type
+        return "local" if self.is_here else "ssh"
+
+    def over_ssh(self) -> remote.Machine:
+        """The other machine it is on, at the address this one reaches it by."""
+        return remote.Machine(self.name, self.shared["ssh"])
+
+
+def machine_id() -> str:
+    """This machine's own id (lib/machine.sh makes it), "" when it has none yet."""
+    try:
+        text = (CONFIG_DIR / "machine-id").read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return ""
+    return text if MACHINE.fullmatch(text) else ""
+
 
 def shared_file(name: str) -> Path:
     return SYNCED / f"connection-{name}.yaml"
@@ -121,6 +158,8 @@ def read_added(name: str) -> Connection:
         conn.problem = f"{path} is not a connection named {name}"
         return conn
     conn.type = kind
+    if kind == "remote":
+        return read_machine(conn, said)
     if kind != "cluster":
         conn.problem = f"this aidc does not know connections of type {kind}: aidc update"
         return conn
@@ -140,6 +179,27 @@ def read_added(name: str) -> Connection:
     return conn
 
 
+def read_machine(conn: Connection, said: dict[str, Any]) -> Connection:
+    """The rest of a connection to another machine: which one it is, and its address."""
+    path, own = shared_file(conn.name), {}
+    if conn.own.exists():
+        try:
+            own = yamlfile.read_mapping(conn.own)
+        except yamlfile.YamlFileError as exc:
+            conn.problem = str(exc)
+            return conn
+    address, machine = own.get("ssh", said.get("ssh")), said.get("machine")
+    if not isinstance(machine, str) or not MACHINE.fullmatch(machine):
+        conn.problem = f"{path} does not say which machine it is"
+    elif not runthere.valid_address(address):
+        conn.problem = f"{conn.own if 'ssh' in own else path}: ssh is not an address"
+    else:
+        conn.shared = {"machine": machine, "ssh": address}
+    if conn.problem:
+        conn.type = "unusable"
+    return conn
+
+
 def added() -> list[Connection]:
     """Every connection that was added, by name. A copy Syncthing set aside has a dot in its name."""
     names = (p.name[len("connection-") : -len(".yaml")] for p in SYNCED.glob("connection-*.yaml"))
@@ -152,6 +212,9 @@ def main_config() -> dict[str, Any]:
 
 def everything(config: dict[str, Any]) -> list[Connection]:
     """Every connection, the built-in ones first. The config's own block is `cluster` before an added one."""
+    here = os.environ.get("AIDC_HERE", "")
+    if here:  # asked by another machine: about this one place of this one
+        return [Connection(here.partition("=")[2], here.partition("=")[0], built_in=True)]
     block = (
         [Connection("cluster", "cluster", built_in=True)]
         if isinstance(config.get("kubernetes"), dict)
@@ -162,6 +225,12 @@ def everything(config: dict[str, Any]) -> list[Connection]:
         *block,
         *(c for c in added() if not block or c.name != "cluster"),
     ]
+
+
+def each_place(everyone: list[Connection]) -> list[Connection]:
+    """The same, each place once: this machine's Docker is `local` only when it has no name of its own."""
+    named = any(c.type == "remote" and c.is_here for c in everyone)
+    return [c for c in everyone if not (named and c.type == "local")]
 
 
 def find(name: str, config: dict[str, Any]) -> Connection:
@@ -244,6 +313,16 @@ def found_storage_class(name: str, block: dict[str, Any], config: dict[str, Any]
     return got
 
 
+SWITCHES = {
+    "kubeconfig": "cluster",
+    "context": "cluster",
+    "user": "cluster",
+    "storage-class": "cluster",
+    "admin-kubeconfig": "cluster",
+    "ssh": "remote",
+}
+
+
 def add(args: list[str]) -> None:
     given: dict[str, str] = {}
     words: list[str] = []
@@ -251,7 +330,7 @@ def add(args: list[str]) -> None:
         arg = args.pop(0)
         if arg.startswith("--"):
             key, eq, value = arg[2:].partition("=")
-            if key not in ("kubeconfig", "context", "user", "storage-class", "admin-kubeconfig"):
+            if key not in SWITCHES:
                 raise ConnectionProblem(f"unknown switch: --{key} (aidc connection --help)")
             if not eq:
                 value = args.pop(0) if args else ""
@@ -262,7 +341,7 @@ def add(args: list[str]) -> None:
             words.append(arg)
     if len(words) != 2:
         raise ConnectionProblem(
-            "say its name and its type: aidc connection add <name> cluster --kubeconfig FILE"
+            "say its name and its type: aidc connection add <name> cluster --kubeconfig FILE, or <name> remote --ssh HOST"
         )
     name, kind = words
     if not NAME.fullmatch(name):
@@ -273,10 +352,23 @@ def add(args: list[str]) -> None:
         raise ConnectionProblem(
             "Docker on this machine is always there, as local: there is nothing to add"
         )
-    if kind != "cluster":
-        raise ConnectionProblem(f"'{kind}' is not a type this aidc can add: cluster is")
+    if kind not in ("cluster", "remote"):
+        raise ConnectionProblem(f"'{kind}' is not a type of connection: cluster and remote are")
+    for key in given:
+        if SWITCHES[key] != kind:
+            raise ConnectionProblem(f"--{key} is not about a connection of type {kind}")
     config = main_config()
     known = {c.name: c for c in everything(config)}
+    conn = known.get(name)
+    if conn is not None and (conn.problem or conn.type != kind):
+        raise ConnectionProblem(
+            f"{name} is there and cannot be used: {conn.problem} (aidc connection remove {name} forgets it)"
+            if conn.problem
+            else f"{name} is a connection of type {conn.type} already: choose another name"
+        )
+    if kind == "remote":
+        add_remote(name, given, known)
+        return
     if name == "cluster" and name in known and known[name].built_in:
         share_block(config, given)
         return
@@ -323,10 +415,6 @@ def add_cluster(
     except kubeconfig.KubeconfigError as exc:
         raise ConnectionProblem(f"{path} cannot be used: {exc}") from exc
     conn = known.get(name)
-    if conn is not None and (conn.problem or conn.type != "cluster"):
-        raise ConnectionProblem(
-            f"{name} is there and cannot be used: {conn.problem} (aidc connection remove {name} forgets it)"
-        )
     prefix, user = whose_area(login)
     user = given.get("user") or user
     if user and not LABEL.fullmatch(user):
@@ -382,6 +470,64 @@ def add_cluster(
     say_sharing()
 
 
+def add_remote(name: str, given: dict[str, str], known: dict[str, Connection]) -> None:
+    """Another machine, which says itself which one it is."""
+    address = given.get("ssh", "")
+    if not address:
+        raise ConnectionProblem(
+            f"say how ssh reaches it: aidc connection add {name} remote --ssh HOST (or user@host)"
+        )
+    if not runthere.valid_address(address):
+        raise ConnectionProblem(
+            f"'{address}' is not an address: a name, an IP address or user@host (a port goes in ~/.ssh/config)"
+        )
+    machine = meet(remote.Machine(name, address))
+    conn = known.get(name)
+    if conn is not None:
+        if conn.shared["machine"] != machine:
+            raise ConnectionProblem(
+                f"{name} is another machine than the one at {address}: give this one another name"
+            )
+        if conn.shared["ssh"] != address:
+            yamlfile.write(conn.own, yamlfile.dump({"ssh": address}, OWN_SSH_COMMENT))
+        say(f"{name}: from this machine it is reached at {address}")
+        return
+    for other in known.values():
+        if other.type == "remote" and other.shared.get("machine") == machine:
+            raise ConnectionProblem(
+                f"that machine is a connection already: {other.name}. Use that name, or aidc connection remove {other.name} first"
+            )
+    shutil.rmtree(
+        Connection(name, "remote").folder, ignore_errors=True
+    )  # of one forgotten elsewhere
+    write_shared(name, {"machine": machine, "ssh": address}, "remote")
+    say(
+        f"{name}: Docker on the machine at {address}{', which is this one' if machine == machine_id() else ''}"
+    )
+    say(f"use it with --on {name}, or for everything with aidc connection use {name}")
+    say_sharing()
+
+
+def meet(machine: remote.Machine) -> str:
+    """The id of another machine, asked of the aidc there. When it does not let this machine in and
+    somebody is at the terminal, ssh is set up first."""
+    said = remote.ask(machine, [], where=False)
+    if said.problem and remote.can_be_let_in(said):
+        if remote.let_in(machine):
+            said = remote.ask(machine, [], where=False)
+    if said.problem or said.code != 0:
+        why = said.problem or remote.last_line(said.err)
+        raise ConnectionProblem(
+            f"{why.replace(f'aidc login {machine.name}', 'run this in a terminal')}; nothing was added"
+        )
+    m = re.fullmatch(r"aidc (\S+) machine ([0-9a-f]{32})", said.out.strip())
+    if m is None:
+        raise ConnectionProblem(
+            f"{machine.address} did not say which machine it is; nothing was added"
+        )
+    return m.group(2)
+
+
 def same_cluster(
     other: Connection, login: kubeconfig.Login, config: dict[str, Any], prefix: str, user: str
 ) -> bool:
@@ -401,10 +547,9 @@ def same_cluster(
     )
 
 
-def write_shared(name: str, shared: dict[str, Any]) -> None:
+def write_shared(name: str, shared: dict[str, Any], kind: str = "cluster") -> None:
     yamlfile.write(
-        shared_file(name),
-        yamlfile.dump({"name": name, "type": "cluster", **shared}, SHARED_COMMENT),
+        shared_file(name), yamlfile.dump({"name": name, "type": kind, **shared}, SHARED_COMMENT)
     )
 
 
@@ -539,30 +684,33 @@ def show(args: list[str]) -> None:
     config = main_config()
     everyone = everything(config)
     default = default_line(config_text()) or "local"
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        states = list(pool.map(state_of, everyone))
+    states = states_of(everyone)
     print(f"{'NAME':<20} {'TYPE':<9} {'DEFAULT':<8} STATE")
-    for conn, state in zip(everyone, states):
+    for conn in everyone:
+        state = states[conn.name]
         print(f"{conn.name:<20} {conn.type:<9} {'yes' if conn.name == default else '':<8} {state}")
     if default not in [c.name for c in everyone]:
         say(f"your default, {default}, is none of these: aidc connection use <name>")
 
 
-def state_of(conn: Connection) -> str:
-    """Whether it answers, in words: the type's own probe says it."""
-    if conn.problem:
-        return f"cannot be used: {conn.problem}"
-    done = subprocess.run(
-        ["bash", str(SCRIPTS / "on.sh"), conn.name, "+probe"],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return (
-        done.stdout.strip()
-        or "cannot be asked: " + (done.stderr.strip().splitlines() or ["no answer"])[-1]
-    )
+def on(name: str, *command: str) -> list[str]:
+    """What to run so that an aidc command, or one of its questions, is asked of a connection."""
+    return ["bash", str(SCRIPTS / "on.sh"), name, *command]
+
+
+def states_of(everyone: list[Connection]) -> dict[str, str]:
+    """Whether each answers, in words: the type's own probe says it."""
+    usable = [c for c in everyone if not c.problem]
+    answers = runthere.ask_all({c.name: on(c.name, "+probe") for c in usable}, PROBE_LIMIT)
+    states = {c.name: f"cannot be used: {c.problem}" for c in everyone if c.problem}
+    for conn in usable:
+        answer = answers[conn.name]
+        state = answer.out.strip() if answer.code == 0 else ""
+        state = state or f"cannot be asked: {remote.last_line(answer.err)}"
+        states[conn.name] = (
+            f"this machine: {state}" if conn.type == "remote" and conn.is_here else state
+        )
+    return states
 
 
 def print_config(args: list[str]) -> None:
@@ -575,7 +723,15 @@ def print_config(args: list[str]) -> None:
 
 def print_names(_: list[str]) -> None:
     for conn in added():
-        print(conn.name, conn.type)
+        print(conn.name, conn.reached)
+
+
+def over(args: list[str]) -> None:
+    """An aidc command on another machine, in this terminal."""
+    conn = read_added(args[0])
+    if conn.problem:
+        raise ConnectionProblem(f"{conn.name} cannot be used: {conn.problem}")
+    sys.exit(remote.run(conn.over_ssh(), args[1:]))
 
 
 def say(text: str) -> None:
@@ -594,11 +750,12 @@ COMMANDS = {
     "remove": remove,
     "names": print_names,
     "config": print_config,
+    "over": over,
 }
 
 
 def main(argv: list[str]) -> None:
-    if not argv or any(a in ("-h", "--help", "help") for a in argv):
+    if not argv or (argv[0] != "over" and any(a in ("-h", "--help", "help") for a in argv)):
         print(USAGE, end="")
         return
     if argv[0] not in COMMANDS:

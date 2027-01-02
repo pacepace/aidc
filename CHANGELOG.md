@@ -21,6 +21,9 @@ If your config has a `backend:` line, aidc tells you the one command to run.
   config, and `aidc connection add lab cluster --kubeconfig FILE` adds another. `--on <name>` runs any command there, `aidc connection use
   <name>` makes one the default, and `aidc connection list` says whether each answers. See `docs/guide/connections.md`.
 - **Several clusters.** Each has its own login, which renews itself, its own admin login, MCP server token, kept user and open ports.
+- **Another machine as a connection.** `aidc connection add mac remote --ssh HOST`, then `--on mac`: any command runs there over ssh, by the
+  aidc installed there, on its own Docker. `aidc attach` finds a session there by name. `aidc login mac` sets up ssh, asking for the
+  password once, and then does that machine's own logins.
 - **The same connections on all your machines,** when they are paired with `aidc sync`. Names and addresses are shared, logins never.
 - **`aidc login`: one command for every login.** It shows what is logged in, and logs in to what is not: a cluster, by asking another of
   your machines over ssh for a new login; GitHub; and Claude accounts whose login ended. `--check` only says it. Every message about a

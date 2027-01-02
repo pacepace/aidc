@@ -89,6 +89,23 @@ if [ $# -eq 0 ]; then
     exec bash "$AIDC_SCRIPTS/cmd-help.sh"
 fi
 
+# Another of the user's machines asks over ssh (scripts/remote.py): `aidc --here` says what this is,
+# and `aidc --here local=mac <command>` is about that one place of this machine, called that there.
+ON=""
+case "${AIDC_HERE:-}" in "") ;; *) printf '%s' "$AIDC_HERE" | grep -E '^local=[a-z0-9-]{1,32}$' >/dev/null || unset AIDC_HERE ;; esac
+if [ "$1" = --here ]; then
+    shift
+    if [ $# = 0 ]; then
+        # shellcheck source=lib/machine.sh
+        . "$AIDC_SCRIPTS/lib/machine.sh"
+        id=$(aidc_machine_id) || exit 1
+        printf 'aidc %s machine %s\n' "$AIDC_VERSION_TAG" "$id"; exit 0
+    fi
+    printf '%s' "$1" | grep -E '^local=[a-z0-9-]{1,32}$' >/dev/null && [ $# -gt 1 ] || { err "aidc --here is for another of your machines to run"; exit 2; }
+    AIDC_HERE="$1"; export AIDC_HERE; ON="${1#*=}"
+    shift
+fi
+
 SUBCOMMAND="$1"
 shift
 
@@ -99,7 +116,7 @@ fi
 
 # Where a command runs: `--on <connection>` (lib/connections.sh, aidc_on). `--user <name>` acts as
 # that aidc user of the cluster (CLI-32; lib/act-as.sh).
-ON="" USER_FLAG="" OLD_BACKEND=""
+USER_FLAG="" OLD_BACKEND=""
 ARGS=()
 while [ $# -gt 0 ]; do
     case "$SUBCOMMAND/$1" in connection/--user*) ARGS+=("$1"); shift; continue ;; esac   # whose login it is, not who to act as
@@ -157,7 +174,7 @@ storage_gate() {
             case "$1 ${2:-} ${3:-}" in "claude account list"|"claude account "|"claude broker "|"claude broker status"|"claude broker stop") return 0 ;; esac ;;
         *) [ -f "$AIDC_SCRIPTS/cmd-$1.sh" ] || return 0 ;;   # no such command: said below
     esac
-    [ "$backend" != kubernetes ] || return 0
+    case "$backend" in kubernetes|ssh) return 0 ;; esac   # another machine has its own gate
     (
         # shellcheck source=lib/config.sh
         . "$AIDC_SCRIPTS/lib/config.sh"
@@ -189,7 +206,7 @@ PART="" ALL=0
 if [ "$SUBCOMMAND" = upgrade ]; then
     for a in "$@"; do case "$a" in --all) ALL=1 ;; -*) ;; *) PART="${PART:-$a}" ;; esac; done
     aidc_is_part "$PART" || PART=""
-    if [ -n "$PART" ] && [ "$ALL" = 0 ] && ! wants_help "$@" && aidc_part_name_taken "$PART" "$ON"; then
+    if [ -n "$PART" ] && [ "$ALL" = 0 ] && [ "$(aidc_connection_type "${ON:-local}")" != ssh ] && ! wants_help "$@" && aidc_part_name_taken "$PART" "$ON"; then
         printf "[aidc] '%s' is a session of yours, so this upgrades the session, not aidc's own %s (rename it by making it again: the name is kept for aidc now)\n" "$PART" "$PART" >&2
         PART=""
     fi
@@ -271,6 +288,8 @@ storage_gate "$BACKEND" "$SUBCOMMAND" "$@" || exit 1
 # Said for every command that acts as someone else (never one about Docker: AIDC_ACT_AS is a cluster's).
 say_act_as
 
+# Another machine: the command as it was typed, for the aidc there to make out.
+if [ "$BACKEND" = ssh ]; then aidc_on_exec "$CONN" "$SUBCOMMAND" "$@"; fi
 if [ "$ALL" = 1 ]; then exec bash "$AIDC_SCRIPTS/upgrade-all.sh" "$@"; fi
 if [ -n "$PART" ]; then exec bash "$AIDC_SCRIPTS/part-upgrade.sh" "$@"; fi
 
@@ -278,7 +297,8 @@ if [ -n "$PART" ]; then exec bash "$AIDC_SCRIPTS/part-upgrade.sh" "$@"; fi
 # slowing it: on Docker one du of the audit dir; on Kubernetes only during a cluster command,
 # from a total cached for about a day (lib/audit.sh). `aidc audit` shows the sizes itself.
 KEPT_RUN=0; for a in "$@"; do [ "$SUBCOMMAND $a" != "storage --kept" ] || KEPT_RUN=1; done   # cron's, each minute
-if [ "$SUBCOMMAND" != audit ] && [ "$KEPT_RUN" = 0 ]; then
+case "$SUBCOMMAND/$BACKEND" in audit/*|+*|*/ssh) KEPT_RUN=1 ;; esac
+if [ "$KEPT_RUN" = 0 ]; then
     # shellcheck source=lib/audit.sh
     . "$AIDC_SCRIPTS/lib/audit.sh"
     aidc_audit_warn_docker || true
@@ -305,6 +325,8 @@ if [ -n "$SIDE" ] && { [ "$SUBCOMMAND" = list ] || [ "$SUBCOMMAND" = status ]; }
 fi
 # A verb aidc does not have is unknown wherever (and never runs one of k8s/'s helpers).
 SUBCOMMAND_SCRIPT="$AIDC_SCRIPTS/cmd-${SUBCOMMAND}.sh"
+# One of aidc's own questions (aidc_on), from another machine.
+case "$SUBCOMMAND" in +[a-z]*) [ -z "$CONN" ] || SUBCOMMAND_SCRIPT="$AIDC_SCRIPTS/docker/${SUBCOMMAND#+}.sh" ;; esac
 if [ ! -f "$SUBCOMMAND_SCRIPT" ]; then
     err "Unknown subcommand: $SUBCOMMAND"
     bash "$AIDC_SCRIPTS/cmd-help.sh" >&2

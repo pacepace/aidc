@@ -3,7 +3,8 @@
 
 What is logged in is asked of each connection (docker/logins.sh, k8s/logins.sh). What is missing is
 done by the command that always did it: `aidc user creds`, `aidc git login`, `aidc claude account add`.
-Only getting a cluster login from another of the user's machines is new, and it is here.
+Only getting a cluster login from another of the user's machines is new, and it is here. Another
+machine's own logins are asked of it, and made on it, over ssh in this terminal.
 
 `aidc login <connection> --give` is the other machine's side of that, run over ssh: it prints a login
 it has just made, never to a terminal. What arrives is data: its address, certificate and token are
@@ -26,11 +27,10 @@ from pathlib import Path
 from typing import Any
 
 import connections as places
-from connections import kubeconfig, yamlfile
+from connections import kubeconfig, remote, runthere, yamlfile
 
 AIDC = str(places.SCRIPTS / "aidc")
 USER = os.environ.get("AIDC_USER_ASKED", "")
-ADDRESS = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.:-]{0,252}[A-Za-z0-9])?")
 ACCOUNT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 FINE = ("ok", "ends")
 
@@ -43,8 +43,11 @@ Logs in wherever a login is missing or ended, and skips what is fine. With no co
   --cluster    only the login to the cluster itself
   --user NAME  on a cluster: the login this machine keeps for that aidc user
 
-  a cluster         a new login from another of your machines, over ssh (the ones in sync.peers). If
-                    none has one: the command its admin runs, and where the file goes
+  a cluster         a new login from another of your machines, over ssh (your remote connections, and
+                    the ones in sync.peers). If none has one: the command its admin runs, and where
+                    the file goes
+  another machine   this machine's ssh key is put there; your password there is asked for once. Then
+                    what that machine itself needs, of the rest of this list
   GitHub            for the git container: a code you approve in your browser
   Claude accounts   each account whose login ended, in your browser
 """
@@ -71,6 +74,8 @@ class Row:
     def title(self) -> str:
         if self.what == "cluster":
             return "the cluster"
+        if self.what == "ssh":
+            return "the machine, over ssh"
         if self.what == "github":
             return "GitHub"
         return (
@@ -96,21 +101,39 @@ def logins(conn: places.Connection, only: str = "") -> list[Row]:
     """What a connection has and lacks, as its own side says it."""
     if conn.problem:
         return [Row("connection", "unknown", conn.problem)]
+    if conn.reached == "ssh":
+        return machine_logins(conn)
     done = subprocess.run(
-        ["bash", str(places.SCRIPTS / "on.sh"), conn.name, "+logins", *([only] if only else [])],
+        places.on(conn.name, "+logins", *([only] if only else [])),
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
         check=False,
     )
+    rows = rows_of(done.stdout)
+    if done.returncode != 0 and not rows:
+        rows.append(Row("connection", "unknown", remote.last_line(done.stderr)))
+    return rows
+
+
+def machine_logins(conn: places.Connection) -> list[Row]:
+    """The login to another machine, then the ones it needs itself."""
+    said = remote.ask(conn.over_ssh(), ["+logins"])
+    if said.problem:
+        why = said.problem.replace(f": aidc login {conn.name}", "")
+        return [Row("ssh", "missing" if said.fixable else "unknown", why)]
+    rows = [Row("ssh", "ok", ""), *rows_of(said.out)]
+    if said.code != 0:
+        rows.append(Row("connection", "unknown", remote.last_line(said.err)))
+    return rows
+
+
+def rows_of(text: str) -> list[Row]:
     rows = []
-    for line in done.stdout.splitlines():
+    for line in text.splitlines():
         cells = line.split("\t")
         if 3 <= len(cells) <= len(dataclasses.fields(Row)):
             rows.append(Row(*cells))
-    if done.returncode != 0 and not rows:
-        why = (done.stderr.strip().splitlines() or ["it cannot be asked"])[-1]
-        rows.append(Row("connection", "unknown", why.replace("[aidc] error: ", "")))
     return rows
 
 
@@ -127,14 +150,21 @@ def renew_here(conn: places.Connection, row: Row) -> bool:
 
 
 def other_machines() -> list[tuple[str, str]]:
-    """The user's other machines, name and address: those `aidc sync` is paired with."""
-    sync = places.main_config().get("sync")
+    """The user's other machines, name and address: the connections that are one, then those `aidc
+    sync` is paired with."""
+    config = places.main_config()
+    found = [
+        (c.name, c.shared["ssh"])
+        for c in places.everything(config)
+        if c.type == "remote" and c.reached == "ssh"
+    ]
+    known = {address.rpartition("@")[2].lower() for _, address in found}
+    sync = config.get("sync")
     peers = sync.get("peers") if isinstance(sync, dict) else None
     me = socket.gethostname().split(".")[0].lower()
-    found = []
     for peer in peers if isinstance(peers, list) else []:
         address = peer.get("address") if isinstance(peer, dict) else None
-        if not isinstance(address, str) or not ADDRESS.fullmatch(address):
+        if not runthere.valid_address(address) or address.lower() in known:
             continue
         name = peer.get("name")
         name = name if isinstance(name, str) and ACCOUNT.fullmatch(name) else address
@@ -149,24 +179,12 @@ def ask_machine(address: str, conn: places.Connection, user: str) -> bytes:
 
     :raises places.ConnectionProblem: saying why there is none
     """
-    command = f"aidc login {conn.name} --give --user {user}"
-    try:
-        done = subprocess.run(
-            # A login shell: aidc is often on the PATH of that one only (Homebrew, ~/.local/bin).
-            ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "--", address]
-            + [f"exec \"${{SHELL:-sh}}\" -lc '{command}'"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=60,
-            check=False,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise places.ConnectionProblem("did not answer within a minute") from exc
-    if done.returncode == 0:
-        return done.stdout
-    said = done.stderr.decode(errors="replace").strip().splitlines() or ["no answer"]
-    last = "".join(c for c in said[-1] if c.isprintable())[:200].replace("[aidc] error: ", "")
-    raise places.ConnectionProblem(f"ssh: {last}" if done.returncode == 255 else last)
+    machine = remote.Machine(address, address)
+    said = remote.ask_plain(machine, ["login", conn.name, "--give", "--user", user], limit=60)
+    if said.problem or said.code != 0:
+        words = f"ssh: {said.words}" if said.words else ""
+        raise places.ConnectionProblem(words or remote.last_line(said.err))
+    return said.out.encode()
 
 
 def take(answer: bytes, row: Row) -> kubeconfig.Login:
@@ -227,10 +245,27 @@ def log_in_cluster(conn: places.Connection, row: Row) -> bool:
     return False
 
 
+def log_in_machine(conn: places.Connection) -> bool:
+    """ssh to another machine without a password from now on."""
+    print(f"\n{conn.name}, over ssh")
+    sys.stdout.flush()
+    done = remote.let_in(conn.over_ssh())
+    now = logins(conn)[0]
+    if now.state == "ok":
+        places.say(f"this machine gets in to {conn.name} now")
+        return True
+    places.say(f"{conn.name}: {now.detail}")
+    if done and now.state == "missing":
+        places.say("if this machine's ssh key has a passphrase, run ssh-add first, then this again")
+    return False
+
+
 def log_in(conn: places.Connection, row: Row) -> bool:
     """One missing login, done. False when it is not."""
     if row.what == "cluster":
         return log_in_cluster(conn, row)
+    if row.what == "ssh" and sys.stdin.isatty():
+        return log_in_machine(conn)
     if not sys.stdin.isatty():
         if row.state == "ends":
             return True
@@ -312,11 +347,13 @@ def main(argv: list[str]) -> int:
     if len(names) > 1 or (giving and not names):
         places.fail("one connection: aidc login <name>, or none for all of them", 2)
     config = places.main_config()
-    chosen = [places.find(names[0], config)] if names else places.everything(config)
+    chosen = (
+        [places.find(names[0], config)] if names else places.each_place(places.everything(config))
+    )
     if USER or only:
         chosen = [c for c in chosen if c.type == "cluster"]
         if not chosen:
-            places.fail("that is about a cluster, and Docker on this machine is none", 2)
+            places.fail("that is about a cluster, and this is none", 2)
     if giving:
         give(chosen[0])
         return 0
@@ -339,9 +376,9 @@ def main(argv: list[str]) -> int:
                 done = log_in(conn, row)
                 left = left or not (done or row.state == "ends")
                 # What else it needs could not be asked before.
-                if done and row.what == "cluster" and row.state != "ends" and not only:
+                if done and row.what in ("cluster", "ssh") and row.state != "ends" and not only:
                     for more in logins(conn):
-                        if more.what != "cluster" and more.state in ("missing", "ended"):
+                        if more.what != row.what and more.state in ("missing", "ended"):
                             left = not log_in(conn, more) or left
     return 1 if left else 0
 

@@ -86,7 +86,7 @@ D_INFO=1 aidc connection list; has "a Docker that does not answer says so" "does
 aidc connection use; eq "the default is told" local "$out"
 aidc list --on lab; eq "a name there is not is refused" 2 "$rc"; has "...saying what there is" "no connection named 'lab'; yours are: local" "$out"
 aidc connection add x local; has "local is not added" "there is nothing to add" "$out"
-aidc connection add x remote; has "a type this aidc cannot add" "'remote' is not a type this aidc can add" "$out"
+aidc connection add x wat; has "a type this aidc cannot add" "'wat' is not a type of connection" "$out"
 aidc connection frob; eq "no such subcommand" 2 "$rc"
 
 echo "=== add ==="

@@ -175,6 +175,16 @@ Liftable means: a folder of its own, no import from the rest of aidc, no aidc na
 - **Messages from inside the containers say `aidc login`,** with no name: the broker and the git container do not know what the user
   calls the place they run in.
 - **The cluster admin's own login is the exception:** aidc did not make it, so its message says to get it from whoever gave it.
+- **The other machine's aidc is told which of its places is meant, and what it is called here:** `aidc --here local=mac <command>`. So it
+  has that one connection for the run, and its messages say `--on mac`. An aidc from before this knows no `--here`, which is how a too old one is told.
+- **A command crosses as base64,** in one line that bash, zsh, fish and csh all read the same. No shell on the way sees an argument.
+- **PATH there is a login shell's,** with Homebrew's and `~/.local/bin` after it. Nothing has to be edited there.
+- **A machine is added only when it answers:** it says itself which machine it is. At a terminal the ssh key is set up first.
+- **The same folder there** is the same path below the home folder, or the same path when it is not in it.
+- **ssh connections are shared for 15 seconds:** finding a session and attaching to it is one connection. Not longer, since one
+  kept open across sleep or a change of network hangs.
+- **Exit code 255 is ssh's own,** kept as it is so a script can tell a machine that is away from a command that failed.
+- **`lib/runthere.py` is the piece to lift:** here or over ssh, and many at once with a limit. Containers and pods join it when chunk 6 needs them.
 - **Until chunk 5,** a command about every place shows Docker and one cluster, the default or else the first, and names the others.
 
 ## To settle

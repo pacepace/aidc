@@ -4,18 +4,22 @@
 #   local     Docker on this machine. Always there, never added.
 #   cluster   the cluster of the config's `kubernetes:` block, when it has one.
 #   <name>    one made with `aidc connection add`: a file for each in ~/.config/aidc/synced/, read
-#             by scripts/connections.py (only when there is one).
+#             by scripts/connections.py (only when there is one): another cluster, or another machine.
+#
+# Each is reached in one of these ways: local (Docker here), cluster, or ssh (another machine, whose own
+# aidc runs the command: scripts/remote.py). Another machine's entry read on that machine is local.
 #
 # aidc_on is the one place that knows what a connection's type means: everything else names a
 # connection and a command. What it sets for the command it runs:
 #   AIDC_CONNECTION         the connection's name
-#   AIDC_BACKEND_FLAG       how the scripts call its type: docker or kubernetes
+#   AIDC_BACKEND_FLAG       how the scripts call its type: docker or kubernetes (ssh: no script of ours)
 #   AIDC_CONNECTION_CONFIG  for an added cluster: the user's config with that cluster's settings as
 #                           its `kubernetes:` block, which is what the cluster's scripts read
 #   AIDC_CONNECTION_DIR     for an added cluster: the folder of what this machine keeps for it
 #   AIDC_CONNECTION_STATE   ...and of what its commands keep between runs
 #   AIDC_ACT_AS             the aidc user of that cluster it acts as (lib/act-as.sh)
-# AIDC_USER_ASKED is the --user typed, if any: the dispatcher sets it first.
+# AIDC_USER_ASKED is the --user typed, if any: the dispatcher sets it first. AIDC_HERE is set on a machine
+# that another one asks over ssh (`aidc --here local=mac ...`): the one connection there is then, and its name.
 #
 # Defines no die/err: it reports its own failures (test-lib-self-contained.sh).
 
@@ -44,14 +48,15 @@ _aidc_conn_block() {
     [ -n "$cfg" ] && grep '^kubernetes:' "$cfg" >/dev/null 2>&1
 }
 
-# aidc_connections: every connection, one "<name> <type>" a line, those built in first.
+# aidc_connections: every connection, one "<name> <how it is reached>" a line, those built in first.
 aidc_connections() {
+    [ -z "${AIDC_HERE:-}" ] || { echo "${AIDC_HERE#*=} ${AIDC_HERE%%=*}"; return 0; }
     echo "local local"
     ! _aidc_conn_block || echo "cluster cluster"
     ! _aidc_conn_added || _aidc_conn_py names
 }
 
-# aidc_connection_type <name>: its type; returns 1, saying what there is, for a name that is none.
+# aidc_connection_type <name>: how it is reached; returns 1, saying what there is, for a name that is none.
 aidc_connection_type() {
     local all t
     all=$(aidc_connections) || return 1
@@ -126,6 +131,10 @@ aidc_connection_env() {
             [ -z "${AIDC_USER_ASKED:-}" ] \
                 || { _aidc_conn_say "--user names an aidc user of a cluster; Docker on this machine has no users: drop one of --user and --on ${conn}"; return 1; }
             AIDC_BACKEND_FLAG=docker ;;
+        ssh)
+            [ -z "${AIDC_USER_ASKED:-}" ] \
+                || { _aidc_conn_say "--user names an aidc user of a cluster; ${conn} is a machine and has none: drop one of --user and --on ${conn}"; return 1; }
+            AIDC_BACKEND_FLAG=ssh ;;
         cluster)
             AIDC_BACKEND_FLAG=kubernetes
             # `cluster` keeps its things where the one cluster always did.
@@ -153,13 +162,14 @@ aidc_connection_env() {
 
 # aidc_on <connection> <command> [args]: runs an aidc command on that connection, in a process of its
 # own; aidc_on_exec does in place of this one. A command that serves both types is cmd-<command>.sh; one about sessions is that on Docker and
-# k8s/session-<command>.sh on a cluster. `+<script>` is a question asked of either type alike:
-# docker/<script>.sh or k8s/<script>.sh.
+# k8s/session-<command>.sh on a cluster. `+<script>` is a question asked of every type alike:
+# docker/<script>.sh or k8s/<script>.sh. Another machine gets the command as it is, for its own aidc.
 aidc_on() { ( aidc_on_exec "$@" ); }
 aidc_on_exec() {
     local conn="$1" cmd="$2" dir="${AIDC_SCRIPTS:?AIDC_SCRIPTS not set}" script
     shift 2
     [ "${_AIDC_CONN_SET:-}" = "$conn" ] || aidc_connection_env "$conn" "$cmd" "$@" || exit 2
+    if [ "$AIDC_BACKEND_FLAG" = ssh ]; then _aidc_conn_py over "$conn" "$cmd" "$@"; exit; fi
     script="${dir}/cmd-${cmd}.sh"
     case "${AIDC_BACKEND_FLAG}/${cmd}" in
         docker/+*) script="${dir}/docker/${cmd#+}.sh" ;;
@@ -176,14 +186,14 @@ aidc_on_exec() {
     exec bash "$script" "$@"
 }
 
-# aidc_find_session <name>: the connection session <name> is on. Every cluster is asked, then Docker.
+# aidc_find_session <name>: the connection session <name> is on. Every other place is asked, then Docker.
 # One that did not answer is said, so a session there is never silently looked for on Docker alone. A
 # name on two is never picked for the user: refused, naming both. Docker when no cluster has it (it
 # says "no such session" itself). The git agent (the reserved name git), which each connection may
 # run, is the default's when it runs there, else a cluster's.
 aidc_find_session() {
     local name="$1" c where rc found="" ended="" def all here=0
-    all=$(aidc_clusters) || return 1
+    all=$(aidc_connections | awk '$2 != "local" { print $1 }') || return 1
     for c in $all; do
         rc=0
         where=$(aidc_on "$c" +session-where "$name") || rc=$?
@@ -194,7 +204,9 @@ aidc_find_session() {
             0) found="${found:+${found} }${c}" ;;
             2) printf "[aidc] %s did not answer: looking for '%s' elsewhere (--on %s to insist)\n" "$(aidc_connection_words "$c")" "$name" "$c" >&2 ;;
             3) printf "[aidc] %s answered with an error, not whether '%s' is there (%s): looking elsewhere (--on %s to insist)\n" "$(aidc_connection_words "$c")" "$name" "$where" "$c" >&2 ;;
+            1) ;;
             4) ended=1 ;;   # said already, with the fix
+            *) printf "[aidc] so '%s' is looked for elsewhere (--on %s to insist)\n" "$name" "$c" >&2 ;;   # another machine: why is said already
         esac
     done
     if [ -z "$found" ] && [ -z "$ended" ]; then printf 'local'; return 0; fi

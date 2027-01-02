@@ -82,7 +82,7 @@ a = runthere.ask_all({
 }, 1)
 took = time.monotonic() - t
 ok = (took < 2.5 and list(a) == ["slow", "quick", "bad", "none", "leaves"] and a["slow"].late and a["slow"].code is None
-      and a["slow"].out == "part\n" and "within 1 seconds" in a["slow"].err and a["quick"].out == "hi\n" and a["quick"].code == 0
+      and a["slow"].out == "part\n" and "no answer in time" in a["slow"].err and a["quick"].out == "hi\n" and a["quick"].code == 0
       and (a["bad"].code, a["bad"].err) == (7, "why\n") and a["none"].code is None and a["leaves"].out == "left\n")
 ok or print(took, a)
 sys.exit(not ok)

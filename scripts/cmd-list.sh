@@ -35,9 +35,8 @@ if [ -z "$PRIMARY" ]; then
     PRIMARY=$(docker ps -a --filter 'name=^aidc-.*-dev$' --format "$PS_FORMAT" 2>/dev/null || printf '')
 fi
 
-# AIDC_LIST_ROWS=docker (aidc list with a cluster configured too): only the rows, in the words
-# of the one table k8s/session-list.sh prints for both (STATUS running or stopped, WHERE this
-# machine); nothing when there are none.
+# AIDC_LIST_ROWS=1 (docker/sessions.sh): only the rows, their fields kept apart by a "|", in the words
+# of the one table list-all.sh prints (STATUS running or stopped); nothing when there are none.
 ROWS_ONLY="${AIDC_LIST_ROWS:-}"
 if [ -z "$PRIMARY" ]; then
     [ -n "$ROWS_ONLY" ] || printf 'No active aidc sessions.\n'
@@ -80,7 +79,7 @@ while IFS="$(printf '\t')" read -r ct_name status; do
 
     if [ -n "$ROWS_ONLY" ]; then
         case "$status" in Up*) status=running ;; Exited*|Created*|Dead*) status=stopped ;; Restarting*) status=restarting ;; Paused*) status=paused ;; esac
-        printf '%-20s %-15s %-10s %-25s %-9s %s\n' "$session" "$status" "$profile" "$started" "$tainted" "this machine"
+        printf '%s|%s|%s|%s|%s\n' "$session" "$status" "$profile" "$started" "$tainted"
     else
         printf '%-20s %-15s %-10s %-25s %s\n' "$session" "$status" "$profile" "$started" "$tainted"
     fi

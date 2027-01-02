@@ -87,8 +87,23 @@ and Claude accounts a command means.
 
 Commands that name a session find it wherever it is. If two connections have a session of that name, aidc asks you to say which.
 
-**With several clusters,** `aidc list`, `aidc status`, `aidc audit`, `aidc storage check` and `aidc upgrade --all` show Docker and one
-cluster: your default, or else the first. They name the others. Add `--on <name>` to see one.
+## Everything at once
+
+With no `--on`, these are about every connection, all asked at the same time:
+
+| Command | |
+|---|---|
+| `aidc list`, `aidc status` | every session, with its connection, and what runs an older version |
+| `aidc upgrade --all` | moves everything that is behind, after listing it and asking |
+| `aidc audit list`, `aidc audit trim` | the records kept |
+| `aidc storage check` | whether what holds your repos is encrypted |
+
+- **One that is away or slow does not hold up the rest.** Each has a time limit: 30 seconds for a list, 60 for records and disks, 12 for
+  finding a session. What did not answer is named, with its reason, and the exit code is 1.
+- **Once a session is found,** the other connections get 3 more seconds. aidc says which did not answer.
+- `aidc audit trim` removes nothing when a connection did not answer. Use `--on <name>` to trim one.
+- `aidc upgrade --all` moves another machine's sessions onto the aidc version installed there. `aidc status` says when that is not the
+  version you have here; `aidc update --on <name>` changes it.
 
 ## Log in
 

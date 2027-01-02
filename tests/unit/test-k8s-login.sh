@@ -82,7 +82,13 @@ hasnt "...and no other way beside it" "aidc user creds" "$out"
 has "...and the command fails" "exit=1" "$out"
 hasnt "the cluster is not blamed" "did not answer" "$out"
 has "...nor asked" "calls=0" "calls=$(wc -l < "$K_LOG" | tr -d ' ')"
-has "this machine's own sessions still show" "docker-one" "$(AIDC_LIST_DOCKER_ROWS="docker-one" list)"
+cp "$SCRATCH/bin/docker" "$SCRATCH/docker.kept"
+printf '#!/bin/bash\ncase "$*" in "ps -a --filter label=aidc.role=dev"*) printf "aidc-docker-one-dev\\tUp\\n" ;; esac\n' > "$SCRATCH/bin/docker"
+out=$(bash "$AIDC_ROOT/scripts/aidc" list 2>&1 </dev/null; echo "exit=$?")
+has "this machine's own sessions still show" "docker-one" "$out"
+has "...with what to run" "Log in again: aidc login cluster" "$out"
+has "...and not as if that were all" "did not answer: cluster" "$out"
+mv "$SCRATCH/docker.kept" "$SCRATCH/bin/docker"
 login "$KC" 31 -1 aidc-u-team:aidc-user-ann
 has "a person's own: the same line" "Log in again: aidc login cluster" "$(list)"
 login "$KC" 31 -1 other:thing

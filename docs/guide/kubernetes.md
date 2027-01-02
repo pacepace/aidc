@@ -67,7 +67,7 @@ file and says so.
 `connection: cluster` makes the cluster the default for `create`, `git`, `repo`, `mcp` and `claude`. For one command, add
 `--on local` or `--on cluster`. A `kubernetes:` block alone changes nothing.
 
-Commands that name a session find it wherever it runs, and `aidc list` shows both places in one table.
+Commands that name a session find it wherever it runs, and `aidc list` shows every place in one table.
 
 **Another cluster too?** Add it with a name of its own: [Connections](connections.md#add-a-cluster).
 

@@ -17,7 +17,7 @@ which. New sessions and everything else go to your [default connection](connecti
 | Command | What it does |
 |---|---|
 | `aidc create <name>` | start a session ([switches](#aidc-create)) |
-| `aidc list` | every session, here and on your cluster |
+| `aidc list` | every session, on every [connection](connections.md#everything-at-once) |
 | `aidc status` | the same, and what runs an older version |
 | `aidc status <name>` | one session: its parts, taint, malware lists, ports, networks and where its record is |
 | `aidc attach <name> [--share\|--watch\|--take-over]` | open it in your terminal. If someone is already there, choose one of the three |
@@ -26,7 +26,7 @@ which. New sessions and everything else go to your [default connection](connecti
 | `aidc kill <name>` | remove it. Its record and your repo stay |
 | `aidc clean-env <name>` | remove what a session that is gone left behind. `--yes` does not ask |
 | `aidc clean-env --project <path>` | on Docker: remove leftover build folders of a repo, from every session |
-| `aidc audit list` | the records kept |
+| `aidc audit list` | the records kept, on every connection |
 | `aidc audit trim [<name>...] [--older-than <age>] [--dry-run] [--yes]` | remove records, never those of a session that still exists |
 
 More: [Work in a session](sessions.md).
@@ -74,7 +74,7 @@ On a cluster all three last until `kill`. For one that is always there, use the 
 | `aidc rebuild` | build this version's images, with the newest Claude Code. Changes nothing that runs |
 | `aidc upgrade <name> [--yes]` | move a session onto this version's images. It asks before it interrupts Claude |
 | `aidc upgrade git\|mcp\|broker\|sync` | move one of aidc's own parts. One that is off stays off |
-| `aidc upgrade --all [--yes]` | move everything that is behind. Lists it and asks first |
+| `aidc upgrade --all [--yes]` | move everything that is behind, on every connection. Lists it and asks first |
 | `aidc images prune [--dry-run]` | remove older versions' images that nothing runs |
 
 - `aidc upgrade` keeps the session's own Claude Code, which updates itself.
@@ -131,7 +131,7 @@ More: [Claude logins and accounts](claude-accounts.md).
 | `aidc config edit` | change this repo's |
 | `aidc config global [edit]` | show or change your own. `edit` opens `$EDITOR`, or vim |
 | `aidc config <session>` | what a session was created with |
-| `aidc storage check [<repo>]` | is every place that holds the repo's content encrypted? Changes nothing |
+| `aidc storage check [<repo>]` | is every place that holds the repo's content encrypted, here and on your other connections? Changes nothing |
 | `aidc storage setup [<folder>]` | use a folder on your encrypted disk for what aidc and Claude keep |
 | `aidc storage move` | move what is here already into it |
 | `aidc storage setup --cluster` | make the key of your encrypted storage on a cluster |

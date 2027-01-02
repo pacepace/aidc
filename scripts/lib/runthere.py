@@ -151,11 +151,14 @@ class Answer:
     late: bool = False
 
 
-def ask_all(commands: Mapping[str, Sequence[str]], limit: float) -> dict[str, Answer]:
+def ask_all(
+    commands: Mapping[str, Sequence[str]], limit: float, hurry: float | None = None
+) -> dict[str, Answer]:
     """Runs every command at once and gives what each answered, in the order they were named.
 
     None waits for another, and none is waited for longer than `limit` seconds: one that is not done
-    by then is stopped, with what it started. They have no input and no terminal.
+    by then is stopped, with what it started. With `hurry`, once one has succeeded the rest have at
+    most that many seconds more. They have no input and no terminal.
     """
     started: dict[str, tuple[subprocess.Popen[bytes] | None, IO[bytes], IO[bytes], str]] = {}
     answers: dict[str, Answer] = {}
@@ -177,7 +180,10 @@ def ask_all(commands: Mapping[str, Sequence[str]], limit: float) -> dict[str, An
                 started[name] = (None, out, err, f"{command[0]}: {exc.strerror}")
         waiting = {n for n, s in started.items() if s[0] is not None}
         while waiting and time.monotonic() < deadline:
-            waiting = {n for n in waiting if _running(started[n][0])}
+            done = {n for n in waiting if not _running(started[n][0])}
+            waiting -= done
+            if hurry is not None and any(_succeeded(started[n][0]) for n in done):
+                deadline, hurry = min(deadline, time.monotonic() + hurry), None
             if waiting:
                 time.sleep(0.02)
         _stop([started[n][0] for n in waiting])
@@ -186,7 +192,7 @@ def ask_all(commands: Mapping[str, Sequence[str]], limit: float) -> dict[str, An
             answers[name] = Answer(
                 None if late or process is None else process.returncode,
                 _text(out),
-                _text(err) + (f"no answer within {limit:g} seconds\n" if late else why),
+                _text(err) + ("no answer in time\n" if late else why),
                 late,
             )
     finally:
@@ -199,6 +205,10 @@ def ask_all(commands: Mapping[str, Sequence[str]], limit: float) -> dict[str, An
 
 def _running(process: subprocess.Popen[bytes] | None) -> bool:
     return process is not None and process.poll() is None
+
+
+def _succeeded(process: subprocess.Popen[bytes] | None) -> bool:
+    return process is not None and process.returncode == 0
 
 
 def _text(handle: IO[bytes]) -> str:

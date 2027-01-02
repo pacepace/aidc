@@ -1215,7 +1215,8 @@ out=$(run nonesuch demo --on cluster)
 assert_has "a verb aidc does not have is unknown on the kubernetes backend too" "Unknown subcommand: nonesuch" "$out"
 out=$(run where demo --on cluster)
 assert_has "...and never runs one of the backend's own helpers (k8s/session-where.sh)" "Unknown subcommand: where" "$out"
-# A Docker verb must get exactly the arguments it would get without the flag.
+# A Docker verb must get exactly the arguments it would get without the flag. (Without it, every
+# connection is asked first whether it has the session: that one question is left out.)
 cat > "$SCRATCH/bin/docker" <<'DSTUB'
 #!/bin/sh
 printf 'docker %s\n' "$*" >> "$D_LOG"
@@ -1223,7 +1224,7 @@ exit 0
 DSTUB
 chmod +x "$SCRATCH/bin/docker"
 export D_LOG="$SCRATCH/docker.log"
-: > "$D_LOG"; run logs demo --component squid >/dev/null; plain=$(cat "$D_LOG")
+: > "$D_LOG"; run logs demo --component squid >/dev/null; plain=$(grep -vF 'docker ps -a --filter name=^aidc-demo-dev$ -q' "$D_LOG")
 : > "$D_LOG"; run logs demo --on local --component squid >/dev/null; flagged=$(cat "$D_LOG")
 : > "$D_LOG"; run logs --on=local demo --component squid >/dev/null; flagged2=$(cat "$D_LOG")
 assert_eq "--on local leaves a Docker verb's arguments as they were" "$plain" "$flagged"

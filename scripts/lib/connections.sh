@@ -87,16 +87,14 @@ aidc_default_connection() {
     printf '%s' "${name:-local}"
 }
 
-# aidc_side_cluster: the cluster a command about every place shows: the default when it is one, else
-# the first. Nothing when there is none. The others are named, on stderr.
+# aidc_side_cluster: the cluster to name, or whose settings to show, when one stands for all: the default
+# when it is one, else the first. Nothing when there is none.
 aidc_side_cluster() {
-    local all def c rest=""
+    local all def
     all=$(aidc_clusters) || return 1
     [ -n "$all" ] || return 0
     def=$(aidc_default_connection 2>/dev/null) || def=""
     printf '%s\n' "$all" | grep -xF -- "$def" >/dev/null || def="${all%%$'\n'*}"
-    for c in $all; do [ "$c" = "$def" ] || rest="${rest} --on ${c}"; done
-    [ -z "$rest" ] || printf '[aidc] not in this: your other clusters. Add one of:%s\n' "$rest" >&2
     printf '%s' "$def"
 }
 
@@ -186,48 +184,71 @@ aidc_on_exec() {
     exec bash "$script" "$@"
 }
 
-# aidc_find_session <name>: the connection session <name> is on. Every other place is asked, then Docker.
-# One that did not answer is said, so a session there is never silently looked for on Docker alone. A
-# name on two is never picked for the user: refused, naming both. Docker when no cluster has it (it
-# says "no such session" itself). The git agent (the reserved name git), which each connection may
-# run, is the default's when it runs there, else a cluster's.
+# aidc_places: the connections a command about every place asks, one a line: each once (this machine's
+# Docker is `local` only when it has no name of its own), and none this machine has no program for.
+aidc_places() {
+    local all kube="" here="" dir
+    dir="$(dirname "${BASH_SOURCE[0]}")/.."
+    all=$(aidc_connections) || return
+    case "$all" in *" cluster"*) ! bash "$dir/k8s/usable.sh" || kube=1 ;; esac
+    ! bash "$dir/docker/usable.sh" || here=1
+    printf '%s\n' "$all" | awk -v kube="$kube" -v here="$here" '
+        { name[NR] = $1; how[NR] = $2; if ($1 != "local" && $2 == "local") named = 1 }
+        END {
+            for (i = 1; i <= NR; i++) {
+                if (how[i] == "cluster" && !kube) continue
+                if (how[i] == "local" && (!here || (name[i] == "local" && named))) continue
+                print name[i]; n++
+            }
+            if (!n) print "local"
+        }'
+}
+
+# _aidc_everywhere <args>: scripts/everywhere.py, which asks several at once.
+_aidc_everywhere() {
+    command -v python3 >/dev/null 2>&1 || { _aidc_conn_say "python3 is needed to ask several connections at once, and is not on your PATH (--on <name> asks one)"; return 2; }
+    python3 -B "$(dirname "${BASH_SOURCE[0]}")/../everywhere.py" "$@"
+}
+
+# aidc_ask_places [--quiet] [--not-local] <seconds> <+question> [args]: asks the connection this command is on, else every
+# one at once, each with that long to answer (--not-local: but this machine's Docker). Each line of an answer is
+# "<connection><tab><line>"; one that gave none is "<connection><tab>!<tab><why>", and returns 1.
+aidc_ask_places() {
+    local quiet="" but="" limit names
+    while :; do case "$1" in --quiet) quiet=--quiet; shift ;; --not-local) but=1; shift ;; *) break ;; esac; done
+    limit="$1"; shift
+    names="${AIDC_CONNECTION:-}"
+    if [ -z "$names" ]; then
+        case "${AIDC_BACKEND_FLAG:-}" in docker) names=local ;; kubernetes) names=cluster ;; *) names=$(aidc_places) || return 1 ;; esac
+    fi
+    [ -z "$but" ] || names=$(aidc_connections | awk -v names=" $(printf '%s' "$names" | tr '\n' ' ') " '$2 != "local" && index(names, " " $1 " ") { print $1 }')
+    [ -n "$names" ] || return 0
+    case "$names" in *$'\n'*) _aidc_everywhere ask ${quiet:+"$quiet"} "$limit" "$(printf '%s' "$names" | tr '\n' ',')" "$@"; return ;; esac
+    # One is asked directly, with this terminal: it needs no Python, and can offer to log in itself.
+    local out rc=0 why="see above" errf=""
+    if [ -n "$quiet" ]; then
+        errf=$(mktemp) || return 1
+        out=$(aidc_on "$names" "$@" 2>"$errf") || rc=$?
+        why=$(awk '/^\[aidc\] error: /{ on = 1 } on && sub(/^\[aidc\] (error: )?/, "") { printf "%s%s", s, $0; s = ". " }' "$errf")
+        why="${why:-$(tail -n 1 "$errf")}"
+        rm -f "$errf"
+    else
+        out=$(aidc_on "$names" "$@") || rc=$?
+    fi
+    if [ "$rc" != 0 ]; then printf '%s\t!\t%s\n' "$names" "${why:-it did not say why}"; return 1; fi
+    [ -z "$out" ] || printf '%s\n' "$out" | awk -v n="$names" '{ print n "\t" $0 }'
+}
+
+# aidc_find_session <name>: the connection session <name> is on. Every place is asked at once. One that did
+# not answer is said, so a session there is never silently looked for elsewhere alone. A name on two is
+# never picked for the user: refused, naming both. When none has it, this machine (it says "no such session"
+# itself). The git agent (the reserved name git), which each connection may run, is the default's when it runs
+# there, else a cluster's.
 aidc_find_session() {
-    local name="$1" c where rc found="" ended="" def all here=0
-    all=$(aidc_connections | awk '$2 != "local" { print $1 }') || return 1
-    for c in $all; do
-        rc=0
-        where=$(aidc_on "$c" +session-where "$name") || rc=$?
-        if [ "$rc" = 4 ] && aidc_login_offer "$c"; then
-            rc=0; where=$(aidc_on "$c" +session-where "$name") || rc=$?
-        fi
-        case "$rc" in
-            0) found="${found:+${found} }${c}" ;;
-            2) printf "[aidc] %s did not answer: looking for '%s' elsewhere (--on %s to insist)\n" "$(aidc_connection_words "$c")" "$name" "$c" >&2 ;;
-            3) printf "[aidc] %s answered with an error, not whether '%s' is there (%s): looking elsewhere (--on %s to insist)\n" "$(aidc_connection_words "$c")" "$name" "$where" "$c" >&2 ;;
-            1) ;;
-            4) ended=1 ;;   # said already, with the fix
-            *) printf "[aidc] so '%s' is looked for elsewhere (--on %s to insist)\n" "$name" "$c" >&2 ;;   # another machine: why is said already
-        esac
-    done
-    if [ -z "$found" ] && [ -z "$ended" ]; then printf 'local'; return 0; fi
-    ! aidc_on local +session-where "$name" || here=1
-    if [ -z "$found" ]; then
-        [ "$here" = 1 ] || return 1
-        printf 'local'; return 0
-    fi
-    if [ "$name" = git ]; then
-        def=$(aidc_default_connection 2>/dev/null) || def=""
-        case " ${found} " in *" ${def} "*) printf '%s' "$def"; return 0 ;; esac
-        here=0
-    fi
-    [ "$here" = 0 ] || found="local ${found}"
-    case "$found" in
-        *" "*)
-            # shellcheck disable=SC2086  # one name per word
-            _aidc_conn_say "'${name}' is a session on more than one connection: say which with one of$(printf ' --on %s' $found)"
-            return 1 ;;
-    esac
-    printf '%s' "$found"
+    local places
+    places=$(aidc_places) || return 1
+    case "$places" in *$'\n'*) ;; *) printf '%s' "$places"; return 0 ;; esac
+    _aidc_everywhere find "$1" "$(aidc_default_connection 2>/dev/null || echo local)" "$(printf '%s' "$places" | tr '\n' ',')" "$(aidc_clusters | tr '\n' ',')"
 }
 
 # aidc_login_offer <connection>: a login is missing, and that was said: asks whoever is at the terminal
@@ -243,3 +264,6 @@ aidc_login_offer() {
 
 # aidc_connection_words <name>: a connection as a sentence starts with it.
 aidc_connection_words() { case "$1" in local) printf 'this machine' ;; cluster) printf 'the cluster' ;; *) printf '%s' "$1" ;; esac; }
+# aidc_place_label <name>: a connection in a table. aidc_place_in <name>: where something is, in a sentence.
+aidc_place_label() { case "$1" in local) printf 'this machine' ;; *) printf '%s' "$1" ;; esac; }
+aidc_place_in() { case "$1" in local) printf 'on this machine' ;; cluster) printf 'in the cluster' ;; *) printf 'on %s' "$1" ;; esac; }

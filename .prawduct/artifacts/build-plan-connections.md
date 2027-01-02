@@ -185,7 +185,15 @@ Liftable means: a folder of its own, no import from the rest of aidc, no aidc na
   kept open across sleep or a change of network hangs.
 - **Exit code 255 is ssh's own,** kept as it is so a script can tell a machine that is away from a command that failed.
 - **`lib/runthere.py` is the piece to lift:** here or over ssh, and many at once with a limit. Containers and pods join it when chunk 6 needs them.
-- **Until chunk 5,** a command about every place shows Docker and one cluster, the default or else the first, and names the others.
+- **One loop asks every connection** (`scripts/everywhere.py`, over `lib/runthere.py`): each command about every place sends one question
+  (`+sessions`, `+versions`, `+audit`, `+disks`, `+session-where`) and gets rows back. The bash that prints them stayed bash. With one place
+  there is no loop and no Python.
+- **The limits are set per question, not by the user.** Nobody has asked for a setting. A person waiting to attach is not kept waiting for a
+  machine that sleeps: once a session is found, the others have 3 seconds.
+- **What did not answer makes the exit code 1,** so a script never takes a part for the whole.
+- **A Docker that is not running is said and is no failure:** many machines have it and work on a cluster.
+- **`upgrade --all` tells each place to move each thing** (`+versions roll`), parts first everywhere, so the order and the one question stay
+  the same as with one place.
 
 ## To settle
 

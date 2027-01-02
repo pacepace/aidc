@@ -24,6 +24,8 @@ If your config has a `backend:` line, aidc tells you the one command to run.
 - **Another machine as a connection.** `aidc connection add mac remote --ssh HOST`, then `--on mac`: any command runs there over ssh, by the
   aidc installed there, on its own Docker. `aidc attach` finds a session there by name. `aidc login mac` sets up ssh, asking for the
   password once, and then does that machine's own logins.
+- **Everything at once.** `aidc list`, `status`, `audit`, `storage check` and `upgrade --all` cover every connection, all asked at the same
+  time. One that is slow or away is named with its reason, and the others are shown. A session is found on any of them by name.
 - **The same connections on all your machines,** when they are paired with `aidc sync`. Names and addresses are shared, logins never.
 - **`aidc login`: one command for every login.** It shows what is logged in, and logs in to what is not: a cluster, by asking another of
   your machines over ssh for a new login; GitHub; and Claude accounts whose login ended. `--check` only says it. Every message about a
@@ -36,6 +38,8 @@ If your config has a `backend:` line, aidc tells you the one command to run.
 
 ### Changed
 
+- `aidc audit list` names the connection in its last column: `local` and `cluster`, where it said `docker` and `kubernetes`. When a cluster
+  does not answer, `aidc status` still shows the versions of the rest, and no total.
 - aidc now stands for **AI Dev Command**. The command, the repo and the package are still `aidc`.
 - The README is one page. Everything else it held is in short guides, one per task, in `docs/guide/`.
 - `tests/run-unit.sh` runs several suites at a time (`--jobs`), and CI runs them in three shares side by side.

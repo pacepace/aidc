@@ -36,7 +36,8 @@ They name the ones that are not. "Cannot tell" counts as not encrypted.
 - In your own `~/.config/aidc/config.yaml` it covers every repo.
 - With `share_scratchpad: false`, `/tmp` is not used and does not count.
 - **Sessions made before the setting are not checked again.**
-- **Other machines your conversations sync to are not checked from here.** Run `aidc storage check` on each.
+- **Other machines your conversations sync to are checked only if they are [connections](connections.md#add-another-machine).** On any
+  other, run `aidc storage check` there.
 - On a cluster, aidc asks GitHub for the setting before it fetches the repo. Your git container must be this version's: `aidc upgrade git`.
 
 **Sessions an orchestrator creates:**

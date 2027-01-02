@@ -125,12 +125,16 @@ RUN apt-get update \
         libldap2-dev libsasl2-dev \
     && rm -rf /var/lib/apt/lists/*
 
+# Everything installed below belongs to uid 1000, `vscode`, which is made further down. Each step gives
+# away what it installed: done once at the end, it copies every file into the image a second time.
+#
 # pyenv: system-wide install at /usr/local/pyenv. PATH+init wiring via
 # /etc/profile.d so it's picked up by every shell (bash, sh) for every user.
 ENV PYENV_ROOT=/usr/local/pyenv
 ENV PATH="${PYENV_ROOT}/shims:${PYENV_ROOT}/bin:${PATH}"
 RUN git clone --depth=1 https://github.com/pyenv/pyenv.git "${PYENV_ROOT}" \
     && git clone --depth=1 https://github.com/pyenv/pyenv-virtualenv.git "${PYENV_ROOT}/plugins/pyenv-virtualenv" \
+    && chown -R 1000:1000 "${PYENV_ROOT}" \
     && cat > /etc/profile.d/pyenv.sh <<'EOF'
 export PYENV_ROOT=/usr/local/pyenv
 export PATH="${PYENV_ROOT}/shims:${PYENV_ROOT}/bin:${PATH}"
@@ -179,7 +183,8 @@ RUN LATEST_MINORS=$(pyenv install --list \
     && LATEST=$(pyenv versions --bare | grep -v 't$' | sort -V | tail -1) \
     && pyenv global "$LATEST" \
     && python --version \
-    && echo "pyenv versions:" && pyenv versions --bare
+    && echo "pyenv versions:" && pyenv versions --bare \
+    && chown -R 1000:1000 "${PYENV_ROOT}"
 
 # uv: download the Astral installer to a system location so vscode user
 # inherits it without per-user setup.
@@ -199,7 +204,8 @@ RUN for tool in poetry pipenv; do \
     done \
     && poetry config virtualenvs.in-project true \
     && poetry --version \
-    && pipenv --version
+    && pipenv --version \
+    && chown -R 1000:1000 /opt/uv-tools
 
 # The cooldown only binds a pip that knows `uploaded-prior-to` (pip 25.3+); an older
 # pip ignores the setting WITHOUT A WORD (measured: pip 25.1 downloads the newest
@@ -211,7 +217,8 @@ RUN for tool in poetry pipenv; do \
 # --ignore-installed: apt's pip has no RECORD file, so pip cannot uninstall it; the new
 # one lands in /usr/local/lib/python3.*/dist-packages, which Debian puts first on
 # sys.path, and shadows it.
-RUN /usr/bin/python3 -m pip install --break-system-packages --ignore-installed --quiet 'pip>=25.3' \
+RUN export PYTHONDONTWRITEBYTECODE=1 \
+    && /usr/bin/python3 -m pip install --break-system-packages --ignore-installed --quiet 'pip>=25.3' \
     && for py in /usr/bin/python3 /usr/local/pyenv/versions/*/bin/python; do \
         "$py" -m pip install --help | grep -q -- --uploaded-prior-to \
             || { echo "FATAL: $py has a pip that ignores the 14-day cooldown ($("$py" -m pip --version))" >&2; exit 1; }; \
@@ -260,6 +267,7 @@ ENV PATH="${CARGO_HOME}/bin:${PATH}"
 RUN curl -fsSL https://sh.rustup.rs \
     | sh -s -- -y --default-toolchain stable --profile minimal --no-modify-path \
     && chmod -R a+rX "${RUSTUP_HOME}" "${CARGO_HOME}" \
+    && chown -R 1000:1000 "${RUSTUP_HOME}" "${CARGO_HOME}" \
     && printf 'export RUSTUP_HOME=/usr/local/rustup\nexport CARGO_HOME=/usr/local/cargo\nexport PATH="/usr/local/cargo/bin:${PATH}"\n' \
         > /etc/profile.d/cargo.sh \
     && chmod 0644 /etc/profile.d/cargo.sh \
@@ -400,7 +408,9 @@ EOF
 #
 # Adds vscode to the docker group so it can talk to the inner DinD socket
 # without sudo.
-RUN userdel -r ubuntu 2>/dev/null || true \
+#
+# The last line fails the build when a step above left something in root's hands.
+RUN { userdel -r ubuntu 2>/dev/null || true; } \
     && groupadd -g 1000 vscode \
     && useradd -m -u 1000 -g 1000 -s /bin/bash vscode \
     && echo 'vscode ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/vscode \
@@ -408,7 +418,8 @@ RUN userdel -r ubuntu 2>/dev/null || true \
     && usermod -aG docker vscode \
     && mkdir -p /home/vscode/.claude \
     && chown -R vscode:vscode /home/vscode \
-    && chown -R vscode:vscode /usr/local/pyenv /usr/local/rustup /usr/local/cargo /opt/uv-tools 2>/dev/null || true
+    && left=$(find /usr/local/pyenv /usr/local/rustup /usr/local/cargo /opt/uv-tools ! -user vscode -print -quit) \
+    && { [ -z "$left" ] || { echo "FATAL: $left is not vscode's: the step that installed it must chown it" >&2; exit 1; }; }
 
 # User-owned npm global prefix. Without this, `npm install -g <anything>` as the
 # `vscode` user targets root-owned /usr/lib/node_modules and dies with EACCES --
@@ -548,7 +559,7 @@ RUN set -u; \
     w=$(find /opt/aidc/testament -maxdepth 1 -name 'testament-*.whl' | head -n1); \
     if [ -z "$w" ]; then echo "testament: not in this image (not configured, or not fetched)"; \
     elif UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin \
-            uv tool install --python /usr/bin/python3 "$w" && testament --version; then :; \
+            uv tool install --python /usr/bin/python3 "$w" && testament --version; then chown -R 1000:1000 /opt/uv-tools; \
     else echo "testament: ${w##*/} did not install; the image goes on without it"; fi; \
     chmod -R a+rX /opt/aidc/testament
 

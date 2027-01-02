@@ -105,7 +105,7 @@ case "$*" in
     *"apply -f -"*)
         # refused-applies: how often an apply fails from here on, with the words of K_APPLY_SAYS
         left=$(cat "$K_STATE/refused-applies" 2>/dev/null || echo 0)
-        if [ "$left" -gt 0 ]; then echo $((left - 1)) > "$K_STATE/refused-applies"; cat >/dev/null; printf 'one line\n%s\n' "$K_APPLY_SAYS" >&2; exit 1; fi
+        if [ "$left" -gt 0 ]; then echo $((left - 1)) > "$K_STATE/refused-applies"; cat >/dev/null; [ -z "$K_APPLY_SAYS" ] || printf 'one line\n%s\n' "$K_APPLY_SAYS" >&2; exit 1; fi
         cat >> "$K_APPLIED" ;;
     *"rollout status"*) : ;;
     *"get deployment,statefulset -l aidc/session=demo"*)
@@ -581,6 +581,8 @@ echo 9 > "$K_STATE/refused-applies"; out=$(K_EXISTS=1 K_APPLY_SAYS="Error from s
 assert_has "one the cluster refuses fails" "exit=1" "$out"
 assert_has "  with the cluster's reason" "did not take the relay for 192.168.5.21: Error from server (Forbidden): not yours" "$out"
 assert_eq "  and is not asked for again" 8 "$(cat "$K_STATE/refused-applies")"
+out=$(K_EXISTS=1 K_APPLY_SAYS="" run egress demo add 192.168.5.21:22)
+assert_has "  one that fails without a word fails too" "exit=1" "$out"
 rm -f "$K_STATE/relays.json" "$K_STATE/refused-applies"
 out=$(K_EXISTS=1 K_OLD_PROXY=1 run egress demo add '*.sites.example.org:443' 2>&1)
 assert_has "a proxy from before: the relay is made, and it says it is reached directly only, a domain relay not at all, and what to run" \

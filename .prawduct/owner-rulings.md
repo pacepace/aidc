@@ -794,6 +794,13 @@ checks pass (no release), the owner said: "1. yes 2. yes".
 list, permissions, connector) on its own branch, nothing merged or released without their word, and whether to release the next aidc
 version and put it on the owner's machines and the cluster, checking with the session agents first, the owner said: "1. yes 2. yes".
 
+**2027-01-01, a machine's own login and the admin's are kept apart (K8S-32).** Owner: "maybe [the desktop] should use my account rather
+than cluster admin?" Asked whether to add a separate admin login setting to aidc, used only by the jobs that need it, and then
+switch that machine to the owner's own login once it is released, the owner said: "1 yes". Publishing the release is asked separately.
+
+**2027-01-02, v2.0.0-beta.43 goes out.** Asked whether to merge the admin login change into `develop`, release it as v2.0.0-beta.43 and put it on
+the owner's machines and the cluster (sessions not restarted), the owner said: "1. yes".
+
 **2027-01-02, several clusters and Docker on other machines, as one thing.** Owner: "can we have more than one cluster? Can we control a remote
 docker aidc?" Asked which to do first, they said: "cluster first, but the work should mostly be the similar and I don't want you writing two
 separate systems so let's just get them both done at the same time in the most DRY way that makes sense".

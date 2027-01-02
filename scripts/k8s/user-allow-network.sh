@@ -38,6 +38,7 @@ done
 [ -n "$USER_NAME" ] || die "usage: ${USAGE}"
 k8s_valid_label "$USER_NAME" || die "user name '${USER_NAME}' must be lowercase letters, digits and dashes (a DNS label)"
 [ -n "$TARGET" ] || [ -z "$REMOVE" ] || die "--remove needs a namespace (${USAGE})"
+k8s_as_admin
 k8s_require || exit 1
 ns=$(k8s_user_ns "$USER_NAME")
 rb=$(k8s_network_rb "$USER_NAME")

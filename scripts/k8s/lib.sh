@@ -56,6 +56,9 @@ K8S_SETTINGS_BAD='def bad: test("[\\x00-\\x1f\\x7f\"\\\\`$]");
 # make this machine read a file, use a login of its owner's or run a program (testament.repo is
 # cloned and built here). A new setting is a machine's own until it is named here.
 K8S_SETTINGS_KEYS='["profile","claude_mode","claude_resume","taint_response","tld_taints","share_memory","share_plugins","share_scratchpad","egress","require_encryption","notify_webhook","state_actor_tlds","blocklist_additions","container_only_paths","dns_servers","networks","egress_tcp","mcp","orchestrator","git","claude_accounts","claude_account_switch"]'
+# k8s_home_path <path>: with the literal "~/" a user wrote in the config file as their home.
+# shellcheck disable=SC2088
+k8s_home_path() { case "$1" in "~/"*) printf '%s/%s' "$HOME" "${1#\~/}" ;; *) printf '%s' "$1" ;; esac; }
 k8s_user_kubeconfig() { printf '%s/.config/aidc/users/%s.kubeconfig' "$HOME" "$1"; }
 
 # k8s_act_as: with AIDC_ACT_AS set, writes the settings the command uses (this machine's cluster,
@@ -71,12 +74,12 @@ k8s_act_as() {
     AIDC_K8S_PREFIX=$(printf '%s' "$mine" | jq -r '.kubernetes.namespace_prefix // "aidc"')
     AIDC_K8S_CONTEXT=$(printf '%s' "$mine" | jq -r '.kubernetes.context // ""')
     AIDC_K8S_KUBECONFIG=$(printf '%s' "$mine" | jq -r '.kubernetes.kubeconfig // ""')
-    # shellcheck disable=SC2088  # the literal "~/" a user wrote in the config file
-    case "$AIDC_K8S_KUBECONFIG" in "~/"*) AIDC_K8S_KUBECONFIG="${HOME}/${AIDC_K8S_KUBECONFIG#\~/}" ;; esac
+    AIDC_K8S_KUBECONFIG=$(k8s_home_path "$AIDC_K8S_KUBECONFIG")
     kc=$(k8s_user_kubeconfig "$AIDC_ACT_AS")
     if [ -f "$kc" ]; then
         AIDC_K8S_KUBECONFIG="$kc" AIDC_K8S_CONTEXT=$(k8s_user_ns "$AIDC_ACT_AS")
     fi
+    k8s_admin_login
     k8s_login_ok || return 1
     if ! raw=$(k8s_get "$(k8s_user_ns "$AIDC_ACT_AS")" configmap "$K8S_SETTINGS_CM" -o json); then
         if k8s_login_refused "$raw"; then K8S_LOGIN_ENDED=1; return 1; fi
@@ -279,8 +282,9 @@ k8s_load_settings() {
     fi
     AIDC_K8S_CONTEXT=$(_k8s_cfg '.kubernetes.context')
     AIDC_K8S_KUBECONFIG=$(_k8s_cfg '.kubernetes.kubeconfig')
-    # shellcheck disable=SC2088  # the literal "~/" a user wrote in the config file
-    case "$AIDC_K8S_KUBECONFIG" in "~/"*) AIDC_K8S_KUBECONFIG="${HOME}/${AIDC_K8S_KUBECONFIG#\~/}" ;; esac
+    AIDC_K8S_KUBECONFIG=$(k8s_home_path "$AIDC_K8S_KUBECONFIG")
+    AIDC_K8S_OWN_KUBECONFIG="$AIDC_K8S_KUBECONFIG" AIDC_K8S_OWN_CONTEXT="$AIDC_K8S_CONTEXT"
+    k8s_admin_login || return 1
     AIDC_K8S_PREFIX=$(_k8s_cfg '.kubernetes.namespace_prefix')
     AIDC_K8S_PREFIX="${AIDC_K8S_PREFIX:-aidc}"
     AIDC_K8S_USER=$(_k8s_cfg '.kubernetes.user')
@@ -399,6 +403,34 @@ k8s_ingress_controller_settle() {
     _k8s_ingress_controller_defaults
 }
 
+# The admin's login (K8S-32). A machine whose owner also looks after the cluster keeps two: its own in
+# kubernetes.kubeconfig, for everything, and the cluster admin's in kubernetes.admin_kubeconfig (or a context
+# of its own, kubernetes.admin_context), for what only an admin may do. A script that does such work calls
+# k8s_as_admin before k8s_require; no other uses it (aidc k8s check asks what it may do). With neither set, as before: one login.
+# AIDC_K8S_OWN_LOGIN holds a command to the machine's own login (a login renewing itself).
+k8s_as_admin() { [ -n "${AIDC_K8S_OWN_LOGIN:-}" ] || AIDC_K8S_AS_ADMIN=1; }
+
+# k8s_admin_login: for a script that asked for it, puts the admin's login in place of the machine's own, and says
+# so once a command. K8S_ADMIN_LOGIN is its file, for any script: 1 when only its context is set, "" for none.
+k8s_admin_login() {
+    local kc ctx
+    kc=$(_k8s_cfg '.kubernetes.admin_kubeconfig') ctx=$(_k8s_cfg '.kubernetes.admin_context')
+    kc=$(k8s_home_path "$kc")
+    K8S_ADMIN_LOGIN="${kc:-${ctx:+1}}"
+    [ -n "${AIDC_K8S_AS_ADMIN:-}" ] && [ -n "$K8S_ADMIN_LOGIN" ] || return 0
+    # Said here, by the setting's name: further on it reads as a cluster that is too old, or not set up.
+    if [ -n "$kc" ] && [ ! -r "$kc" ]; then
+        err "kubernetes.admin_kubeconfig names ${kc}, which is not there or cannot be read; nothing was done"; return 1
+    fi
+    AIDC_K8S_KUBECONFIG="${kc:-$AIDC_K8S_KUBECONFIG}" AIDC_K8S_CONTEXT="$ctx"
+    if [ -n "$ctx" ] && ! k8s_kubectl config get-contexts -o name 2>/dev/null | grep -xF -- "$ctx" >/dev/null; then
+        err "kubernetes.admin_context names ${ctx}, which is not in ${AIDC_K8S_KUBECONFIG:-your kubeconfig}; nothing was done"; return 1
+    fi
+    [ -z "${AIDC_K8S_ADMIN_SAID:-}" ] || return 0
+    info "using the cluster admin's login (${kc:-context ${ctx}})"
+    export AIDC_K8S_ADMIN_SAID=1
+}
+
 # k8s_kubectl <args...>: kubectl against the configured cluster. kubectl's own log lines
 # ("E0101 08:38:31 51206 memcache.go:381] ...", one for each of its tries) are left out of what it
 # says on stderr: its last line says the same in words. A command that streams or is typed into
@@ -486,6 +518,36 @@ k8s_login_file() {
     printf '%s' "${f%%:*}"
 }
 
+# k8s_login_whose <kubeconfig> <context>: the name its token gives for whose it is; returns 1 for none.
+k8s_login_whose() {
+    local times
+    times=$(k8s_token_times "$(AIDC_K8S_KUBECONFIG="$1" AIDC_K8S_CONTEXT="$2"; k8s_login_token)") || return 1
+    printf '%s' "${times##* }"
+}
+
+# k8s_login_for <user>: the login this machine's everyday commands use for that user's area, as "<file>\t<whose>"
+# (the token's own name for it), whatever login the command itself uses; returns 1 for none. Only one that
+# aidc user creds can replace where it is: the user's or a person's of theirs, under the context name
+# aidc gives it. The one reader of that question: what writes a login and what says how to mend one must agree.
+k8s_login_for() {
+    local ns f ctx whose
+    ns=$(k8s_user_ns "$1")
+    for f in own kept; do
+        if [ "$f" = own ]; then
+            [ "${AIDC_K8S_USER:-}" = "$1" ] || continue
+            f="${AIDC_K8S_OWN_KUBECONFIG:-${KUBECONFIG:-$HOME/.kube/config}}" f="${f%%:*}" ctx="${AIDC_K8S_OWN_CONTEXT:-}"
+            [ -f "$f" ] || continue
+            ctx="${ctx:-$(aidc_yq '.["current-context"] // ""' "$f" 2>/dev/null)}"
+        else
+            f=$(k8s_user_kubeconfig "$1") ctx="$ns"
+        fi
+        [ -f "$f" ] && [ "$ctx" = "$ns" ] || continue
+        whose=$(k8s_login_whose "$f" "$ctx") || continue
+        case "$whose" in "system:serviceaccount:${ns}:aidc-user"|"system:serviceaccount:${ns}:aidc-user-"*) printf '%s\t%s' "$f" "$whose"; return 0 ;; esac
+    done
+    return 1
+}
+
 # k8s_login_token: the token the kubeconfig in use logs in with; nothing for any other kind of login.
 k8s_login_token() {
     local f
@@ -513,10 +575,17 @@ k8s_login_renew() {
 
 # k8s_login_fix <whose>: how to replace a login the cluster no longer takes, to stderr.
 k8s_login_fix() {
-    local cmd
+    local cmd user here
     cmd=$(k8s_login_renew "$1")
     if [ -z "$cmd" ]; then
         info "To fix it: put a new kubeconfig there, from whoever gave you this one."
+        return 0
+    fi
+    # The admin's login is here too, and replaces this one where it is.
+    user="${cmd#aidc user creds }" user="${user%% *}"
+    if [ -n "${K8S_ADMIN_LOGIN:-}" ] && [ -z "${AIDC_K8S_AS_ADMIN:-}" ] && here=$(k8s_login_for "$user") \
+            && [ "${here%%$'\t'*}" = "$(k8s_login_file)" ]; then
+        info "To fix it, run: aidc user creds ${user}"
         return 0
     fi
     info "To fix it:"
@@ -538,7 +607,7 @@ k8s_login_renew_self() {
     [ "$ctx" = "${rest%%:*}" ] && [ -w "$f" ] || return 1
     # Asked first, briefly: a cluster that is away must not hold the command up.
     k8s_kubectl auth whoami --request-timeout=5s >/dev/null 2>&1 || return 1
-    AIDC_K8S_LOGIN_QUIET=1 bash "$AIDC_SCRIPTS/k8s/user-creds.sh" "${name%%:*}" --out "$f" --duration "$(( $2 - $1 ))s" \
+    AIDC_K8S_LOGIN_QUIET=1 AIDC_K8S_OWN_LOGIN=1 bash "$AIDC_SCRIPTS/k8s/user-creds.sh" "${name%%:*}" --out "$f" --duration "$(( $2 - $1 ))s" \
         >/dev/null 2>&1 </dev/null || return 1
     times=$(k8s_token_times "$(k8s_login_token)") && [ -n "$times" ] || return 1
     times="${times#* }" times="${times%% *}"

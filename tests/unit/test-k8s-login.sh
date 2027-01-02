@@ -41,17 +41,21 @@ case "$*" in *"apply -f -"*) cat ;;
     *"auth whoami -o"*) echo "${K_ME:-system:serviceaccount:aidc-u-alice:aidc-user}" ;;
     *"get pvc disk"*) echo persistentvolumeclaim/disk ;;
     *"api-resources"*) echo validatingadmissionpolicies.admissionregistration.k8s.io ;;
+    *"config get-contexts"*) printf 'boss\naidc-u-alice\n' ;;
     *"config current-context"*) echo "${K_CTX:-aidc-u-alice}" ;;
+    *"can-i create namespaces"*) case "$*" in *admin.kubeconfig*) echo "${K_ADMIN_MAY:-yes}" ;; *) echo no ;; esac ;;
+    *"--kubeconfig $K_OTHER "*"config view"*) echo '{"clusters":[{"name":"c","cluster":{"server":"https://mine.example","certificate-authority-data":"'"${K_OTHER_CA:-Q0E=}"'"}}]}' ;;
     *"config view"*) echo '{"clusters":[{"name":"c","cluster":{"server":"https://k.example:6443","certificate-authority-data":"Q0E="}}]}' ;;
     *"create token"*) [ -z "${K_NO_TOKEN:-}" ] || { echo "Error from server (Forbidden)" >&2; exit 1; }
-        a="$*" n=$(date +%s); d=${a##*--duration }; printf 'h.%s.s\n' "$(printf '{"iat":%s,"exp":%s,"sub":"%s"}' "$n" $((n + ${d%s})) "${K_ME:-system:serviceaccount:aidc-u-alice:aidc-user}" | base64 | tr -d '=\n' | tr '/+' '_-')" ;;
+        # as the cluster does, in the name of the account asked for
+        a="$*" n=$(date +%s); ns=${a##*-n } ns=${ns%% *} sa=${a##*create token } sa=${sa%% *}; d=${a##*--duration }; printf 'h.%s.s\n' "$(printf '{"iat":%s,"exp":%s,"sub":"%s"}' "$n" $((n + ${d%s})) "system:serviceaccount:$ns:$sa" | base64 | tr -d '=\n' | tr '/+' '_-')" ;;
     *"get statefulset"*) [ "${K_SAY:-}" != forbidden ] || { echo "Error from server (Forbidden): no" >&2; exit 1; }
     echo "Warning: old" >&2; echo 'web|1|node|2026-12-09T18:54:52Z' ;; esac
 exit 0
 STUB
 chmod +x "$SCRATCH/bin/kubectl"
 unset KUBECONFIG XDG_STATE_HOME
-export HOME="$SCRATCH/home" AIDC_SCRIPTS="$AIDC_ROOT/scripts" K_LOG="$SCRATCH/kubectl.log" PATH="$SCRATCH/bin:$PATH"
+export HOME="$SCRATCH/home" AIDC_SCRIPTS="$AIDC_ROOT/scripts" K_LOG="$SCRATCH/kubectl.log" K_OTHER=none PATH="$SCRATCH/bin:$PATH"
 # shellcheck source=lib/stub-tools.sh
 . "$SCRIPT_DIR/lib/stub-tools.sh"
 stub_tools "$SCRATCH/bin"
@@ -190,6 +194,142 @@ hasnt "...not as no answer" "did not answer" "$out"
 out=$(aidc upgrade --all --yes)
 has "upgrade --all says it too" "run: aidc user creds alice" "$out"
 has "--configured stays quiet" "[]" "[$(bash "$AIDC_SCRIPTS/k8s/session-where.sh" --configured 2>&1)]"
+
+echo "=== the admin's login, kept apart (K8S-32) ==="
+# The machine's own login is alice's; the admin's file is named beside it. Every kubectl call is logged with
+# the kubeconfig it used.
+CFG="$HOME/.config/aidc/config.yaml" ADM="$HOME/.config/aidc/admin.kubeconfig"
+cp "$CFG" "$SCRATCH/config.one"
+printf 'current-context: boss\ncontexts: [{name: boss, context: {user: u}}]\nusers: [{name: u, user: {client-key-data: eA==}}]\n' > "$ADM"
+# shellcheck disable=SC2088  # the literal "~/" a user writes
+printf '  admin_kubeconfig: %s\n' '~/.config/aidc/admin.kubeconfig' >> "$CFG"
+# used: how many calls each login made, the audit reminder every cluster command starts with left out.
+used() { printf 'own=%s admin=%s' "$(grep -v 'aidc/kept=audit' "$K_LOG" | grep -c -- "--kubeconfig $KC")" "$(grep -c -- "--kubeconfig $ADM" "$K_LOG")"; }
+own 0 30
+out=$(list)
+has "an everyday command uses your own" "admin=0" "$(used)"
+hasnt "...only" "own=0" "$(used)"
+hasnt "...and speaks of no admin" "admin" "$out"
+: > "$K_LOG"; out=$(AIDC_K8S_AS_ADMIN=1 aidc list)
+has "...whatever the environment says" "admin=0" "$(used)"
+for cmd in "k8s setup" "k8s build" "k8s teardown --yes --dry-run" "images prune --dry-run --backend kubernetes" "user add bob" "user remove bob --yes" \
+        "user move bob" "user allow-network bob shop" "user creds bob" "user creds alice --list"; do
+    : > "$K_LOG"
+    # shellcheck disable=SC2086  # a command line
+    out=$(AIDC_K8S_DISCOVERY_RETRY_SLEEP=0 aidc $cmd)
+    has "aidc $cmd uses the admin's" "own=0" "$(used)"
+    hasnt "...and asks the cluster with it" "admin=0" "$(used)"
+    has "...and says so, once" "said=1" "said=$(printf '%s\n' "$out" | grep -c "using the cluster admin's login ($ADM)")"
+done
+own 31 -1; before=$(cat "$ADM")
+out=$(list)
+has "your own ended: one command mends it here" "To fix it, run: aidc user creds alice" "$out"
+hasnt "...with nothing to copy" "Copy the file" "$out"
+: > "$K_LOG"; out=$(K_ME=system:admin K_CTX=boss aidc user creds alice --duration 2592000s)
+has "...and it does, in your own file" "exit=0 [30]" "$(printf '%s\n' "$out" | tail -n 1) [$(left)]"
+hasnt "...which needs handing to nobody" "hand it to" "$out"
+has "...the admin's file as it was" "$before" "$(cat "$ADM")"
+has "...and everyday commands go on with it" "exit=0" "$(list)"
+mine=$(cat "$KC")
+out=$(K_ME=system:admin K_CTX=boss aidc user creds bob --duration 2592000s)
+has "another user's goes to a file of theirs" "users/bob.kubeconfig" "$out"
+has "...not over yours" "$mine" "$(cat "$KC")"
+own 27 3; : > "$K_LOG"
+out=$(list)
+has "your own renews itself" "renewed your login" "$out"
+has "...with your own, never the admin's" "admin=0" "$(used)"
+# team's area, whose login kept here is ann's own: renewed as hers, never turned into the shared one.
+whose() { yq -r '.users[0].user.token' "$1" | cut -d. -f2 | tr '_-' '/+' | awk '{ while (length($0) % 4) $0 = $0 "="; print }' | base64 -d | jq -r .sub; }
+asadm() { K_ME=system:admin K_CTX=boss aidc "$@" --duration 2592000s; }
+own 0 30; login "$TEAM" 31 -1 aidc-u-team:aidc-user-ann; yq -i '.["current-context"] = "aidc-u-team"' "$TEAM"
+has "a person's own, ended: the same one command" "To fix it, run: aidc user creds team" "$(AIDC_ACT_AS=team list)"
+: > "$K_LOG"; out=$(asadm user creds team)
+has "...renews it in its file, as theirs" "create token aidc-user-ann " "$(cat "$K_LOG")"
+has "......and says so" "kubeconfig for ann (in team's area)" "$out"
+hasnt "...making no account" "apply" "$(cat "$K_LOG")"
+has "...in that file" "team.kubeconfig" "$out"
+hasnt "...not one beside it" "team.ann.kubeconfig" "$out"
+out=$(K_NO_TOKEN=1 asadm user creds team)
+has "one that was removed is not made again unasked" "was ann's login removed? aidc user creds team --for ann" "$out"
+: > "$K_LOG"; asadm user creds team --for ann >/dev/null
+has "...but is when asked for by name" "apply" "$(cat "$K_LOG")"
+hers=$(cat "$TEAM"); : > "$K_LOG"
+out=$(asadm user creds team --revoke)
+has "the shared login made new is not written over hers" "holds another login to team's area (aidc-user-ann)" "$out"
+has "...her file as it was" "$hers" "$(cat "$TEAM")"
+hasnt "...and nothing revoked" "delete serviceaccount" "$(cat "$K_LOG")"
+out=$(asadm user creds team --revoke --out "$SCRATCH/vault/team")
+has "...but where --out says" "exit=0" "$out"
+has "......and then it is revoked" "delete serviceaccount aidc-user " "$(cat "$K_LOG")"
+has "...nor when --out names hers" "holds another login" "$(asadm user creds team --revoke --out "$TEAM")"
+# One file with everyone's contexts, hers the current one.
+cp "$CFG" "$CFG.two"; cp "$TEAM" "$SCRATCH/hers"; cp "$KC" "$SCRATCH/mine"
+yq -i '.contexts += [{"name": "boss", "context": {"user": "b"}}] | .users += [{"name": "b", "user": {"client-key-data": "eA=="}}]' "$TEAM"
+mv "$TEAM" "$KC"; cp "$SCRATCH/config.one" "$CFG"; hers2=$(cat "$KC")
+for set in "admin_context: boss" "context: boss"; do
+    cp "$SCRATCH/config.one" "$CFG"; printf '  %s\n' "$set" >> "$CFG"; : > "$K_LOG"
+    for how in "" --revoke; do
+        # shellcheck disable=SC2086  # a switch or nothing
+        out=$(K_ME=system:admin K_CTX=aidc-u-team aidc user creds team $how --duration 2592000s)
+        has "one file for all ($set) $how: hers is not written over" "holds another login to team's area (aidc-user-ann)" "$out"
+    done
+    has "...the file as it was" "$hers2" "$(cat "$KC")"
+    hasnt "...and nothing revoked" "delete serviceaccount" "$(cat "$K_LOG")"
+done
+mv "$SCRATCH/hers" "$TEAM"; mv "$SCRATCH/mine" "$KC"; cp "$SCRATCH/config.one" "$CFG"
+has "nor on a machine with the admin's login alone" "holds another login" "$(asadm user creds team)"
+has "...her file as it was" "$hers" "$(cat "$TEAM")"
+mv "$CFG.two" "$CFG"
+# No kubeconfig named: the login is in kubectl's own file.
+mkdir -p "$HOME/.kube"; own 31 -1; mv "$KC" "$HOME/.kube/config"; sed -i.b '/^  kubeconfig:/d' "$CFG"
+has "one in kubectl's own file: the one command" "To fix it, run: aidc user creds alice" "$(list)"
+out=$(K_OTHER="$HOME/.kube/config" asadm user creds alice)
+has "...replaces it there" "valid until" "$(printf '%s\n' "$out" | grep "$HOME/.kube/config")"
+has "...and it works" "exit=0" "$(list)"
+has "...with the cluster's address as it was" "https://mine.example" "$(cat "$HOME/.kube/config")"
+before=$(cat "$HOME/.kube/config")
+has "an admin's login for another cluster is refused" "two different clusters" "$(K_OTHER="$HOME/.kube/config" K_OTHER_CA=eA== asadm user creds alice)"
+has "...and nothing is written" "$before" "$(cat "$HOME/.kube/config")"
+: > "$K_LOG"
+has "...nor revoked" "two different clusters" "$(K_OTHER="$HOME/.kube/config" K_OTHER_CA=eA== asadm user creds alice --revoke)"
+hasnt "......no account there is touched" "delete serviceaccount" "$(cat "$K_LOG")"
+mv "$HOME/.kube" "$SCRATCH/kube"; ln -s "$SCRATCH/kube" "$HOME/.kube"
+# (git is away: the scratch folder is in this repo, where a link's far side does not count as ignored)
+mkdir -p "$SCRATCH/nogit"; printf '#!/bin/bash\nexit 128\n' > "$SCRATCH/nogit/git"; chmod +x "$SCRATCH/nogit/git"
+has "...nor when its folder is behind a link" "two different clusters" "$(PATH="$SCRATCH/nogit:$PATH" K_OTHER="$HOME/.kube/config" K_OTHER_CA=eA== asadm user creds alice)"
+rm -f "$HOME/.kube/config"; mv "$CFG.b" "$CFG"; own 0 30
+: > "$K_LOG"; out=$(aidc k8s check)
+has "aidc k8s check says what the admin's may do" "ok:      the admin's login (kubernetes.admin_kubeconfig) may create namespaces" "$out"
+has "...asking it that alone" "admin=1" "$(used)"
+hasnt "...and the rest with your own" "own=0" "$(used)"
+has "...and when it may not" "note:    the admin's login (kubernetes.admin_kubeconfig) may not create namespaces" "$(K_ADMIN_MAY=no aidc k8s check)"
+has "...or gives no answer" "or the cluster did not answer it" "$(K_ADMIN_MAY= ; export K_ADMIN_MAY=" "; aidc k8s check)"
+login "$KC" 31 -1
+has "one under another context's name is still copied by hand" "Copy the file it names over $KC" "$(list)"
+own 0 30
+out=$(. "$AIDC_SCRIPTS/k8s/lib.sh"; . "$AIDC_SCRIPTS/k8s/manifests.sh"; k8s_load_settings; k8s_mcp_config)
+has "the MCP server is given the settings" "storage_class: d" "$out"
+hasnt "...without where the admin's login is" "admin" "$out"
+cp "$SCRATCH/config.one" "$CFG"; printf '  admin_context: boss\n' >> "$CFG"; : > "$K_LOG"
+out=$(aidc k8s setup)
+has "aidc k8s check names the setting that is set" "the admin's login (kubernetes.admin_context)" "$(aidc k8s check)"
+has "a context alone: the same file, that context" "--kubeconfig $KC --context boss" "$(cat "$K_LOG")"
+for bad in "admin_kubeconfig: /no/such/file" "admin_context: nobody"; do
+    cp "$SCRATCH/config.one" "$CFG"; printf '  %s\n' "$bad" >> "$CFG"
+    for cmd in "user creds alice" "user add bob" "k8s build" "k8s setup" "images prune --backend kubernetes"; do
+        # shellcheck disable=SC2086  # a command line
+        out=$(aidc $cmd)
+        has "$bad: aidc $cmd names the setting" "kubernetes.${bad%%:*} names ${bad#*: }, which is not" "$out"
+        has "...and stops" "exit=1" "$out"
+        hasnt "...blaming nothing else" "Kubernetes 1.30" "$out"
+    done
+    has "...everyday commands go on" "exit=0" "$(list)"
+    has "...and aidc k8s check says it" "names ${bad#*: }, which is not" "$(aidc k8s check)"
+done
+cp "$SCRATCH/config.one" "$CFG"; : > "$K_LOG"
+out=$(aidc k8s setup)
+hasnt "with neither set, one login, as before" "admin's login" "$out"
+hasnt "...used for both" "own=0" "$(used)"
 
 echo "=== every call ==="
 call() { (set +u; . "$AIDC_SCRIPTS/k8s/lib.sh"; k8s_kubectl "$@"; echo "exit=$?") 2>&1; }

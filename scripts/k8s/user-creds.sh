@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # aidc user creds <name> [--out FILE] [--duration D] [--token] [--revoke]: a kubeconfig for the
 # user's ServiceAccount (aidc-user in <prefix>-u-<name>), holding a token from the TokenRequest
-# API and the cluster's server and CA from the credentials in use. The admin runs it (aidc user
+# API and the cluster's server and CA from the credentials in use (one replaced where it is keeps its own). The admin runs it (aidc user
 # add does), and so may the user, with their own kubeconfig, to renew it before it expires.
 #
 # The token goes only into the file (mode 0600, never inside a git work tree), or to stdout with
@@ -48,6 +48,7 @@ k8s_valid_label "$USER_NAME" || die "user name '${USER_NAME}' must be lowercase 
 [ -z "$REMOVE$LIST" ] || [ -z "$OUT$DURATION$PRINT_TOKEN$REVOKE" ] || die "--list and --remove issue no login: not with --out, --duration, --token or --revoke"
 [ -z "$LIST" ] || [ -z "$PERSON" ] || die "--list says everyone who has a login: not with --for"
 export AIDC_K8S_LOGIN_QUIET=1   # this renews: the login in use is not renewed, or spoken of, first
+k8s_as_admin
 k8s_require || exit 1
 PEOPLE="$AIDC_SCRIPTS/k8s/person-login.sh"
 [ -z "$LIST" ] || exec bash "$PEOPLE" list "$USER_NAME"
@@ -78,7 +79,14 @@ case "$me" in
         me=$(whoami) ;;
 esac
 OWN=""   # the person whose own login is in use
-case "$me" in "${sa_prefix}${USER_NAME}:${K8S_USER_SA}-"*) OWN="${me#"${sa_prefix}${USER_NAME}:${K8S_USER_SA}-"}" ;; esac
+# With the admin's login (K8S-32), the login this machine keeps for that user is the one asked for: it is
+# replaced where it is, as it would renew itself, ended or not, and a person's stays that person's.
+MINE="" HERE=""
+if [ -n "${AIDC_K8S_AS_ADMIN:-}" ] && [ -n "$K8S_ADMIN_LOGIN" ] && HERE=$(k8s_login_for "$USER_NAME"); then
+    MINE="${HERE#*$'\t'}" HERE="${HERE%%$'\t'*}"
+fi
+case "${MINE:-$me}" in "${sa_prefix}${USER_NAME}:${K8S_USER_SA}-"*) OWN="${MINE:-$me}" OWN="${OWN#"${sa_prefix}${USER_NAME}:${K8S_USER_SA}-"}" ;; esac
+ASKED="$PERSON"
 [ -n "$PERSON" ] || [ -n "$REVOKE" ] || PERSON="$OWN"
 SA="$K8S_USER_SA"
 WHO="$USER_NAME"
@@ -88,7 +96,9 @@ if [ -n "$PERSON" ]; then SA=$(k8s_person_sa "$PERSON") WHO="${PERSON} (in ${USE
 # login's own (renewing in place, never another person's over it); else
 # ~/.config/aidc/users/<name>.kubeconfig, or <name>.<person>.kubeconfig for a person's.
 if [ -z "$OUT" ] && [ -z "$PRINT_TOKEN" ]; then
-    if [ "$PERSON" = "$OWN" ] && [ -n "$AIDC_K8S_KUBECONFIG" ] && [ -f "$AIDC_K8S_KUBECONFIG" ] \
+    if [ "$PERSON" = "$OWN" ] && [ -n "$MINE" ]; then
+        OUT="$HERE"
+    elif [ "$PERSON" = "$OWN" ] && [ -n "$AIDC_K8S_KUBECONFIG" ] && [ -f "$AIDC_K8S_KUBECONFIG" ] \
             && [ "$(k8s_kubectl config current-context 2>/dev/null || true)" = "$ctx" ]; then
         OUT="$AIDC_K8S_KUBECONFIG"
     else
@@ -100,6 +110,25 @@ if [ -n "$OUT" ]; then
     # A file kept elsewhere behind a link (on an encrypted disk, say) is renewed there: the link stays.
     NAMED="$OUT"
     if [ -L "$OUT" ]; then OUT=$(readlink -f "$OUT") && [ -n "$OUT" ] || die "cannot follow the link ${NAMED}"; fi
+    # Never over a login that is someone else's, however the file was chosen: it would leave their machine in
+    # after they are removed. Asked here, before anything is revoked or made.
+    held=$( [ ! -f "$OUT" ] || k8s_login_whose "$OUT" "$ctx" || true)
+    case "$held" in
+        ""|"${sa_prefix}${USER_NAME}:${SA}") ;;
+        "${sa_prefix}${USER_NAME}:"*) die "${NAMED} holds another login to ${USER_NAME}'s area (${held##*:}), not ${SA}'s: nothing was written or revoked; write this one to another file with --out FILE" ;;
+    esac
+    # The cluster as the credentials in use reach it: its server and CA. A login replaced where it is keeps its own:
+    # the admin's may reach the cluster another way. Read from the files alone, before anything is revoked or made.
+    view=$(k8s_kubectl config view --minify --raw -o json 2>/dev/null) || die "cannot read the current kubeconfig context"
+    if [ -n "$HERE" ] && [ "$NAMED" = "$HERE" ]; then
+        # shellcheck disable=SC2030,SC2034  # k8s_kubectl's, in this subshell alone
+        theirs=$(AIDC_K8S_KUBECONFIG="$HERE" AIDC_K8S_CONTEXT="$ctx"; k8s_kubectl config view --minify --raw -o json 2>/dev/null) \
+            && [ -n "$(printf '%s' "$theirs" | jq -r '.clusters[0].cluster.server // empty')" ] || theirs="$view"
+        ca_of() { printf '%s' "$1" | jq -r '.clusters[0].cluster["certificate-authority-data"] // empty'; }
+        [ -z "$(ca_of "$view")" ] || [ -z "$(ca_of "$theirs")" ] || [ "$(ca_of "$view")" = "$(ca_of "$theirs")" ] \
+            || die "the admin's login and ${HERE} are for two different clusters (their CAs differ): nothing was written or revoked"
+        view="$theirs"
+    fi
     # Never into a repo: a kubeconfig committed by mistake is a credential on GitHub. The nearest
     # folder that exists is asked, before anything is made; a path the repo ignores is allowed.
     probe=$(dirname "$OUT")
@@ -111,8 +140,9 @@ if [ -n "$OUT" ]; then
 fi
 
 if [ -n "$PERSON" ]; then
-    # Theirs already, and only a new token asked for: nothing is made, which they may not.
-    if [ "$PERSON" != "$OWN" ] || [ -n "$REVOKE" ]; then bash "$PEOPLE" "${REVOKE:+re}make" "$USER_NAME" "$PERSON" || exit 1; fi
+    # Theirs already, and only a new token asked for: nothing is made, which they may not. With the admin's
+    # login, one asked for by name is made if it is gone; one only found here is not: it was removed.
+    if [ "$PERSON" != "$OWN" ] || [ -n "$REVOKE" ] || { [ -n "$MINE" ] && [ -n "$ASKED" ]; }; then bash "$PEOPLE" "${REVOKE:+re}make" "$USER_NAME" "$PERSON" || exit 1; fi
 elif [ -n "$REVOKE" ]; then
     info "revoking every token of ${K8S_USER_SA} in ${ns}: replacing the ServiceAccount"
     k8s_kubectl -n "$ns" delete serviceaccount "$K8S_USER_SA" --ignore-not-found --wait=true >&2 \
@@ -125,7 +155,8 @@ fi
 errf=$(mktemp)
 trap 'rm -f "$errf"' EXIT
 token=$(k8s_kubectl -n "$ns" create token "$SA" --duration "$DURATION" 2>"$errf") \
-    || die "could not issue a token for ${SA} in ${ns}: $(tail -n1 "$errf") (is ${USER_NAME} added? aidc user add ${USER_NAME})"
+    || die "could not issue a token for ${SA} in ${ns}: $(tail -n1 "$errf") ($(if [ -n "$MINE" ] && [ -n "$OWN" ] && [ -z "$ASKED" ]; then
+        printf "was %s's login removed? aidc user creds %s --for %s gives them a new one" "$OWN" "$USER_NAME" "$OWN"; else printf 'is %s added? aidc user add %s' "$USER_NAME" "$USER_NAME"; fi))"
 printf '%s' "$token" | grep -Ex '[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*' >/dev/null \
     || die "the cluster's answer to the token request is not a token"
 
@@ -142,8 +173,6 @@ if [ -n "$PRINT_TOKEN" ]; then
     exit 0
 fi
 
-# The cluster as the credentials in use reach it: its server and CA.
-view=$(k8s_kubectl config view --minify --raw -o json 2>/dev/null) || die "cannot read the current kubeconfig context"
 server=$(printf '%s' "$view" | jq -r '.clusters[0].cluster.server // empty')
 [ -n "$server" ] || die "the current kubeconfig context names no cluster server"
 ca=$(printf '%s' "$view" | jq -r '.clusters[0].cluster["certificate-authority-data"] // empty')
@@ -218,7 +247,7 @@ if [ "$others" -gt 0 ]; then
 fi
 
 info "kubeconfig for ${WHO} (ServiceAccount ${SA} in ${ns}${until:+, valid until ${until}}): ${OUT}"
-if [ "$NAMED" != "$AIDC_K8S_KUBECONFIG" ]; then
+if [ "$NAMED" != "$AIDC_K8S_KUBECONFIG" ] && { [ -z "$MINE" ] || [ "$NAMED" != "$HERE" ]; }; then
     if [ -n "$PERSON" ]; then
         info "hand it to ${PERSON} privately; on their machine it is ~/.config/aidc/users/${USER_NAME}.kubeconfig (mode 0600), and they add --user ${USER_NAME} to a command, or keep it with aidc user use ${USER_NAME}"
     else info "hand it to ${USER_NAME} privately; in their ~/.config/aidc/config.yaml: kubernetes.kubeconfig: <where they keep it>, kubernetes.user: ${USER_NAME}"; fi

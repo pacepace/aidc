@@ -364,6 +364,22 @@ asks you to type her name unless you pass `--yes`.
 
 To give her storage under a key only she has, see [Encrypted storage](encrypted-storage.md).
 
+### Keep your own login and the admin's apart
+
+If you are the admin and also work on the cluster, name both. A mistake in an everyday command then cannot reach past your own area.
+
+```yaml
+kubernetes:
+  kubeconfig: ~/.config/aidc/users/alice.kubeconfig   # your own, from aidc user creds alice
+  admin_kubeconfig: ~/.kube/admin                     # the admin's; or admin_context, to name a context
+```
+
+- **These use the admin's, and say so:** `aidc k8s setup`, `build` and `teardown`; `aidc rebuild` and `aidc images prune` on the cluster;
+  `aidc user add`, `creds`, `move`, `remove` and `allow-network`. Nothing else does, except that `aidc k8s check` asks what it may do.
+- If your own login has ended, `aidc user creds alice` puts a new one in its place.
+- Keep the admin's file outside `~/.config/aidc`: an MCP server on Docker can read that folder.
+- This guards against mistakes. A program running as you can still read both files.
+
 ## Settings
 
 In `~/.config/aidc/config.yaml`. Only `storage_class` is required; the rest show their defaults unless marked.
@@ -373,6 +389,7 @@ kubernetes:
   # The cluster, and who you are
   context: my-cluster            # example; default: kubectl's current one
   kubeconfig: ~/.kube/config     # default: kubectl's own choice
+  admin_kubeconfig: ~/.kube/admin  # optional: the admin's login, for admin commands only
   user: alice                    # example; whose sessions; default: your login name
   namespace_prefix: aidc         # every namespace aidc makes starts with this
   user_token_ttl: 720h           # how long a login from aidc user add or creds lasts

@@ -13,6 +13,11 @@ Each release also has full notes on the [GitHub releases page](https://github.co
 
 ## [Unreleased]
 
+## [2.0.0-beta.44] - 2027-01-02
+The forty-fourth 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): sessions run on named connections, which can be Docker
+here, one or several clusters, another machine over ssh, or a tmux with no container. From a 2.0 beta, `aidc update`, then `aidc rebuild`
+(on a cluster its admin's `aidc k8s build`), then `aidc upgrade mcp`. Running sessions keep working and need nothing.
+
 After `aidc update`, run `aidc upgrade mcp`: an MCP server from before cannot create sessions with this version until you do.
 If your config has a `backend:` line, aidc tells you the one command to run.
 
@@ -42,6 +47,11 @@ If your config has a `backend:` line, aidc tells you the one command to run.
 ### Changed
 - **`aidc mcp start` puts changed settings in place.** It restarts a running Docker server when a setting or the image changed, where before
   it said "already running" and ignored them. The first start after this update restarts it once. `aidc mcp status` says when a change waits.
+- `aidc audit list` names the connection in its last column: `local` and `cluster`, where it said `docker` and `kubernetes`. When a cluster
+  does not answer, `aidc status` still shows the versions of the rest, and no total.
+- aidc now stands for **AI Dev Command**. The command, the repo and the package are still `aidc`.
+- The README is one page. Everything else it held is in short guides, one per task, in `docs/guide/`.
+- `tests/run-unit.sh` runs several suites at a time (`--jobs`), and CI runs them in three shares side by side.
 
 ### Removed
 - **`--backend` and the config's `backend:`.** `--backend docker` is `--on local`, `--backend kubernetes` is `--on cluster`, and a
@@ -52,14 +62,6 @@ If your config has a `backend:` line, aidc tells you the one command to run.
 - On an encrypted folder, the MCP server's key and database-address files are mounted the safe way, like everything else.
 - Claude Code 2.1.358 words its folder-trust and permission questions in a new way, and aidc knows them again, in every kind of session.
   `session_status` also says `dialog: permission_menu` while Claude asks for a permission.
-
-### Changed
-
-- `aidc audit list` names the connection in its last column: `local` and `cluster`, where it said `docker` and `kubernetes`. When a cluster
-  does not answer, `aidc status` still shows the versions of the rest, and no total.
-- aidc now stands for **AI Dev Command**. The command, the repo and the package are still `aidc`.
-- The README is one page. Everything else it held is in short guides, one per task, in `docs/guide/`.
-- `tests/run-unit.sh` runs several suites at a time (`--jobs`), and CI runs them in three shares side by side.
 
 ## [2.0.0-beta.43] - 2027-01-02
 The forty-third 2.0 beta (a GitHub prerelease; the latest release stays 1.9.11): a cluster admin who also works on the cluster

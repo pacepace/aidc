@@ -207,6 +207,27 @@ PY_MSG_JOINS
 eq "one waits for the other" "in out in out " "$(at_once same same)"
 eq "no session waits for another one" "in in out out " "$(at_once one two)"
 
+# A try that began before its person signed in ends after it: what it found is from before.
+eq "signing in while one is tried stands" "1 0 False" "$(AIDC_MESSAGES_WAITING="$T/meanwhile" python3 -B - "$AIDC_ROOT/scripts" 2>/dev/null <<'PY_MSG_MEANWHILE'
+import sys, time
+sys.path.insert(0, sys.argv[1])
+import messages
+messages.start_later = lambda: None
+def ends(signs_in):
+    messages.Left("desk", "", "x", since=time.time() - 60).put(why="sign in")
+    def join(*_):
+        if signs_in: messages.release()
+        raise messages.Problem("sign in")
+    messages.join = join
+    one, = messages.waiting()
+    try: one.join()
+    except messages.Problem: pass
+    return messages.waiting()[0]
+before, after = ends(False), ends(True)
+print(int(before.stuck), int(after.stuck), after.since < time.time() - 30)
+PY_MSG_MEANWHILE
+)"
+
 echo "=== the program messages use ==="
 programs="$HOME/.local/share/aidc/connector"; pinned=$(basename "$(dirname "$(dirname "$(ls "$programs"/*/bin/3tears-connector)")")")
 mkdir -p "$programs/aaaaaaaaaaaa/bin" "$programs/bbbbbbbbbbbb/bin" "$programs/mine" "$STATE/sessions/kept/plugin/3tears/hooks"; touch "$programs/aaaaaaaaaaaa/lock" "$programs/bbbbbbbbbbbb/lock"

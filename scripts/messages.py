@@ -594,6 +594,12 @@ class Left:
         private_folder(WAITING)
         private(self.path, json.dumps({**self.__dict__, "since": self.since or time.time(), **changed}))
 
+    def failed(self, **found: Any) -> None:
+        """What a try found. Who signed in while it ran has said that it starts afresh, and that stands."""
+        now = kept(self.path) if self.since else None
+        if now is None or now.since == self.since:
+            self.put(**found)
+
     def done(self) -> None:
         self.path.unlink(missing_ok=True)
 
@@ -615,12 +621,12 @@ class Left:
             self.done()
             raise
         except Problem as exc:
-            self.put(why=str(exc), stuck=not exc.later)
+            self.failed(why=str(exc), stuck=not exc.later)
             raise
         except Exception as exc:  # prawduct:allow prawduct/broad-except -- a fault in one is kept with it, never the others' end
             say(f"messages: {self.name}: {fault(exc)}")
             trouble = Problem(f"aidc itself failed on it ({fault(exc)})", later=True)
-            self.put(why=str(trouble))
+            self.failed(why=str(trouble))
             raise trouble from None
         self.done()
         return agent
@@ -634,15 +640,20 @@ def fault(exc: BaseException) -> str:
     return f"{type(exc).__name__}{words} at {Path(at.filename).name}:{at.lineno}"
 
 
+def kept(path: Path) -> Left | None:
+    """What is kept of a session that is not its agent yet, or None when nothing is."""
+    try:
+        said = json.loads(path.read_text(encoding="utf-8"))
+        return Left(**{k: v for k, v in said.items() if k in Left.__dataclass_fields__})
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        say(f"{path} cannot be read ({type(exc).__name__}): aidc messages join for its session")
+        return None
+
+
 def waiting() -> list[Left]:
-    found, fields = [], Left.__dataclass_fields__
-    for path in sorted(WAITING.glob("*.json")):
-        try:
-            said = json.loads(path.read_text(encoding="utf-8"))
-            found.append(Left(**{k: v for k, v in said.items() if k in fields}))
-        except (OSError, ValueError, TypeError, AttributeError) as exc:
-            say(f"{path} cannot be read ({type(exc).__name__}): aidc messages join for its session")
-    return found
+    return [left for left in map(kept, sorted(WAITING.glob("*.json"))) if left is not None]
 
 
 def release() -> None:

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# aidc - AI Dev Container CLI dispatcher
+# aidc - AI Dev Connection CLI dispatcher
 #
 # Convention-over-config: any executable script in scripts/cmd-*.sh
 # is automatically a subcommand. See docs/design-05-cli.md.

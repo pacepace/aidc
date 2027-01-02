@@ -813,3 +813,5 @@ NATS on [our cluster]."
 
 **2027-01-02, logging in must be easy on any machine.** Owner: "we need to make it easy to login to things on machines, so when I go to one that
 hasn't logged into something, it is easy to get it updated properly."
+
+**2027-01-02, the name.** Owner: "and aidc's new name is "AI Dev Connection"". The command, repo and package stay `aidc`.

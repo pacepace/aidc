@@ -1,4 +1,4 @@
-# aidc
+# aidc: AI Dev Connection
 
 A disposable, isolated dev container for running Claude Code in `--dangerously-skip-permissions` ("yolo") mode. Claude can do whatever it wants in here. The host can't be reached.
 

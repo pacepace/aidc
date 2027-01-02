@@ -112,7 +112,7 @@ List, find a session, status, versions and `upgrade --all` are one loop over con
 5. List, find, status, versions and upgrade over every connection at once; one that is slow or away.
 6. The MCP server's `session_create` and `session_list` by connection name.
 7. Tmux, with no container: create, attach, share, list, kill, logs, and prompts from an orchestrator.
-8. Docs and every message that names a command; a real trial on two clusters and two machines; cumulative review.
+8. The README's opening and security claims, which today say every session is a container; the GitHub description, at the release. Docs and every message that names a command; a real trial on two clusters and two machines; cumulative review.
 
 ## To settle
 

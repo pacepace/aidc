@@ -724,8 +724,8 @@ def later() -> None:
                 try:
                     if time.time() - one.since > GIVE_UP:
                         days = GIVE_UP // (24 * 3600)
-                        one.put(stuck=True, why=f"{one.why}. It was tried for {days} days: aidc messages join {one.name}")
                         note(f"{one.name}: given up after {days} days ({one.why})")
+                        one.put(stuck=True, why=f"{one.why}. It was tried for {days} days: aidc messages join {one.name}")
                         continue
                     note(f"{one.name} is {one.join()}")
                 except Problem as exc:

@@ -71,3 +71,21 @@ def test_a_paste_that_does_not_show_is_not_submitted():
 def test_one_that_stays_in_the_box_was_not_taken():
     tmux = Tmux(box(), box("do it"))
     assert driver.Window(tmux).send("do it") == driver.NOT_TAKEN
+
+
+@pytest.mark.parametrize("before", ["", " ", "\n", "\x00", "\x1b", "\u200b", "\ufeff", "\u2060",
+                                    "\u00ad", "\u2800", "\u3164", "\u0301"])
+def test_a_shell_command_is_not_typed_where_nothing_contains_claude(before: str):
+    tmux = Tmux(box(), box(), box(f"{before}!ls"), box(status="esc to interrupt"))
+    assert driver.Window(tmux, commands=False).send(f"{before}!ls") == driver.COMMAND
+    assert tmux.ran == []
+
+
+@pytest.mark.parametrize("prompt", ["do it!", "a\n!ls", "/help", "", "\u00bf!"])
+def test_other_prompts_are_no_shell_command(prompt: str):
+    assert not driver.is_command(driver.one_line(prompt))
+
+
+def test_in_a_container_a_shell_command_is_typed():
+    tmux = Tmux(box(), box(), box("!ls"), box(status="esc to interrupt"))
+    assert driver.Window(tmux).send("!ls") == driver.FREE

@@ -3,7 +3,8 @@
 
     hook.py <folder>      the hook's input on stdin; the files go to <folder>/hook-events/
 
-It never fails or holds up Claude, and says nothing to it. Standard library only; Python 3.9.
+Each session runs a copy of its own (sessions.py, `reports`). It never fails or holds up Claude, and says
+nothing to it. Standard library only; Python 3.9.
 """
 
 from __future__ import annotations

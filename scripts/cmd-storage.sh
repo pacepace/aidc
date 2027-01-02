@@ -133,7 +133,7 @@ show() {
         "folder|"*) printf '%-15s %s\n' "your folder:" "${1#*|}" ;;
         "swap|"*) printf '%-15s %s\n' "note:" "${1#*|}" ;;
         "howto|"*) HOWTO="${1#*|}" ;;
-        *) IFS='|' read -r what where why <<<"$1"; say "$what" "$where" "$why" ;;
+        *) IFS='|' read -r what where why _ <<<"$1"; say "$what" "$where" "$why" ;;
     esac
 }
 

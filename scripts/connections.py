@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """aidc's connections: the named places sessions run (docs/guide/connections.md).
 
-`aidc connection add|list|use|remove` (cmd-connection.sh), and what scripts/lib/connections.sh asks:
+`aidc connection add|list|use|remove|log` (cmd-connection.sh), and what scripts/lib/connections.sh asks:
 
     names          each connection that was added, "<name> <how it is reached> <type>" a line
     config <name>  writes the config an added cluster's scripts read, and prints its path
@@ -83,6 +83,8 @@ aidc create demo --on <name>.
                        say --on <name> each time
   use <name>           new sessions, and commands that name none, go there from now on
   remove <name>        forget it. Its sessions are left alone
+  log [<name>]         what aidc's server did in sessions on this machine, where you let it in
+                       (aidc mcp connect). Another machine has its own: aidc connection log --on mac
 
 local is Docker on this machine. cluster is the one in the kubernetes: block of your config, if it
 has one. Neither has to be added. With aidc sync paired, the others are on all your machines; each
@@ -637,6 +639,18 @@ def default_line(text: str) -> str:
     return m.group(1) if m else ""
 
 
+def not_read_any_more(text: str) -> str:
+    """What to run about a config with only the `backend:` of before, which every command that needs the
+    default refuses (scripts/lib/connections.sh, aidc_default_connection). "" when that is not so."""
+    old = re.search(r"^backend:[ \t]*[\"']?([a-z0-9]+)", text, re.MULTILINE)
+    if default_line(text) or not old:
+        return ""
+    name = {"docker": "local", "kubernetes": "cluster", "k8s": "cluster"}.get(
+        old.group(1), "<name>"
+    )
+    return f"`backend: {old.group(1)}` in {CONFIG} is not read any more. Run: aidc connection use {name}"
+
+
 def config_text() -> str:
     try:
         return CONFIG.read_text(encoding="utf-8") if CONFIG.exists() else ""
@@ -663,6 +677,8 @@ def set_default(name: str) -> None:
 
 def use(args: list[str]) -> None:
     if not args:
+        if why := not_read_any_more(config_text()):
+            raise ConnectionProblem(why)
         print(default_line(config_text()) or "local")
         return
     if len(args) != 1:
@@ -743,13 +759,16 @@ def show(args: list[str]) -> None:
         )
     config = main_config()
     everyone = everything(config)
-    default = default_line(config_text()) or "local"
+    unread = not_read_any_more(config_text())
+    default = "" if unread else default_line(config_text()) or "local"
     states = states_of(everyone)
     print(f"{'NAME':<20} {'TYPE':<9} {'DEFAULT':<8} STATE")
     for conn in everyone:
         state = states[conn.name]
         print(f"{conn.name:<20} {conn.type:<9} {'yes' if conn.name == default else '':<8} {state}")
-    if default not in [c.name for c in everyone]:
+    if unread:
+        say(f"no default: {unread}")
+    elif default not in [c.name for c in everyone]:
         say(f"your default, {default}, is none of these: aidc connection use <name>")
 
 
@@ -788,6 +807,24 @@ def print_names(_: list[str]) -> None:
         print(conn.name, conn.reached, conn.type)
 
 
+def log(args: list[str]) -> None:
+    """What scripts/served.py wrote down: what servers with a key to this machine asked of it."""
+    if len(args) > 1 or (args and not NAME.fullmatch(args[0])):
+        raise ConnectionProblem("aidc connection log takes at most one connection's name")
+    try:
+        lines = (STATE.parent / "served.log").read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        lines = []
+    rows = [line.split("\t") for line in lines]
+    rows = [r for r in rows if len(r) >= 5 and (not args or r[1] == args[0])]
+    if not rows:
+        say("aidc's server has done nothing on this machine" + (f" on {args[0]}" if args else ""))
+        return
+    print(f"{'WHEN':<21} {'CONNECTION':<14} {'COMMAND':<15} {'SESSION':<20} ")
+    for when, place, command, session, became, *_ in rows:
+        print(f"{when:<21} {place:<14} {command:<15} {session:<20} {became}")
+
+
 def over(args: list[str]) -> None:
     """An aidc command on another machine, in this terminal."""
     conn = read_added(args[0])
@@ -810,6 +847,7 @@ COMMANDS = {
     "list": show,
     "use": use,
     "remove": remove,
+    "log": log,
     "names": print_names,
     "config": print_config,
     "over": over,

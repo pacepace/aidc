@@ -42,6 +42,7 @@ More: [Work in a session](sessions.md).
 | `aidc connection add <name> tmux [--ssh <host>]` | add this machine or another for sessions with **no container** ([what that means](connections.md#with-no-container)) |
 | `aidc connection use <name>` | make it the default. With no name: say which it is |
 | `aidc connection remove <name>` | forget it. Its sessions are left alone |
+| `aidc connection log [<name>]` | what aidc's server did in this machine's sessions, where you [let it in](orchestrators.md#your-other-machines-and-sessions-with-no-container) |
 | `aidc login [<name>] [--check]` | log in wherever a login is missing or ended: clusters, other machines, GitHub, Claude accounts |
 
 More: [Connections](connections.md).

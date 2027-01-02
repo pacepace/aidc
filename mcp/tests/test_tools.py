@@ -265,6 +265,13 @@ class TestSessionCreateBackend:
 
     async def test_an_added_cluster_and_quotes_are_read_as_the_cli_reads_them(self, monkeypatch):
         _configure_default('"lab"')
+        aidc = Path(os.environ["HOME"]) / ".config" / "aidc"
+        monkeypatch.setenv("AIDC_CLI", str(Path(__file__).parents[2] / "scripts" / "aidc"))
+        for path, text in (("synced/connection-lab.yaml",
+                            "name: lab\ntype: cluster\nserver: https://lab.example:6443\n"),
+                           ("connections/lab/settings.yaml", "kubeconfig: /nowhere/lab.kc\n")):
+            (aidc / path).parent.mkdir(parents=True, exist_ok=True)
+            (aidc / path).write_text(text, encoding="utf-8")
         rec = []
         _patch_cli(monkeypatch, {"exit": 0, "stdout": "ready", "stderr": ""}, record=rec)
         res = await _create_tool(monkeypatch)(name="proj", ctx=None)

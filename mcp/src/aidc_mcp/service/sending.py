@@ -437,7 +437,17 @@ async def inject(container: str, text: str, window: str, *, session: str,
     framed as answering something the person typed. `prompts` are the session_send
     prompts `text` carries (one, or a batch joined by _BATCH_SEPARATOR); the record
     keeps each one's id, sender and conversation with the paste time, which the
-    reply callback returns as `prompts` and `pasted_at`."""
+    reply callback returns as `prompts` and `pasted_at`. No reply goes out between the
+    first key and that record (ss.typing_into): it would be framed falsely too."""
+    ss.typing_into.add(session)
+    try:
+        return await _inject(container, text, window, session, sent_by, prompts)
+    finally:
+        ss.typing_into.discard(session)
+
+
+async def _inject(container: str, text: str, window: str, session: str, sent_by: str,
+                  prompts: Sequence[ts.QueuedPrompt]) -> bool:
     ids = tuple(q.prompt_id for q in prompts)
     if places.elsewhere(session):
         return await _inject_elsewhere(text, ids, session, sent_by, prompts)
@@ -1356,6 +1366,12 @@ async def send(
             f"There is no session named '{name}'. "
             "Check session_list.", code="no_such_session"
         )
+    why = places.prompt_refusal(name, prompt)
+    if why is not None:
+        # Refused here: its place would refuse it each time it was tried, and hold up the rest.
+        audit.log_event("tool_call", tool="session_send_failed", session=name,
+                  prompt_len=len(prompt), reason="shell_command")
+        return com.envelope_err(why, code="invalid_argument")
     if request_key:
         # Before the git answer below: "Approve" sent twice must not decide the next request.
         async with ss.session_send_locks.setdefault(name, asyncio.Lock()):

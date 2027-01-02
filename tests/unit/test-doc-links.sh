@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Every link in the README and the guides leads to a file that is there, and to a heading it has.
+# Every link in the README, the guides and the files that point to them leads to a file that is there, and to a heading it has.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
 out=$(python3 tests/unit/lib/doc-links.py) || { echo "FAIL: the links could not be read"; echo "passed: 0  failed: 1"; exit 1; }

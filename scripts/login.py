@@ -129,11 +129,15 @@ def machine_logins(conn: places.Connection) -> list[Row]:
 
 
 def rows_of(text: str) -> list[Row]:
+    """The rows of `+logins`, which another machine's aidc may be newer at: fields this one does not know
+    come last and are left out, and a line that is no row is said."""
     rows = []
-    for line in text.splitlines():
+    for line in filter(None, text.splitlines()):
         cells = line.split("\t")
-        if 3 <= len(cells) <= len(dataclasses.fields(Row)):
-            rows.append(Row(*cells))
+        if len(cells) >= 3:
+            rows.append(Row(*cells[: len(dataclasses.fields(Row))]))
+        else:
+            rows.append(Row("a login", "unknown", "this aidc does not understand it: aidc update"))
     return rows
 
 

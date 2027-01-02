@@ -69,6 +69,14 @@ for pkg in openssh-client-default openssh-keygen; do
         *) echo "  FAIL: ${pkg} is NOT installed in mcp/Dockerfile"; FAIL=$((FAIL + 1)) ;;
     esac
 done
+# A setting that is offered has what it needs in the image: mcp.otel_endpoint and mcp.metrics, and the mesh.
+for extra in mesh otel prometheus; do
+    if grep "uv sync .*--extra ${extra} " "$AIDC_ROOT/mcp/Dockerfile" >/dev/null && grep "^${extra} = \[" "$AIDC_ROOT/mcp/pyproject.toml" >/dev/null; then
+        echo "  PASS: the extra ${extra} is installed"; PASS=$((PASS + 1))
+    else
+        echo "  FAIL: mcp/Dockerfile does not install the extra ${extra}"; FAIL=$((FAIL + 1))
+    fi
+done
 # The CLI is baked in (nothing mounts it in the cluster), from a context staged with it.
 if grep -qx 'COPY aidc/ /aidc/' "$AIDC_ROOT/mcp/Dockerfile"; then
     echo "  PASS: the image bakes the CLI in at /aidc"; PASS=$((PASS + 1))

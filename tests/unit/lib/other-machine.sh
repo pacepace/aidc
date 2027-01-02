@@ -16,7 +16,7 @@
 # The test makes docker and kubectl itself (lib/stub-tools.sh), before or after.
 
 other_machine() {
-    local dir="$1" home="$2" root
+    local dir="$1" home="$2" root tool
     root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
     mkdir -p "$dir" "$home/.local/bin" "$home/.config/aidc"
     cat > "$dir/ssh" <<STUB_OTHER_SSH
@@ -31,6 +31,8 @@ while [ $# -gt 0 ]; do
     case "$1" in -E) said="$2"; shift 2 ;; -o) shift 2 ;; -t) tty=1; shift ;; -T) shift ;; --) shift; break ;; *) echo "ssh stub: $1?" >&2; exit 64 ;; esac
 done
 to="$1" cmd="$2"
+# An aidc that is really installed on this machine is not the other machine's.
+for p in /opt/homebrew/bin /usr/local/bin /home/linuxbrew/.linuxbrew/bin; do cmd="${cmd//"$p":/}"; done
 [ ! -f "$d/ssh.slow" ] || sleep "$(cat "$d/ssh.slow")"
 case "$(cat "$d/ssh.says" 2>/dev/null)" in
     refused) echo "$to: Permission denied (publickey)." >> "$said"; exit 255 ;;
@@ -42,6 +44,10 @@ cd "$home" || exit 1
 [ "$tty" = 0 ] || tty="TERM=${TERM:-dumb}"
 exec env -i HOME="$home" USER=other SHELL="$d/login-shell" PATH="$d:/usr/bin:/bin" STUB_TTY="$tty" ${STUB_THERE:-} "$(cat "$d/ssh.shell" 2>/dev/null || echo bash)" -c "$cmd"
 STUB_OTHER_SSH_BODY
+    # What aidc needs there, when this machine has it outside the system's folders.
+    for tool in jq yq tmux python3 envsubst; do
+        [ -x "/usr/bin/$tool" ] || [ -e "$dir/$tool" ] || ! command -v "$tool" >/dev/null || ln -s "$(command -v "$tool")" "$dir/$tool"
+    done
     # The login shell there: what it is asked for is its environment.
     printf '#!/bin/bash\n[ "$*" = "-lc env" ] || { echo "login shell stub: $*" >&2; exit 64; }\nexport PATH="%s:/usr/bin:/bin"\nexec env\n' "$dir" > "$dir/login-shell"
     printf '#!/bin/bash\nprintf "ssh-copy-id: %%s\\n" "$*" >> "%s"\ncase "$(cat "%s/ssh.says" 2>/dev/null)" in refused|unknown) rm "%s/ssh.says" ;; esac\n' "$LOG" "$dir" "$dir" > "$dir/ssh-copy-id"

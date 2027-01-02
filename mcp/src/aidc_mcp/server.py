@@ -49,6 +49,7 @@ from aidc_mcp import (
     backend,
     faces,
     observability,
+    places,
     resources,
     scope,
 )
@@ -231,6 +232,7 @@ def build_app(face: Face | None = None, *, served: frozenset[str] | None = None,
                 await mesh_face.start()
                 stack.push_async_callback(mesh_face.stop)
             audit.log_event("server_faces", faces=faces.label(served))
+            await stack.enter_async_context(places.answering())
             # the callbacks' copies a restart cut short, on the channels served now
             cbk.resume_copies(ss.WATCHER_STATE_DIR)
             com.fire(face.resume())

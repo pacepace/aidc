@@ -137,6 +137,31 @@ aidc storage check; has "this machine" "This machine:" "$out"; has "a cluster" "
 lab:" "$out"; has "the other machine, whose own disks it says" "$OTHER/.claude" "$(printf '%s\n' "$out" | sed '1,/^mac:/d')"
 says away; aidc storage check; eq "one that is away is not a pass" 1 "$rc"; has "...and is named" "it did not answer: cannot reach mac over ssh" "$out"; says ""
 
+echo "=== the other machine has a newer aidc ==="
+# Each answer's rows gain a field at the end (.prawduct/artifacts/boundary-patterns.md). What is shown stays the same.
+cp "$OTHER/.local/bin/aidc" "$T/kept"
+cat > "$T/newer" <<'STUB_EVERY_NEWER'
+case "${3:-}" in
+    +sessions) n=6 f='|' ;; +versions) n=5 f='|' ;; +disks) n=3 f='|' ;; +audit) n=9 f='	' ;; +logins) n=10 f='	' ;;
+    *) exec bash "$AIDC_REAL" "$@" ;;
+esac
+echo "newer: $3" >> "$LOG_NEWER"
+set -o pipefail
+bash "$AIDC_REAL" "$@" | awk -F"$f" -v OFS="$f" -v n="$n" '/^(howto|folder|swap|note)\|/ { print; next } { $(n + 1) = "ADDED"; print }'
+STUB_EVERY_NEWER
+newer() { printf '#!/bin/bash\nexport AIDC_REAL="%s" LOG_NEWER="%s"\n. "%s"\n' "$A" "$T/newer.log" "$T/newer" > "$OTHER/.local/bin/aidc"; }
+mkdir -p "$OTHER/aidc-audit/c-20260101T000000Z"; printf 'there v1\n' > "$OTHER/sessions"
+for c in list status "audit list" "audit trim c" "storage check" "login mac --check" "upgrade --all"; do
+    # shellcheck disable=SC2086  # words
+    aidc $c; was="$rc $out"; : > "$T/newer.log"; newer
+    # shellcheck disable=SC2086
+    aidc $c; cp "$T/kept" "$OTHER/.local/bin/aidc"
+    eq "aidc $c" "$was" "$rc $out"; [ -s "$T/newer.log" ] && ok "...(it was asked)" || no "...(it was asked)" ""
+done
+printf '#!/bin/bash\n[ "${3:-}" != +logins ] || { echo "sso:new-kind"; exit 0; }\nexec bash "%s" "$@"\n' "$A" > "$OTHER/.local/bin/aidc"
+aidc login mac --check; has "a row it cannot read is said, never left out" "this aidc does not understand it: aidc update" "$out"; eq "...and is not 'all is well'" 1 "$rc"
+mv "$T/kept" "$OTHER/.local/bin/aidc"
+
 echo "=== this machine with a name of its own ==="
 aidc connection remove mac; cp -R "$HOME/.config/aidc/synced" "$T/kept-synced"
 id=$(bash "$A" --here | awk '{ print $4 }'); printf 'name: desk\ntype: remote\nmachine: %s\nssh: desk.example\n' "$id" > "$HOME/.config/aidc/synced/connection-desk.yaml"

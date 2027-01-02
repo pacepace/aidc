@@ -86,7 +86,7 @@ You need tmux and Claude Code on that machine, and for another one aidc and ssh 
 | Files | the repo you gave it | everything you can read and change |
 | Network | a filter, and a mark when it reaches a malware site | no filter, never marked |
 | Pushes | by the git container, by your rules | with your own logins |
-| Record | web requests, commands, the conversation | none. Claude's own history is in `~/.claude` |
+| Record | web requests, commands, the conversation | none. Claude's own history is in `~/.claude`. If you let [aidc's server](orchestrators.md#your-other-machines-and-sessions-with-no-container) in, it has a copy until the session ends |
 | Claude asks before it acts | no | yes |
 | Claude's login and settings | the session's own copies | yours, used as they are and never changed |
 | Encrypted storage | checked, and made if you ask | not checked. A repo with `require_encryption` is refused if your disk is not shown to be encrypted |

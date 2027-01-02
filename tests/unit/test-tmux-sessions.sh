@@ -76,7 +76,8 @@ eq "...and their tmux has what it had" "main" "$(tmux -L mine list-sessions -F '
 eq "only the user can open the socket's folder" "drwx------" "$(ls -ld "$(dirname "$SOCKET")" | cut -c1-10)"
 aidc create demo --on desk; has "the name is taken" "demo is a session on desk already" "$out"
 mkdir -p "$HOME/code/sealed/.aidc"; echo 'require_encryption: true' > "$HOME/code/sealed/.aidc/config.yaml"
-printf '#!/bin/bash\nexit 1\n' > "$T/bin/lsblk"; chmod +x "$T/bin/lsblk"; aidc create sealed --on desk --repo "$HOME/code/sealed"; eq "a repo that requires encryption, on a disk not shown to be" 1 "$rc"; has "...is refused, and why" "requires encrypted storage" "$out"; rm "$T/bin/lsblk"
+for w in lsblk diskutil sysctl; do printf '#!/bin/bash\nexit 1\n' > "$T/bin/$w"; chmod +x "$T/bin/$w"; done   # a Mac's disk is encrypted, too
+aidc create sealed --on desk --repo "$HOME/code/sealed"; eq "a repo that requires encryption, on a disk not shown to be" 1 "$rc"; has "...is refused, and why" "requires encrypted storage" "$out"; rm "$T/bin/lsblk" "$T/bin/diskutil" "$T/bin/sysctl"
 
 echo "=== list, and what only a container has ==="
 aidc list; has "marked in the list of everything" "desk (no container)" "$(printf '%s\n' "$out" | grep '^demo ')"; eq "...its taint is not said to be fine" "-" "$(printf '%s\n' "$out" | grep '^demo ' | cut -c75-83 | tr -d ' ')"
@@ -96,7 +97,14 @@ echo "=== a prompt ==="
 aidc send demo 'add a  test for $HOME "now"'; eq "sent" 0 "$rc"; until_says 'DID: add a  test for $HOME "now"' logs demo && ok "...as it was written" || no "...as it was written" "$out"
 out=$(printf 'one\ntwo\003\n' | bash "$A" send demo - 2>&1); until_says "DID: one two" logs demo && ok "from stdin, as one message, and no key in it is pressed" || no "from stdin" "$out"
 aidc send demo '!rm -rf .'; eq "a command Claude would run unasked" 2 "$rc"; has "...is not sent" "runs without asking" "$out"
-aidc send demo work hard; eq "sent" 0 "$rc"; aidc send demo more; eq "while Claude works it is not" 3 "$rc"; has "...and why" "Claude is working in demo" "$out"; aidc status demo; has "status says so" "Claude:     working" "$out"
+# As a person's `aidc send`, as its stdin, and as aidc's server sends one (+send, over --here).
+for c in '\000' '\033' ' \n\t' '\u200b' '\ufeff' '\u2060' '\u2800' '\u3164'; do
+    out=$(printf "${c}!touch $T/ran" | bash "$A" send demo - 2>&1); eq "...nor behind $c" 2 $?
+    out=$(printf "${c}!touch $T/ran" | bash "$A" --here tmux=desk +send demo 2>&1); rc=$?; eq "...and not for aidc's server" "0 command" "$rc $out"
+done
+out=$(printf 'two\n!touch %s\nlines' "$T/ran" | bash "$A" send demo - 2>&1); until_says "DID: two !touch $T/ran lines" logs demo && ok "a later line is no command: it is one line" || no "a later line is no command: it is one line" "$out"
+aidc logs demo; hasnt "...none of them went in" "DID: !" "$out"; [ ! -e "$T/ran" ] && ok "...and nothing ran" || no "...and nothing ran" ""
+touch "$HOME/keep-working"; aidc send demo work hard; eq "sent" 0 "$rc"; aidc send demo more; eq "while Claude works it is not" 3 "$rc"; has "...and why" "Claude is working in demo" "$out"; aidc status demo; has "status says so" "Claude:     working" "$out"; rm "$HOME/keep-working"
 until_says "waiting for a prompt" status demo
 aidc send demo ask me; aidc send demo more; eq "nor while it asks something" 3 "$rc"; has "...and who can answer" "waiting for you to answer a permission question: aidc attach demo" "$out"
 tmux -S "$SOCKET" send-keys -t main:claude Escape; until_says "waiting for a prompt" status demo
@@ -110,6 +118,25 @@ touch "$HOME/new-folder"; aidc create fresh --on desk --repo "$HOME/code/app"; e
 aidc send fresh hello; eq "...a prompt waits for the answer" 3 "$rc"; has "...and says for what" "asking whether you trust this folder: open it and answer, aidc attach fresh" "$out"
 tmux -S "${SOCKET%/*}/fresh.sock" send-keys -t main:claude Enter; until_says "waiting for a prompt" status fresh && ok "...once it is answered it takes one" || no "...once it is answered it takes one" "$out"
 aidc kill fresh; rm "$HOME/new-folder"
+
+echo "=== aidc is updated while a session runs ==="
+# As an update does it: a new folder beside the old one, the name on the PATH moved, the old one deleted.
+mkdir -p "$T/v1/mcp" "$T/path"; cp -R "$AIDC_ROOT/scripts" "$AIDC_ROOT/VERSION" "$T/v1/"; cp -R "$AIDC_ROOT/mcp/src" "$T/v1/mcp/"
+cp -R "$T/v1" "$T/v2"; ln -s "$T/v1/scripts/aidc" "$T/path/aidc"
+out=$(bash "$T/path/aidc" create kept --on desk --repo "$HOME/code/app" 2>&1 </dev/null); eq "made by the version before" 0 $?
+until_says "waiting for a prompt" status kept
+ln -sfn "$T/v2/scripts/aidc" "$T/path/aidc"; rm -rf "${T:?}/v1"
+events() { find "${SOCKET%/*}/kept.notes/hook-events" -name '*.json' | wc -l | tr -d ' '; }
+before=$(events); aidc send kept hello; eq "a prompt goes in" 0 "$rc"; until_says "DID: hello" logs kept && ok "...and no hook refuses it" || no "...and no hook refuses it" "$out"
+for _ in $(seq 1 20); do [ "$(events)" -ge $((before + 2)) ] && break; sleep 0.1; done
+eq "...its events are still reported" $((before + 2)) "$(events)"
+hook=$(grep -o '{"hooks.*' "$HOME/claude.started" | head -n1 | python3 -c 'import json,sys; print(json.JSONDecoder().raw_decode(sys.stdin.read())[0]["hooks"]["Stop"][0]["hooks"][0]["command"])')
+gone=$(python3 -c 'import shlex,sys; w=shlex.split(sys.argv[1]); w[4]="/nonexistent/python3"; print(shlex.join(w))' "$hook")
+before=$(events); echo '{"hook_event_name":"Stop"}' | sh -c "$gone"; eq "the Python it was made with is gone too: 0" 0 $?; eq "...and another one reports" $((before + 1)) "$(events)"
+aidc kill kept; out=$(echo '{}' | sh -c "$hook" 2>&1); eq "with the session's own folder gone: still 0, and silent" "0 " "$? $out"
+# ~/.ssh/authorized_keys names aidc as the PATH has it, so what the server asks is run by the new version.
+line=$(cd "$AIDC_ROOT/scripts/lib" && python3 -Bc 'import runthere; print(runthere.there(["aidc", "--served", "tmux=desk"]))')
+hasnt "the line for aidc's server names no version's folder" "$T" "$line"; hasnt "...nor this one" "$AIDC_ROOT" "$line"
 
 echo "=== attach ==="
 person() { tmux -f /dev/null -L people new-session -d -s "$1" -x 100 -y 20 "bash '$A' attach demo $2 2>'$T/$1.out'; echo \$? > '$T/$1.rc'"; }

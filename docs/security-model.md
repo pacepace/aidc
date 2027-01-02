@@ -282,7 +282,8 @@ copies. Its network reaches public addresses only. What remains, by design or no
   connection at a time. What holds: the server has an ssh key of its own there, and sshd runs one program for it
   (`restrict,command=` in `~/.ssh/authorized_keys`), `aidc --served`, which takes eight commands from a fixed list and
   checks their arguments. It knows that machine by the host keys read when it was turned on. A session's folder must be in
-  the home folder, and not a hidden one or a Mac's `Library`. What does not hold: whoever has the server's token, or took the
+  the home folder, and not a hidden one or a Mac's `Library`. That machine writes down what was asked (`aidc connection log`), without
+  the prompts. The server has a copy of each conversation until its session ends. What does not hold: whoever has the server's token, or took the
   server over, can give prompts to those sessions. Where they have no container, that is work done as the user, held back only
   by Claude's questions, which the server cannot answer.
 

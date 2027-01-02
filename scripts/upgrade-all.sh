@@ -41,12 +41,12 @@ leave() { LEFT="${LEFT}  $1
 rows=$(aidc_ask_places --quiet 30 +versions list) || true
 # Whether each session that is behind is tainted, when one is.
 taints=""
-! printf '%s\n' "$rows" | grep -E 'run\|session\|.*\|behind$' >/dev/null || taints=$(aidc_ask_places --quiet 60 +versions taint) || true
+! printf '%s\n' "$rows" | grep -E 'run\|session\|[^|]*\|[^|]*\|behind(\||$)' >/dev/null || taints=$(aidc_ask_places --quiet 60 +versions taint) || true
 while IFS=$'\t' read -r place row why; do
     w=$(aidc_place_label "$place")
     case "$row" in
         "!") leave "${w}: ${why}"; FAILED=1; continue ;;
-        "run|"*) IFS='|' read -r _ kind name v st <<<"$row" ;;
+        "run|"*) IFS='|' read -r _ kind name v st _ <<<"$row" ;;
         *) continue ;;
     esac
     case "$st" in

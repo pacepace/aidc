@@ -95,7 +95,7 @@ if [ "$SUB" = list ]; then
     else
         # shellcheck disable=SC2059  # FMT is this script's own format
         printf "$FMT" TRAIL SESSION CREATED KILLED TAINTED SIZE STATE WHERE
-        while IFS="$TAB" read -r backend id session created killed tainted size state _where; do
+        while IFS="$TAB" read -r backend id session created killed tainted size state _; do
             # shellcheck disable=SC2059
             printf "$FMT" "$id" "$session" "$(day "$created")" "$(day "$killed")" "$tainted" \
                 "$(aidc_audit_human "$size")" "$state" "$backend"
@@ -137,7 +137,7 @@ done
 
 NOW=$(date +%s)
 SELECTED="" REFUSED=""
-while IFS="$TAB" read -r backend id session created killed tainted size state where; do
+while IFS="$TAB" read -r backend id session created killed tainted size state where _; do
     [ -n "$id" ] || continue
     if [ "${#NAMES[@]}" -gt 0 ]; then
         hit=0
@@ -182,7 +182,7 @@ read -r T U <<<"$(printf '%s\n' "$SELECTED" | total)"
 N=$(printf '%s\n' "$SELECTED" | wc -l | tr -d ' ')
 printf 'To remove: %s (%s%s):\n' "$(trails "$N")" "$(aidc_audit_human "$T")" \
     "$([ "$U" -gt 0 ] && printf ', and %s of unknown size' "$U")"
-while IFS="$TAB" read -r backend id session created killed tainted size state where; do
+while IFS="$TAB" read -r backend id session created killed tainted size state where _; do
     printf '  %-34s %-8s created %-17s %-8s %s\n' "$id" "$(aidc_audit_human "$size")" "$(day "$created")" "$state" "$where"
 done <<<"$SELECTED"
 if printf '%s\n' "$SELECTED" | awk -F'\t' '$9 ~ /^(claim|volume) / { f = 1 } END { exit !f }'; then

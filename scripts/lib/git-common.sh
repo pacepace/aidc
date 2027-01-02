@@ -33,25 +33,32 @@ aidc_part_name_taken() {
 
 # aidc_default_backend: how the scripts that serve both types call the type of the connection the
 # command is on, "docker" or "kubernetes": what the dispatcher settled (AIDC_BACKEND_FLAG), else the
-# default connection's. Returns 1, saying why on stderr, when that cannot be told.
+# default connection's. Returns 1, saying why on stderr, when that cannot be told, or is neither: on
+# another machine that machine's own aidc runs, never these scripts.
 aidc_default_backend() {
     local b="${AIDC_BACKEND_FLAG:-}" name type
     if [ -z "$b" ]; then
         name=$(aidc_default_connection) && type=$(aidc_connection_type "$name") || return 1
-        case "$type" in local) b=docker ;; *) b=kubernetes ;; esac
+        case "$type" in
+            local) b=docker ;;
+            cluster) b=kubernetes ;;
+            *) echo "[aidc] error: ${name} is neither Docker on this machine nor a cluster: say where with --on" >&2; return 1 ;;
+        esac
     fi
     printf '%s' "$b"
 }
 
 # aidc_rebuild_advice: what to run after the CLI changed version, one line each ("<command>  #
-# <why>"): the builder of the default connection, and each cluster's when that is Docker, then aidc
-# upgrade, which goes to wherever each session lives. Returns 1 when the default cannot be told (said
-# on stderr by aidc_default_connection).
+# <why>"): the builder of the default connection, and each cluster's when that is none, then aidc
+# upgrade, which goes to wherever each session lives. A default on another machine was not updated, so
+# this machine's Docker is named. Returns 1 when the default cannot be told (said on stderr).
 aidc_rebuild_advice() {
-    local def c
-    def=$(aidc_default_backend) || return 1
-    if [ "$def" = docker ]; then
-        printf '%s\n' "aidc rebuild                 # bake the Docker images at the new version"
+    local def type on="           " c
+    def=$(aidc_default_connection) && type=$(aidc_connection_type "$def") || return 1
+    case "${AIDC_BACKEND_FLAG:-}" in docker) type=local ;; kubernetes) type=cluster ;; esac
+    if [ "$type" != cluster ]; then
+        [ "$type" = local ] || on=" --on local"
+        printf '%s\n' "aidc rebuild${on}      # bake the Docker images at the new version"
         for c in $(aidc_clusters); do
             printf '%s\n' "aidc rebuild --on ${c}   # and the cluster's (a cluster user: whether they are there)"
         done

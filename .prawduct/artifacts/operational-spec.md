@@ -1,8 +1,10 @@
 # Operational spec
 
-Running aidc day to day belongs in the README (Pace, 2026-09-21), and lives there: install,
-creating and attaching to sessions, watching, tearing down, upgrading, config, and the MCP control
-plane. Releasing aidc is `docs/release-process.md`. This file only points there.
+Running aidc day to day is in the guides the README leads to, one per task: [installing and
+updating](../../docs/guide/install.md), [sessions](../../docs/guide/sessions.md),
+[every command](../../docs/guide/commands.md), [settings](../../docs/guide/config.md),
+[connections](../../docs/guide/connections.md), [clusters](../../docs/guide/kubernetes.md) and
+[the MCP server](../../docs/guide/orchestrators.md). Releasing aidc is `docs/release-process.md`. This file only points there.
 
 ## Direction
 

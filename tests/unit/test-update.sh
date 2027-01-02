@@ -352,6 +352,12 @@ eq "kubernetes the default: aidc rebuild, for the cluster's images" 1 "$(said "a
 eq "...and not the Docker rebuild" 0 "$(said 'bake the Docker images')"
 eq "...and never an admin-only step a cluster user cannot run" 0 "$(said 'aidc k8s build')"
 eq "...then aidc upgrade --all" 1 "$(said 'aidc upgrade --all')"
+printf 'connection: mac\nkubernetes:\n  storage_class: s\n' > "$TMP/home/.config/aidc/config.yaml"
+mkdir -p "$TMP/home/.config/aidc/synced"; printf 'name: mac\ntype: remote\nmachine: %s\nssh: me@mac\n' "$(printf '0%.0s' $(seq 32))" > "$TMP/home/.config/aidc/synced/connection-mac.yaml"
+run_update "$TMP/share/aidc/aidc-1.3.0" v1.3.0 v1.3.1
+eq "another machine the default: it was not updated, so this one's Docker is named" 1 "$(said 'aidc rebuild --on local      # bake the Docker images')"
+eq "...and the cluster by its name" 1 "$(said "aidc rebuild --on cluster   # and the cluster's")"
+rm -r "$TMP/home/.config/aidc/synced"
 printf 'backend: podman\n' > "$TMP/home/.config/aidc/config.yaml"
 run_update "$TMP/share/aidc/aidc-1.3.0" v1.3.0 v1.3.1
 eq "a config with the backend: of before: says what replaces it" 1 "$(said 'Run: aidc connection use')"

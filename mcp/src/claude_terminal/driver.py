@@ -7,9 +7,11 @@ gives its exit code and output, over whatever lies between (nothing, a container
 from __future__ import annotations
 
 import time
+import unicodedata
 from collections.abc import Callable
 
 from claude_terminal import screen
+from claude_terminal.screen import ScreenState
 
 #: Runs `tmux <args>` with that text on its stdin ("" for none): (exit code, stdout).
 Run = Callable[[list[str], str], tuple[int, str]]
@@ -27,15 +29,36 @@ PERMISSION = "permission"  # whether it may do the next thing
 TYPED = "typed"
 UNKNOWN = "unknown"
 NOT_TAKEN = "not_taken"
+COMMAND = "command"  # it would run as a shell command, and this window takes none
 
 #: How often, and how far apart, the screen is read after a key, for Claude to have drawn it.
 _POLLS, _POLL_S = 20, 0.25
 
+#: Characters that are drawn as nothing and count as letters or symbols.
+_BLANK = frozenset("\u115f\u1160\u2800\u3164\uffa0")
+
+
+def one_line(prompt: str) -> str:
+    """The prompt exactly as it is typed: one line, since a newline is Enter there and would
+    submit what came before it, and no control character, which would be a key."""
+    return "".join(c if c.isprintable() else " " for c in prompt).strip()
+
+
+def is_command(line: str) -> bool:
+    """Whether Claude Code runs a typed line (`one_line`) as a shell command, asking nothing:
+    its first character is `!`. One behind characters nobody can see counts too."""
+    for c in line:
+        if c not in _BLANK and unicodedata.category(c)[0] not in "MCZ":
+            return c == "!"
+    return False
+
 
 class Window:
-    """One tmux window that Claude Code runs in."""
+    """One tmux window that Claude Code runs in. `commands=False`: a prompt that would run as a
+    shell command is not typed there, for a Claude that nothing contains."""
 
-    def __init__(self, run: Run, target: str = "main:claude") -> None:
+    def __init__(self, run: Run, target: str = "main:claude", *, commands: bool = True) -> None:
+        self._commands = commands
         self._run = run
         self._target = target
 
@@ -76,9 +99,9 @@ class Window:
     def send(self, prompt: str) -> str:
         """Types the prompt and submits it. FREE when Claude took it, else why it did not go in
         (NOT_TAKEN: it is in the input box, and Claude did not take it)."""
-        # One line: a newline is Enter there, and would submit what came before it. No control
-        # character reaches the terminal, where it would be a key.
-        text = "".join(c if c.isprintable() else " " for c in prompt).strip()
+        text = one_line(prompt)
+        if not self._commands and is_command(text):
+            return COMMAND
         state = self.state()
         if state == TYPED and text and screen.same_text(self.screen().typed, text):
             return self._enter()  # from a time it was typed and not taken
@@ -98,7 +121,7 @@ class Window:
         taken = self._until(lambda now: now.working or now.input_box != screen.HAS_TEXT)
         return FREE if taken else NOT_TAKEN
 
-    def _until(self, seen: Callable[[screen.ScreenState], bool]) -> bool:
+    def _until(self, seen: Callable[[ScreenState], bool]) -> bool:
         for _ in range(_POLLS):
             if seen(self.screen()):
                 return True

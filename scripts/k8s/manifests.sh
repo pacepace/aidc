@@ -2519,13 +2519,16 @@ $(k8s_render_mcp_callback "${K8S_MCP_CALLBACK_IP}:${K8S_MCP_CALLBACK_PORT:?}")
 "
     fi
     # The mesh's NATS (aidc-mcp-nats, while the mesh face is on) and the state store's Postgres
-    # (aidc-mcp-state-l3, while mcp.state_l3_url_file names one), each in a policy of its own
+    # (aidc-mcp-state-l3, while mcp.state_l3_url_file names one), and the collector its traces go to
+    # (aidc-mcp-otel, while mcp.otel_endpoint names one), each in a policy of its own
     # (_k8s_mcp_peer), their names in the pod's hosts file
-    local nats l3
+    local nats l3 otel
     nats=$(_k8s_mcp_peer NATS nats)
     l3=$(_k8s_mcp_peer L3 state-l3)
+    otel=$(_k8s_mcp_peer OTEL otel)
     aliases=$(_k8s_mcp_peer_alias NATS "$aliases")
     aliases=$(_k8s_mcp_peer_alias L3 "$aliases")
+    aliases=$(_k8s_mcp_peer_alias OTEL "$aliases")
     # The faces (mcp.faces) and, with the mesh on, its settings; the mounts and volumes of the
     # server's Secrets: the state store's Postgres DSN and the mesh identity key
     local face_env="" line key_dsn_mounts="" key_dsn_volumes=""
@@ -2579,6 +2582,7 @@ spec:
   egress:
 ${egress}${callback}${nats:+${nats}
 }${l3:+${l3}
+}${otel:+${otel}
 }---
 apiVersion: apps/v1
 kind: Deployment

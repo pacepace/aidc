@@ -95,6 +95,23 @@ ln -s /etc "$OTHER/code/out"; served local create demo --repo=code/out; has "a l
 ln -s "$OTHER/.ssh" "$OTHER/code/in"; served local create demo --repo=code/in; has "...and one to the logins" "not given to a session" "$out"
 served tmux create demo --repo=code/app --profile=go; has "a container's switch for a session without one" "--profile is not a switch" "$out"
 
+echo "=== what it asked is written down on that machine ==="
+LOGGED="$OTHER/.local/state/aidc/served.log"; rm -f "$LOGGED"
+served tmux +send demo; served tmux +follow demo; served tmux +follow demo; served tmux create demo --repo=/etc; served tmux login x
+out=$(HOME="$OTHER" bash "$A" connection log 2>&1)
+eq "a line each: the connection, the command, the session and what became of it" "x send demo allowed
+x follow demo allowed
+x create demo refused
+x something else - refused" "$(tail -n +2 <<<"$out" | tr -s ' ' | cut -d' ' -f2-)"
+eq "only the user can read it" "-rw-------" "$(ls -l "$LOGGED" | cut -c1-10)"
+out=$(printf 'my secret plan' | HOME="$OTHER" SSH_ORIGINAL_COMMAND="$(packed +send demo)" bash "$A" --served tmux=x 2>&1); hasnt "never a prompt's words" "secret" "$(cat "$LOGGED")"
+out=$(HOME="$OTHER" bash "$A" connection log y 2>&1); has "another connection's: nothing" "nothing on this machine on y" "$out"
+for i in $(seq 7000); do printf '2026-01-01T00:00:00Z\tx\tsend\tdemo%s\tallowed\n' "$i"; done > "$LOGGED"; grown=$(wc -c < "$LOGGED")
+served tmux kill demo
+[ "$grown" -gt 262144 ] && [ "$(wc -c < "$LOGGED")" -lt 200000 ] && ok "it stays small: the older half goes" || no "it stays small: the older half goes" "$grown $(wc -c < "$LOGGED")"
+has "...the newest stays" "demo7000" "$(cat "$LOGGED")"; has "...and the new line is in it" "kill	demo	allowed" "$(tail -n1 "$LOGGED")"; eq "...every line whole" "" "$(grep -v '^2.*allowed$' "$LOGGED")"
+rm "$LOGGED"; mkdir "$LOGGED"; served tmux +sessions; eq "one that cannot be written stops nothing" 0 "$rc"; rmdir "$LOGGED"
+
 echo "=== connect: Docker, and another machine ==="
 aidc connection add mac remote --ssh me@mac; eq "(the connection)" 0 "$rc"
 printf 'ssh-ed25519 OWN their own key\nno newline at the end' > "$KEYS"; chmod 600 "$KEYS"
@@ -112,6 +129,9 @@ eq "...and by which key it knows that machine" "[\"$HK\"]" "$(jq -c .known <<<"$
 hasnt "no key of the user's is given to it" "id_ed25519" "$place$log"
 aidc mcp connect mac; eq "turned on again: once in the file" 1 "$(grep -c aidc-mcp "$KEYS")"
 aidc mcp status; has "status names it" "connected:   mac (remote)" "$out"
+printf '2026-01-01T00:00:00Z\tmac\tsend\tdemo\tallowed\n' > "$LOGGED"
+aidc connection log --on mac; eq "what the server did there is shown from here" "0 1" "$rc $(grep -c 'mac.*send.*demo.*allowed' <<<"$out")"
+aidc connection list --on mac; eq "...the rest of connection is about this machine only" 2 "$rc"; has "...said" "drop --on mac" "$out"
 aidc connection remove mac; eq "the connection is not removed while the server uses it" 1 "$rc"; has "...and what to type first" "aidc mcp disconnect mac --on local" "$out"
 
 echo "=== ...away, refused, or not fit for it ==="
@@ -150,6 +170,14 @@ aidc mcp connect desk --on cluster; eq "this machine, from the cluster" '["tmux"
 aidc mcp connect local --on cluster; has "this machine's Docker has its own" "aidc mcp start --on local" "$out"
 aidc mcp connect mac --on local; eq "two servers, one machine: a key each" 2 "$(grep -c aidc-mcp "$KEYS")"
 aidc mcp disconnect mac --on cluster; eq "off for one" 0 "$rc"; has "...its way out is closed" "delete networkpolicy aidc-mcp-place-mac" "$log"; has "...the other's key stays" "aidc-mcp:0123456789abcdef" "$(cat "$KEYS")"; hasnt "...its own is gone" fedcba "$(cat "$KEYS")"
+# Its entry is a file the user's machines share: another one can remove it while the server still has a key.
+rm "$HOME/.config/aidc/synced/connection-mac.yaml"
+aidc mcp disconnect mac; eq "off, though there is no such connection any more" 0 "$rc"; [ ! -e "$SRV/docker/mac.json" ] && ok "...the server has no key to it" || no "...the server has no key to it" "$out"
+has "...why that machine was not told" "no connection named mac" "$out"; has "...which line is left there" "It ends in aidc-mcp:0123456789abcdef" "$out"; [ ! -e "$HOME/.local/state/aidc/connections/mac/mcp-servers" ] && ok "...nothing says it is on" || no "...nothing says it is on" ""
+aidc mcp disconnect mac; eq "again: there is none" 1 "$rc"; has "...said" "there is no connection named mac" "$out"
+grep -c aidc-mcp "$HOME/.ssh/authorized_keys" >/dev/null && rm "$HOME/.config/aidc/synced/connection-desk.yaml"
+aidc mcp disconnect desk --on cluster; eq "one on this machine, its entry gone" 0 "$rc"; eq "...its line is taken out" "" "$(cat "$HOME/.ssh/authorized_keys")"; has "...and its way out closed" "delete networkpolicy aidc-mcp-place-desk" "$log"
+aidc mcp disconnect '../x'; eq "no connection's name" 2 "$rc"
 aidc mcp stop --on cluster; has "stopping it keeps the ways out of what is on" "app=aidc-mcp,!aidc/place" "$log"
 aidc mcp connect cluster --on local; has "a cluster has its own server" "aidc mcp start --on cluster" "$out"
 

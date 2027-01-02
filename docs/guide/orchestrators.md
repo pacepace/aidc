@@ -63,7 +63,14 @@ record. It still asks before it acts, and only a person can answer, with `aidc a
 work on that machine.
 
 - **How it gets in.** The server makes an ssh key for this alone, never yours. That machine takes the key for one aidc program, which
-  checks each request against a fixed list. It is one line in `~/.ssh/authorized_keys`, and `disconnect` removes it.
+  checks each request against a fixed list. It is one line in `~/.ssh/authorized_keys`, and `disconnect` removes it. `disconnect` also works for a connection you
+  have already removed: the server then loses its key, and aidc says which line is left on that machine.
+- **What it did there** is in a small log on that machine: when, which connection, command and session, never a prompt's words.
+  `aidc connection log` shows it there, and `aidc connection log --on mac` from here.
+- **What the server keeps.** A copy of each session's conversation while the session is there, because it reads the replies from it. The copy
+  is deleted once the session has ended and its last reply was sent, usually within two minutes. If the machine is off when the session ends,
+  that happens when the server next reaches it. `disconnect` deletes the copies at once.
+- **With no container, a prompt that starts with `!` is refused:** Claude would run it as a command without asking.
 - **That machine needs** an ssh server (on a Mac: System Settings, General, Sharing, Remote Login) and an aidc of this version or newer.
   This goes for sessions with no container on this machine too.
 - **Names.** Such a session is `demo@mac` in every tool. `session_create` takes `connection: mac`, and `repo`: a folder in your home
@@ -279,8 +286,8 @@ is in the CHANGELOG.
 
 **Logs and measurements.** In `aidc mcp logs`, the lines of one call share an id, `cid`. Every request is in `access.log`, in
 `~/.local/state/aidc-mcp/` on Docker. The server can also send traces
-(`mcp.otel_endpoint`) and serve call counts at `/metrics` (`mcp.metrics`). Both need the `otel` and `prometheus` extras, which aidc's image
-leaves out: they are for an image you build yourself.
+to an OpenTelemetry collector (`mcp.otel_endpoint`) and serve call counts at `/metrics` (`mcp.metrics`). Both are off until you
+[set them](config.md#the-mcp-server).
 
 **Only some sessions.** With `mcp.allowed_sessions: [demo, docs]` the server serves those and no other, and cannot create any.
 `aidc mcp start` never lifts that by accident: it refuses when the running server has a limit your settings do not name.

@@ -129,6 +129,9 @@ TABLES: dict[str, TableSchema] = {
     "request_keys": _documents("request_keys", "session"),
     # the sessions session_create made, and what session_end left of one (MCP-48)
     "made_sessions": _documents("made_sessions", "session"),
+    # where each connection is that `aidc mcp connect` turned on, and what its machine is known by
+    # (places.py); the key it is reached with is a file, as ssh reads it
+    "places": _documents("places", "connection"),
     "dead_letters": TableSchema(
         name="dead_letters", primary_key="id",
         columns=[Column("id", UUID_TYPE), Column("kind", STRING_TYPE),
